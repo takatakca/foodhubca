@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as cronWatch } from '../app/api/foodhub/cron/watch/route';
@@ -354,11 +355,90 @@ describe('Screen relay alerts without a console open', () => {
     await runCron();
     const [incident] = await listIncidents({ status: ['open'] });
     expect(incident.level).toBe(1);
-    if (legacy) await repo.setKv(`watch:first-screen-call:${incident.id}`, { at: new Date().toISOString() });
+    if (legacy) {
+      // A previous release recorded the first claim without either destination receipt.
+      await repo.setKv(`watch:first-screen-call:${incident.id}`, { at: new Date().toISOString() });
+      const fingerprint = createHash('sha256').update(SHARED_PHONE).digest('hex');
+      await repo.releaseKv(`watch:screen-voice:${incident.id}:${fingerprint}`);
+    }
     advanceTo(7);
     await runCron();
     expect((await getIncident(incident.id))?.level).toBe(2);
     expect(calls).toEqual(allowLaterAttempt ? [SHARED_PHONE, SHARED_PHONE] : [SHARED_PHONE]);
+  });
+
+  it('does not repeat a committed manager call when its number becomes the first line later', async () => {
+    await prepareZeroMinuteScreenCall();
+    await saveWatchSettings({ screenAlertPhone: null, callAfterMin: 1, ownerAfterMin: 2 }, OWNER);
+    const repo = getRepo();
+    const managerPhone = '+15145550126';
+    const ownerPhone = '+15145550127';
+    for (const [username, role, phone] of [['manager-first', 'manager', managerPhone], ['owner-later', 'owner', ownerPhone]] as const) {
+      await repo.saveUser({ username, name: username, role, locations: [KITCHEN], phone, active: true, prefs: { alertSms: false } });
+    }
+    const calls: string[] = [];
+    fetchMock.mockImplementation(async (input, init) => {
+      expect(new URL(String(input)).pathname).toMatch(/Calls\.json$/);
+      calls.push(new URLSearchParams(String(init?.body)).get('To')!);
+      return Response.json({ sid: CALL_SID }, { status: 201 });
+    });
+    await runCron();
+    const [incident] = await listIncidents({ status: ['open'] });
+    expect(incident).toMatchObject({ level: 1, screenFirstCallPending: true });
+    expect(calls).toEqual([]);
+    advanceTo(7);
+    await runCron();
+    expect((await getIncident(incident.id))?.level).toBe(2);
+    expect(calls).toEqual([managerPhone]);
+
+    await saveWatchSettings({ screenAlertPhone: '(514) 555-0126' }, OWNER);
+    advanceTo(8);
+    await runCron();
+    const later = await getIncident(incident.id);
+    expect(later?.level).toBe(3);
+    expect(later?.screenFirstCallPending).toBeUndefined();
+    expect(calls).toEqual([managerPhone, ownerPhone]);
+    const voice = (await readOutbox()).filter(({ channel }) => channel === 'call');
+    expect(voice.every(({ incidentId }) => incidentId === incident.id)).toBe(true);
+    expect(voice.map(({ purpose }) => purpose).sort()).toEqual(['alert', 'alert_owner']);
+  });
+
+  it.each([
+    { httpStatus: 201, retrySupport: false },
+    { httpStatus: 503, retrySupport: false },
+    { httpStatus: 400, retrySupport: true },
+  ])('preserves each stage two manager destination across a later support call after HTTP $httpStatus', async ({ httpStatus, retrySupport }) => {
+    await prepareZeroMinuteScreenCall();
+    const managerPhone = '+15145550126';
+    const otherSupportPhone = '+15145550127';
+    await saveWatchSettings({ callAfterMin: 1, ownerAfterMin: 2, supportPhones: [managerPhone, otherSupportPhone] }, OWNER);
+    const repo = getRepo();
+    await repo.saveUser({ username: 'first-manager', name: 'Manager', role: 'manager', locations: [KITCHEN],
+      phone: '514.555.0126', active: true, prefs: { alertSms: false } });
+    const calls: string[] = [];
+    fetchMock.mockImplementation(async (input, init) => {
+      if (!new URL(String(input)).pathname.endsWith('/Calls.json')) return Response.json({ sid: 'SMsimulated' }, { status: 201 });
+      const to = new URLSearchParams(String(init?.body)).get('To')!;
+      const firstManagerAttempt = to === managerPhone && !calls.includes(to);
+      calls.push(to);
+      return firstManagerAttempt && httpStatus !== 201
+        ? Response.json({ message: 'Synthetic provider result' }, { status: httpStatus })
+        : Response.json({ sid: CALL_SID }, { status: 201 });
+    });
+    await runCron();
+    const [incident] = await listIncidents({ status: ['open'] });
+    advanceTo(7);
+    await runCron();
+    expect((await getIncident(incident.id))?.level).toBe(2);
+    expect(calls).toEqual([SHARED_PHONE, managerPhone]);
+    advanceTo(8);
+    await runCron();
+    expect((await getIncident(incident.id))?.level).toBe(3);
+    expect(calls).toEqual([SHARED_PHONE, managerPhone, ...(retrySupport ? [managerPhone] : []), otherSupportPhone]);
+    const manager = (await readOutbox()).find(({ purpose, channel }) => purpose === 'alert' && channel === 'call');
+    expect(manager?.ok).toBe(httpStatus === 201);
+    if (httpStatus === 503) expect(manager?.uncertain).toBe(true);
+    else expect(manager?.uncertain).toBeUndefined();
   });
 
   it('defers the later voice stage until its committed first destination can be read', async () => {

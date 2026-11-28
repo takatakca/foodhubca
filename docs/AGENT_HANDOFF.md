@@ -147,6 +147,14 @@ Si la lecture des étiquettes Clover échoue ou ne renvoie aucun rapport pour un
 
 — signé Codex @ cloud · 2026-11-28 09:40 Montréal
 
+## 2026-11-28 — Reprise des webhooks arrivés à échéance
+
+Après un arrêt, la reprise choisit les reçus interrompus et les relances arrivées à échéance, par ordre de réception. Les reçus qui attendent une vérification manuelle, une échéance future ou dont la date est invalide ne prennent plus de place dans ce lot. Sur le SHA de production `7764c7e`, un essai local avec 500 reçus plus récents renvoyait zéro reprise. Après la correction, le même essai reprend les deux plus anciens reçus admissibles, puis le suivant au passage suivant. Les 124 essais ciblés incluent une vérification simulée des requêtes PostgREST, des délais de réponse des plateformes et des protections de reprise.
+
+La validation sur PostgreSQL, la CI et la preuve de livraison de commandes réelles restent à vérifier. [Suivi de la branche](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7240026418) · [Preuves marchandes](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 
 Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.

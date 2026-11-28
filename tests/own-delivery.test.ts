@@ -324,28 +324,30 @@ describe('auto-dispatch and cancel', () => {
     const repo = getRepo();
     await repo.putDocs('direct_orders', [{ id: booked.id, key: booked.locationCode, at: booked.createdAt, data: historical }]);
     const replace = repo.replaceDocIfRevision.bind(repo);
-    const started = Promise.withResolvers<void>();
-    const resume = Promise.withResolvers<void>();
+    let signalStarted!: () => void;
+    let releaseWrite!: () => void;
+    const started = new Promise<void>((resolve) => { signalStarted = resolve; });
+    const resume = new Promise<void>((resolve) => { releaseWrite = resolve; });
     let intercepted = false;
     const spy = vi.spyOn(repo, 'replaceDocIfRevision').mockImplementation(async (collection, doc, expected) => {
       if (!intercepted && collection === 'direct_orders' && doc.id === booked.id) {
         intercepted = true;
-        started.resolve();
-        await resume.promise;
+        signalStarted();
+        await resume;
       }
       return replace(collection, doc, expected);
     });
     const delivery = driveHook({ event_name: 'DASHER_DROPPED_OFF', external_delivery_id: d.id });
     try {
-      await Promise.race([started.promise, delivery.then(() => { throw new Error('Expected conditional order update'); })]);
+      await Promise.race([started, delivery.then(() => { throw new Error('Expected conditional order update'); })]);
       await saveDirectOrder({ ...booked, deliveryId: 'newer-delivery', attention: 'operator evidence' });
-      resume.resolve();
+      releaseWrite();
       expect((await delivery).status).toBe(200);
       const current = (await getDirectOrder(booked.id))!;
       expect(current).toMatchObject({ status: booked.status, deliveryId: 'newer-delivery', attention: 'operator evidence' });
       expect(current.events.some((event) => event.type === 'delivered')).toBe(false);
     } finally {
-      resume.resolve();
+      releaseWrite();
       await delivery;
       spy.mockRestore();
     }

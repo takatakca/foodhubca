@@ -1,3 +1,23 @@
+## 2026-11-28 — Simulation de la relève dans la composition Watchtower
+
+La composition sur `19bc2c6` conserve l’accès propriétaire au numéro commun, les sauvegardes atomiques des réglages et les protections de réservation des appels. La simulation par cuisine lit les destinations enregistrées sans les modifier. La réception sur un téléphone marchand reste suivie dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-28
+
+## 2026-11-28 — Simulation de la relève par cuisine sur la base de #220
+
+La réconciliation locale de #185 sur `cab173a` conserve la sélection d’une cuisine active, l’affichage masqué des destinations et le délai de zéro minute. Une lecture indisponible des réglages ou du catalogue est signalée. La simulation utilise les réglages enregistrés et ne crée aucun incident ni envoi. Les protections de réservation et de reprise de #184 et celles du numéro commun de #203 restent dans la file de publication. La réception physique et les essais autorisés restent suivis dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-28
+
+## 2026-11-26 — Délai immédiat dans Réglages → Alertes
+
+Le premier appel de relève et le texto aux gérants peuvent être planifiés à zéro minute après l’ouverture de l’alerte. Watchtower continue d’appliquer les seuils de détection, les règles d’escalade et les heures calmes. Chromium a vérifié en français sur mobile et en anglais sur ordinateur la sauvegarde de zéro, sa conservation après rechargement, la modification du numéro commun et la simulation sans appel. La réception réelle reste suivie dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+La simulation peut utiliser une cuisine sélectionnée. Elle indique la destination masquée du premier appel pour la tablette hors ligne, l’écran indisponible et les commandes qui attendent. Watchtower privilégie le numéro commun enregistré, puis le téléphone de la cuisine. Les états de configuration sont affichés sans création d’incident et sans envoi. Si les réglages ou le catalogue sont indisponibles, la simulation signale l’erreur de lecture.
+
+— signé : Codex @ cloud · 2026-11-26
+
 ## 2026-11-28 — Réception Skip et retenue de cuisine dans le lot intégré
 
 L’assemblage local garde la retenue et le motif sur la première écriture atomique Skip. Une annulation ou un repli signé conserve sa priorité. Le rejeu d’une commande Skip encore nouvelle applique aussi la retenue avant de vérifier son reçu Clover. Une réponse tardive reste liée à la commande. Après réactivation de la cuisine, l’action de reprise débloque le ticket et une seule transaction peut déclencher sa demande d’impression. Avant publication, vérifier le contrat RPC sur PostgreSQL isolé et respecter les conditions de mise en service de #192 et #229.

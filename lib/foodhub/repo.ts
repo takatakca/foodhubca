@@ -20,7 +20,7 @@ export interface OrderFilter {
 export interface ActivityFilter { limit?: number; since?: string; until?: string; kinds?: ActivityKind[]; locationCodes?: string[] }
 /** Generic document store (payout lines, statement imports, reconciliation cases, ledger approvals…). */
 export interface Doc<T = Record<string, unknown>> { id: string; key?: string | null; at?: string | null; data: T }
-export interface DocFilter { since?: string; until?: string; keys?: string[]; kinds?: string[]; statuses?: string[]; locationCode?: string; limit?: number }
+export interface DocFilter { since?: string; until?: string; keys?: string[]; ids?: string[]; kinds?: string[]; statuses?: string[]; locationCode?: string; limit?: number }
 type InboxDueFilter = { interruptedAt: string; retryAt: string; limit: number };
 
 const INBOX_INTERRUPTED = ['received', 'processing'];
@@ -968,7 +968,10 @@ const memoryRepo: FoodHubRepo = {
   },
   async listDocs<T>(collection: string, filter: DocFilter = {}) {
     const col = memState().docs?.get(collection);
-    let list = col ? [...col.values()] as Doc<T>[] : [];
+    let list = col ? (filter.ids ? [...new Set(filter.ids)].flatMap((id) => {
+      const doc = col.get(id);
+      return doc ? [doc] : [];
+    }) : [...col.values()]) as Doc<T>[] : [];
     if (filter.since) list = list.filter((d) => (d.at ?? '') >= filter.since!);
     if (filter.until) list = list.filter((d) => (d.at ?? '') < filter.until!);
     if (filter.keys?.length) list = list.filter((d) => d.key && filter.keys!.includes(d.key));
@@ -1452,6 +1455,7 @@ function supabaseRepo(): FoodHubRepo {
       return Boolean(must(await remove.select('id').maybeSingle()));
     },
     async listDocs<T>(collection: string, filter: DocFilter = {}) {
+      if (filter.ids && !filter.ids.length) return [];
       const limit = filter.limit ?? 100_000;
       const exhaustive = limit === Number.POSITIVE_INFINITY;
       const out: Doc<T>[] = [];
@@ -1468,6 +1472,7 @@ function supabaseRepo(): FoodHubRepo {
         if (filter.kinds?.length) q = q.in('data->>kind', filter.kinds);
         if (filter.statuses?.length) q = q.in('data->>status', filter.statuses);
         if (filter.locationCode !== undefined) q = q.eq('data->>locationCode', filter.locationCode);
+        if (filter.ids) q = q.in('id', filter.ids);
         const rows = (must(await q) ?? []) as Row[];
         out.push(...rows.map((r) => ({ id: r.id, key: r.key, at: r.at, data: r.data as T })));
         if (rows.length < count) break;

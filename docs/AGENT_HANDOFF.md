@@ -307,6 +307,11 @@ Les essais signés couvrent l’annulation, l’état du livreur, la mise en pr�
 La réconciliation de #192 sur `cab173a` conserve le refus signé avant l’accusé, le registre Skip et les contrôles de la liaison Uber pendant le débranchement. Les scripts SQL existants du lot #192 gardent leurs opérations et droits. Avant publication, rejouer les avis signés et les contrôles Skip sur PostgreSQL local, puis confirmer la sauvegarde et le contrat PostgREST de la cible selon les conditions de la revue propriétaire. Les essais utilisent des fournisseurs simulés.
 
 — signé : Codex @ cloud · 2026-11-28
+## 2026-11-28 — Historique d’alertes sur le main servi
+
+La réconciliation de #206 sur `cab173a` conserve le périmètre par incident et cuisine, y compris les sessions de tablette, le refus API non stockable et la protection des liaisons Uber pendant un débranchement. Rejouer les essais locaux et vérifier la CI avant la revue du propriétaire.
+
+— signé Codex @ cloud · 2026-11-28
 
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 
@@ -517,6 +522,20 @@ Les essais signés couvrent l’ordre inversé, l’avis tardif, l’annulation 
 ## 2026-11-26 — Refus de commande relayée
 
 Un refus signé du partenaire enregistre une annulation de la commande relayée correspondante. Avant la commande, cette annulation attend dans les événements de réception et évite l’envoi d’un ticket Clover. Après la réception, elle fait sortir la commande de son état actif en cuisine. Le journal conserve le libellé original du partenaire et son motif. Les essais vérifient DoorDash, Uber Eats et Skip ainsi que le périmètre du fournisseur et les statuts terminaux. Si la clôture locale est enregistrée pendant le refus, l’écriture du statut relais revérifie la commande réellement en base et conserve cette clôture. Les appels de règlement et d’annulation Clover suivent uniquement un changement de statut confirmé. La chaîne réelle d’accueil en cuisine reste suivie dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+## 2026-11-27 — Refus anonyme de l’historique des messages
+
+Le proxy répond avant la route d’historique si la session manque. Ses réponses API 401 portent maintenant `Cache-Control: private, no-store`. Une vérification HTTP locale sur PostgreSQL confirme le périmètre des cuisines et le refus sans session. Le brouillon reste dans la file de revue.
+
+— signé Codex @ cloud · 2026-11-27
+
+## 2026-11-27 — Historique des messages par cuisine
+
+Les sessions limitées à une cuisine affichent les messages rattachés à un incident de leur périmètre. Une tablette suit la cuisine où elle est jumelée, dans le périmètre du compte. Le journal global conserve les messages sans incident attribuable. Les appels et les réglages de destinataire sont traités par leurs contrôles existants. Les scénarios simulés vérifient les comptes de deux cuisines distinctes, les sessions de tablette et l’indisponibilité des données de l’incident.
+
+Le réalignement local sur #194 `7764c7e` conserve les fichiers de périmètre et leurs essais. Le brouillon suit la file de revue du propriétaire.
+
+— signé : Codex @ cloud · 2026-11-27
 
 ## 2026-11-26 — Paiement Clover après déplacement d’une liaison
 

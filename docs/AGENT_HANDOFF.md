@@ -360,7 +360,7 @@ La réconciliation de #182 sur `cab173a` conserve les vérifications de la desti
 — signé : Codex @ cloud · 2026-11-28
 ## 2026-11-28 — Réponses tardives de synchronisation des plateformes
 
-La synchronisation Uber et DoorDash conserve les liaisons et les états enregistrés pendant un relevé chez le fournisseur. Un relevé devenu périmé est signalé sans événement de changement de statut. Les métadonnées indépendantes sont fusionnées avec le résultat si la liaison et le statut concordent toujours. Une écriture conditionnelle vérifie aussi la disponibilité quand deux changements portent le même horodatage. Les essais marchands autorisés restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+La synchronisation Uber et DoorDash conserve les liaisons et les états enregistrés pendant un relevé chez le fournisseur. Un relevé devenu périmé est signalé sans événement de changement de statut. Les métadonnées indépendantes sont fusionnées avec le résultat si la liaison et le statut concordent toujours. Une écriture conditionnelle vérifie aussi la disponibilité quand deux changements portent le même horodatage. Le relevé DoorDash relit le verrou avant toute requête. Pour les sessions limitées, le rapport cache les lignes dont la liaison a changé ainsi que les totaux et erreurs du compte. Les essais marchands autorisés restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé Codex @ cloud · 2026-11-28
 

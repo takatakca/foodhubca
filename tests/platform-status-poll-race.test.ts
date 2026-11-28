@@ -11,6 +11,15 @@ const savedStatus = { state: 'online', source: 'dashboard', checkedAt: '2025-01-
 const pausedReply = () => Response.json({ status: 'PAUSED', paused_until: '2099-01-01T12:00:00.000Z' });
 const failedReply = () => Response.json({ error: 'unavailable' }, { status: 503 });
 
+function setDoorDashFixture() {
+  vi.stubEnv('DOORDASH_BASE_URL', origin);
+  vi.stubEnv('DOORDASH_ENV', 'production');
+  vi.stubEnv('DOORDASH_PROVIDER_TYPE', 'fixture_marketplace');
+  vi.stubEnv('DOORDASH_DEVELOPER_ID', 'fixture-app');
+  vi.stubEnv('DOORDASH_KEY_ID', 'fixture-key');
+  vi.stubEnv('DOORDASH_SIGNING_SECRET', Buffer.from('fixture-app-secret').toString('base64'));
+}
+
 async function mappedStore() {
   return getRepo().upsertStore({
     channel: 'uber_eats', channelStoreId: storeId, brandName: 'Fixture brand', locationCode: 'POLL_ORIGINAL_KITCHEN',
@@ -193,12 +202,7 @@ describe('scheduled store status reads', () => {
   });
 
   it('continues saving a fresh status for a stable DoorDash mapping', async () => {
-    vi.stubEnv('DOORDASH_BASE_URL', origin);
-    vi.stubEnv('DOORDASH_ENV', 'production');
-    vi.stubEnv('DOORDASH_PROVIDER_TYPE', 'fixture_marketplace');
-    vi.stubEnv('DOORDASH_DEVELOPER_ID', 'fixture-app');
-    vi.stubEnv('DOORDASH_KEY_ID', 'fixture-key');
-    vi.stubEnv('DOORDASH_SIGNING_SECRET', Buffer.from('fixture-app-secret').toString('base64'));
+    setDoorDashFixture();
     const repo = getRepo();
     const before = await repo.upsertStore({
       channel: 'doordash', channelStoreId: 'synthetic-doordash-store', brandName: 'Fixture brand', locationCode: 'POLL_ORIGINAL_KITCHEN',
@@ -218,5 +222,39 @@ describe('scheduled store status reads', () => {
     });
     expect(result.report?.stores.find((row) => row.storeId === before.id)).toMatchObject({ polled: true, ok: true, state: 'online', changed: true });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('never contacts a locked DoorDash mapping', async () => {
+    setDoorDashFixture();
+    const repo = getRepo();
+    const before = await repo.upsertStore({
+      channel: 'doordash', channelStoreId: 'synthetic-locked-store', brandName: 'Fixture brand', locationCode: 'POLL_ORIGINAL_KITCHEN',
+      online: true, autoAccept: false, pausedUntil: null, meta: { menuLocked: true, platformStatus: savedStatus },
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({}, { status: 404 }));
+    vi.stubGlobal('fetch', fetch);
+    const result = await runSync({ force: true, trigger: 'cron:test-poll-race' });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await repo.getStore(before.id)).toEqual(before);
+    expect(result.report?.stores[0]).toMatchObject({ polled: false, ok: false, state: 'online', changed: false, error: expect.stringMatching(/protected/) });
+  });
+
+  it('leaves the row untouched when DoorDash becomes locked during a read', async () => {
+    setDoorDashFixture();
+    const repo = getRepo();
+    const before = await repo.upsertStore({
+      channel: 'doordash', channelStoreId: 'synthetic-locking-store', brandName: 'Fixture brand', locationCode: 'POLL_ORIGINAL_KITCHEN',
+      online: true, autoAccept: false, pausedUntil: null, meta: { platformStatus: savedStatus },
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => {
+      await repo.updateStore(before.id, { meta: { ...before.meta, menuLocked: true } });
+      return Response.json({ is_active: false });
+    });
+    vi.stubGlobal('fetch', fetch);
+    const result = await runSync({ force: true, trigger: 'cron:test-poll-race' });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await repo.getStore(before.id)).toMatchObject({ online: true, meta: { menuLocked: true, platformStatus: savedStatus } });
+    expect(result.report?.stores[0]).toMatchObject({ polled: true, ok: false, changed: false });
+    expect(await repo.listActivity({ limit: 20 })).not.toContainEqual(expect.objectContaining({ action: 'platform_deactivated' }));
   });
 });

@@ -20,6 +20,7 @@ import { logActivity } from './activity';
 import { CHANNEL_LABELS } from './config';
 import { pollCloverInventory } from './clover-sync';
 import { settleInClover } from './clover-settle';
+import { doorDashStoreRefusal } from './doordash/guard';
 import { dailyReconciliation } from './recon/automation';
 import { runAutopilot } from './autopilot';
 import { runDuePublishes } from './menu/schedule';
@@ -159,8 +160,17 @@ function sameStatusRead(store: ChannelStore, current: ChannelStore): boolean {
 
 /** Polls one store; `timedOut` reports back so the caller can stop hammering a platform that stopped answering. */
 async function pollStore(store: ChannelStore, opts: { skipReason?: string; timedOut?: (v: boolean) => void; onUberScopeRefused?: (reason: string) => void } = {}): Promise<StoreSyncRow> {
+  const repo = getRepo();
   const base = storeIdentity(store);
   const previous = (store.meta?.platformStatus ?? null) as PlatformStatus | null;
+  const ignored = (current: ChannelStore | null): StoreSyncRow => {
+    const latest = current?.meta.platformStatus as PlatformStatus | undefined;
+    return {
+      ...storeIdentity(current ?? store), polled: true, ok: false, state: latest?.state ?? 'unknown', detail: latest?.detail,
+      error: 'Store mapping or status changed during the platform read. The next sync will check again.',
+      changed: false,
+    };
+  };
   let fetched: Fetched | null = null;
   // Relay-mapped stores ("relay:<id>") are not platform API stores: their status is never read from the platform.
   const polled = (store.channel === 'uber_eats' || store.channel === 'doordash') && !isRelayStore(store);
@@ -168,6 +178,13 @@ async function pollStore(store: ChannelStore, opts: { skipReason?: string; timed
     return { ...base, polled: true, ok: false, state: previous?.state ?? 'unknown', detail: previous?.detail, error: opts.skipReason, changed: false };
   }
   if (polled) {
+    if (store.channel === 'doordash') {
+      // Recheck protection after waiting for a slot in the platform's worker pool.
+      const current = await repo.getStore(store.id);
+      if (!current || !sameStatusRead(store, current)) return { ...ignored(current), polled: false };
+      const refused = doorDashStoreRefusal(current, 'read');
+      if (refused) return { ...base, polled: false, ok: false, state: previous?.state ?? 'unknown', detail: previous?.detail, error: refused, changed: false };
+    }
     const read = store.channel === 'uber_eats'
       ? fetchUberStoreStatus(store.channelStoreId).then((result) => {
         if (result.oauthScopeRefused && result.error) opts.onUberScopeRefused?.(result.error);
@@ -209,21 +226,13 @@ async function pollStore(store: ChannelStore, opts: { skipReason?: string; timed
     patch.pausedUntil = fetched.state === 'paused' ? fetched.until ?? null : null;
     patch.lastStatusSource = `${store.channel}:platform`;
   }
-  const repo = getRepo();
-  const ignored = (current: ChannelStore | null): StoreSyncRow => {
-    const latest = current?.meta.platformStatus as PlatformStatus | undefined;
-    return {
-      ...storeIdentity(current ?? store), polled: true, ok: false, state: latest?.state ?? 'unknown', detail: latest?.detail,
-      error: 'Store mapping or status changed during the platform read. The next sync will check again.',
-      changed: false,
-    };
-  };
   // Only a result consistent with the state observed before the provider read may be written. A concurrent
   // menu update can be merged without discarding it, but a new link, activation, pause or status wins.
   let saved = false;
   for (let attempt = 0; attempt < 2; attempt++) {
     const current = await repo.getStore(store.id);
-    if (!current || !sameStatusRead(store, current)) return ignored(current);
+    if (!current || !sameStatusRead(store, current)
+      || (current.channel === 'doordash' && doorDashStoreRefusal(current, 'read'))) return ignored(current);
     const merged = { ...patch, meta: { ...current.meta, platformStatus: status } };
     if (await repo.updateStore(current.id, merged, { ...current, availability: availability(current) })) {
       saved = true;

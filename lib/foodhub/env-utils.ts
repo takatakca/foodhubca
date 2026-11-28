@@ -13,11 +13,13 @@ export function timeoutMs(): number {
 
 /** fetch with a timeout: CONNECTOR_NETWORK_TIMEOUT_MS (default 15 s), or a shorter one for a caller with a time budget. */
 export async function timedFetch(url: string, init: RequestInit = {}, opts: { timeoutMs?: number } = {}) {
+  init.signal?.throwIfAborted();
   const controller = new AbortController();
+  const signal = init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal;
   const ms = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : timeoutMs();
   const timer = setTimeout(() => controller.abort(), ms);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await fetch(url, { ...init, signal });
   } finally {
     clearTimeout(timer);
   }

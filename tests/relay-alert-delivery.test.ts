@@ -404,11 +404,11 @@ describe('Screen relay alerts without a console open', () => {
     expect(voice.map(({ purpose }) => purpose).sort()).toEqual(['alert', 'alert_owner']);
   });
 
-  it.each([
-    { httpStatus: 201, retrySupport: false },
-    { httpStatus: 503, retrySupport: false },
-    { httpStatus: 400, retrySupport: true },
-  ])('preserves each stage two manager destination across a later support call after HTTP $httpStatus', async ({ httpStatus, retrySupport }) => {
+  it.each([true, false].flatMap((samePass) => [
+    { samePass, httpStatus: 201, retrySupport: false },
+    { samePass, httpStatus: 503, retrySupport: false },
+    { samePass, httpStatus: 400, retrySupport: true },
+  ]))('checks whether support can call the manager’s number after HTTP $httpStatus (same pass: $samePass)', async ({ samePass, httpStatus, retrySupport }) => {
     await prepareZeroMinuteScreenCall();
     const managerPhone = '+15145550126';
     const otherSupportPhone = '+15145550127';
@@ -416,6 +416,8 @@ describe('Screen relay alerts without a console open', () => {
     const repo = getRepo();
     await repo.saveUser({ username: 'first-manager', name: 'Manager', role: 'manager', locations: [KITCHEN],
       phone: '514.555.0126', active: true, prefs: { alertSms: false } });
+    await repo.saveUser({ username: 'second-manager', name: 'Second manager', role: 'manager', locations: [KITCHEN],
+      phone: managerPhone, active: true, prefs: { alertSms: false } });
     const calls: string[] = [];
     fetchMock.mockImplementation(async (input, init) => {
       if (!new URL(String(input)).pathname.endsWith('/Calls.json')) return Response.json({ sid: 'SMsimulated' }, { status: 201 });
@@ -428,18 +430,31 @@ describe('Screen relay alerts without a console open', () => {
     });
     await runCron();
     const [incident] = await listIncidents({ status: ['open'] });
-    advanceTo(7);
-    await runCron();
-    expect((await getIncident(incident.id))?.level).toBe(2);
-    expect(calls).toEqual([SHARED_PHONE, managerPhone]);
+    expect(incident).toMatchObject({ level: 1, locationCode: KITCHEN });
+    expect(calls).toEqual([SHARED_PHONE]);
+    if (!samePass) {
+      advanceTo(7);
+      await runCron();
+      expect((await getIncident(incident.id))?.level).toBe(2);
+      expect(calls).toEqual([SHARED_PHONE, managerPhone]);
+    }
     advanceTo(8);
     await runCron();
     expect((await getIncident(incident.id))?.level).toBe(3);
-    expect(calls).toEqual([SHARED_PHONE, managerPhone, ...(retrySupport ? [managerPhone] : []), otherSupportPhone]);
-    const manager = (await readOutbox()).find(({ purpose, channel }) => purpose === 'alert' && channel === 'call');
-    expect(manager?.ok).toBe(httpStatus === 201);
-    if (httpStatus === 503) expect(manager?.uncertain).toBe(true);
-    else expect(manager?.uncertain).toBeUndefined();
+    const expectedCalls = [SHARED_PHONE, managerPhone, ...(retrySupport ? [managerPhone] : []), otherSupportPhone];
+    expect(calls).toEqual(expectedCalls);
+    const voice = (await readOutbox()).filter(({ channel }) => channel === 'call');
+    expect(voice.map(({ incidentId }) => incidentId)).toEqual(expectedCalls.map(() => incident.id));
+    const manager = voice.filter(({ purpose }) => purpose === 'alert');
+    expect(manager).toHaveLength(1);
+    expect(manager[0].ok).toBe(httpStatus === 201);
+    expect(manager[0].uncertain).toBe(httpStatus === 503 ? true : undefined);
+    const support = voice.filter(({ purpose }) => purpose === 'alert_support');
+    expect(support.map(({ ok }) => ok)).toEqual(retrySupport ? [true, true] : [true]);
+
+    advanceTo(9);
+    await runCron();
+    expect(calls).toEqual(expectedCalls);
   });
 
   it.each(['sms', 'call'] as const)('refreshes screen support %s recipients after the previous role sends', async (channel) => {

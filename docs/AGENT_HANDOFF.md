@@ -1,3 +1,9 @@
+## 2026-11-28 — Refus vocal et numéro commun dans le même passage
+
+Un refus vocal définitif laisse un autre palier admissible essayer la destination normalisée dans le même passage. Le même palier essaie chaque destination une seule fois. Une réponse acceptée ou incertaine conserve la réservation pour l’incident et bloque les renvois de ce numéro. Les autres numéros et cuisines gardent leur traitement. La preuve de réponse réelle reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Reprise d’un reçu DoorDash enregistré avant la cuisine
 
 Une première reprise peut retrouver la commande DoorDash directe avant le délai de 90 secondes qui protège l’envoi Clover déjà en cours. Elle conserve alors le reçu en attente jusqu’à l’échéance de ce délai. Le passage admissible reprend par le chemin de vérification Clover, qui recherche un reçu existant. L’annulation enregistrée avant l’interruption conserve la priorité. La protection s’applique au même magasin et les reçus sandbox suivent leur liste d’essai habituelle. Le contrôle de la fenêtre de réponse du fournisseur reste en vigueur.

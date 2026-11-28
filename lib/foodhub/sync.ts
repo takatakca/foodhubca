@@ -25,7 +25,7 @@ import { dailyReconciliation } from './recon/automation';
 import { runAutopilot } from './autopilot';
 import { runDuePublishes } from './menu/schedule';
 import { fireDueScheduled } from './scheduling';
-import { applyHolidayClosures, reenableExpiredItems, reopenExpiredPauses } from './ops';
+import { applyHolidayClosures, completedReopens, reenableExpiredItems, reopenExpiredPauses } from './ops';
 import { sendDueReports } from './reports';
 import { cloverReadiness, cloverSalesSince, allCloverMerchants, type CloverSales } from './pos/clover';
 import { importCloverPlatformOrders } from './pos/clover-platform-orders';
@@ -300,7 +300,7 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
     await runOrderRecovery({ trigger: `sync:${opts.trigger || 'manual'}` }).catch(() => null);
     // …and orders still waiting on Uber that no webhook ever announced (stores where Food Hub is the order manager).
     const uberMissed = await recoverMissedUberOrders().catch((e) => ({ recovered: 0, error: e instanceof Error ? e.message : String(e) }));
-    const reopened = await reopenExpiredPauses().then((rows) => rows.summary.okCount).catch(() => 0);
+    const reopened = await reopenExpiredPauses().then(completedReopens).catch(() => 0);
     const autoCompleted = await autoCompleteOldOrders().catch(() => 0);
     const itemsReenabled = await reenableExpiredItems().catch(() => 0);
     const holidayClosures = await applyHolidayClosures().catch(() => 0);

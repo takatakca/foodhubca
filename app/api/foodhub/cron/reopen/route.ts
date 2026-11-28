@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { safeEqual } from '@/lib/foodhub/config';
 import { fail, guard, ok } from '@/lib/foodhub/http';
-import { reopenExpiredPauses } from '@/lib/foodhub/ops';
+import { completedReopens, reopenExpiredPauses } from '@/lib/foodhub/ops';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,5 +12,5 @@ export const GET = guard(async (req: NextRequest) => {
   const header = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!secret || !safeEqual(header, secret)) return fail('Unauthorized', 401);
   const results = await reopenExpiredPauses();
-  return ok({ reopened: results.summary.okCount, results });
+  return ok({ reopened: completedReopens(results), results });
 });

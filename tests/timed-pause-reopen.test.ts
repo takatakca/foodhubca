@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as cronReopen } from '../app/api/foodhub/cron/reopen/route';
 import { reopenExpiredPauses, setStoresOnline } from '../lib/foodhub/ops';
+import { setDoorDashSleep } from '../lib/foodhub/doordash/retry';
 import { getRepo } from '../lib/foodhub/repo';
 import type { ChannelKey, PlatformStatus } from '../lib/foodhub/types';
 
@@ -68,6 +69,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  setDoorDashSleep();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -139,6 +141,37 @@ describe('automatic reopening of expired pauses', () => {
     },
   );
 
+  it('releases only the untouched claim if the pause changes before the adapter starts', async () => {
+    const repo = getRepo();
+    const store = await pausedStore('A-unsent-claim');
+    const fetch = mockProvider(success);
+    const claimKv = repo.claimKv.bind(repo);
+    vi.spyOn(repo, 'claimKv').mockImplementationOnce(async (key, value) => {
+      const claimed = await claimKv(key, value);
+      await repo.updateStore(store.id, { pausedUntil: later });
+      return claimed;
+    });
+
+    expect(await reopenExpiredPauses(now)).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await repo.getStore(store.id)).toMatchObject({ online: false, pausedUntil: later });
+    expect(await repo.getKv('store-reopen:' + store.id)).toBeNull();
+  });
+
+  it('will not mark or release a newer claim using an older reservation value', async () => {
+    const repo = getRepo();
+    const key = 'store-reopen:synthetic-claim-cas';
+    const previous = { id: 'synthetic-old', at: now };
+    const next = { id: 'synthetic-new', at: now + 1 };
+    await repo.claimKv(key, previous);
+    expect(await repo.releaseKvIf(key, previous)).toBe(true);
+    await repo.claimKv(key, next);
+
+    expect(await repo.updateKvIf(key, previous, { ...previous, reviewAt: now + 90_000 })).toBe(false);
+    expect(await repo.releaseKvIf(key, previous)).toBe(false);
+    expect(await repo.getKv(key)).toEqual(next);
+  });
+
   it('reserves one provider request across overlapping runs and merges unrelated metadata', async () => {
     const repo = getRepo();
     const store = await pausedStore('A-overlap');
@@ -164,21 +197,155 @@ describe('automatic reopening of expired pauses', () => {
     }
   });
 
-  it('can reconsider an expired reservation if the original pause still applies', async () => {
+  it('keeps its reservation when a writer replaces metadata from a stale store snapshot', async () => {
+    const repo = getRepo();
+    const store = await pausedStore('A-replaced-meta');
+    const pending = holdReply(store.channelStoreId);
+    let overlapping: ReturnType<typeof reopenExpiredPauses> | undefined;
+    try {
+      await pending.ready;
+      await repo.updateStore(store.id, { meta: { ...store.meta, retained: 'written from the old snapshot' } });
+      overlapping = reopenExpiredPauses(now);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(pending.fetch).toHaveBeenCalledTimes(1);
+      pending.respond(success());
+      expect(await overlapping).toHaveLength(0);
+      expect((await pending.operation)[0]?.result.ok).toBe(true);
+      expect(await repo.getStore(store.id)).toMatchObject({
+        online: true, meta: { retained: 'written from the old snapshot' },
+      });
+      expect(await repo.getKv('store-reopen:' + store.id)).toBeNull();
+    } finally {
+      pending.respond(refusal());
+      await pending.operation;
+      await overlapping;
+    }
+  });
+
+  it('does not take over an expired operation with a provider body still pending', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(now);
     const repo = getRepo();
-    const store = await pausedStore('A-crash-recovery', { reopenLease: { id: 'synthetic-interrupted-run', until: now + minute } });
-    const fetch = mockProvider(success);
-    expect(await reopenExpiredPauses(now)).toHaveLength(0);
-    expect(fetch).not.toHaveBeenCalled();
+    const store = await pausedStore('A-slow-provider');
+    let entered!: () => void;
+    let reply!: () => void;
+    const bodyStarted = new Promise<void>((resolve) => { entered = resolve; });
+    const bodyFinished = new Promise<void>((resolve) => { reply = resolve; });
+    const fetch = mockProvider(() => {
+      if (fetch.mock.calls.length > 1) return success();
+      return new Response(new ReadableStream({
+        async pull(controller) {
+          entered();
+          await bodyFinished;
+          controller.close();
+        },
+      }, { highWaterMark: 0 }), { status: 200 });
+    });
+    const first = reopenExpiredPauses(now);
+    try {
+      await Promise.race([bodyStarted, first.then(() => { throw new Error('Provider body read did not start'); })]);
+      vi.setSystemTime(now + 2 * minute);
+      expect(await reopenExpiredPauses(now + 2 * minute)).toHaveLength(0);
+      expect(await reopenExpiredPauses(now + 3 * minute)).toHaveLength(0);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      const reviews = (await repo.listActivity()).filter((entry) => entry.action === 'reopen_review');
+      expect(reviews).toHaveLength(1);
+      expect(reviews[0]?.detail).toMatchObject({ providerAccepted: null });
+      reply();
+      expect((await first)[0]?.result.ok).toBe(true);
+      expect(await repo.getStore(store.id)).toMatchObject({ online: true });
+      expect(await repo.getKv('store-reopen:' + store.id)).toBeNull();
+    } finally {
+      reply();
+      await first;
+    }
+  });
 
-    vi.setSystemTime(now + minute);
-    expect((await reopenExpiredPauses(now + minute))[0]?.result).toMatchObject({ ok: true });
+  it('accepts a checkedAt-only change to the provider pause status', async () => {
+    const repo = getRepo();
+    const store = await pausedStore('A-later-check');
+    const pending = holdReply(store.channelStoreId);
+    try {
+      await pending.ready;
+      const current = await repo.getStore(store.id);
+      const status = current?.meta.platformStatus as PlatformStatus;
+      await repo.updateStore(store.id, {
+        meta: { ...current?.meta, platformStatus: { ...status, checkedAt: new Date(now).toISOString() }, retained: 'newer' },
+      });
+      pending.respond(success());
+      expect((await pending.operation)[0]?.result.ok).toBe(true);
+      expect(await repo.getStore(store.id)).toMatchObject({ online: true, meta: { retained: 'newer' } });
+      expect(pending.fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      pending.respond(refusal());
+      await pending.operation;
+    }
+  });
+
+  it.each(['transport', 'HTTP 503'] as const)('holds an ambiguous %s response for review without retries', async (outcome) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(now);
+    const repo = getRepo();
+    const store = await pausedStore('A-unknown');
+    const fetch = mockProvider(() => {
+      if (outcome === 'transport') throw new Error('Synthetic lost response');
+      return Response.json({ message: 'Synthetic upstream unavailable' }, { status: 503 });
+    });
+    expect((await reopenExpiredPauses(now))[0]?.result).toMatchObject({ ok: false, message: expect.stringMatching(/review/i) });
+    expect(await repo.getStore(store.id)).toEqual(store);
+    vi.setSystemTime(now + 60 * minute);
+    expect(await reopenExpiredPauses(now + 60 * minute)).toHaveLength(0);
     expect(fetch).toHaveBeenCalledTimes(1);
-    const saved = await repo.getStore(store.id);
-    expect(saved).toMatchObject({ online: true, pausedUntil: null });
-    expect(saved?.meta).not.toHaveProperty('reopenLease');
+    const reviews = (await repo.listActivity()).filter((entry) => entry.action === 'reopen_review');
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]?.detail).toMatchObject({ providerAccepted: null, httpStatus: outcome === 'HTTP 503' ? 503 : null });
+    expect(await repo.getKv('store-reopen:' + store.id)).toMatchObject({ reviewAt: expect.any(Number) });
+  });
+
+  it('does not repeat an ambiguous DoorDash write inside the automatic operation', async () => {
+    vi.stubEnv('DOORDASH_PROVIDER_TYPE', 'synthetic_marketplace');
+    vi.stubEnv('DOORDASH_WEBHOOK_SECRET', 'synthetic-door-dash-webhook');
+    setDoorDashSleep(async () => {});
+    const store = await pausedStore('A-door-dash-unknown', {}, 'doordash');
+    const fetch = mockProvider(() => Response.json({ message: 'Synthetic upstream unavailable' }, { status: 503 }));
+
+    expect((await reopenExpiredPauses(now))[0]?.result).toMatchObject({ ok: false, httpStatus: 503 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await getRepo().getKv('store-reopen:' + store.id)).toMatchObject({
+      review: { reason: 'provider_outcome_unknown', providerAccepted: null, httpStatus: 503 },
+    });
+    await setStoresOnline([store.id], true);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('retains the local pause and excludes an accepted but queued Skip request from the signed cron count', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(now);
+    vi.stubEnv('CRON_SECRET', 'synthetic-cron-reopen-token');
+    vi.stubEnv('SKIP_JET_BASE_URL', origin);
+    vi.stubEnv('SKIP_JET_API_KEY', 'synthetic-skip-api-key');
+    vi.stubEnv('SKIP_WEBHOOK_HMAC_SECRET', 'synthetic-skip-hmac');
+    const store = await pausedStore('A-skip-queued', {}, 'skip');
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      expect(String(input)).toBe(origin + '/restaurants/' + store.channelStoreId + '/online');
+      expect(init?.method).toBe('PUT');
+      return Response.json({}, { status: 202 });
+    });
+    vi.stubGlobal('fetch', fetch);
+
+    const response = await cronReopen(new NextRequest('http://hub.local/api/foodhub/cron/reopen', {
+      headers: { authorization: 'Bearer synthetic-cron-reopen-token' },
+    }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, reopened: 0, results: [
+      { storeId: store.id, result: { ok: true, status: 'queued' } },
+    ] });
+    expect(await getRepo().getStore(store.id)).toEqual(store);
+    expect(await getRepo().getKv('store-reopen:' + store.id)).toMatchObject({
+      review: { reason: 'provider_queued', providerAccepted: true, httpStatus: 202 },
+    });
+    expect(await reopenExpiredPauses(now + 90_000)).toHaveLength(0);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('retries ordinary provider failures after 5, 15, then 60 minutes', async () => {

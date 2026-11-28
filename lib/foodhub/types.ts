@@ -434,7 +434,7 @@ export interface ChannelAdapter {
   completeOrder?(order: StoredOrder): Promise<ChannelResult>;
   publishMenu(store: ChannelStore, menu: MasterMenu, ctx?: PublishContext): Promise<ChannelResult>;
   setItemAvailability(store: ChannelStore, refs: string[], available: boolean, untilMs?: number, kind?: 'item' | 'modifier'): Promise<ChannelResult>;
-  setStoreOnline(store: ChannelStore, online: boolean, untilMs?: number, reason?: string): Promise<ChannelResult>;
+  setStoreOnline(store: ChannelStore, online: boolean, untilMs?: number, reason?: string, options?: { retryAmbiguous?: false }): Promise<ChannelResult>;
   /** Tell the platform the order will be ready later ("+5 min" in the kitchen). Only where the platform has an API. */
   updateReadyTime?(order: StoredOrder, readyAtIso: string): Promise<ChannelResult>;
 }

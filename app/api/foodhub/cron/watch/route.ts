@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { safeEqual } from '@/lib/foodhub/config';
 import { fail, guard, ok } from '@/lib/foodhub/http';
-import { reopenExpiredPauses } from '@/lib/foodhub/ops';
+import { completedReopens, reopenExpiredPauses } from '@/lib/foodhub/ops';
 import { runOrderRecovery } from '@/lib/foodhub/recovery';
 import { runWatch } from '@/lib/foodhub/watch/engine';
 import { tickExpansion } from '@/lib/foodhub/expansion/tick';
@@ -23,7 +23,7 @@ export const GET = guard(async (req: NextRequest) => {
   const secret = process.env.CRON_SECRET;
   const header = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!secret || !safeEqual(header, secret)) return fail('Unauthorized', 401);
-  const reopened = await reopenExpiredPauses().then((rows) => rows.summary.okCount).catch(() => 0);
+  const reopened = await reopenExpiredPauses().then(completedReopens).catch(() => 0);
   // Clover retries + the webhook inbox (an interrupted or failed webhook is processed again), then the Watchtower.
   const recovery = await runOrderRecovery({ trigger: 'cron', force: true }).catch(() => null);
   const report = await runWatch({ trigger: 'cron' });

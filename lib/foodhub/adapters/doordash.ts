@@ -126,12 +126,13 @@ function readiness() {
   });
 }
 
-function send(method: string, path: string, body?: unknown, okStatus: 'done' | 'queued' = 'done') {
+function send(method: string, path: string, body?: unknown, okStatus: 'done' | 'queued' = 'done', retryAmbiguous = true) {
   const r = readiness();
   if (!r.canSend) return Promise.resolve(blockedResult(KEY, r));
   // DoorDash's documented retry rules (doordash/retry.ts): 400 never, 429 reported with "try again in 1 minute",
   // 5xx backed off (twice) except POST, which is never repeated blindly (a second menu POST is a duplicate menu).
-  return withDoorDashRetry(() => callApi(KEY, `${base()}${path}`, { method, headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) }, okStatus), { method });
+  const call = () => callApi(KEY, `${base()}${path}`, { method, headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) }, okStatus);
+  return retryAmbiguous ? withDoorDashRetry(call, { method }) : call();
 }
 
 /** Marketplace base URL, JWT headers and readiness, shared with the other DoorDash modules (lib/foodhub/doordash/). */
@@ -217,12 +218,12 @@ export const doorDashAdapter: ChannelAdapter = {
     }
     return last;
   },
-  async setStoreOnline(store, online, untilMs, reason) {
+  async setStoreOnline(store, online, untilMs, reason, options) {
     const sandboxRefusal = doorDashSandboxStoreRefusal(store.channelStoreId, process.env, store.id);
     if (sandboxRefusal) return result(KEY, 'blocked', sandboxRefusal);
     return send('PUT', `/api/v1/stores/${encodeURIComponent(store.channelStoreId)}/status`, online
       ? { is_active: true }
-      : { is_active: false, reason: 'operational_issues', notes: reason || 'Paused from TAKATAK Food Hub', ...(untilMs ? { end_time: new Date(untilMs).toISOString() } : {}) });
+      : { is_active: false, reason: 'operational_issues', notes: reason || 'Paused from TAKATAK Food Hub', ...(untilMs ? { end_time: new Date(untilMs).toISOString() } : {}) }, 'done', options?.retryAmbiguous !== false);
   },
 };
 

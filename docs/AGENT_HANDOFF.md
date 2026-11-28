@@ -312,6 +312,25 @@ La réconciliation de #192 sur `cab173a` conserve le refus signé avant l’accu
 La réconciliation de #206 sur `cab173a` conserve le périmètre par incident et cuisine, y compris les sessions de tablette, le refus API non stockable et la protection des liaisons Uber pendant un débranchement. Rejouer les essais locaux et vérifier la CI avant la revue du propriétaire.
 
 — signé Codex @ cloud · 2026-11-28
+## 2026-11-28 — Réconciliation de l’accueil Clover par marchand et par cuisine
+
+La branche de #196 incorpore `cab173a` et conserve les protections des liaisons Uber de #220. L’accueil signé filtre les liaisons, menus et tablettes selon le marchand et les cuisines du compte. Une caisse sans liaison renvoie vers Restaurants → Liaisons. Une cuisine explicitement désactivée renvoie vers Entreprise.
+
+Les 100 tests ciblés couvrent l’accueil, l’accès Clover, les périmètres et les changements concurrents de liaison. Vérifier le parcours signé et les contrôles GitHub sur la tête exacte avant revue propriétaire. La réception en cuisine se vérifie avec un marchand et un périmètre d’essai autorisés. [PR #196](https://github.com/takatakca/foodhubca/pull/196) · [Checklist #46](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé : Codex @ cloud · 2026-11-28
+
+## 2026-11-27 — Cuisine désactivée dans le parcours Clover
+
+Le parcours par marchand ou par cuisine exclut ses liaisons et tablettes lorsque la cuisine est explicitement désactivée. Les réglages Entreprise permettent de vérifier son état. Le parcours utilise les liaisons héritées déjà attribuées si la lecture du catalogue confirme qu’aucune désactivation ne s’y applique. Si la lecture du catalogue échoue, le parcours signale que la vérification de la cuisine est temporairement indisponible. Le propriétaire sans restriction garde son bilan global.
+
+— signé : Codex @ cloud · 2026-11-27
+
+## 2026-11-26 — Vérification de mise en route par marchand Clover
+
+L’accueil Clover évalue les liaisons de la caisse du marchand dans les cuisines autorisées. Il annonce une caisse par défaut quand celle-ci fournit la liaison, puis vérifie les tablettes et le NIP dans le même périmètre. Une caisse sans liaison renvoie vers Restaurants → Liaisons. L’accueil de la console applique les cuisines du compte et le propriétaire sans restriction garde son bilan global.
+
+Les essais simulés couvrent une caisse inconnue, les cuisines d’un gestionnaire, une liaison explicite, une caisse par défaut et la perte d’un défaut devenu ambigu. Les preuves sur les comptes marchands sont suivies dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
 
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 

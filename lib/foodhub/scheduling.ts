@@ -2,6 +2,7 @@
 // Food Hub still puts them in Clover and accepts them right away (platform rule), but the kitchen ticket
 // prints at "fire time" = customer time − prep time, and they wait in a "Scheduled" lane until then.
 import { logActivity } from './activity';
+import { UBER_POLL_ROUTE_REVIEW } from './adapters/uber-link';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { cloverAutoPrintEnabled } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, printKitchenTicket } from './pos/clover-order';
@@ -37,7 +38,8 @@ export async function fireDueScheduled(now = Date.now()): Promise<number> {
   const repo = getRepo();
   // Open orders only, with no createdAt bound: advance orders can be placed days before their fire time.
   const open = await repo.listOrders({ limit: 5000, statuses: ['new', 'accepted'] });
-  const due = open.filter((o) => !o.timeline?.inactiveKitchenHold && o.timeline?.fireAt && !o.timeline.firedAt && Date.parse(o.timeline.fireAt) <= now);
+  const due = open.filter((o) => !o.timeline?.inactiveKitchenHold && o.timeline?.fireAt && !o.timeline.firedAt && Date.parse(o.timeline.fireAt) <= now
+    && o.channelError !== UBER_POLL_ROUTE_REVIEW && o.posError !== UBER_POLL_ROUTE_REVIEW);
   let fired = 0;
   for (const o of due) {
     if (hasUnresolvedLegacySkipCloverReceipt(o)) {

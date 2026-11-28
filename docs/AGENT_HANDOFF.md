@@ -1,3 +1,11 @@
+## 2026-11-28 — Liaison Uber pendant le relevé des commandes manquées
+
+Le relevé automatique revérifie la liaison, la cuisine et la caisse après les lectures fournisseur et avant d’utiliser la commande. Un changement de routage empêche la création Clover ou la confirmation Uber encore à venir. Si Clover a déjà confirmé la création, le reçu reste lié à sa caisse d’origine et la commande passe à vérifier avant impression ou confirmation. Un passage ultérieur relit les magasins à partir de leur configuration courante. Les avis signés ordinaires et les annulations des commandes déjà reçues gardent leur parcours.
+
+Les essais reproduisent le débranchement et le déplacement de cuisine sous OAuth et commandes simulés. Le relevé réel et la remise à la cuisine restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Mise en pause pendant la réservation d’un palier Watchtower
 
 Watchtower restitue une réservation dont la vérification finale constate que l’opérateur a mis en sourdine ou pris en charge l’incident avant toute demande téléphonique ou SMS. La prochaine détection admissible peut reprendre le même palier. La libération et la clôture comparent la réservation exacte, y compris après un retour incertain de la base. Les réservations anciennes restent lisibles et celles des demandes déjà parties conservent leurs reçus et leur déduplication.

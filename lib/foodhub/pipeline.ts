@@ -19,6 +19,7 @@ import { isViaClover } from './adapters/via-clover';
 import { adjustDoorDashOrder, adjustmentFromMissing, doorDashAdjustEnabled } from './doordash/orders';
 import { adjustUberOrderPrice, isUberMerchantDelivery, reportUberOutOfItems, setUberRestaurantDeliveryStatus, type UberAdjustReason } from './adapters/uber-api';
 import { acceptUberOrder } from './adapters/uber-eats';
+import { UBER_POLL_ROUTE_REVIEW } from './adapters/uber-link';
 import { applyCourierUpdate, pendingKey, readPending, type PendingPlatformEvents } from './courier';
 import { readRelayCancellation } from './inbox';
 import { getBrandMenu } from './menu/shared';
@@ -41,7 +42,6 @@ type StoreMapping = Pick<ChannelStore, 'id' | 'locationCode' | 'brandName' | 'cl
 
 export class StoreMappingChangedError extends Error {}
 
-const UBER_POLL_ROUTE_REVIEW = 'Verify the Uber link and Clover register before sending or accepting this recovered order.';
 type CurrentUberPollStore = () => Promise<ChannelStore | null>;
 
 export class UberPollRouteChangedError extends Error {

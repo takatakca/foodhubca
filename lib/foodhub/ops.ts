@@ -421,7 +421,10 @@ export async function reopenExpiredPauses(now = Date.now()): Promise<FanOut> {
       await noteReopenReview(store.id, claim, reason, message, response);
     } else {
       await releaseReopen(store.id, claim.id);
-      await logStore(SYSTEM_ACTOR, 'store_status', 'resume', store, response, 'Store resumed', { online: true, untilMs: null, reason: REOPEN_REASON });
+      const completed = completedReopen(response);
+      await logStore(SYSTEM_ACTOR, 'store_status', 'resume', store, response,
+        completed ? 'Store resumed' : 'Automatic reopen not applied',
+        { online: completed, requestedOnline: true, untilMs: null, reason: REOPEN_REASON });
       if (attempts === 1) {
         await logActivity({ actor: SYSTEM_ACTOR.name, source: SYSTEM_ACTOR.source, kind: 'store_status', action: 'reopen_failed', status: 'failed', channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, storeId: store.id,
           summary: `Automatic re-open failed — ${store.brandName} · ${store.locationCode} on ${CHANNEL_LABELS[store.channel]} remains paused in Food Hub (${response.message}). Check the platform if needed; Food Hub retries in 5, 15 then every 60 min.` });

@@ -357,7 +357,12 @@ describe('automatic reopening of expired pauses', () => {
       expect(fetch).toHaveBeenCalledTimes(calls);
     }
     expect(await repo.getStore(store.id)).toMatchObject({ online: false, pausedUntil: dueAt, meta: { reopenAttempts: 4 } });
-    expect((await repo.listActivity({ limit: 30 })).filter((entry) => entry.action === 'reopen_failed')).toHaveLength(1);
+    const activity = await repo.listActivity({ limit: 30 });
+    expect(activity.filter((entry) => entry.action === 'reopen_failed')).toHaveLength(1);
+    expect(activity).toContainEqual(expect.objectContaining({
+      action: 'resume', status: 'failed', summary: expect.stringContaining('Automatic reopen not applied'),
+      detail: expect.objectContaining({ online: false, requestedOnline: true }),
+    }));
   });
 
   it('uses conditional writes to preserve a same-millisecond deadline saved while recording the result', async () => {

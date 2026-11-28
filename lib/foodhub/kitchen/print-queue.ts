@@ -332,7 +332,9 @@ export async function readPendingPrintClaims(opts: { refs: PendingPrintRef[]; de
       || (mark.enrollmentId && mark.enrollmentId !== opts.enrollmentId)) return [id, 'unverified'];
     const found = await findOrder(orderId, source);
     if (!found || found.order.id !== orderId || found.order.locationCode !== opts.location) return [id, 'unverified'];
-    return [id, found.order.status === 'cancelled' ? 'cancelled' : 'clear'];
+    if (found.order.status === 'cancelled') return [id, 'cancelled'];
+    if (found.source === 'platform' && found.order.timeline?.inactiveKitchenHold === true) return [id, 'unverified'];
+    return [id, 'clear'];
   }));
   return Object.fromEntries(statuses);
 }

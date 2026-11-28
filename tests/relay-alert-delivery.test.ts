@@ -1408,6 +1408,106 @@ describe('Screen relay alerts without a console open', () => {
     expect(updated?.steps.filter((step) => step.kind === 'sms')).toEqual(waitingSteps);
   });
 
+  it.each(scenarios)('retries the first $platform $kind call after the shared destination changes inside the claim', async (scenario) => {
+    const { incident, tick } = await openScreenIncident(scenario, KITCHEN_PHONE);
+    const nextPhone = '+15145550126';
+    await saveWatchSettings({ screenAlertPhone: SHARED_PHONE }, OWNER);
+    const repo = getRepo();
+    const key = `watch:first-screen-call:${incident.id}`;
+    const claim = repo.claimKv.bind(repo);
+    let changed = false;
+    const spy = vi.spyOn(repo, 'claimKv').mockImplementation(async (claimKey, value) => {
+      const claimed = await claim(claimKey, value);
+      if (claimKey === key && claimed && !changed) {
+        changed = true;
+        await saveWatchSettings({ screenAlertPhone: nextPhone }, OWNER);
+      }
+      return claimed;
+    });
+    fetchMock.mockImplementation(async () => Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+    try {
+      await tick(1);
+      expect(changed).toBe(true);
+      expect.soft(fetchMock).not.toHaveBeenCalled();
+      expect.soft(await repo.getKv(key)).toBeNull();
+      expect.soft(await repo.getKv(`watch:screen-stage:${incident.id}:1`)).toBeNull();
+      expect.soft(await getIncident(incident.id)).toMatchObject({ level: 0, locationCode: KITCHEN });
+      await tick(2);
+      await tick(3);
+      expect.soft(fetchMock).toHaveBeenCalledTimes(1);
+      expect(new URLSearchParams(String(fetchMock.mock.calls[0][1]?.body)).get('To')).toBe(nextPhone);
+      expect(await readOutbox()).toMatchObject([{ incidentId: incident.id, purpose: 'alert_shared_screen', ok: true, ref: CALL_SID }]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each(['Watchtower', 'the alert rule'])('releases the unstarted first call when the owner disables %s during its reservation', async (disabled) => {
+    const { incident, tick } = await openScreenIncident(offlineScreen, KITCHEN_PHONE);
+    const settings = await saveWatchSettings({ screenAlertPhone: SHARED_PHONE }, OWNER);
+    const repo = getRepo();
+    const key = `watch:first-screen-call:${incident.id}`;
+    const claim = repo.claimKv.bind(repo);
+    let changed = false;
+    const spy = vi.spyOn(repo, 'claimKv').mockImplementation(async (claimKey, value) => {
+      const claimed = await claim(claimKey, value);
+      if (claimKey === key && claimed && !changed) {
+        changed = true;
+        if (disabled === 'Watchtower') await saveWatchSettings({ enabled: false }, OWNER);
+        else await saveWatchSettings({ rules: { ...settings.rules, screen_down: { enabled: true, escalate: false } } }, OWNER);
+      }
+      return claimed;
+    });
+    fetchMock.mockImplementation(async () => Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+    try {
+      await tick(1);
+      expect(changed).toBe(true);
+      expect.soft(fetchMock).not.toHaveBeenCalled();
+      expect.soft(await repo.getKv(key)).toBeNull();
+      expect.soft(await getIncident(incident.id)).toMatchObject({ level: 0 });
+      await saveWatchSettings({ enabled: true, rules: settings.rules }, OWNER);
+      await tick(2);
+      await tick(3);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(await readOutbox()).toMatchObject([{ incidentId: incident.id, purpose: 'alert_shared_screen', ok: true, ref: CALL_SID }]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('does not send a reserved first call when the incident is acknowledged during the final settings read', async () => {
+    const { incident, tick } = await openScreenIncident(offlineScreen, KITCHEN_PHONE);
+    await saveWatchSettings({ screenAlertPhone: SHARED_PHONE }, OWNER);
+    const repo = getRepo();
+    const key = `watch:first-screen-call:${incident.id}`;
+    const claim = repo.claimKv.bind(repo);
+    let claimedFirst = false;
+    const reserve = vi.spyOn(repo, 'claimKv').mockImplementation(async (claimKey, value) => {
+      const claimed = await claim(claimKey, value);
+      if (claimKey === key && claimed) claimedFirst = true;
+      return claimed;
+    });
+    const read = repo.getKv.bind(repo);
+    let acknowledged = false;
+    const settings = vi.spyOn(repo, 'getKv').mockImplementation(async (readKey) => {
+      if (readKey === 'watch:settings' && claimedFirst && !acknowledged) {
+        acknowledged = true;
+        await actOnIncident(incident.id, 'ack', OWNER);
+      }
+      return read(readKey);
+    });
+    try {
+      await tick(1);
+      expect(acknowledged).toBe(true);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(await repo.getKv(key)).toBeNull();
+      expect(await getIncident(incident.id)).toMatchObject({ status: 'acknowledged' });
+    } finally {
+      settings.mockRestore();
+      reserve.mockRestore();
+    }
+  });
+
   it('keeps the first call completed at the kitchen number when a shared number is saved later', async () => {
     const { incident, tick } = await openScreenIncident(offlineScreen, KITCHEN_PHONE);
     fetchMock.mockResolvedValueOnce(Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));

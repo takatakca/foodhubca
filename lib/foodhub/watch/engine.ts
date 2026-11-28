@@ -570,6 +570,12 @@ export function firstAlertCallTarget(kind: IncidentKind, sharedPhone: string | n
   return to ? { to, purpose: shared ? 'alert_shared_screen' : 'alert_kitchen' } : null;
 }
 
+function firstScreenCallAllowed(i: Incident, settings: WatchSettings, now: number): boolean {
+  const rule = settings.rules[i.kind];
+  return settings.enabled && rule.enabled && rule.escalate
+    && (i.severity === 'critical' || !inQuietHours(settings, now, foodhubTimeZone()));
+}
+
 const SCREEN_STAGE_SETTLE_MS = 2 * 60_000;
 type ScreenStageReservation = { startedAt: number; settled?: true };
 type ScreenStageDecision = 'dispatch' | 'defer' | 'settled' | 'unconfirmed';
@@ -630,7 +636,7 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
 
   // Check each device incident before claiming or sending anything. An earlier incident may have spent time awaiting the provider.
   const deviceAlert = isScreenDeviceIncident(i.kind);
-  const deviceDispatch = deviceAlert ? await readDeviceDispatch(i, s, readTime) : null;
+  let deviceDispatch = deviceAlert ? await readDeviceDispatch(i, s, readTime) : null;
   if (deviceAlert && !deviceDispatch) return false;
 
   // Validate again before the provider attempt. A failed check after an earlier send suspends the rest of that stage.
@@ -639,6 +645,7 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
     if (!deviceAlert || (!fresh && !recheckBeforeSend)) return true;
     const latest = await readDeviceDispatch(i, s, readTime);
     if (!latest || latest.binding !== deviceDispatch?.binding) return false;
+    deviceDispatch = latest;
     recheckBeforeSend = false;
     return true;
   };
@@ -698,12 +705,13 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
   // can be listed in multiple roles; later ticks can still escalate normally.
   const called = new Set<string>();
   let reservedFirstDestination: string | undefined;
-  const call = async (to: string, label: string, lang: 'fr' | 'en', purpose: string) => {
+  const call = async (to: string, label: string, lang: 'fr' | 'en', purpose: string, verifyDestination?: () => boolean) => {
     const normalized = normalizePhone(to);
     const destination = normalized ?? to;
     if (called.has(destination) || (reservedFirstDestination && firstScreenCallFingerprint(destination) === reservedFirstDestination)) return 'not-sent';
     const stageHadStarted = stage?.started;
     if (!(await maySend())) return 'stopped';
+    if (verifyDestination && !verifyDestination()) return 'stopped';
     called.add(destination);
     const result = await placeCall({ to: destination, say: callText(i, lang), lang }, { purpose, incidentId: i.id });
     const attempted = Boolean(normalized) && !result.skipped;
@@ -736,6 +744,7 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
     // Refresh the shared destination before reserving any stage so a failed read can retry next tick.
     const routing = screenAlert && firstCallDue ? await getWatchSettings({ strict: true }).catch(() => null) : s;
     if (!routing) return changed;
+    if (screenAlert && firstCallDue && !firstScreenCallAllowed(i, routing, readTime())) return changed;
     const firstStage = smsDue ? await reserve(1) : 'dispatch';
     if (firstStage === 'defer') return changed;
     if (firstCallDue) {
@@ -760,7 +769,14 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
           }
         } else {
           if (claimed) {
-            if (await call(destination, target.purpose === 'alert_shared_screen' ? 'screen hotline' : i.locationCode ?? 'kitchen', 'fr', target.purpose) === 'stopped') {
+            // A successful reservation is still an unstarted send. Refresh settings before the final incident and device checks.
+            const latest = screenAlert ? await getWatchSettings({ strict: true }).catch(() => null) : null;
+            const verifyDestination = screenAlert ? () => {
+              if (!latest || !firstScreenCallAllowed(i, latest, readTime())) return false;
+              const current = firstAlertCallTarget(i.kind, latest.screenAlertPhone, deviceDispatch?.phone);
+              return current?.purpose === target.purpose && (normalizePhone(current.to) ?? current.to) === destination;
+            } : undefined;
+            if (await call(destination, target.purpose === 'alert_shared_screen' ? 'screen hotline' : i.locationCode ?? 'kitchen', 'fr', target.purpose, verifyDestination) === 'stopped') {
               if (deviceAlert) {
                 await repo.releaseKv(firstCallKey).catch(() => {
                   console.warn('[foodhub] Watchtower could not release an unstarted first phone reservation.');

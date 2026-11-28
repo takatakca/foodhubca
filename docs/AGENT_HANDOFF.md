@@ -1,3 +1,9 @@
+## 2026-11-28 — Destination du premier appel Watchtower
+
+Watchtower relit le réglage du premier appel d’écran après la réservation, puis vérifie l’incident et l’appareil avant d’appeler. Un changement du numéro ou de la règle retient le premier appel et libère les réservations avant envoi. Un nouveau passage peut reprendre l’incident avec le numéro valide. La cuisine garde son attribution et un appel déjà demandé garde son reçu. Le lot inclut la fusion #220. Les essais utilisent un fournisseur simulé. La preuve de réception au numéro commun reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28 12 h 30 Montréal
+
 ## 2026-11-28 — Horaires de surveillance avant la relève Watchtower
 
 Avant une demande téléphonique ou SMS pour un appareil, Watchtower relit les horaires, les marques reliées et la cuisine, puis évalue l’ouverture à l’heure de l’envoi. Si la cuisine ferme ou si les horaires deviennent indisponibles entre deux envois, la demande déjà acceptée conserve son reçu et sa réservation. Un palier dont l’envoi est suspendu peut reprendre au prochain passage admissible.

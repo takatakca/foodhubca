@@ -22,6 +22,17 @@ function sameBinding(before: ChannelStore | null, current: ChannelStore | null):
     && (before.cloverMerchantId ?? null) === (current.cloverMerchantId ?? null);
 }
 
+function changedConnection(before: ChannelStore, current: ChannelStore): boolean {
+  const previous = before.meta;
+  const next = current.meta;
+  // A positive provisioning webhook or a fresh readback can belong to this activation.
+  const deprovisioned = next.provisioned === false
+    && (previous.provisioned !== false || next.provisionChangedAt !== previous.provisionChangedAt);
+  return next.uberDisconnectedAt !== previous.uberDisconnectedAt
+    || next.provisionedAt !== previous.provisionedAt
+    || deprovisioned;
+}
+
 // Activates the chosen Uber stores for this app and saves each store mapping (brand, location, Clover merchant) in one click.
 export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
   const b = await readJson(req);
@@ -66,7 +77,7 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
     const p = picks.find((x) => x.storeId === a.storeId)!;
     const before = bindings.get(a.storeId) ?? null;
     const existing = await repo.findStore('uber_eats', a.storeId);
-    if (!sameBinding(before, existing)) {
+    if (!sameBinding(before, existing) || (before && existing && changedConnection(before, existing))) {
       mappingConflicts.add(a.storeId);
       continue;
     }
@@ -87,14 +98,14 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
   }
   const okCount = results.filter((x) => x.result.ok).length;
   const reported = results.map((x) => {
+    if (mappingConflicts.has(x.storeId)) return {
+      storeId: x.storeId, ok: false, orderManager: null, integrationEnabled: null, providerAccepted: true, mappingConflict: true,
+      message: 'Uber accepted activation. The Food Hub link or connection changed during the request. Check the saved link and Uber routing in Stores → Mapping.',
+    };
     const saved = savedPositions.get(x.storeId);
     const pos = saved === undefined ? x.pos : saved;
     const orderManager = pos?.orderManager ?? null;
     const integrationEnabled = pos?.integrationEnabled ?? null;
-    if (mappingConflicts.has(x.storeId)) return {
-      storeId: x.storeId, ok: false, orderManager, integrationEnabled, providerAccepted: true, mappingConflict: true,
-      message: 'Uber accepted activation. The Food Hub mapping changed during the request. Review the saved kitchen and Clover register in Stores → Mapping.',
-    };
     return { storeId: x.storeId, ok: x.result.ok, orderManager, integrationEnabled, message: saved === undefined ? x.message : activationMessage({ ...x, pos }) };
   });
   const elsewhere = reported.filter((x) => x.orderManager === 'other').length;

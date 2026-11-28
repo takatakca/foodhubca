@@ -1,3 +1,9 @@
+## 2026-11-28 — Débranchement pendant une activation Uber
+
+Lorsque la réponse d’activation arrive après un débranchement, une autre activation enregistrée ou une déprogrammation du même magasin, Food Hub conserve l’état enregistré. La réponse et le journal distinguent l’acceptation de la demande Uber du routage encore à vérifier. La console FR/EN indique l’action à reprendre. Une lecture plus récente et un accusé positif de provisionnement continuent à être conservés. Une activation démarrée après un ancien débranchement reste possible. Le brouillon #222 suit la revue du propriétaire et les lectures marchandes autorisées dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28 12 h Montréal
+
 ## 2026-11-28 — Preuve Uber rattachée au magasin vérifié
 
 L’écran Liaisons rattache le résultat à l’identifiant Uber et à la ligne vérifiée. Si la ligne change de magasin, le résultat précédent disparaît avec son bouton d’activation. Un débranchement accepté garde le statut à confirmer pour le magasin Uber, même quand la liaison locale apparaît après la demande. Une vérification réussie de cette liaison peut rétablir le statut affiché.

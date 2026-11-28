@@ -136,7 +136,7 @@ export function MappingView() {
       const accepted = d.results.filter((r) => r.ok).length;
       const configured = d.results.filter((r) => r.ok && !r.mappingConflict && uberRoutingConfirmed(r)).length;
       const summary = t(`${configured}/${d.results.length} · Routage Uber configuré`, `${configured}/${d.results.length} · Uber routing configured`);
-      if (d.results.some((r) => r.mappingConflict)) toast.warn(t('Vérifiez les liaisons modifiées pendant l’activation.', 'Review links changed during activation.'));
+      if (d.results.some((r) => r.mappingConflict)) toast.warn(t('Vérifiez les liaisons et le routage Uber après l’activation.', 'Check the links and Uber routing after activation.'));
       else if (configured > 0 && configured === d.results.length) {
         toast.success(summary, t('Vérifiez la réception avec une commande de test.', 'Verify receipt with a test order.'));
       } else toast.warn(
@@ -295,9 +295,9 @@ export function MappingView() {
               const upd = (patch: Partial<Pick>) => setPicks((all) => all.map((x, j) => (j === i ? { ...x, ...patch } : x)));
               const r = results[p.storeId];
               const manager = r ? r.orderManager : p.orderManager;
-              const disconnectManager = r?.disconnected ? undefined : r?.orderManager ?? p.orderManager;
+              const disconnectManager = r?.disconnected || r?.mappingConflict ? undefined : r?.orderManager ?? p.orderManager;
               const message = r?.mappingConflict && !r.disconnected
-                ? t('Uber a accepté l’activation. Vérifiez la cuisine et la caisse enregistrées dans Liaisons.', 'Uber accepted activation. Review the saved kitchen and register in Mapping.')
+                ? t('Uber a accepté l’activation pendant un changement de liaison ou de connexion. Vérifiez la liaison et le routage Uber.', 'Uber accepted activation while the link or connection was changing. Check the saved link and Uber routing.')
                 : r?.message;
               return (<Fragment key={p.storeId}>
                 <Tr>

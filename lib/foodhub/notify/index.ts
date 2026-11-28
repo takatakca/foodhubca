@@ -161,7 +161,7 @@ export async function sendSms(input: { to: string; body: string; /** Our own Twi
 const xml = (s: string) => s.replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]!));
 
 /** A short spoken alert, read twice. */
-export async function placeCall(input: { to: string; say: string; lang?: 'fr' | 'en' }, meta: Meta, opts: { trackDefinitelyUnsent?: true } = {}): Promise<SendResult> {
+export async function placeCall(input: { to: string; say: string; lang?: 'fr' | 'en' }, meta: Meta, opts: { trackOutcome?: true } = {}): Promise<SendResult> {
   const to = normalizePhone(input.to);
   const simulated = to ? dry('call', to, input.say, meta) : null;
   if (simulated) return simulated;
@@ -185,7 +185,9 @@ export async function placeCall(input: { to: string; say: string; lang?: 'fr' | 
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         definitelyUnsent = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 409;
-        r = { ok: false, channel: 'call', message: `Twilio HTTP ${res.status}: ${body?.message ?? ''}`.trim() };
+        const uncertain = opts.trackOutcome && (res.status >= 500 || res.status === 408 || res.status === 409);
+        r = { ok: false, channel: 'call', message: `Twilio HTTP ${res.status}: ${body?.message ?? ''}`.trim(),
+          ...(uncertain ? { uncertain: true } : {}) };
       } else if (isTwilioCallSid(body?.sid)) r = { ok: true, channel: 'call', message: 'Calling', ref: body.sid };
       else r = { ok: false, channel: 'call', message: 'Twilio did not confirm the call reference.', uncertain: true };
       await twilioCredit(r.ok, res.status, body);
@@ -198,7 +200,7 @@ export async function placeCall(input: { to: string; say: string; lang?: 'fr' | 
   if (outcome === 'call-receipt-unconfirmed') {
     return { ...r, message: 'Demande d’appel acceptée. Enregistrement du reçu non confirmé dans le journal des messages. / Call request accepted. Receipt storage in the message log is unconfirmed.' };
   }
-  return opts.trackDefinitelyUnsent && definitelyUnsent ? { ...r, definitelyUnsent: true } : r;
+  return opts.trackOutcome && definitelyUnsent ? { ...r, definitelyUnsent: true } : r;
 }
 
 /** Slack / Microsoft Teams / Google Chat / Discord incoming webhook (one URL in ALERT_WEBHOOK_URL). */

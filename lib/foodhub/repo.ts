@@ -59,6 +59,9 @@ export interface FoodHubRepo {
   claimKv(key: string, value: unknown): Promise<boolean>;
   /** Gives a claimKv key back (the step it guarded definitely failed), so a later run can claim it again. */
   releaseKv(key: string): Promise<void>;
+  /** Change a claim only when its full current value still matches the observed value. */
+  updateKvIf(key: string, expected: object, value: object): Promise<boolean>;
+  releaseKvIf(key: string, expected: object): Promise<boolean>;
   addActivity(entry: ActivityEntry): Promise<void>;
   listActivity(filter?: ActivityFilter): Promise<ActivityEntry[]>;
   listUsers(): Promise<FoodHubUser[]>;
@@ -218,6 +221,17 @@ const memoryRepo: FoodHubRepo = {
     return true;
   },
   async releaseKv(key) { memState().kv.delete(key); },
+  async updateKvIf(key, expected, value) {
+    const kv = memState().kv;
+    if (!isDeepStrictEqual(kv.get(key), expected)) return false;
+    kv.set(key, JSON.parse(JSON.stringify(value)));
+    return true;
+  },
+  async releaseKvIf(key, expected) {
+    const kv = memState().kv;
+    if (!isDeepStrictEqual(kv.get(key), expected)) return false;
+    return kv.delete(key);
+  },
   async addActivity(entry) { memState().activity.push({ ...entry, id: entry.id ?? crypto.randomUUID() }); },
   async listActivity(filter = {}) {
     let list = [...memState().activity];
@@ -566,6 +580,16 @@ function supabaseRepo(): FoodHubRepo {
     },
     async releaseKv(key) {
       must(await db.from('fh_kv').delete().eq('key', key));
+    },
+    async updateKvIf(key, expected, value) {
+      const data = must(await db.from('fh_kv').update({ value, updated_at: nowIso() }).eq('key', key)
+        .eq('value', JSON.stringify(expected)).select('key').maybeSingle());
+      return Boolean(data);
+    },
+    async releaseKvIf(key, expected) {
+      const data = must(await db.from('fh_kv').delete().eq('key', key)
+        .eq('value', JSON.stringify(expected)).select('key').maybeSingle());
+      return Boolean(data);
     },
     async addActivity(e) {
       must(await db.from('fh_activity').insert({

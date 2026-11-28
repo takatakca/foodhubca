@@ -523,8 +523,10 @@ const SHARED_PHONE_KINDS: IncidentKind[] = ['device_offline', 'screen_down', 'sc
 const KITCHEN_KINDS: IncidentKind[] = ['order_unaccepted', 'order_unseen', 'device_offline', 'device_muted', 'screen_down', 'screen_waiting', 'courier_waiting', 'pos_failed'];
 const FIRST_SCREEN_CALL_NEEDS_VOICE = 'Premier appel en attente de la configuration de Twilio Voice. / First call pending until Twilio Voice is configured.';
 const FIRST_SCREEN_CALL_RESERVED = 'Premier appel déjà réservé. Vérifiez le journal des messages pour connaître le résultat. / First call already reserved. Check the message log for its outcome.';
+const SCREEN_VOICE_ALREADY_RESERVED = 'Une réservation d’appel existe déjà pour cette destination et cette alerte. / A voice reservation already exists for this destination and incident.';
 const FIRST_SCREEN_CALL_RECEIPT_UNAVAILABLE = 'Destination du premier appel réservé à vérifier au prochain passage. / Reserved first-call destination will be checked on the next pass.';
-type FirstScreenCallReservation = { at: string; destinationFingerprint?: string; definitelyUnsent?: true };
+type FirstScreenCallReservation = { at: string; id?: string; destinationFingerprint?: string; definitelyUnsent?: true };
+type ScreenVoiceReservation = { id: string; startedAt: number; attempted?: true };
 const firstScreenCallFingerprint = (destination: string) => crypto.createHash('sha256').update(destination).digest('hex');
 
 function isScreenDeviceIncident(kind: IncidentKind): boolean {
@@ -705,7 +707,7 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
     return sendSms({ to, body }, { purpose, incidentId: i.id });
   };
 
-  // A phone in multiple roles must not ring twice in this tick or repeat the first screen call on a later tick.
+  // The old first-call fingerprint remains evidence for screen incidents started before per-destination reservations.
   const called = new Set<string>();
   const firstCallKey = `watch:first-screen-call:${i.id}`;
   let reservedFirstDestination: string | undefined;
@@ -721,16 +723,50 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
     const normalized = normalizePhone(to);
     const destination = normalized ?? to;
     if (called.has(destination) || (reservedFirstDestination && firstScreenCallFingerprint(destination) === reservedFirstDestination)) return 'not-sent';
+    const repo = getRepo();
+    const key = screenAlert && normalized ? `watch:screen-voice:${i.id}:${firstScreenCallFingerprint(normalized)}` : null;
+    const reservation: ScreenVoiceReservation | undefined = key ? { id: crypto.randomUUID(), startedAt: Date.now() } : undefined;
+    const releaseVoice = () => key && reservation && repo.releaseKvIf(key, reservation).catch(() => {
+      note('Réservation du numéro à vérifier. / Voice reservation could not be released.');
+    });
+    if (key && reservation) {
+      const claimed = await repo.claimKv(key, reservation).catch(() => null);
+      if (!claimed) {
+        if (claimed === null) {
+          // Even if the insert succeeded without its reply, this worker certainly did not start the call.
+          await releaseVoice();
+        } else {
+          const prior = await repo.getKv<ScreenVoiceReservation>(key).catch(() => null);
+          if (prior?.attempted || (prior && Date.now() - prior.startedAt >= SCREEN_STAGE_SETTLE_MS)) {
+            if (options?.firstReservation) note(SCREEN_VOICE_ALREADY_RESERVED);
+            return 'not-sent';
+          }
+        }
+        // A fresh owner could still learn its request was unsent. Leave this rung eligible until the answer is known.
+        await resetUnstartedStage();
+        return 'stopped';
+      }
+    }
     const stageHadStarted = stage?.started;
-    if (!(await maySend(options?.verifyDestination))) return 'stopped';
+    if (!(await maySend(options?.verifyDestination))) {
+      await releaseVoice();
+      return 'stopped';
+    }
     called.add(destination);
     const result = await placeCall({ to: destination, say: callText(i, lang), lang }, { purpose, incidentId: i.id },
-      options?.firstReservation ? { trackDefinitelyUnsent: true } : undefined);
-    if (options?.firstReservation && result.definitelyUnsent) {
-      // Only this worker won the initial reservation. Keep it to avoid replaying the first rung while allowing
-      // a later role to try this destination because no call started.
-      await getRepo().setKv(firstCallKey, { ...options.firstReservation, definitelyUnsent: true }).catch(() => {
-        console.warn('[foodhub] Watchtower could not store the definite first-call refusal.');
+      screenAlert ? { trackOutcome: true } : undefined);
+    if (result.definitelyUnsent) {
+      await releaseVoice();
+      if (options?.firstReservation) {
+        // Keep the first-rung reservation for backwards compatibility, but allow another rung to call this line.
+        await repo.updateKvIf(firstCallKey, options.firstReservation, { ...options.firstReservation, definitelyUnsent: true }).catch(() => {
+          console.warn('[foodhub] Watchtower could not store the definite first-call refusal.');
+        });
+      }
+    } else if (key && reservation) {
+      // An accepted or ambiguous request keeps the incident and number reserved across later rungs and restarts.
+      await repo.updateKvIf(key, reservation, { ...reservation, attempted: true }).catch(() => {
+        console.warn('[foodhub] Watchtower could not store the voice reservation outcome.');
       });
     }
     const attempted = Boolean(normalized) && !result.skipped;
@@ -775,7 +811,9 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
       if (target && !waitingForVoice) {
         // Keep the claim across ticks and restarts, including when Twilio's reply is uncertain.
         const destination = normalizePhone(target.to) ?? target.to;
-        const firstReservation: FirstScreenCallReservation = { at: new Date(now).toISOString(), destinationFingerprint: firstScreenCallFingerprint(destination) };
+        const firstReservation: FirstScreenCallReservation = {
+          at: new Date(now).toISOString(), id: crypto.randomUUID(), destinationFingerprint: firstScreenCallFingerprint(destination),
+        };
         const repo = getRepo();
         const claimed = deviceAlert ? await repo.claimKv(firstCallKey, firstReservation).catch(() => null) : true;
         const receipt = claimed === false ? await repo.getKv<FirstScreenCallReservation>(firstCallKey).catch(() => null) : undefined;
@@ -796,7 +834,7 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
             });
             if (outcome === 'stopped') {
               if (deviceAlert) {
-                await repo.releaseKv(firstCallKey).catch(() => {
+                await repo.releaseKvIf(firstCallKey, firstReservation).catch(() => {
                   console.warn('[foodhub] Watchtower could not release an unstarted first phone reservation.');
                 });
                 await releaseUnstarted(1);

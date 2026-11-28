@@ -1,6 +1,6 @@
-## 2026-11-28 — Numéro du premier appel entre deux passages de relève
+## 2026-11-28 — Destinations vocales entre deux passages de relève
 
-Une alerte d’écran relit la réservation de son premier appel avant les paliers suivants. Le même numéro, même présenté autrement dans les contacts de gestion ou de soutien, ne reçoit qu’une demande d’appel par incident à ce titre. Les autres contacts et les incidents d’autres cuisines gardent leur propre relève. Une ligne explicitement refusée avant le début de l’appel reste admissible à un palier suivant. Une lecture momentanément indisponible décale le palier jusqu’au prochain passage. Les réservations anciennes sans empreinte conservent le comportement antérieur.
+Chaque demande vocale d’une alerte d’écran réserve son numéro normalisé dans le registre de l’incident. Une réponse acceptée ou incertaine conserve cette réservation quel que soit le palier. Si le numéro d’un responsable devient ensuite la destination du premier appel ou du soutien, Watchtower consulte la même réservation. Les contacts distincts et les incidents d’autres cuisines gardent leur propre relève. Seule la tâche propriétaire de la réservation peut la libérer après une interruption avant envoi ou un refus définitif. Le registre du premier appel continue de protéger les anciens incidents qui disposent d’une empreinte.
 
 — signé : Codex @ cloud · 2026-11-28
 

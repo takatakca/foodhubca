@@ -177,6 +177,10 @@ Les essais ciblés couvrent l’accès, le déplacement, les dates invalides, le
 
 ## 2026-11-28 — Historique des réservations d’impression de tablette
 
+La réconciliation sur `cab173a` préserve les réservations Android et la protection de la liaison Uber de #220. Vérifier le SHA exact du serveur après la revue du propriétaire et avant la distribution du nouvel APK. La revue de #226 suit celle de #219.
+
+Une commande de plateforme retenue après la réservation du ticket reste en attente au dernier contrôle Android avant l’impression. Le reçu de réservation reste associé à la même tablette et permet de reprendre après levée de la retenue. Si la commande est annulée, son annulation reste prioritaire.
+
 La réservation d’un ticket de commande ou d’annulation enregistre un événement de réservation. L’historique de la commande présente aussi les anciens événements de tablette comme des réservations, en français et en anglais. Les lignes historiques en base restent intactes. Un événement d’impression Clover indique l’envoi de la demande à Clover. La sortie papier est vérifiée sur place. Les réponses de reprise de la tablette gardent leur forme.
 
 Les trois régressions échouaient sur la tête précédente de #219. Les 58 tests ciblés passent après la correction, y compris la portée de la cuisine et la déduplication des réessais. Le parcours compilé, la CI du SHA exact et l’observation de la sortie papier restent à vérifier. [PR #219](https://github.com/takatakca/foodhubca/pull/219) · [Checklist marchande #46](https://github.com/takatakca/foodhubca/issues/46)

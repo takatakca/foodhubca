@@ -7,6 +7,13 @@ import { nowIso } from './config';
 import { getRepo } from './repo';
 import type { ChannelKey, StoredOrder } from './types';
 
+/** A direct DoorDash receipt is due again when its existing Clover intake can be resumed. */
+export class DoorDashIntakePending extends Error {
+  constructor(readonly retryAt: string) {
+    super('DoorDash order is waiting for its previous Clover processing window.');
+  }
+}
+
 /** Seconds between automatic Clover attempts after the first failure. */
 export function cloverRetryDelaysS(): number[] {
   const raw = String(process.env.FOODHUB_CLOVER_RETRY_S ?? '30,120').trim();

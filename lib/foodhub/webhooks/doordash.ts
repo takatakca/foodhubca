@@ -220,7 +220,7 @@ async function handleOnboarding(body: any): Promise<HandlerOutcome> {
 
 // ---------------------------------------------------------------------------------------------- the dispatcher
 
-export async function handleDoorDashWebhook(raw: any): Promise<HandlerOutcome> {
+export async function handleDoorDashWebhook(raw: any, retrying = false): Promise<HandlerOutcome> {
   // DoorDash SANDBOX traffic (doordash/sandbox.ts) goes to the test list only: no order row, no Clover, no ticket,
   // no kitchen ring, no alert, nothing in the reports. Checked first, for live deliveries, retries and Replays alike.
   const sandbox = await doorDashSandboxReason(raw);
@@ -281,7 +281,7 @@ export async function handleDoorDashWebhook(raw: any): Promise<HandlerOutcome> {
     return { result: o ? 'cancellation applied' : 'cancellation kept until the order arrives', orderId: o?.id ?? null };
   }
   if (c.kind === 'order') {
-    const out = await processIncomingOrder(c.order!);
+    const out = await processIncomingOrder(c.order!, { retryingDoorDash: retrying });
     return { result: pipelineOutcomeText(out), orderId: out.order.id };
   }
   const looksLikeOrder = c.httpStatus === 202;

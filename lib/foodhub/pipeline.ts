@@ -7,7 +7,7 @@ import { getAdapter } from './adapters';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { allCloverMerchants, cloverAutoPrintEnabled, cloverBaseUrl, cloverExpected, cloverInjectionEnabled, cloverToken, defaultCloverMerchant, injectOrder, type InjectResult } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, cloverOrderTypeForOrder, cloverTotalGap, describeMappingWarnings, findCloverOrderByTitle, mapOrderLines, platformFoodCents, printKitchenTicket } from './pos/clover-order';
-import { cloverRetryDelaysS, noteLastOrder, scheduleCloverRetry } from './order-retry';
+import { cloverRetryDelaysS, DoorDashIntakePending, noteLastOrder, scheduleCloverRetry } from './order-retry';
 import { settleInClover } from './clover-settle';
 import { mevOnOrderChange } from './mev/hooks';
 import { closeCancelledCloverOrder } from './pos/clover-books';
@@ -17,7 +17,7 @@ import { reportSkipMissingItems } from './adapters/skip';
 import { isViaClover } from './adapters/via-clover';
 import { adjustDoorDashOrder, adjustmentFromMissing, doorDashAdjustEnabled } from './doordash/orders';
 import { adjustUberOrderPrice, isUberMerchantDelivery, reportUberOutOfItems, setUberRestaurantDeliveryStatus, type UberAdjustReason } from './adapters/uber-api';
-import { applyCourierUpdate, pendingKey, readPending } from './courier';
+import { applyCourierUpdate, pendingKey, readPending, type PendingPlatformEvents } from './courier';
 import { getBrandMenu } from './menu/shared';
 import { prepFor } from './prep';
 import { isWaitingScheduled, scheduledInfo } from './scheduling';
@@ -103,7 +103,7 @@ export function screenActions(channel: ChannelKey): Pick<ChannelAdapter, 'accept
  * name is not mapped): it is stored and shown on the Command Center, never sent to Clover, never printed, never
  * accepted automatically — the reason is kept as its POS error until the store is mapped (or a person sends it).
  */
-export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string } = {}): Promise<PipelineOutcome> {
+export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string; retryingDoorDash?: boolean } = {}): Promise<PipelineOutcome> {
   const repo = getRepo();
   const store = n.channelStoreId ? await repo.findStore(n.channel, n.channelStoreId) : null;
   const brandName = store?.brandName || n.brandName;
@@ -123,9 +123,22 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
 
   const { order, isNew } = await repo.insertOrderIfNew({ ...n, brandName, locationCode: store?.locationCode });
   if (!isNew) {
+    const retryingDoorDash = opts.retryingDoorDash && n.channel === 'doordash' && !n.viaPos && !n.viaHub;
+    const matchesDoorDash = !order.viaPos && !order.viaHub && order.channelStoreId === n.channelStoreId;
+    if (retryingDoorDash && matchesDoorDash && waitingForFirstCloverSend(order)) {
+      // A first run may stop before consuming an earlier cancellation. Recover it before trying Clover again.
+      const pending = await repo.getKv<PendingPlatformEvents>(pendingKey(order.channel, order.externalOrderId));
+      if (pending?.status && !pending.consumedAt && /cancel|fail/i.test(pending.status.platformState)) {
+        const cancelled = await applyExternalStatus(order.channel, order.externalOrderId, pending.status.platformState, pending.status.detail);
+        if (!cancelled) throw new Error('DoorDash order disappeared while applying its pending cancellation.');
+        return { order: cancelled, duplicate: false };
+      }
+      const resumeAt = Date.parse(order.createdAt) + RESUME_AFTER_MS;
+      if (Date.now() < resumeAt) throw new DoorDashIntakePending(new Date(resumeAt).toISOString());
+    }
     // Stored, but the server stopped before Clover was even tried: this later delivery (inbox recovery, a platform
     // re-delivery, a Replay) finishes the job instead of answering "duplicate" and leaving the kitchen without it.
-    if (neverSentToClover(order)) return resumeUnsentOrder(order);
+    if ((!retryingDoorDash || matchesDoorDash) && neverSentToClover(order)) return resumeUnsentOrder(order);
     await repo.addEvent(order.id, 'duplicate_delivery', { note: 'Webhook delivered again; ignored.' });
     return { order, duplicate: true };
   }
@@ -236,13 +249,16 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
 /** A first processing still under way is given this long before a later delivery takes the order over. */
 export const RESUME_AFTER_MS = 90_000;
 
+function waitingForFirstCloverSend(order: StoredOrder): boolean {
+  return order.status === 'new' && !order.posOrderId && !order.posError && !order.timeline?.posRetry && !order.viaPos && cloverExpected();
+}
+
 /**
  * Stored but never sent to Clover, and not being sent: still new, no Clover id, no Clover error, no retry planned or
  * claimed, Clover expected, and old enough that its first processing has stopped (RESUME_AFTER_MS).
  */
 export function neverSentToClover(o: StoredOrder, now = Date.now()): boolean {
-  return o.status === 'new' && !o.posOrderId && !o.posError && !o.timeline?.posRetry && !o.viaPos && cloverExpected()
-    && now - Date.parse(o.createdAt) >= RESUME_AFTER_MS;
+  return waitingForFirstCloverSend(o) && now - Date.parse(o.createdAt) >= RESUME_AFTER_MS;
 }
 
 /**

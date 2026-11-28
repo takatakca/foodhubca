@@ -23,6 +23,7 @@ import { isViaClover } from './adapters/via-clover';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { deadlineFor, ORDER_DEADLINE_MIN } from './deadline';
 import { e2eHookMs } from './e2e-hooks';
+import { DoorDashIntakePending } from './order-retry';
 import { getRepo } from './repo';
 import type { ChannelKey, NormalizedOrder } from './types';
 
@@ -123,7 +124,7 @@ function visibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body'>, locations: 
   return Boolean(loc && locations.includes(loc));
 }
 
-type Handler = (body: any) => Promise<{ result: string; orderId?: string | null }>;
+type Handler = (body: any, retrying: boolean) => Promise<{ result: string; orderId?: string | null }>;
 
 async function handlerFor(kind: InboxKind, sandbox?: string | null): Promise<Handler> {
   // Tagged as a DoorDash sandbox test when it arrived: the test list only, never processIncomingOrder.
@@ -223,7 +224,7 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
   const holdMs = e2eHookMs('FOODHUB_E2E_PROCESS_DELAY_MS', { max: 120_000 });
   if (holdMs) await new Promise((resolve) => setTimeout(resolve, holdMs));
   try {
-    const out = await (await handlerFor(entry.kind, entry.sandbox))(entry.body);
+    const out = await (await handlerFor(entry.kind, entry.sandbox))(entry.body, entry.attempts > 0);
     const done: InboxEntry = { ...started, status: 'done', nextAt: null, lastError: null, result: out.result, orderId: out.orderId ?? entry.orderId ?? null, updatedAt: nowIso() };
     await save(done);
     if (opts.replayBy) {
@@ -234,7 +235,10 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     const nextS = retryDelaysS()[started.attempts - 1];
-    const failed: InboxEntry = { ...started, status: 'failed', lastError: reason.slice(0, 500), nextAt: nextS !== undefined && !opts.replayBy ? new Date(Date.now() + nextS * 1000).toISOString() : null, updatedAt: nowIso() };
+    const nextAt = error instanceof DoorDashIntakePending && (!opts.replayBy || entry.nextAt)
+      ? error.retryAt
+      : nextS !== undefined && !opts.replayBy ? new Date(Date.now() + nextS * 1000).toISOString() : null;
+    const failed: InboxEntry = { ...started, status: 'failed', lastError: reason.slice(0, 500), nextAt, updatedAt: nowIso() };
     await save(failed).catch((e) => console.error('[foodhub] could not save the failed inbox entry', e));
     // Handled, not a crash: the webhook stays in the inbox (retried by itself, or Replay).
     console.warn(`[foodhub] ${entry.channel} webhook ${entry.reference ?? entry.id} kept in the inbox (try ${failed.attempts}${failed.nextAt ? `, next at ${failed.nextAt}` : ', waits for Replay'}): ${reason}`);

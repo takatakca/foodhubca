@@ -7,7 +7,7 @@ import { refreshDoorDashReport, requestDoorDashReport, REPORT_REQUESTS } from '.
 import { setRetailFulfillmentCapacity } from '../lib/foodhub/doordash/retail';
 import { setDoorDashStoreStatus } from '../lib/foodhub/doordash/stores';
 import { validateDoorDashCart } from '../lib/foodhub/doordash/ocv';
-import { INBOX, getInboxEntry, receiveWebhook, runInboxEntry, type InboxEntry } from '../lib/foodhub/inbox';
+import { INBOX, getInboxEntry, receiveWebhook, runInboxEntry, sweepInbox, type InboxEntry } from '../lib/foodhub/inbox';
 import { setDoorDashSleep } from '../lib/foodhub/doordash/retry';
 import {
   SANDBOX_STATE_KEY, doorDashIntegrationIsSandbox, doorDashSandboxActive, doorDashSandboxReason, doorDashSandboxReasonSync, doorDashSandboxStatus,
@@ -343,6 +343,65 @@ const postWebhook = async (body: unknown, auth = 'dd-secret') => {
 const settle = async () => {
   await waitFor(async () => (await inboxEntries()).every((e) => e.status === 'done' || e.status === 'failed'));
 };
+
+describe('direct DoorDash order inbox recovery', () => {
+  async function interruptIntake() {
+    const repo = getRepo();
+    const addEvent = repo.addEvent.bind(repo);
+    const intake = vi.spyOn(repo, 'addEvent').mockImplementationOnce(async (id, type, detail) => {
+      if (type === 'received') throw new Error('Synthetic local write outage after order insert');
+      return addEvent(id, type, detail);
+    });
+    const body = ddOrder({ id: 'dd-interrupted-intake', created_at: new Date(Date.now() - 70_000).toISOString() }, 'dd-real');
+    try {
+      expect((await postWebhook(body)).status).toBe(202);
+      await settle();
+      const entry = (await inboxEntries()).find((e) => e.status === 'failed');
+      expect(entry).toMatchObject({ attempts: 1, nextAt: expect.any(String), lastError: expect.stringContaining('after order insert') });
+      expect(await repo.findOrder('doordash', 'dd-interrupted-intake')).toMatchObject({ status: 'new' });
+      expect(calls).toEqual([]);
+      return entry!;
+    } finally {
+      intake.mockRestore();
+    }
+  }
+
+  it('keeps a retry due when the order row exists but Clover intake was interrupted', async () => {
+    vi.stubEnv('FOODHUB_INBOX_RETRY_S', '30');
+    await realStore();
+    try {
+      const entry = await interruptIntake();
+      vi.setSystemTime(Date.parse(entry.nextAt!) + 1);
+      await sweepInbox({ now: Date.now() });
+      const retry = await getInboxEntry(entry.id);
+      expect(calls).toEqual([]);
+      expect(retry).toMatchObject({ status: 'failed', attempts: 2, nextAt: expect.any(String) });
+
+      vi.setSystemTime(Date.parse(retry!.nextAt!) + 1);
+      expect(await sweepInbox({ now: Date.now() })).toMatchObject({ processed: 1, failed: 0 });
+      expect(await getInboxEntry(entry.id)).toMatchObject({ status: 'done', attempts: 3 });
+      expect(await getRepo().findOrder('doordash', 'dd-interrupted-intake')).toMatchObject({ status: 'accepted', posOrderId: 'CLV1' });
+      expect(await sweepInbox({ now: Date.now() + 1 })).toMatchObject({ processed: 0, failed: 0 });
+      expect(cloverCalls().filter((call) => call.method === 'POST' && call.path.endsWith('/atomic_order/orders'))).toHaveLength(1);
+      expect(doordashCalls().filter((call) => call.method === 'PATCH' && call.path.endsWith('/orders/dd-interrupted-intake'))).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('honors a signed cancellation parked before the interrupted intake', async () => {
+    await realStore();
+    expect((await postWebhook({ external_order_id: 'dd-interrupted-intake', store: { merchant_supplied_id: 'dd-real' }, is_asap: true })).status).toBe(200);
+    await settle();
+    const entry = await interruptIntake();
+
+    expect(await sweepInbox({ now: Date.parse(entry.nextAt!) + 1 })).toMatchObject({ processed: 1, failed: 0 });
+    expect(await getInboxEntry(entry.id)).toMatchObject({ status: 'done', result: 'order cancelled' });
+    expect(await getRepo().findOrder('doordash', 'dd-interrupted-intake')).toMatchObject({ status: 'cancelled' });
+    expect(calls).toEqual([]);
+  });
+});
 
 describe('the sandbox decision is taken when the webhook arrives (inbox tag)', () => {
   it('a Replay after DOORDASH_ENV was removed stays a test: no orders row, no Clover call', async () => {

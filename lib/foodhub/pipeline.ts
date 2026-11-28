@@ -63,6 +63,8 @@ function actionsFor(order: { channel: ChannelKey; viaHub?: 'relay' | 'screen' })
   return order.viaHub === 'relay' ? relayActions : getAdapter(order.channel);
 }
 
+const INACTIVE_KITCHEN_READER_HOLD = 'Commande retenue. Rétablissez la version qui permet de reprendre la commande après vérification. / Order held. Restore the version that can resume it after kitchen review.';
+
 function isDirectSkipOrder(order: Pick<NormalizedOrder, 'channel' | 'viaHub' | 'viaPos'>): boolean {
   return order.channel === 'skip' && !order.viaHub && !order.viaPos && !isViaClover('skip');
 }
@@ -241,7 +243,7 @@ export const RESUME_AFTER_MS = 90_000;
  * claimed, Clover expected, and old enough that its first processing has stopped (RESUME_AFTER_MS).
  */
 export function neverSentToClover(o: StoredOrder, now = Date.now()): boolean {
-  return o.status === 'new' && !o.posOrderId && !o.posError && !o.timeline?.posRetry && !o.viaPos && cloverExpected()
+  return o.status === 'new' && !o.posOrderId && !o.posError && !o.timeline?.posRetry && !o.timeline?.inactiveKitchenHold && !o.viaPos && cloverExpected()
     && now - Date.parse(o.createdAt) >= RESUME_AFTER_MS;
 }
 
@@ -271,7 +273,7 @@ async function resumeUnsentOrder(order: StoredOrder): Promise<PipelineOutcome> {
   if (sent.pos.ok) {
     // As on arrival; an order that arrived from a store nobody had mapped keeps waiting for a person.
     if (sent.store?.autoAccept && order.locationCode && current.status === 'new') ({ order: current, accept } = await autoAcceptAfterClover(current, sent.pos.posOrderId));
-  } else if (!sent.mappingChanged && !sent.pos.skipped) {
+  } else if (!sent.mappingChanged && !sent.inactiveKitchenHeld && !sent.pos.skipped) {
     const retrying = await scheduleCloverRetry(current, sent.pos);
     await repo.addEvent(order.id, 'needs_attention', { reason: retrying
       ? `Clover injection failed — Food Hub tries again by itself (${cloverRetryDelaysS().map((s) => `${s} s`).join(', then ')}) before waking a manager. Nothing is accepted on the platform until Clover has the order.`
@@ -363,7 +365,13 @@ function maybeInClover(order: StoredOrder): boolean {
   return Boolean(order.timeline?.posRetry?.uncertain) || /network error|timed out|aborted|HTTP 5\d\d|did not include an order id/i.test(order.posError ?? '');
 }
 
-type CloverResendOutcome = { order: StoredOrder; pos: InjectResult; store: ChannelStore | null; mappingChanged?: true };
+type CloverResendOutcome = {
+  order: StoredOrder;
+  pos: InjectResult;
+  store: ChannelStore | null;
+  mappingChanged?: true;
+  inactiveKitchenHeld?: true;
+};
 
 /**
  * Sends an order Clover does not have yet — "Send to Clover" and the automatic retries:
@@ -430,6 +438,14 @@ export async function isSendingToClover(orderId: string): Promise<boolean> {
 async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: string; attempt?: number }): Promise<CloverResendOutcome> {
   const repo = getRepo();
   const store = await repo.findStore(order.channel, order.channelStoreId);
+  if (order.timeline?.inactiveKitchenHold) {
+    if (order.posOrderId) return { order, pos: { ok: true, posOrderId: order.posOrderId, adopted: true }, store };
+    const retry = order.timeline.posRetry;
+    const held = retry?.nextAt
+      ? await patchTimeline(order, { posRetry: { ...retry, nextAt: null, uncertain: maybeInClover(order) } })
+      : order;
+    return { order: held, pos: { ok: false, error: INACTIVE_KITCHEN_READER_HOLD }, store, inactiveKitchenHeld: true };
+  }
   const tag = { ...(opts.manual ? { manual: true } : {}), ...(opts.by ? { by: opts.by } : {}), ...(opts.attempt ? { attempt: opts.attempt } : {}) };
   if (cloverKitchenChanged(order, store)) {
     const error = 'This store is now mapped to a different kitchen. Review the order and store mapping before using "Send to Clover".';
@@ -507,6 +523,7 @@ export type OrderAction = 'accept' | 'accept_no_pos' | 'deny' | 'ready' | 'dispa
 export const ORDER_ACTIONS: OrderAction[] = ['accept', 'accept_no_pos', 'deny', 'ready', 'dispatch', 'complete', 'cancel', 'retry_pos', 'print', 'report_missing', 'adjust_price', 'ack', 'delay'];
 /** Not buttons of their own: "seen" on the new-order pop-up, and "+5 min" on an order in the kitchen. */
 const META_ACTIONS: OrderAction[] = ['ack', 'delay'];
+const HOLD_REVIEW_ACTIONS: OrderAction[] = ['ack', 'deny', 'cancel'];
 
 const NEXT_STATUS: Partial<Record<OrderAction, OrderStatus>> = { accept: 'accepted', accept_no_pos: 'accepted', deny: 'cancelled', ready: 'ready', dispatch: 'dispatched', complete: 'completed', cancel: 'cancelled' };
 
@@ -547,7 +564,7 @@ export function allowedActions(order: StoredOrder): OrderAction[] {
   // Uber Eats (direct): an item out of stock after accepting goes to the customer (Resolve Fulfillment Issues), and a
   // price change (an add-on the customer asked for, a removed item) is confirmed by the customer (Adjust Order Price).
   if (order.channel === 'uber_eats' && !order.viaHub && order.status === 'accepted') a.push('report_missing', 'adjust_price');
-  return a;
+  return order.timeline?.inactiveKitchenHold ? a.filter((action) => HOLD_REVIEW_ACTIONS.includes(action)) : a;
 }
 
 const ACTION_LABEL: Record<OrderAction, string> = {
@@ -565,6 +582,10 @@ export async function runOrderAction(orderId: string, action: OrderAction, opts:
     actor: actor.name, source: actor.source, kind: 'order', action, status, channel: order.channel, brandName: order.brandName, locationCode: order.locationCode, orderId: order.id,
     summary: `${ACTION_LABEL[action]}: ${tag}${opts.reasonCode ? ` — ${CANCEL_REASON_LABELS[opts.reasonCode]}` : opts.reason ? ` — ${opts.reason}` : ''}${opts.approvedBy ? ` (approved by ${opts.approvedBy})` : ''}${status === 'failed' ? ` (failed: ${message})` : ''}`,
   });
+
+  if (order.timeline?.inactiveKitchenHold && !HOLD_REVIEW_ACTIONS.includes(action)) {
+    return { order, result: { ok: false, message: INACTIVE_KITCHEN_READER_HOLD } };
+  }
 
   if (action === 'accept' && order.status === 'new' && acceptNeedsClover(order)) {
     // Nothing is sent to the platform: the kitchen has no Clover order yet.

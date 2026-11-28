@@ -35,8 +35,9 @@ export function KitchenView() {
   const here = viewer.device?.locationCode ?? (scope.length === 1 ? scope[0] : locations.length === 1 ? locations[0].code : null);
   const kitchen = here ? pulse?.kitchen?.[here] : null;
   const isSched = (o: { timeline?: { fireAt?: string; firedAt?: string } }) => Boolean(o.timeline?.fireAt && !o.timeline.firedAt && Date.parse(o.timeline.fireAt) > now);
-  const cooking = (orders ?? []).filter((o) => (o.status === 'new' || o.status === 'accepted') && !isSched(o)).sort((a, b) => (a.timeline?.readyTarget ?? a.createdAt).localeCompare(b.timeline?.readyTarget ?? b.createdAt));
-  const ready = (orders ?? []).filter((o) => o.status === 'ready');
+  const kitchenOrders = (orders ?? []).filter((o) => !o.timeline?.inactiveKitchenHold);
+  const cooking = kitchenOrders.filter((o) => (o.status === 'new' || o.status === 'accepted') && !isSched(o)).sort((a, b) => (a.timeline?.readyTarget ?? a.createdAt).localeCompare(b.timeline?.readyTarget ?? b.createdAt));
+  const ready = kitchenOrders.filter((o) => o.status === 'ready');
   // Website orders Clover Online Ordering took and printed: mirrored here, Clover keeps control.
   const web = useWebsiteOrders(here);
   const webCooking = web.orders.filter((o) => o.status === 'new' || o.status === 'in_kitchen');

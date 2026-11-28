@@ -12,5 +12,5 @@ export const GET = guard(async (req: NextRequest) => {
   const header = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!secret || !safeEqual(header, secret)) return fail('Unauthorized', 401);
   const results = await reopenExpiredPauses();
-  return ok({ reopened: results.length, results });
+  return ok({ reopened: results.summary.okCount, results });
 });

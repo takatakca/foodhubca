@@ -23,7 +23,7 @@ export const GET = guard(async (req: NextRequest) => {
   const secret = process.env.CRON_SECRET;
   const header = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!secret || !safeEqual(header, secret)) return fail('Unauthorized', 401);
-  const reopened = await reopenExpiredPauses().catch(() => []);
+  const reopened = await reopenExpiredPauses().then((rows) => rows.summary.okCount).catch(() => 0);
   // Clover retries + the webhook inbox (an interrupted or failed webhook is processed again), then the Watchtower.
   const recovery = await runOrderRecovery({ trigger: 'cron', force: true }).catch(() => null);
   const report = await runWatch({ trigger: 'cron' });
@@ -39,5 +39,5 @@ export const GET = guard(async (req: NextRequest) => {
   const availability = await tickAvailability();
   // TAKATAK Suite apps: order changes → signed events (off until an app is connected, never throws).
   const suite = await tickSuite();
-  return ok({ report, reopened: reopened.length, recovery, expansion, websiteOrders, registerSales, tgtgEmails, availability, suite });
+  return ok({ report, reopened, recovery, expansion, websiteOrders, registerSales, tgtgEmails, availability, suite });
 });

@@ -1,8 +1,10 @@
 // Operations fan-out: one click in the dashboard → every connected channel.
 // Every action is logged in the activity log (who, what, where, result) — Atlas "Store Action Report".
+import { isDeepStrictEqual } from 'node:util';
 import { logActivity, resultStatus, SYSTEM_ACTOR, type Actor } from './activity';
 import { getAdapter } from './adapters';
 import { isRelayStore } from './adapters/relay';
+import { UBER_LINK_STATUS_FIELDS } from './adapters/uber-link';
 import { CHANNEL_LABELS, nowIso, result } from './config';
 import { getHours, holidaysFor, localDate, publishContext } from './hours';
 import { getMenuLanguages } from './menu/language';
@@ -10,6 +12,7 @@ import { DO_NOT_TOUCH_MESSAGE, isDoNotTouch, isMenuLocked, menuLockedResult } fr
 import { activeMenus, dishesOf, dishScope, getBrandDishes, getBrandMenu, getMenuSharing, groupOf, sourceOf, unpublishableMenuReason, type BrandDishes } from './menu/shared';
 import { menuSnapshot } from './menu/snapshot';
 import { getRepo } from './repo';
+import { isLockedStore } from './store-availability/common';
 import { menuWithAlcoholRules } from './alcohol/rules';
 import { foodhubTimeZone, startOfLocalDayMs } from './time';
 import type { ChannelKey, ChannelResult, ChannelStore, FoodHubJob, MasterMenu, PlatformStatus } from './types';
@@ -261,32 +264,105 @@ export async function setStoresOnline(storeIds: string[], online: boolean, opts:
 
 /** Minutes to wait before retrying a failed automatic re-open: 5, 15, then every 60. */
 const REOPEN_RETRY_MIN = [5, 15, 60];
+const REOPEN_LEASE_MS = 90_000;
+const REOPEN_REASON = 'Timed pause ended';
+type ReopenLease = { id: string; until: number };
+
+function availability(store: ChannelStore) {
+  return { online: store.online, pausedUntil: store.pausedUntil ?? null, lastStatusSource: store.lastStatusSource ?? null };
+}
+
+function reopenLease(store: ChannelStore): ReopenLease | undefined {
+  return store.meta.reopenLease as ReopenLease | undefined;
+}
+
+function reopenDue(store: ChannelStore, now: number): boolean {
+  if (store.online || !store.pausedUntil || !(Date.parse(store.pausedUntil) <= now)
+    || isRelayStore(store) || isLockedStore(store) || (reopenLease(store)?.until ?? 0) > Date.now()) return false;
+  const attempts = Number(store.meta.reopenAttempts ?? 0);
+  const last = store.meta.reopenAttemptAt ? Date.parse(String(store.meta.reopenAttemptAt)) : 0;
+  return !attempts || !last || now - last >= REOPEN_RETRY_MIN[Math.min(attempts, REOPEN_RETRY_MIN.length) - 1] * 60_000;
+}
+
+function sameTimedPause(before: ChannelStore, current: ChannelStore): boolean {
+  return before.channel === current.channel && before.channelStoreId === current.channelStoreId
+    && before.locationCode === current.locationCode && before.brandName === current.brandName
+    && before.cloverMerchantId === current.cloverMerchantId
+    && before.meta.platformStoreId === current.meta.platformStoreId
+    && isDeepStrictEqual(availability(before), availability(current))
+    && isDeepStrictEqual(before.meta.platformStatus, current.meta.platformStatus)
+    && (before.channel !== 'uber_eats' || (
+      UBER_LINK_STATUS_FIELDS.every((key) => before.meta[key] === current.meta[key])
+      && isDeepStrictEqual(before.meta.uberPos, current.meta.uberPos)
+    ));
+}
+
+/** Reserve the same due pause immediately before calling the provider. Another scheduled runner cannot send it. */
+async function reserveReopen(store: ChannelStore, now: number): Promise<ChannelStore | null> {
+  const repo = getRepo();
+  const id = crypto.randomUUID();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const current = await repo.getStore(store.id).catch(() => null);
+    if (!current || !sameTimedPause(store, current) || !reopenDue(current, now)) return null;
+    const claimed = await repo.updateStore(current.id, {
+      meta: { ...current.meta, reopenLease: { id, until: Date.now() + REOPEN_LEASE_MS } },
+    }, { ...current, availability: availability(current) }).catch(() => null);
+    if (claimed) return claimed;
+  }
+  return null;
+}
+
+/** Save the outcome only on the reserved pause, preserving fresh unrelated metadata. */
+async function saveReopen(store: ChannelStore, response: ChannelResult, now: number): Promise<number | null> {
+  const repo = getRepo();
+  const leaseId = reopenLease(store)?.id;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const current = await repo.getStore(store.id).catch(() => null);
+    if (!current || !sameTimedPause(store, current) || isLockedStore(current) || !leaseId || reopenLease(current)?.id !== leaseId) return null;
+    const { reopenLease: _lease, reopenAttempts, reopenAttemptAt: _last, ...meta } = current.meta;
+    const attempts = response.ok ? 0 : Number(reopenAttempts ?? 0) + 1;
+    const status: PlatformStatus = { state: 'online', until: null, checkedAt: nowIso(), source: 'dashboard' };
+    const patch = response.ok
+      ? { online: true, pausedUntil: null, lastStatusSource: 'foodhub', meta: { ...meta, platformStatus: status } }
+      : { meta: { ...meta, reopenAttempts: attempts, reopenAttemptAt: new Date(now).toISOString() } };
+    if (await repo.updateStore(current.id, patch, { ...current, availability: availability(current) }).catch(() => null)) return attempts;
+  }
+  return null;
+}
 
 /** Re-opens stores whose timed pause has expired (for channels without native timed pause). */
 export async function reopenExpiredPauses(now = Date.now()): Promise<FanOut> {
-  const repo = getRepo();
-  const due = (await repo.listStores()).filter((s) => !s.online && s.pausedUntil && new Date(s.pausedUntil).getTime() <= now);
-  // A failed re-open backs off (meta.reopenAttempts / reopenAttemptAt) instead of a failed job + alert on every sync.
-  const stores = due.filter((s) => {
-    const attempts = Number(s.meta?.reopenAttempts ?? 0);
-    const last = s.meta?.reopenAttemptAt ? new Date(String(s.meta.reopenAttemptAt)).getTime() : 0;
-    return !attempts || !last || now - last >= REOPEN_RETRY_MIN[Math.min(attempts, REOPEN_RETRY_MIN.length) - 1] * 60_000;
-  });
-  if (!stores.length) return withSummary([]);
-  const rows = await setStoresOnline(stores.map((s) => s.id), true, { reason: 'Timed pause ended' });
-  for (const r of rows) {
-    const store = await repo.getStore(r.storeId);
+  const due = (await getRepo().listStores()).filter((store) => reopenDue(store, now));
+  const rows: FanOutRow[] = [];
+  for (const candidate of due) {
+    const store = await reserveReopen(candidate, now);
     if (!store) continue;
-    const { reopenAttempts, reopenAttemptAt, ...meta } = store.meta;
-    if (r.result.ok) { if (reopenAttempts !== undefined || reopenAttemptAt !== undefined) await repo.updateStore(store.id, { meta }); continue; }
-    const attempts = Number(reopenAttempts ?? 0) + 1;
-    await repo.updateStore(store.id, { meta: { ...meta, reopenAttempts: attempts, reopenAttemptAt: new Date(now).toISOString() } });
-    if (attempts === 1) {
-      await logActivity({ actor: SYSTEM_ACTOR.name, source: SYSTEM_ACTOR.source, kind: 'store_status', action: 'reopen_failed', status: 'failed', channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, storeId: store.id,
-        summary: `Automatic re-open failed — ${store.brandName} · ${store.locationCode} on ${CHANNEL_LABELS[store.channel]} stays paused (${r.result.message}). Food Hub retries in 5, 15 then every 60 min; resume it from Stores if needed.` });
+
+    const response = await getAdapter(store.channel).setStoreOnline(store, true, undefined, REOPEN_REASON);
+    const attempts = await saveReopen(store, response, now);
+    let outcome = response;
+    if (attempts === null) {
+      // The call already happened. Preserve the newer pause and leave its provider outcome for an operator to reconcile.
+      const message = response.ok
+        ? 'The platform accepted the automatic reopen, but the saved pause could not be confirmed. Review the platform and the current store.'
+        : 'The automatic reopen could not be recorded against its saved pause. Review the platform and the current store.';
+      outcome = result(store.channel, 'error', message, { httpStatus: response.httpStatus });
+      await logActivity({
+        actor: SYSTEM_ACTOR.name, source: SYSTEM_ACTOR.source, kind: 'store_status', action: 'reopen_review', status: 'info',
+        channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, storeId: store.id,
+        summary: message, detail: { providerAccepted: response.ok, providerStatus: response.status, httpStatus: response.httpStatus ?? null },
+      });
+    } else {
+      await logStore(SYSTEM_ACTOR, 'store_status', 'resume', store, response, 'Store resumed', { online: true, untilMs: null, reason: REOPEN_REASON });
+      if (attempts === 1) {
+        await logActivity({ actor: SYSTEM_ACTOR.name, source: SYSTEM_ACTOR.source, kind: 'store_status', action: 'reopen_failed', status: 'failed', channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, storeId: store.id,
+          summary: `Automatic re-open failed — ${store.brandName} · ${store.locationCode} on ${CHANNEL_LABELS[store.channel]} remains paused in Food Hub (${response.message}). Check the platform if needed; Food Hub retries in 5, 15 then every 60 min.` });
+      }
     }
+    await record('store_toggle', store, outcome, { online: true, untilMs: null, reason: REOPEN_REASON });
+    rows.push(row(store, outcome));
   }
-  return rows;
+  return withSummary(rows);
 }
 
 /**

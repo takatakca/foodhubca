@@ -1,3 +1,9 @@
+## 2026-11-28 — Réouverture après une pause minutée
+
+Le traitement planifié relit la liaison, la pause et les protections de chaque magasin avant de réserver l’envoi. La réservation de 90 secondes empêche deux passages simultanés d’envoyer la même reprise. Si la liaison ou la pause change pendant la demande, Food Hub conserve l’état récent et inscrit le résultat à vérifier dans l’activité. Une réponse perdue ou un arrêt du processus peut laisser l’issue fournisseur inconnue. Le traitement n’envoie aucune action inverse et conserve les délais de 5, 15 puis 60 minutes pour les échecs enregistrés. Les compteurs affichent les reprises enregistrées avec succès. Les essais utilisent des fournisseurs simulés.
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Réponses tardives de synchronisation des plateformes
 
 La synchronisation Uber et DoorDash conserve les liaisons et les états enregistrés pendant un relevé chez le fournisseur. Un relevé devenu périmé est signalé sans événement de changement de statut. Les métadonnées indépendantes sont fusionnées avec le résultat si la liaison et le statut concordent toujours. Une écriture conditionnelle vérifie aussi la disponibilité quand deux changements portent le même horodatage. Le relevé DoorDash relit le verrou avant toute requête. Pour les sessions limitées, le rapport cache les lignes dont la liaison a changé ainsi que les totaux et erreurs du compte. Les essais marchands autorisés restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).

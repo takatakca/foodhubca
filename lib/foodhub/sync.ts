@@ -300,7 +300,7 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
     await runOrderRecovery({ trigger: `sync:${opts.trigger || 'manual'}` }).catch(() => null);
     // …and orders still waiting on Uber that no webhook ever announced (stores where Food Hub is the order manager).
     const uberMissed = await recoverMissedUberOrders().catch((e) => ({ recovered: 0, error: e instanceof Error ? e.message : String(e) }));
-    const reopened = await reopenExpiredPauses().catch(() => []);
+    const reopened = await reopenExpiredPauses().then((rows) => rows.summary.okCount).catch(() => 0);
     const autoCompleted = await autoCompleteOldOrders().catch(() => 0);
     const itemsReenabled = await reenableExpiredItems().catch(() => 0);
     const holidayClosures = await applyHolidayClosures().catch(() => 0);
@@ -311,7 +311,7 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
     const recon = await dailyReconciliation().catch(() => null);
     // Settings → Autopilot: remembers what the housekeeping above did, then runs the new automations that are switched
     // on (all OFF by default: with every switch off it only reads its switches).
-    await runAutopilot({ sync: { reopened: reopened.length, itemsReenabled, scheduledPublishes, autoCompleted, holidayClosures, recon, cloverInventory: inv } }).catch(() => null);
+    await runAutopilot({ sync: { reopened, itemsReenabled, scheduledPublishes, autoCompleted, holidayClosures, recon, cloverInventory: inv } }).catch(() => null);
     // Clover extra-brand billing (off unless FOODHUB_CLOVER_METERED_ENABLED=true; at most once an hour).
     await tickExtraBrandBilling().catch((e) => console.error('[foodhub] extra-brand billing failed', e instanceof Error ? e.message : e));
     const stores = await repo.listStores();
@@ -376,7 +376,7 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
       durationMs: Date.now() - started,
       trigger: opts.trigger || 'manual',
       businessDayStart: new Date(dayStart).toISOString(),
-      reopened: reopened.length,
+      reopened,
       uberMissed,
       autoCompleted,
       itemsReenabled,

@@ -3,11 +3,14 @@
 // second ticket, cancellations winning over retries, and the webhook inbox (saved before the answer, processed again
 // after a crash or a failure, replayable).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { saveLocation } from '../lib/foodhub/catalog';
+import { buildPrintQueue, claimTabletPrint, platformToCook } from '../lib/foodhub/kitchen/print-queue';
 import { getInboxEntry, inboxSummary, receiveWebhook, replayInboxEntry, runInboxEntry, sweepInbox } from '../lib/foodhub/inbox';
 import { _resetOrderTypeCache } from '../lib/foodhub/pos/clover-order';
-import { applyExternalStatus, processIncomingOrder, runOrderAction } from '../lib/foodhub/pipeline';
+import { allowedActions, applyExternalStatus, processIncomingOrder, resendToClover, runOrderAction } from '../lib/foodhub/pipeline';
 import { runCloverRetries } from '../lib/foodhub/recovery';
 import { getRepo } from '../lib/foodhub/repo';
+import { fireDueScheduled } from '../lib/foodhub/scheduling';
 import type { MasterMenu, NormalizedOrder } from '../lib/foodhub/types';
 
 const MID = 'TESTMERCH0001';
@@ -18,6 +21,7 @@ let cloverMode: 'ok' | 'down' | 'timeout-created' = 'ok';
 let cloverOrders: Array<{ id: string; title: string; total: number; createdTime: number }> = [];
 let uberFetchFails = 0;
 let seq = 0;
+let afterCloverCreate: (() => Promise<unknown>) | undefined;
 
 const json = (j: unknown, status = 200) => new Response(JSON.stringify(j), { status, headers: { 'Content-Type': 'application/json' } });
 const sent = (method: string, re: RegExp) => calls.filter((c) => c.method === method && re.test(c.path));
@@ -45,6 +49,7 @@ function mockPlatforms() {
         const total = (body.orderCart.lineItems as any[]).reduce((s, l) => s + l.price + (l.modifications ?? []).reduce((m: number, x: any) => m + x.amount, 0), 0);
         cloverOrders.push({ id, title: body.orderCart.title, total, createdTime: Date.now() });
         if (cloverMode === 'timeout-created') throw new Error('The operation was aborted due to timeout');
+        await afterCloverCreate?.();
         return json({ id, total });
       }
       if (/\/orders$/.test(p) && method === 'GET') return json({ elements: cloverOrders.map((o) => ({ id: o.id, title: o.title, total: o.total, createdTime: o.createdTime })) });
@@ -89,7 +94,7 @@ beforeEach(async () => {
   for (const [k, v] of Object.entries(ENV)) { saved[k] = process.env[k]; process.env[k] = v; }
   for (const k of ['CLOVER_MERCHANT_TOKENS', 'FOODHUB_POS_INJECTION', 'FOODHUB_CLOVER_RETRY_S', 'FOODHUB_CLOVER_ORDER_TYPE_MODE', 'CLOVER_ORDER_TYPES', 'CLOVER_CLIENT_ID']) { saved[k] = process.env[k]; delete process.env[k]; }
   (globalThis as any).__foodhubMem = undefined;
-  calls = []; cloverOrders = []; cloverMode = 'ok'; uberFetchFails = 0; seq = 0;
+  calls = []; cloverOrders = []; cloverMode = 'ok'; uberFetchFails = 0; seq = 0; afterCloverCreate = undefined;
   _resetOrderTypeCache();
   mockPlatforms();
   await getRepo().saveMenu(menu);
@@ -142,6 +147,148 @@ describe('Uber order → Clover → accept', () => {
     expect(out.order.mappingWarnings).toEqual([{ line: 1, kind: 'item', name: 'Chef special', reason: 'no_match' }]);
     expect(sent('POST', /\/atomic_order\/orders$/)[0].body.orderCart.lineItems[1]).toMatchObject({ name: 'Chef special', price: 400 });
     expect((await getRepo().listEvents(out.order.id)).find((e) => e.type === 'mapping_warning')?.detail.message).toMatch(/Chef special/);
+  });
+});
+
+describe('a direct platform order mapped to a disabled catalog kitchen', () => {
+  const locationCode = 'NDG_6284';
+  const setKitchenActive = (active: boolean) => saveLocation({ code: locationCode, name: 'Test kitchen', address: '', active });
+
+  it.each([['uber_eats', false], ['doordash', true], ['skip', false]] as const)('holds %s intake before any provider write or tablet claim', async (channel, noClover) => {
+    if (noClover) process.env.FOODHUB_POS_INJECTION = 'off';
+    await setKitchenActive(false);
+    const incoming = { ...await uberOrder('disabled-kitchen'), channel, marketplace: channel };
+    if (channel !== 'uber_eats') {
+      await getRepo().upsertStore({ channel, channelStoreId: incoming.channelStoreId, brandName: 'Po Poulet', locationCode, cloverMerchantId: MID, autoAccept: true, online: true, meta: {} });
+    }
+    const out = await processIncomingOrder(incoming);
+    expect(out.order).toMatchObject({ status: 'new', locationCode, posError: expect.stringContaining('Kitchen disabled in the catalog'), timeline: { inactiveKitchenHold: true } });
+    expect(out.order.posOrderId).toBeUndefined();
+    expect(platformToCook(out.order)).toBe(false);
+    expect((await buildPrintQueue({ location: locationCode })).items).toEqual([]);
+    expect(await claimTabletPrint({ orderId: out.order.id, location: locationCode, deviceId: 'test-tablet', by: 'Test' })).toMatchObject({ claimed: false, reason: 'not_for_kitchen' });
+    expect(await getRepo().listEvents(out.order.id)).toContainEqual(expect.objectContaining({ type: 'needs_attention' }));
+    expect((await processIncomingOrder(incoming)).duplicate).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it('persists the hold before a tablet can poll and releases a ticket behind the old cursor', async () => {
+    await setKitchenActive(false);
+    const repo = getRepo();
+    const insert = repo.insertOrderIfNew.bind(repo);
+    const spy = vi.spyOn(repo, 'insertOrderIfNew').mockImplementationOnce(async (input) => {
+      const result = await insert(input);
+      expect(result.order.timeline?.inactiveKitchenHold).toBe(true);
+      expect((await buildPrintQueue({ location: locationCode })).items).toEqual([]);
+      return result;
+    });
+    let held;
+    try {
+      held = (await processIncomingOrder(await uberOrder('held-behind-cursor'))).order;
+    } finally {
+      spy.mockRestore();
+    }
+    expect(allowedActions(held)).toEqual(['deny', 'retry_pos']);
+    expect((await runOrderAction(held.id, 'accept_no_pos')).result.ok).toBe(false);
+    await setKitchenActive(true);
+    expect((await runOrderAction(held.id, 'accept_no_pos')).result.ok).toBe(false);
+    expect(calls).toEqual([]);
+    const since = new Date(Date.now() - 30_000).toISOString();
+    await repo.updateOrder(held.id, { createdAt: new Date(Date.now() - 120_000).toISOString() });
+    expect((await buildPrintQueue({ location: locationCode, since })).items).toEqual([]);
+    const released = await resendToClover(held, { manual: true, by: 'Test' });
+    expect(released.order.timeline?.inactiveKitchenReleasedAt).toBeTruthy();
+    const opts = { location: locationCode, since, deviceId: 'test-tablet' };
+    const ticket = { orderId: held.id, id: `platform:${held.id}:order` };
+    expect((await buildPrintQueue(opts)).items).toEqual([expect.objectContaining(ticket)]);
+    const claim = { orderId: held.id, location: locationCode, deviceId: opts.deviceId, by: 'Test' };
+    expect(await claimTabletPrint(claim)).toMatchObject({ claimed: true });
+    expect(await claimTabletPrint(claim)).toMatchObject({ claimed: false, reason: 'already_printed' });
+  });
+
+  it('keeps the platform acknowledgement and prevents a held scheduled order from firing', async () => {
+    await setKitchenActive(false);
+    await applyExternalStatus('uber_eats', 'held-scheduled-ack', 'accepted', {});
+    const readyBy = new Date(Date.now() + 90 * 60_000).toISOString();
+    const out = await processIncomingOrder({ ...await uberOrder('held-scheduled-ack'), readyBy });
+    expect(out.order).toMatchObject({ status: 'accepted', timeline: { inactiveKitchenHold: true, scheduledFor: readyBy } });
+    expect(await fireDueScheduled(Date.parse(readyBy) + 1)).toBe(0);
+    expect((await getRepo().getOrder(out.order.id))?.timeline?.firedAt).toBeUndefined();
+    expect(platformToCook(out.order, Date.parse(readyBy) + 1)).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it('keeps an existing hold when a later catalog read fails', async () => {
+    await setKitchenActive(false);
+    const held = (await processIncomingOrder(await uberOrder('inactive-catalog-unavailable'))).order;
+    await setKitchenActive(true);
+    const repo = getRepo();
+    const getKv = repo.getKv.bind(repo);
+    const spy = vi.spyOn(repo, 'getKv').mockImplementation((key) => key === 'catalog'
+      ? Promise.reject(new Error('Catalog read failed'))
+      : getKv(key));
+    try {
+      const retry = await resendToClover(held, { manual: true });
+      expect(retry.inactiveKitchenHeld).toBe(true);
+      expect(retry.order.timeline?.inactiveKitchenHold).toBe(true);
+      expect(calls).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('keeps the receipt when a Clover write already underway confirms after deactivation', async () => {
+    afterCloverCreate = () => setKitchenActive(false);
+    const out = await processIncomingOrder(await uberOrder('clover-in-flight-at-deactivation'));
+    expect(out.order).toMatchObject({ status: 'accepted', posOrderId: 'CLV1' });
+    expect(out.order.timeline?.inactiveKitchenHold).toBeUndefined();
+    expect(sent('POST', /\/atomic_order\/orders$/)).toHaveLength(1);
+    expect((await processIncomingOrder(await uberOrder('clover-in-flight-at-deactivation'))).duplicate).toBe(true);
+    expect(sent('POST', /\/atomic_order\/orders$/)).toHaveLength(1);
+  });
+
+  it('preserves a pending platform cancellation when the destination is inactive', async () => {
+    await setKitchenActive(false);
+    await applyExternalStatus('uber_eats', 'cancelled-during-inactive', 'cancelled', { reason: 'platform cancelled' });
+    const out = await processIncomingOrder(await uberOrder('cancelled-during-inactive'));
+    expect(out.order.status).toBe('cancelled');
+    expect((await getRepo().listEvents(out.order.id)).map(e => e.type)).toEqual(expect.arrayContaining(['received', 'platform_status']));
+    expect((await buildPrintQueue({ location: locationCode, deviceId: 'test-tablet' })).items).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it('stops the due retry, keeps uncertainty and adopts the prior Clover receipt after reopening', async () => {
+    cloverMode = 'timeout-created';
+    const intake = await processIncomingOrder(await uberOrder('held-retry-with-lost-receipt'));
+    const nextAt = intake.order.timeline?.posRetry?.nextAt;
+    expect(nextAt).toBeTruthy();
+    await setKitchenActive(false);
+    const lastAt = calls.length;
+    const run = await runCloverRetries({ now: Date.parse(nextAt!) + 10, trigger: 'test' });
+    expect(run).toMatchObject({ due: 1, recovered: 0, failed: 1, gaveUp: 1 });
+    const held = (await getRepo().getOrder(intake.order.id))!;
+    expect(held.timeline).toMatchObject({ inactiveKitchenHold: true, posRetry: { nextAt: null, uncertain: true } });
+    expect(calls).toHaveLength(lastAt);
+    await setKitchenActive(true);
+    expect(platformToCook((await getRepo().getOrder(held.id))!)).toBe(false);
+    cloverMode = 'ok';
+    const retry = await resendToClover(held, { manual: true, by: 'Test' });
+    expect(retry.pos).toMatchObject({ ok: true, adopted: true, posOrderId: 'CLV1' });
+    expect(retry.order.timeline?.inactiveKitchenHold).toBeFalsy();
+    expect(platformToCook(retry.order)).toBe(true);
+    expect(sent('POST', /\/atomic_order\/orders$/)).toHaveLength(1);
+    expect(sent('POST', /\/accept_pos_order$/)).toHaveLength(0);
+  });
+
+  it('keeps the existing accepted order and confirmed receipt after disabling the location', async () => {
+    const intake = await processIncomingOrder(await uberOrder('already-sent-before-deactivation'));
+    expect(intake.order).toMatchObject({ status: 'accepted', posOrderId: 'CLV1' });
+    await setKitchenActive(false);
+    expect(platformToCook((await getRepo().getOrder(intake.order.id))!)).toBe(true);
+    const count = calls.length;
+    const existing = await resendToClover(intake.order);
+    expect(existing.pos).toMatchObject({ ok: true, adopted: true, posOrderId: 'CLV1' });
+    expect(calls).toHaveLength(count);
   });
 });
 

@@ -103,13 +103,13 @@ const later = (a: string, b?: string | null): string => (b && b > a ? b : a);
  * (every few minutes) but keeps Clover's creation time: it counts from its import (timeline.seenAt, set then).
  */
 export function platformKitchenAt(o: Pick<StoredOrder, 'createdAt' | 'timeline' | 'viaPos'>): string {
-  const at = o.timeline?.firedAt ?? o.createdAt;
+  const at = later(o.timeline?.firedAt ?? o.createdAt, o.timeline?.inactiveKitchenReleasedAt);
   return o.viaPos ? later(at, o.timeline?.seenAt) : at;
 }
 
 /** A platform order to cook now (not cancelled, not waiting for its fire time). */
 export function platformToCook(o: Pick<StoredOrder, 'status' | 'timeline'>, now = Date.now()): boolean {
-  return (o.status === 'new' || o.status === 'accepted') && !isWaitingScheduled(o, now);
+  return (o.status === 'new' || o.status === 'accepted') && !o.timeline?.inactiveKitchenHold && !isWaitingScheduled(o, now);
 }
 
 /**

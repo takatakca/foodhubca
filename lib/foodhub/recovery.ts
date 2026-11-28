@@ -71,7 +71,7 @@ export async function runCloverRetries(opts: { now?: number; trigger?: string } 
       continue;
     }
     out.failed++;
-    if (sent.mappingChanged) {
+    if (sent.mappingChanged || sent.inactiveKitchenHeld) {
       out.gaveUp++;
       continue;
     }

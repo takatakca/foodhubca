@@ -4,6 +4,7 @@
 import crypto from 'node:crypto';
 import { logActivity, type Actor } from './activity';
 import { getAdapter } from './adapters';
+import { getCatalog } from './catalog';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { allCloverMerchants, cloverAutoPrintEnabled, cloverBaseUrl, cloverExpected, cloverInjectionEnabled, cloverToken, defaultCloverMerchant, injectOrder, type InjectResult } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, cloverOrderTypeForOrder, cloverTotalGap, describeMappingWarnings, findCloverOrderByTitle, mapOrderLines, platformFoodCents, printKitchenTicket } from './pos/clover-order';
@@ -67,6 +68,16 @@ function isDirectSkipOrder(order: Pick<NormalizedOrder, 'channel' | 'viaHub' | '
   return order.channel === 'skip' && !order.viaHub && !order.viaPos && !isViaClover('skip');
 }
 
+const INACTIVE_KITCHEN_HOLD = 'Cuisine désactivée dans le catalogue. Réactivez-la et vérifiez que la commande est toujours valide avant de l’envoyer à Clover. / Kitchen disabled in the catalog. Re-enable it and confirm the order is still valid before sending it to Clover.';
+
+async function holdForInactiveKitchen(order: Pick<NormalizedOrder, 'channel' | 'viaHub' | 'viaPos'>, locationCode?: string | null, wasHeld = false): Promise<boolean> {
+  if (!locationCode || order.viaHub || order.viaPos || order.channel === 'tgtg') return false;
+  // Fresh intake keeps the catalog's seed fallback. Release of an existing hold requires a successful active match.
+  const catalog = await getCatalog({ strict: wasHeld }).catch(() => null);
+  const kitchen = catalog?.locations.find((location) => location.code === locationCode);
+  return wasHeld ? kitchen?.active !== true : kitchen?.active === false;
+}
+
 async function unmappedCloverHold(order: Pick<StoredOrder, 'channelStoreId' | 'locationCode'>, store: ChannelStore | null): Promise<string | null> {
   if (store) return null;
   const merchantCount = (await allCloverMerchants()).length;
@@ -121,7 +132,11 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
     n.mappingWarnings = mapped.warnings.length ? mapped.warnings : undefined;
   }
 
-  const { order, isNew } = await repo.insertOrderIfNew({ ...n, brandName, locationCode: store?.locationCode });
+  const inactiveAtIntake = await holdForInactiveKitchen(n, store?.locationCode);
+  const { order, isNew } = await repo.insertOrderIfNew({
+    ...n, brandName, locationCode: store?.locationCode,
+    ...(inactiveAtIntake ? { timeline: { inactiveKitchenHold: true }, posError: INACTIVE_KITCHEN_HOLD } : {}),
+  });
   if (!isNew) {
     // Stored, but the server stopped before Clover was even tried: this later delivery (inbox recovery, a platform
     // re-delivery, a Replay) finishes the job instead of answering "duplicate" and leaving the kitchen without it.
@@ -168,17 +183,21 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
 
   // 1) POS injection (+ order type, payment record, kitchen ticket).
   // One register may serve several kitchens. Hold an order whose route cannot be determined until it has a mapping.
-  const routingHold = opts.holdClover ? null : await unmappedCloverHold(current, store);
-  const pos: InjectResult = opts.holdClover
-    ? { ok: false, skipped: true, error: opts.holdClover }
+  const inactiveKitchen = inactiveAtIntake || await holdForInactiveKitchen(current, store?.locationCode);
+  const sourceHold = inactiveKitchen ? INACTIVE_KITCHEN_HOLD : opts.holdClover;
+  const routingHold = sourceHold ? null : await unmappedCloverHold(current, store);
+  const pos: InjectResult = sourceHold
+    ? { ok: false, skipped: true, error: sourceHold }
     : routingHold
     ? { ok: false, skipped: false, error: routingHold }
     : await sendToClover(current, store);
   const posOutcome = pos.ok ? { ok: true, posOrderId: pos.posOrderId } : { ok: false, error: pos.error, skipped: pos.skipped };
   if (pos.ok) {
-    current = await recordCloverSuccess(current, store, pos);
+    current = await recordCloverSuccess((await repo.getOrder(order.id).catch(() => null)) ?? current, store, pos);
   } else {
-    current = (await repo.updateOrder(order.id, { posError: pos.error })) ?? current;
+    current = inactiveKitchen
+      ? await patchTimeline(current, { inactiveKitchenHold: true }, { posError: pos.error })
+      : (await repo.updateOrder(order.id, { posError: pos.error })) ?? current;
     await repo.addEvent(order.id, pos.skipped ? 'pos_skipped' : 'pos_failed', { error: pos.error, ...(pos.uncertain ? { uncertain: true } : {}) });
   }
   if (current.status === 'cancelled') return { order: current, duplicate: false, pos: posOutcome };
@@ -186,15 +205,15 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
   // 3) Auto-accept — never accept an order the kitchen did not receive, nor one from a store nobody mapped
   // (wrong brand, wrong location or wrong kitchen are all possible): a person decides.
   if (!store) await repo.addEvent(order.id, 'needs_attention', { reason: `Not accepted automatically: store ${n.channelStoreId || '(no id)'} is not mapped in Food Hub. Check the brand and kitchen, then accept or reject.` });
-  else if (opts.holdClover) await repo.addEvent(order.id, 'needs_attention', { reason: `Not sent to Clover, not accepted automatically: ${opts.holdClover}` });
+  else if (sourceHold) await repo.addEvent(order.id, 'needs_attention', { reason: `Not sent to Clover, not accepted automatically: ${sourceHold}` });
   // JET's success means it can stop its tablet backup because the POS has the order.
-  const skipNeedsReceipt = store?.autoAccept && isDirectSkipOrder(n) && !opts.holdClover;
+  const skipNeedsReceipt = store?.autoAccept && isDirectSkipOrder(n) && !sourceHold;
   const posBlocksAccept = !pos.ok && (!pos.skipped || skipNeedsReceipt);
   let accept: ChannelResult | undefined;
   // Entered by hand from a platform screen: already accepted on that screen, so it is accepted (and paid in Clover) as
   // soon as Clover has it — never before (posBlocksAccept), and only for a mapped store.
   const acceptNow = Boolean(store) && (store?.autoAccept || n.viaHub === 'screen');
-  if (acceptNow && !posBlocksAccept && !opts.holdClover) {
+  if (acceptNow && !posBlocksAccept && !sourceHold) {
     const r = await autoAcceptAfterClover(current, pos.ok ? pos.posOrderId : undefined);
     current = r.order;
     accept = r.accept;
@@ -271,7 +290,7 @@ async function resumeUnsentOrder(order: StoredOrder): Promise<PipelineOutcome> {
   if (sent.pos.ok) {
     // As on arrival; an order that arrived from a store nobody had mapped keeps waiting for a person.
     if (sent.store?.autoAccept && order.locationCode && current.status === 'new') ({ order: current, accept } = await autoAcceptAfterClover(current, sent.pos.posOrderId));
-  } else if (!sent.mappingChanged && !sent.pos.skipped) {
+  } else if (!sent.mappingChanged && !sent.inactiveKitchenHeld && !sent.pos.skipped) {
     const retrying = await scheduleCloverRetry(current, sent.pos);
     await repo.addEvent(order.id, 'needs_attention', { reason: retrying
       ? `Clover injection failed — Food Hub tries again by itself (${cloverRetryDelaysS().map((s) => `${s} s`).join(', then ')}) before waking a manager. Nothing is accepted on the platform until Clover has the order.`
@@ -292,7 +311,10 @@ export async function sendToClover(order: StoredOrder, store: ChannelStore | nul
 }
 
 function linkCloverOrder(order: StoredOrder, pos: Extract<InjectResult, { ok: true }>): Promise<StoredOrder> {
-  return patchTimeline(order, { posMerchantId: pos.merchantId }, { posOrderId: pos.posOrderId, posError: undefined });
+  const release = order.timeline?.inactiveKitchenHold
+    ? { inactiveKitchenHold: undefined, inactiveKitchenReleasedAt: nowIso() }
+    : {};
+  return patchTimeline(order, { posMerchantId: pos.merchantId, ...release }, { posOrderId: pos.posOrderId, posError: undefined });
 }
 
 /**
@@ -363,7 +385,13 @@ function maybeInClover(order: StoredOrder): boolean {
   return Boolean(order.timeline?.posRetry?.uncertain) || /network error|timed out|aborted|HTTP 5\d\d|did not include an order id/i.test(order.posError ?? '');
 }
 
-type CloverResendOutcome = { order: StoredOrder; pos: InjectResult; store: ChannelStore | null; mappingChanged?: true };
+type CloverResendOutcome = {
+  order: StoredOrder;
+  pos: InjectResult;
+  store: ChannelStore | null;
+  mappingChanged?: true;
+  inactiveKitchenHeld?: true;
+};
 
 /**
  * Sends an order Clover does not have yet — "Send to Clover" and the automatic retries:
@@ -431,14 +459,20 @@ async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: stri
   const repo = getRepo();
   const store = await repo.findStore(order.channel, order.channelStoreId);
   const tag = { ...(opts.manual ? { manual: true } : {}), ...(opts.by ? { by: opts.by } : {}), ...(opts.attempt ? { attempt: opts.attempt } : {}) };
-  if (cloverKitchenChanged(order, store)) {
-    const error = 'This store is now mapped to a different kitchen. Review the order and store mapping before using "Send to Clover".';
+  if (order.posOrderId) return { order, pos: { ok: true, posOrderId: order.posOrderId, adopted: true }, store };
+
+  const mappingChanged = cloverKitchenChanged(order, store);
+  const inactiveKitchen = !mappingChanged && await holdForInactiveKitchen(order, order.locationCode || store?.locationCode, order.timeline?.inactiveKitchenHold);
+  if (mappingChanged || inactiveKitchen) {
+    const error = inactiveKitchen
+      ? INACTIVE_KITCHEN_HOLD
+      : 'This store is now mapped to a different kitchen. Review the order and store mapping before using "Send to Clover".';
     const previous = order.timeline?.posRetry;
     // Keep an uncertain prior attempt so recovery can look for the original Clover order after the mapping is repaired.
     const posRetry = { ...previous, attempts: previous?.attempts ?? 0, nextAt: null, lastError: error, uncertain: maybeInClover(order) };
-    const held = await patchTimeline(order, { posRetry }, { posError: error });
+    const held = await patchTimeline(order, { posRetry, ...(inactiveKitchen ? { inactiveKitchenHold: true } : {}) }, { posError: error });
     await repo.addEvent(order.id, 'needs_attention', { reason: error, ...tag });
-    return { order: held, pos: { ok: false, error }, store, mappingChanged: true };
+    return { order: held, pos: { ok: false, error }, store, ...(inactiveKitchen ? { inactiveKitchenHeld: true } : { mappingChanged: true }) };
   }
   let current = order;
   const patch: Partial<StoredOrder> = {};
@@ -527,7 +561,10 @@ export function allowedActions(order: StoredOrder): OrderAction[] {
     if (order.posOrderId) a.push('print');
     return a;
   }
-  if (order.status === 'new') a.push(acceptNeedsClover(order) ? 'accept_no_pos' : 'accept', 'deny');
+  if (order.status === 'new') {
+    if (!order.timeline?.inactiveKitchenHold) a.push(acceptNeedsClover(order) ? 'accept_no_pos' : 'accept');
+    a.push('deny');
+  }
   // Uber Eats lets a store cancel an accepted order by API; DoorDash too once it allowlisted the integration. Skip (and
   // DoorDash otherwise) cancellations are done in their merchant portal / tablet and arrive back here through webhooks.
   // DoorDash only when DoorDash allowlisted merchant cancellations for this integration (DOORDASH_MERCHANT_CANCEL=true).
@@ -565,6 +602,10 @@ export async function runOrderAction(orderId: string, action: OrderAction, opts:
     actor: actor.name, source: actor.source, kind: 'order', action, status, channel: order.channel, brandName: order.brandName, locationCode: order.locationCode, orderId: order.id,
     summary: `${ACTION_LABEL[action]}: ${tag}${opts.reasonCode ? ` — ${CANCEL_REASON_LABELS[opts.reasonCode]}` : opts.reason ? ` — ${opts.reason}` : ''}${opts.approvedBy ? ` (approved by ${opts.approvedBy})` : ''}${status === 'failed' ? ` (failed: ${message})` : ''}`,
   });
+
+  if (order.timeline?.inactiveKitchenHold && (action === 'accept' || action === 'accept_no_pos')) {
+    return { order, result: { ok: false, message: INACTIVE_KITCHEN_HOLD } };
+  }
 
   if (action === 'accept' && order.status === 'new' && acceptNeedsClover(order)) {
     // Nothing is sent to the platform: the kitchen has no Clover order yet.

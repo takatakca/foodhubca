@@ -1,3 +1,11 @@
+## 2026-11-28 — Commandes directes liées à une cuisine désactivée
+
+Une commande directe reste visible dans la file de traitement du propriétaire lorsque sa cuisine est désactivée dans le catalogue. Food Hub conserve le reçu et la cuisine d’origine. Les demandes à Clover, la confirmation vers la plateforme et les tickets de cuisine attendent. Réactiver la cuisine, vérifier la commande dans le portail, puis utiliser « Envoyer à Clover » avant de confirmer. Une réponse Clover déjà confirmée pendant une désactivation est comptabilisée sur la caisse d’origine. La demande de rapprochement d’une réponse incertaine est conservée pour éviter une seconde commande.
+
+Le catalogue conserve son repli habituel pour l’arrivée d’une nouvelle commande. La reprise d’une retenue demande une lecture réussie qui confirme la cuisine active. L’ancien serveur ignore la retenue écrite dans la commande et rendrait à nouveau une commande en attente admissible en cuisine. Avant un retour à cet ancien serveur, vérifier les retenues en cours et traiter leur destination avec le propriétaire. Voir [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-26 — Paiement Clover après déplacement d’une liaison
 
 La réconciliation locale de #183 sur `86d190c` conserve les références par magasin de #178 pour la saisie, la reprise, l’import et le paiement Clover. Les 161 essais ciblés couvrent aussi le règlement et l’impression sur la caisse confirmée et le contrôle manuel d’une liaison Uber Eats. Les réponses des fournisseurs sont simulées. La CI du SHA réconcilié et la réception marchande restent à vérifier avant publication.

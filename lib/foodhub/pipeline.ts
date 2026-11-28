@@ -462,7 +462,9 @@ async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: stri
   if (order.posOrderId) return { order, pos: { ok: true, posOrderId: order.posOrderId, adopted: true }, store };
 
   const mappingChanged = cloverKitchenChanged(order, store);
-  const inactiveKitchen = !mappingChanged && await holdForInactiveKitchen(order, order.locationCode || store?.locationCode, order.timeline?.inactiveKitchenHold);
+  const wasHeld = order.timeline?.inactiveKitchenHold;
+  const inactiveKitchen = !mappingChanged && ((wasHeld && !opts.manual)
+    || await holdForInactiveKitchen(order, order.locationCode || store?.locationCode, wasHeld));
   if (mappingChanged || inactiveKitchen) {
     const error = inactiveKitchen
       ? INACTIVE_KITCHEN_HOLD
@@ -541,6 +543,7 @@ export type OrderAction = 'accept' | 'accept_no_pos' | 'deny' | 'ready' | 'dispa
 export const ORDER_ACTIONS: OrderAction[] = ['accept', 'accept_no_pos', 'deny', 'ready', 'dispatch', 'complete', 'cancel', 'retry_pos', 'print', 'report_missing', 'adjust_price', 'ack', 'delay'];
 /** Not buttons of their own: "seen" on the new-order pop-up, and "+5 min" on an order in the kitchen. */
 const META_ACTIONS: OrderAction[] = ['ack', 'delay'];
+const HOLD_REVIEW_ACTIONS: OrderAction[] = ['ack', 'deny', 'cancel', 'retry_pos'];
 
 const NEXT_STATUS: Partial<Record<OrderAction, OrderStatus>> = { accept: 'accepted', accept_no_pos: 'accepted', deny: 'cancelled', ready: 'ready', dispatch: 'dispatched', complete: 'completed', cancel: 'cancelled' };
 
@@ -561,10 +564,7 @@ export function allowedActions(order: StoredOrder): OrderAction[] {
     if (order.posOrderId) a.push('print');
     return a;
   }
-  if (order.status === 'new') {
-    if (!order.timeline?.inactiveKitchenHold) a.push(acceptNeedsClover(order) ? 'accept_no_pos' : 'accept');
-    a.push('deny');
-  }
+  if (order.status === 'new') a.push(acceptNeedsClover(order) ? 'accept_no_pos' : 'accept', 'deny');
   // Uber Eats lets a store cancel an accepted order by API; DoorDash too once it allowlisted the integration. Skip (and
   // DoorDash otherwise) cancellations are done in their merchant portal / tablet and arrive back here through webhooks.
   // DoorDash only when DoorDash allowlisted merchant cancellations for this integration (DOORDASH_MERCHANT_CANCEL=true).
@@ -584,7 +584,7 @@ export function allowedActions(order: StoredOrder): OrderAction[] {
   // Uber Eats (direct): an item out of stock after accepting goes to the customer (Resolve Fulfillment Issues), and a
   // price change (an add-on the customer asked for, a removed item) is confirmed by the customer (Adjust Order Price).
   if (order.channel === 'uber_eats' && !order.viaHub && order.status === 'accepted') a.push('report_missing', 'adjust_price');
-  return a;
+  return order.timeline?.inactiveKitchenHold ? a.filter((action) => HOLD_REVIEW_ACTIONS.includes(action)) : a;
 }
 
 const ACTION_LABEL: Record<OrderAction, string> = {
@@ -603,7 +603,7 @@ export async function runOrderAction(orderId: string, action: OrderAction, opts:
     summary: `${ACTION_LABEL[action]}: ${tag}${opts.reasonCode ? ` — ${CANCEL_REASON_LABELS[opts.reasonCode]}` : opts.reason ? ` — ${opts.reason}` : ''}${opts.approvedBy ? ` (approved by ${opts.approvedBy})` : ''}${status === 'failed' ? ` (failed: ${message})` : ''}`,
   });
 
-  if (order.timeline?.inactiveKitchenHold && (action === 'accept' || action === 'accept_no_pos')) {
+  if (order.timeline?.inactiveKitchenHold && !HOLD_REVIEW_ACTIONS.includes(action)) {
     return { order, result: { ok: false, message: INACTIVE_KITCHEN_HOLD } };
   }
 

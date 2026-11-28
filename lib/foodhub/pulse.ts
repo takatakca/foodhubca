@@ -55,7 +55,7 @@ export async function buildPulse(opts: { locationCodes?: string[]; now?: number 
   const counted = today.filter((o) => o.status !== 'cancelled');
   // Pop-up: every new order, plus auto-accepted orders nobody has looked at yet (last 3 hours).
   const incoming = orders
-    .filter((o) => !isWaitingScheduled(o, now) && (o.status === 'new' || (o.status === 'accepted' && !o.timeline?.seenAt && now - Date.parse(o.createdAt) < 3 * 3600_000)))
+    .filter((o) => !o.timeline?.inactiveKitchenHold && !isWaitingScheduled(o, now) && (o.status === 'new' || (o.status === 'accepted' && !o.timeline?.seenAt && now - Date.parse(o.createdAt) < 3 * 3600_000)))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .slice(0, 20)
     .map((o) => liveOrder(o, now));

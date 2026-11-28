@@ -9,8 +9,10 @@ import { getInboxEntry, inboxSummary, receiveWebhook, replayInboxEntry, runInbox
 import { _resetOrderTypeCache } from '../lib/foodhub/pos/clover-order';
 import { allowedActions, applyExternalStatus, processIncomingOrder, resendToClover, runOrderAction } from '../lib/foodhub/pipeline';
 import { runCloverRetries } from '../lib/foodhub/recovery';
+import { buildPulse } from '../lib/foodhub/pulse';
 import { getRepo } from '../lib/foodhub/repo';
 import { fireDueScheduled } from '../lib/foodhub/scheduling';
+import { autoCompleteOldOrders } from '../lib/foodhub/sync';
 import type { MasterMenu, NormalizedOrder } from '../lib/foodhub/types';
 
 const MID = 'TESTMERCH0001';
@@ -212,9 +214,18 @@ describe('a direct platform order mapped to a disabled catalog kitchen', () => {
     const readyBy = new Date(Date.now() + 90 * 60_000).toISOString();
     const out = await processIncomingOrder({ ...await uberOrder('held-scheduled-ack'), readyBy });
     expect(out.order).toMatchObject({ status: 'accepted', timeline: { inactiveKitchenHold: true, scheduledFor: readyBy } });
-    expect(await fireDueScheduled(Date.parse(readyBy) + 1)).toBe(0);
+    const due = Date.parse(readyBy) + 1;
+    expect(await fireDueScheduled(due)).toBe(0);
     expect((await getRepo().getOrder(out.order.id))?.timeline?.firedAt).toBeUndefined();
-    expect(platformToCook(out.order, Date.parse(readyBy) + 1)).toBe(false);
+    expect(platformToCook(out.order, due)).toBe(false);
+    expect((await buildPulse({ now: due })).incoming).toEqual([]);
+    expect(await autoCompleteOldOrders(due + 120 * 60_000)).toBe(0);
+    expect(allowedActions(out.order)).toEqual(['cancel', 'retry_pos']);
+    for (const action of ['ready', 'dispatch', 'complete', 'print', 'delay', 'report_missing', 'adjust_price'] as const) {
+      expect((await runOrderAction(out.order.id, action, { delayMinutes: 10 })).result.ok).toBe(false);
+    }
+    expect((await runOrderAction(out.order.id, 'ack')).result.ok).toBe(true);
+    expect((await getRepo().getOrder(out.order.id))?.status).toBe('accepted');
     expect(calls).toEqual([]);
   });
 
@@ -271,6 +282,14 @@ describe('a direct platform order mapped to a disabled catalog kitchen', () => {
     expect(calls).toHaveLength(lastAt);
     await setKitchenActive(true);
     expect(platformToCook((await getRepo().getOrder(held.id))!)).toBe(false);
+    const staleRetry = new Date(Date.parse(nextAt!) + 20).toISOString();
+    await getRepo().patchOrder(held.id, {
+      posRetry: { ...held.timeline!.posRetry!, nextAt: staleRetry, claim: undefined, claimedAt: undefined },
+    });
+    const restarted = await runCloverRetries({ now: Date.parse(staleRetry) + 10, trigger: 'test' });
+    expect(restarted).toMatchObject({ due: 1, recovered: 0, failed: 1, gaveUp: 1 });
+    expect(calls).toHaveLength(lastAt);
+    expect((await getRepo().getOrder(held.id))?.timeline?.posRetry).toMatchObject({ nextAt: null, uncertain: true });
     cloverMode = 'ok';
     const retry = await resendToClover(held, { manual: true, by: 'Test' });
     expect(retry.pos).toMatchObject({ ok: true, adopted: true, posOrderId: 'CLV1' });

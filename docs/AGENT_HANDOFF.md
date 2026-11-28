@@ -1,3 +1,23 @@
+## 2026-11-28 — Version du dernier passage complet de Watchtower
+
+Dans la composition sur `685ff31`, une lecture partielle du relais ou des heures d’ouverture laisse le dernier passage complet et son SHA intacts. Un passage complet suivant renseigne le SHA du processus qui l’a exécuté. Les décisions de fermeture et d’envoi déjà protégées par Watchtower s’appliquent à chaque passage.
+
+— signé : Codex @ cloud · 2026-11-28
+
+## 2026-11-28 — Preuve de version et passages Watchtower sur la base de #220
+
+La réconciliation locale de #187 conserve la double lecture du SHA et ajoute le SHA validé aux passages achevés de minuterie ou de cron. La santé anonyme reste limitée aux états des contrôles. Les sondes par réponse de #207 et les critères de publication suivis dans #181 restent des vérifications séparées. Les commandes et les appels marchands restent suivis dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-28
+
+## 2026-11-26 — Preuve de version pendant une bascule
+
+Le vérificateur HTTPS relit `/api/release` après ses sondes. Une révision différente au début ou à la fin invalide la preuve, y compris lorsque les endpoints intermédiaires répondent normalement.
+
+Le diagnostic authentifié Watchtower associe aussi chaque passage terminé au SHA complet lorsque le processus dispose d’une identité de version valide. Les anciens relevés demeurent lisibles. Cette donnée facilite la vérification des passages lors du remplacement des processus.
+
+— signé : Codex @ cloud · 2026-11-26
+
 ## 2026-11-28 — Simulation de la relève dans la composition Watchtower
 
 La composition sur `19bc2c6` conserve l’accès propriétaire au numéro commun, les sauvegardes atomiques des réglages et les protections de réservation des appels. La simulation par cuisine lit les destinations enregistrées sans les modifier. La réception sur un téléphone marchand reste suivie dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).

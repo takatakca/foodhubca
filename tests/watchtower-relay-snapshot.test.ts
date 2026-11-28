@@ -18,6 +18,8 @@ const relayToken = 'fixture-relay-credential-never-production';
 const start = Date.parse('2026-11-26T17:00:00Z');
 const syntheticAccount = 'AC' + 'a'.repeat(32);
 const syntheticPhone = '+15145550123';
+const priorRelease = 'a'.repeat(40);
+const currentRelease = 'b'.repeat(40);
 const provider = 'http://127.0.0.1:1';
 const fetchFixture = vi.fn(async (url: string, init?: RequestInit) => {
   expect(url).toBe(`${provider}/2010-04-01/Accounts/${syntheticAccount}/Calls.json`);
@@ -60,6 +62,7 @@ beforeEach(async () => {
     FOODHUB_FORCE_MEMORY: 'true', FOODHUB_TIMEZONE: 'America/Toronto', FOODHUB_WATCH_INTERVAL_S: '0',
     FOODHUB_INTERNAL_SYNC_MIN: '0', LIVE_CONNECTORS_GLOBAL_ENABLED: 'false',
     FOODHUB_CLOVER_WEBSITE_ORDERS: 'off', FOODHUB_MEV_CLOVER_REGISTER: 'off', TGTG_IMAP_HOST: '',
+    FOODHUB_RELEASE_SHA: priorRelease,
     ALERT_WEBHOOK_URL: '', ANTHROPIC_API_KEY: '', TWILIO_ACCOUNT_SID: syntheticAccount,
     TWILIO_AUTH_TOKEN: 'unroutable-fixture-credential', TWILIO_FROM: '+15145550124', TWILIO_BASE_URL: provider,
   };
@@ -98,6 +101,8 @@ it.each(['screen_down', 'screen_waiting'] as const)('keeps %s and monitors nativ
   const lastGoodScreen = await getScreen(screen.id);
   const repo = getRepo();
   const lastCompleted = await repo.getKv(WATCH_BACKGROUND_COMPLETION_KEY);
+  expect(lastCompleted).toEqual({ at: new Date(start + 6 * 60_000).toISOString(), trigger: 'cron', sha: priorRelease });
+  vi.stubEnv('FOODHUB_RELEASE_SHA', currentRelease);
   expect(await tickWithoutRelay(8)).toMatchObject({ ran: true, relayUnavailable: true, opened: 1, resolved: 0, escalated: 0 });
   expect(await getIncident(opened.id)).toEqual(lastGoodIncident);
   expect(await getScreen(screen.id)).toEqual(lastGoodScreen);
@@ -108,7 +113,7 @@ it.each(['screen_down', 'screen_waiting'] as const)('keeps %s and monitors nativ
   const restored = await tick(9);
   expect(restored).toMatchObject({ opened: 0, resolved: 0, escalated: 1 });
   expect(restored.relayUnavailable).toBeUndefined();
-  expect(await repo.getKv(WATCH_BACKGROUND_COMPLETION_KEY)).toMatchObject({ at: new Date(start + 9 * 60_000).toISOString(), trigger: 'cron' });
+  expect(await repo.getKv(WATCH_BACKGROUND_COMPLETION_KEY)).toEqual({ at: new Date(start + 9 * 60_000).toISOString(), trigger: 'cron', sha: currentRelease });
   expect(await getIncident(opened.id)).toMatchObject({ status: 'open', level: 1 });
   expect((await getIncident(opened.id))?.steps.map(({ kind: step }) => step)).toEqual(['opened', 'call', 'sms']);
   expect(fetchFixture).toHaveBeenCalledTimes(1);
@@ -154,6 +159,8 @@ it.each([false, true])('preserves an overnight relay alert during an hours outag
   const [incident] = await listIncidents();
   const repo = getRepo();
   const completed = await repo.getKv(WATCH_BACKGROUND_COMPLETION_KEY);
+  expect(completed).toEqual({ at: new Date('2026-11-28T07:45:00.000Z').toISOString(), trigger: 'cron', sha: priorRelease });
+  vi.stubEnv('FOODHUB_RELEASE_SHA', currentRelease);
   if (inactive) await saveLocation({ ...location, active: false });
   const getKv = repo.getKv.bind(repo);
   const read = vi.spyOn(repo, 'getKv').mockImplementation(async (key) => {
@@ -173,6 +180,7 @@ it.each([false, true])('preserves an overnight relay alert during an hours outag
   }
   if (!inactive) {
     expect(await nightTick(3)).toMatchObject({ opened: 0, resolved: 0, escalated: 1 });
+    expect(await repo.getKv(WATCH_BACKGROUND_COMPLETION_KEY)).toEqual({ at: new Date('2026-11-28T07:48:00.000Z').toISOString(), trigger: 'cron', sha: currentRelease });
     expect(await getIncident(incident.id)).toMatchObject({ status: 'open', level: 1 });
     expect(fetchFixture).toHaveBeenCalledTimes(1);
   }

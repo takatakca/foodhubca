@@ -9,6 +9,7 @@ export const INACTIVE_KITCHEN_CLOSURE = 'Surveillance arrêtée pour cette cuisi
 export interface WatchBackgroundCompletion {
   at: string;
   trigger: 'timer' | 'cron';
+  sha?: string;
 }
 
 export type IncidentKind =

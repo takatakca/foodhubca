@@ -15,6 +15,7 @@ import { DEVICE_OFFLINE_AFTER_MS, getDevice, listDevices, type Device } from '..
 import { getScreen, listScreens, SCREEN_PLATFORM_LABEL, screenStatus, type PlatformScreen } from '../screens';
 import { aiConfigured, callConfigured, maskContact, normalizePhone, placeCall, postToChat, sendSms, type SendResult } from '../notify';
 import { listCases, RECOVERABLE } from '../recon/engine';
+import { releaseSha, validatedReleaseSha } from '../release';
 import { getRepo, KvReadError } from '../repo';
 import { isWaitingScheduled } from '../scheduling';
 import { foodhubTimeZone, localParts } from '../time';
@@ -1107,7 +1108,8 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     }
     report.open = [...live.values(), ...fresh].filter((i) => i.status === 'open' || i.status === 'acknowledged').length;
     if (!relayUnavailable && !hoursUnavailable && (report.trigger === 'timer' || report.trigger === 'cron')) {
-      const completion: WatchBackgroundCompletion = { at: new Date().toISOString(), trigger: report.trigger };
+      const sha = validatedReleaseSha(releaseSha());
+      const completion: WatchBackgroundCompletion = { at: new Date().toISOString(), trigger: report.trigger, ...(sha ? { sha } : {}) };
       // Diagnostic only. The existing watch:last marker still controls throttling and liveness.
       await repo.setKv(WATCH_BACKGROUND_COMPLETION_KEY, completion).catch(() => undefined);
     }

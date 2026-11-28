@@ -1,3 +1,9 @@
+## 2026-11-28 — Arrêt de l’escalade pendant un envoi Watchtower
+
+Pour les écrans en attente ou hors ligne et les tablettes hors ligne, Watchtower relit l’activation, la règle et les heures calmes avant les réservations de paliers suivants et avant chaque envoi. Si le réglage change ou devient illisible, un palier non commencé redevient admissible à un prochain passage. Un appel déjà demandé garde son reçu et sa cuisine. Les envois restants attendent et le palier déjà commencé garde sa réservation pour éviter un doublon. Les essais utilisent un fournisseur simulé. La réception réelle est suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28 13 h Montréal
+
 ## 2026-11-28 — Destination du premier appel Watchtower
 
 Watchtower relit le réglage du premier appel d’écran après la réservation, puis vérifie l’incident et l’appareil avant d’appeler. Un changement du numéro ou de la règle retient le premier appel et libère les réservations avant envoi. Un nouveau passage peut reprendre l’incident avec le numéro valide. La cuisine garde son attribution et un appel déjà demandé garde son reçu. Le lot inclut la fusion #220. Les essais utilisent un fournisseur simulé. La preuve de réception au numéro commun reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).

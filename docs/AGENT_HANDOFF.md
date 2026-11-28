@@ -1,3 +1,15 @@
+## 2026-11-28 — Reprise des refus relayés sur la version publiée
+
+La réconciliation de #192 sur `cab173a` conserve le refus signé avant l’accusé, le registre Skip et les contrôles de la liaison Uber pendant le débranchement. Les scripts SQL existants du lot #192 gardent leurs opérations et droits. Avant publication, rejouer les avis signés et les contrôles Skip sur PostgreSQL local, puis confirmer la sauvegarde et le contrat PostgREST de la cible selon les conditions de la revue propriétaire. Les essais utilisent des fournisseurs simulés.
+
+— signé : Codex @ cloud · 2026-11-28
+
+## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
+
+Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Refus signé du relais conservé avant l’accusé HTTP
 
 Le relais enregistre un avis d’annulation ou de refus sous une identité calculée à partir du fournisseur et de la référence complète. La réception signée répond 503 si la base refuse l’écriture. Une nouvelle livraison retrouve le premier avis et laisse son traitement reprendre dans la boîte de réception existante. Le premier envoi Clover ou une reprise vérifie l’avis pour la commande relayée de ce fournisseur et s’arrête si sa lecture échoue. La clôture garde les protections existantes, y compris lorsque l’opérateur a déjà terminé la commande.

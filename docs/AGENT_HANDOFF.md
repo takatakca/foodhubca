@@ -1,6 +1,6 @@
 ## 2026-11-28 — Réception Skip et retenue de cuisine dans le lot intégré
 
-L’assemblage local garde la retenue et le motif sur la première écriture atomique Skip. Une annulation ou un repli signé conserve sa priorité. Une réponse Clover tardive peut être enregistrée sans retirer la retenue. Une reprise manuelle, après réactivation de la cuisine et confirmation du reçu, débloque le ticket. Avant publication, vérifier le contrat RPC sur PostgreSQL isolé et respecter les conditions de mise en service de #192 et #229.
+L’assemblage local garde la retenue et le motif sur la première écriture atomique Skip. Une annulation ou un repli signé conserve sa priorité. Le rejeu d’une commande Skip encore nouvelle applique aussi la retenue avant de vérifier son reçu Clover. Une réponse tardive reste liée à la commande. Après réactivation de la cuisine, l’action de reprise débloque le ticket et une seule transaction peut déclencher sa demande d’impression. Avant publication, vérifier le contrat RPC sur PostgreSQL isolé et respecter les conditions de mise en service de #192 et #229.
 
 — signé : Codex @ cloud · 2026-11-28
 

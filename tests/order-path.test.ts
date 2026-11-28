@@ -3,11 +3,12 @@
 // second ticket, cancellations winning over retries, and the webhook inbox (saved before the answer, processed again
 // after a crash or a failure, replayable).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POST as actOnOrder } from '../app/api/foodhub/orders/[id]/route';
 import { saveLocation } from '../lib/foodhub/catalog';
 import { buildPrintQueue, claimTabletPrint, platformToCook } from '../lib/foodhub/kitchen/print-queue';
 import { getInboxEntry, inboxSummary, receiveWebhook, replayInboxEntry, runInboxEntry, sweepInbox } from '../lib/foodhub/inbox';
 import { _resetOrderTypeCache } from '../lib/foodhub/pos/clover-order';
-import { allowedActions, applyExternalStatus, autoAcceptAfterClover, processIncomingOrder, resendToClover, runOrderAction } from '../lib/foodhub/pipeline';
+import { allowedActions, applyExternalStatus, autoAcceptAfterClover, processIncomingOrder, recordCloverSuccess, resendToClover, runOrderAction } from '../lib/foodhub/pipeline';
 import { runCloverRetries } from '../lib/foodhub/recovery';
 import { buildPulse } from '../lib/foodhub/pulse';
 import { getRepo } from '../lib/foodhub/repo';
@@ -20,10 +21,11 @@ const realFetch = globalThis.fetch;
 type Call = { method: string; path: string; body: any };
 let calls: Call[] = [];
 let cloverMode: 'ok' | 'down' | 'timeout-created' = 'ok';
-let cloverOrders: Array<{ id: string; title: string; total: number; createdTime: number }> = [];
+let cloverOrders: Array<{ id: string; title: string; note: string; total: number; createdTime: number }> = [];
 let uberFetchFails = 0;
 let seq = 0;
 let afterCloverCreate: (() => Promise<unknown>) | undefined;
+let cloverReceiptsVisible = true;
 
 const json = (j: unknown, status = 200) => new Response(JSON.stringify(j), { status, headers: { 'Content-Type': 'application/json' } });
 const sent = (method: string, re: RegExp) => calls.filter((c) => c.method === method && re.test(c.path));
@@ -49,12 +51,12 @@ function mockPlatforms() {
         if (cloverMode === 'down') return json({ message: 'Service Unavailable' }, 503);
         const id = `CLV${++seq}`;
         const total = (body.orderCart.lineItems as any[]).reduce((s, l) => s + l.price + (l.modifications ?? []).reduce((m: number, x: any) => m + x.amount, 0), 0);
-        cloverOrders.push({ id, title: body.orderCart.title, total, createdTime: Date.now() });
+        cloverOrders.push({ id, title: body.orderCart.title, note: body.orderCart.note, total, createdTime: Date.now() });
         if (cloverMode === 'timeout-created') throw new Error('The operation was aborted due to timeout');
         await afterCloverCreate?.();
         return json({ id, total });
       }
-      if (/\/orders$/.test(p) && method === 'GET') return json({ elements: cloverOrders.map((o) => ({ id: o.id, title: o.title, total: o.total, createdTime: o.createdTime })) });
+      if (/\/orders$/.test(p) && method === 'GET') return json({ elements: (cloverReceiptsVisible ? cloverOrders : []).map((o) => ({ id: o.id, title: o.title, note: o.note, total: o.total, createdTime: o.createdTime })) });
       if (p.endsWith('/print_event')) return json({ id: `PE-${body?.orderRef?.id}`, state: 'CREATED' });
       if (p.endsWith('/tenders')) return method === 'POST' ? json({ id: 'T-UBER', label: body?.label }) : json({ elements: [] });
       if (/\/orders\/[^/]+\/payments$/.test(p)) return json({ id: `PAY-${++seq}` });
@@ -86,7 +88,7 @@ const menu: MasterMenu = {
 };
 
 const ENV: Record<string, string> = {
-  FOODHUB_FORCE_MEMORY: 'true', LIVE_CONNECTORS_GLOBAL_ENABLED: 'true', FOODHUB_RETRY_TIMER: 'off',
+  FOODHUB_FORCE_MEMORY: 'true', LIVE_CONNECTORS_GLOBAL_ENABLED: 'true', FOODHUB_RETRY_TIMER: 'off', DASHBOARD_PASSWORD: 'fixture-order-action-password',
   CLOVER_BASE_URL: 'https://api.clover.test', CLOVER_MERCHANT_ID: MID, CLOVER_ACCESS_TOKEN: 'clover-token',
   UBER_BASE_URL: 'https://api.uber.test', UBER_AUTH_URL: 'https://auth.uber.test/oauth/v2/token', UBER_CLIENT_ID: 'uber-id', UBER_CLIENT_SECRET: 'uber-secret',
 };
@@ -96,7 +98,7 @@ beforeEach(async () => {
   for (const [k, v] of Object.entries(ENV)) { saved[k] = process.env[k]; process.env[k] = v; }
   for (const k of ['CLOVER_MERCHANT_TOKENS', 'FOODHUB_POS_INJECTION', 'FOODHUB_CLOVER_RETRY_S', 'FOODHUB_CLOVER_ORDER_TYPE_MODE', 'CLOVER_ORDER_TYPES', 'CLOVER_CLIENT_ID']) { saved[k] = process.env[k]; delete process.env[k]; }
   (globalThis as any).__foodhubMem = undefined;
-  calls = []; cloverOrders = []; cloverMode = 'ok'; uberFetchFails = 0; seq = 0; afterCloverCreate = undefined;
+  calls = []; cloverOrders = []; cloverMode = 'ok'; uberFetchFails = 0; seq = 0; afterCloverCreate = undefined; cloverReceiptsVisible = true;
   _resetOrderTypeCache();
   mockPlatforms();
   await getRepo().saveMenu(menu);
@@ -242,6 +244,84 @@ describe('a direct platform order mapped to a disabled catalog kitchen', () => {
     } finally {
       captured.mockRestore();
     }
+  });
+
+  it.each(['pending receipt', 'recorded receipt', 'signed cancellation'] as const)('handles direct Skip replay after disabling the kitchen with a %s', async (scenario) => {
+    const repo = getRepo();
+    const channelStoreId = 'skip-replay-hold-test';
+    const incoming: NormalizedOrder = { ...await uberOrder('skip-delayed-receipt'), channel: 'skip', marketplace: 'skip', channelStoreId };
+    await repo.upsertStore({ channel: 'skip', channelStoreId, brandName: 'Po Poulet', locationCode, cloverMerchantId: MID, autoAccept: true, online: true, meta: {} });
+    await setKitchenActive(true);
+    cloverMode = 'timeout-created';
+    cloverReceiptsVisible = false;
+    await expect(processIncomingOrder(incoming)).rejects.toThrow('Skip Clover receipt needs review');
+    const pending = await repo.findOrder('skip', incoming.externalOrderId);
+    expect(pending?.timeline?.posCreateAttempt?.merchantId).toBe(MID);
+    expect(pending?.posOrderId).toBeUndefined();
+
+    if (scenario === 'recorded receipt') {
+      await repo.applySkipLifecycle({ kind: 'record_receipt', externalOrderId: incoming.externalOrderId, orderId: pending!.id,
+        merchantId: MID, posOrderId: 'CLV1', adopted: true });
+    }
+    if (scenario === 'signed cancellation') {
+      await receiveWebhook({ channel: 'skip', kind: 'skip_cancel', reference: incoming.externalOrderId,
+        body: { orderID: incoming.externalOrderId, happenedAt: new Date().toISOString(), reason: { code: 'fixture cancellation' } } });
+    }
+    await setKitchenActive(false);
+    cloverReceiptsVisible = true;
+    cloverMode = 'ok';
+    const replay = await processIncomingOrder(incoming, { retrying: true });
+    expect(replay.order.posOrderId).toBe('CLV1');
+    expect(replay.accept).toBeUndefined();
+    expect(sent('POST', /\/atomic_order\/orders$/)).toHaveLength(1);
+    expect(sent('POST', /\/print_event$/)).toHaveLength(0);
+    expect((await buildPrintQueue({ location: locationCode })).items).toEqual([]);
+    if (scenario === 'signed cancellation') {
+      expect(replay.order.status).toBe('cancelled');
+      expect(allowedActions(replay.order)).not.toContain('retry_pos');
+      return;
+    }
+    expect(replay.order).toMatchObject({ status: 'new', timeline: { inactiveKitchenHold: true }, posError: expect.stringContaining('Kitchen disabled') });
+    expect(replay.order.timeline?.skipJetAttempt).toBeUndefined();
+    const id = replay.order.id;
+    const retryThroughApi = async () => {
+      const response = await actOnOrder(new Request(`https://foodhub.test/api/foodhub/orders/${id}`, {
+        method: 'POST',
+        headers: { authorization: `Basic ${Buffer.from('owner:fixture-order-action-password').toString('base64')}` },
+        body: JSON.stringify({ action: 'retry_pos' }),
+      }), { params: Promise.resolve({ id }) });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    expect(await retryThroughApi()).toMatchObject({ result: { ok: false, message: expect.stringContaining('Kitchen disabled') }, actions: expect.arrayContaining(['retry_pos']) });
+    await setKitchenActive(true);
+    expect((await processIncomingOrder(incoming, { retrying: true })).order.timeline?.inactiveKitchenHold).toBe(true);
+    const released = await retryThroughApi();
+    expect(released.result.ok).toBe(true);
+    expect(released.order).toMatchObject({ status: 'new', posOrderId: 'CLV1', timeline: { inactiveKitchenReleasedAt: expect.any(String) } });
+    expect(released.order?.timeline?.inactiveKitchenHold).toBeUndefined();
+    expect(sent('POST', /\/atomic_order\/orders$/)).toHaveLength(1);
+    expect(sent('POST', /\/print_event$/)).toHaveLength(1);
+  });
+
+  it('issues only one print when two manual Skip receipt recorders race to release a retained ticket', async () => {
+    const repo = getRepo();
+    const channelStoreId = 'skip-print-release-race';
+    const incoming: NormalizedOrder = { ...await uberOrder('skip-held-receipt-race'), channel: 'skip', marketplace: 'skip', channelStoreId };
+    const store = await repo.upsertStore({ channel: 'skip', channelStoreId, brandName: 'Po Poulet', locationCode, cloverMerchantId: MID, autoAccept: true, online: true, meta: {} });
+    await setKitchenActive(false);
+    const held = (await processIncomingOrder(incoming)).order;
+    const pos = { ok: true as const, posOrderId: 'CLV1', merchantId: MID, adopted: true };
+    const storedReceipt = await recordCloverSuccess(held, store, pos);
+    expect(storedReceipt.timeline?.inactiveKitchenHold).toBe(true);
+    expect(sent('POST', /\/print_event$/)).toHaveLength(0);
+    await setKitchenActive(true);
+    await Promise.all([
+      recordCloverSuccess(storedReceipt, store, pos, { manual: true }),
+      recordCloverSuccess(storedReceipt, store, pos, { manual: true }),
+    ]);
+    expect(sent('POST', /\/print_event$/)).toHaveLength(1);
+    expect((await repo.getOrder(held.id))?.timeline?.inactiveKitchenHold).toBeUndefined();
   });
 
   it('keeps the platform acknowledgement and prevents a held scheduled order from firing', async () => {

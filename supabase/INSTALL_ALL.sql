@@ -267,6 +267,7 @@ declare
   retry jsonb;
   receipt_evidence jsonb;
   recorded boolean := false;
+  released boolean := false;
 begin
   if p_kind is null or p_kind not in ('backup', 'cancel', 'intake', 'check_intake', 'record_receipt', 'check_receipt',
       'prepare_clover', 'clear_clover_attempt', 'hold_legacy_clover', 'prepare_jet', 'finish_jet', 'apply_driver',
@@ -533,6 +534,7 @@ begin
       and current_order.status in ('new', 'accepted', 'ready', 'dispatched') then
     update public.fh_orders set timeline = (timeline - 'inactiveKitchenHold') || jsonb_build_object('inactiveKitchenReleasedAt', event_at),
       pos_error = null, updated_at = observed_at where id = current_order.id returning * into current_order;
+    released := true;
   end if;
 
   if jet_mode and cancellation is null then
@@ -681,6 +683,17 @@ begin
       and coalesce(btrim(seed.channel_store_id, blank_store_chars), '') <> ''
       and current_order.channel_store_id is distinct from seed.channel_store_id then
     return jsonb_build_object('order', null, 'isNew', false, 'outcome', 'conflicting_store');
+  end if;
+  if p_kind = 'intake' and not inserted and cancellation is null and current_order.status = 'new'
+      and seed.timeline->'inactiveKitchenHold' = 'true'::jsonb
+      and current_order.timeline->'inactiveKitchenHold' is distinct from 'true'::jsonb
+      and coalesce(current_order.data->>'viaHub', '') = '' and coalesce(current_order.data->>'viaPos', '') = ''
+      and coalesce(current_order.location_code, '') <> '' and current_order.location_code = seed.location_code then
+    update public.fh_orders set timeline = timeline || '{"inactiveKitchenHold":true}'::jsonb,
+      pos_error = case when legacy_uncertain then coalesce(current_order.pos_error, seed.pos_error) else seed.pos_error end,
+      updated_at = observed_at where id = current_order.id returning * into current_order;
+    insert into public.fh_order_events (order_id, type, detail)
+      values (current_order.id, 'needs_attention', jsonb_build_object('reason', seed.pos_error));
   end if;
   if not inserted then
     if receipt_mode and cancellation is null then
@@ -880,6 +893,7 @@ begin
   return jsonb_build_object('order', to_jsonb(current_order), 'isNew', inserted, 'outcome', disposition)
     || case when transitioned then '{"transitioned":true}'::jsonb else '{}'::jsonb end
     || case when recorded then '{"recorded":true}'::jsonb else '{}'::jsonb end
+    || case when released then '{"released":true}'::jsonb else '{}'::jsonb end
     || case when completed_closure then '{"completedClosure":true}'::jsonb else '{}'::jsonb end || payment_response;
 end;
 $skip_lifecycle$;

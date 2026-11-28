@@ -134,6 +134,7 @@ export interface SkipLifecycleResult {
   paymentAttempt?: SkipPaymentAttempt;
   transitioned?: true;
   recorded?: true;
+  released?: true;
   finished?: true;
   driverAdvanced?: true;
   completedClosure?: true;
@@ -564,6 +565,16 @@ function applySkipLifecycleInMemory(input: SkipLifecycleInput): SkipLifecycleRes
   const cancellation = input.kind === 'cancel'
     ? { platformState: 'cancelled', detail: input.detail, at: now }
     : parked?.status ?? pendingInboxCancel(state, externalOrderId);
+  if (!cancellation && input.kind === 'intake' && direct && existing?.status === 'new'
+      && input.order.timeline?.inactiveKitchenHold === true && existing.timeline?.inactiveKitchenHold !== true
+      && existing.locationCode && existing.locationCode === input.order.locationCode) {
+    existing = {
+      ...existing, updatedAt: now, timeline: { ...existing.timeline, inactiveKitchenHold: true },
+      posError: legacyUncertain ? existing.posError ?? input.order.posError : input.order.posError,
+    };
+    state.orders.set(existing.id, existing);
+    state.events.push({ id: crypto.randomUUID(), orderId: existing.id, type: 'needs_attention', detail: { reason: input.order.posError }, at: now });
+  }
 
   const backup = (preparing || jet || receipt || driver) && direct && existing && !cancellation ? pendingInboxBackup(state, existing) : undefined;
 
@@ -653,6 +664,7 @@ function applySkipLifecycleInMemory(input: SkipLifecycleInput): SkipLifecycleRes
   };
 
   let recorded: true | undefined;
+  let released: true | undefined;
   if (input.kind === 'record_receipt' && existing) {
     const retry = existing.timeline?.posRetry;
     const finishRetry = retry && (retry.nextAt !== null || !retry.doneAt);
@@ -664,6 +676,7 @@ function applySkipLifecycleInMemory(input: SkipLifecycleInput): SkipLifecycleRes
       if (release) {
         delete timeline.inactiveKitchenHold;
         timeline.inactiveKitchenReleasedAt = now;
+        released = true;
       }
       if (finishRetry) timeline.posRetry = { ...retry, nextAt: null, doneAt: retry.doneAt || now };
       existing = { ...existing, timeline, posOrderId: input.posOrderId, posError, updatedAt: now };
@@ -676,7 +689,7 @@ function applySkipLifecycleInMemory(input: SkipLifecycleInput): SkipLifecycleRes
       recorded = true;
     }
   }
-  const receiptOutcome = recorded ? { recorded } : {};
+  const receiptOutcome = { ...(recorded ? { recorded } : {}), ...(released ? { released } : {}) };
   if (backup) {
     const message = 'Skip sent this order to the tablet. Make it from the Skip tablet.';
     const backedUp = { ...order, status: 'failed' as const, channelError: message, updatedAt: now };

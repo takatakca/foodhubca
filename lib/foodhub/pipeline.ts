@@ -223,13 +223,13 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
     const held = await holdUnresolvedLegacySkipCloverReceipt(order);
     return { order: held, duplicate: false, pos: { ok: false, skipped: true, error: LEGACY_SKIP_CLOVER_REVIEW } };
   }
-  if (!isNew && directSkip && sameSource && !order.timeline?.inactiveKitchenHold && hasPendingSkipCloverAttempt(order)
+  if (!isNew && directSkip && sameSource && hasPendingSkipCloverAttempt(order)
     && (opts.retrying || Date.now() - Date.parse(order.createdAt) >= RESUME_AFTER_MS)) {
     if (skipIntake?.transitioned) await logSkipReceiptCancellation(order);
     const pos = await recoverSkipCloverAttempt(order);
     if (!pos.ok) throw new Error(pos.error);
     const recovered = await recordCloverSuccess(order, store, pos);
-    const accepted = recovered.status === 'new' && store?.autoAccept && recovered.locationCode && !cloverKitchenChanged(recovered, store)
+    const accepted = recovered.status === 'new' && !recovered.timeline?.inactiveKitchenHold && store?.autoAccept && recovered.locationCode && !cloverKitchenChanged(recovered, store)
       ? await autoAcceptAfterClover(recovered, pos.posOrderId)
       : { order: recovered };
     return { ...accepted, duplicate: false, resumed: true, pos: { ok: true, posOrderId: pos.posOrderId } };
@@ -242,7 +242,7 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
       if (order.status === 'cancelled' || order.status === 'failed') {
         return { order: (await settleInClover(order)) ?? order, duplicate: false };
       }
-      if (order.status === 'new' && store?.autoAccept && order.locationCode && !cloverKitchenChanged(order, store)) {
+      if (order.status === 'new' && !order.timeline?.inactiveKitchenHold && store?.autoAccept && order.locationCode && !cloverKitchenChanged(order, store)) {
         const resumed = await autoAcceptAfterClover(order, order.posOrderId);
         return { ...resumed, duplicate: false, resumed: true, pos: { ok: true, posOrderId: order.posOrderId } };
       }
@@ -555,7 +555,7 @@ async function recoverSkipCloverAttempt(order: StoredOrder, createError?: string
   }
   const reason = `Skip Clover receipt needs review: ${problem}`;
   const held = await repo.patchOrder(current.id, {}, { posError: reason }, (fresh) => hasPendingSkipCloverAttempt(fresh)
-    && fresh.timeline?.posCreateAttempt?.id === attempt?.id && fresh.posError !== reason);
+    && !fresh.timeline?.inactiveKitchenHold && fresh.timeline?.posCreateAttempt?.id === attempt?.id && fresh.posError !== reason);
   if (held) await repo.addEvent(current.id, 'needs_attention', { reason });
   return { ok: false, skipped: true, uncertain: true, error: reason };
 }
@@ -638,7 +638,7 @@ async function recordSkipCloverReceipt(order: StoredOrder, pos: Extract<InjectRe
     posOrderId: pos.posOrderId, merchantId: pos.merchantId, adopted: Boolean(pos.adopted), evidence, releaseInactiveKitchen });
   if (!receipt.order) throw new Error('The received Skip Clover receipt conflicts with the stored order.');
   if (receipt.transitioned) await logSkipReceiptCancellation(receipt.order);
-  return { order: receipt.order, recorded: receipt.recorded };
+  return { order: receipt.order, recorded: receipt.recorded, released: receipt.released };
 }
 
 function linkCloverOrder(order: StoredOrder, pos: Extract<InjectResult, { ok: true }>): Promise<StoredOrder> {
@@ -667,8 +667,7 @@ export async function recordCloverSuccess(order: StoredOrder, store: ChannelStor
     const receipt = await recordSkipCloverReceipt(order, pos, evidence, release);
     current = receipt.order;
     if (current.status === 'cancelled' || current.status === 'failed') return (await settleInClover(current)) ?? current;
-    const released = release && !current.timeline?.inactiveKitchenHold;
-    if ((!receipt.recorded && !released) || current.timeline?.printedAt) return current;
+    if ((!receipt.recorded && !receipt.released) || current.timeline?.printedAt) return current;
   } else {
     current = await linkCloverOrder(order, pos);
     if (current.timeline?.posRetry) current = await patchTimeline(current, { posRetry: { ...current.timeline.posRetry, nextAt: null, doneAt: nowIso() } });
@@ -1024,7 +1023,8 @@ export function allowedActions(order: StoredOrder): OrderAction[] {
   if (order.status === 'ready') a.push('dispatch', 'complete', ...(canCancel ? (['cancel'] as const) : []));
   if (order.status === 'dispatched') a.push('complete');
   // "Send to Clover" only while the order is still ours to make — never for orders on the Skip tablet, cancelled or closed.
-  if (!order.posOrderId && !legacyCloverHeld && !hasPendingSkipJetAttempt(order) && ['new', 'accepted', 'ready', 'dispatched'].includes(order.status)) a.push('retry_pos');
+  const heldConfirmedSkip = order.timeline?.inactiveKitchenHold && hasDirectSkipReceipt(order);
+  if ((!order.posOrderId || heldConfirmedSkip) && !legacyCloverHeld && !hasPendingSkipJetAttempt(order) && ['new', 'accepted', 'ready', 'dispatched'].includes(order.status)) a.push('retry_pos');
   if (order.posOrderId && !legacyCloverHeld) a.push('print');
   // SkipTheDishes (JET Connect) lets the store report an out-of-stock item after accepting; Skip adjusts the customer's bill.
   // (Not for Skip orders that came through the relay: Skip's API does not know them.)

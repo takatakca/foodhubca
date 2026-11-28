@@ -512,6 +512,30 @@ describe('kitchen print queue: current pending order claims', () => {
     }
   });
 
+  it('keeps a previously claimed platform ticket pending while the order is held', async () => {
+    const enrolledBy = { username: 'owner', name: 'Owner', source: 'dashboard' } as const;
+    const { cookie } = await enrollDevice({ name: 'Held order tablet', locationCode: 'NDG' }, enrolledBy);
+    const tablet = cookie.split(';')[0];
+    const platform = await addOrder();
+    const id = `platform:${platform.id}:order`;
+    expect(await (await claim(platform.id, { location: 'NDG', deviceId: DEVICE, source: 'platform' }, tablet)).json()).toMatchObject({ claimed: true });
+    const repo = getRepo();
+    const key = claimKey(DEVICE, 'order', 'platform', platform.id);
+    const originalClaim = await repo.getKv(key);
+    const input = { location: 'NDG', deviceId: DEVICE, ids: [id] };
+
+    await repo.patchOrder(platform.id, { inactiveKitchenHold: true });
+    expect(await (await pending(input, tablet)).json()).toMatchObject({ results: { [id]: 'unverified' } });
+    expect(await repo.getKv(key)).toEqual(originalClaim);
+
+    await repo.updateOrder(platform.id, { timeline: {} });
+    expect(await (await pending(input, tablet)).json()).toMatchObject({ results: { [id]: 'clear' } });
+    expect(await repo.getKv(key)).toEqual(originalClaim);
+
+    await repo.patchOrder(platform.id, { inactiveKitchenHold: true, cancelledAt: new Date().toISOString() }, { status: 'cancelled' });
+    expect(await (await pending(input, tablet)).json()).toMatchObject({ results: { [id]: 'cancelled' } });
+  });
+
   it('checks signed kitchen and print device scope without revealing foreign, missing or unclaimed order state', async () => {
     const enrolledBy = { username: 'owner', name: 'Owner', source: 'dashboard' } as const;
     const { device, cookie } = await enrollDevice({ name: 'First tablet', locationCode: 'NDG' }, enrolledBy);

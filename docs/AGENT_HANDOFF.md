@@ -139,6 +139,13 @@ Quand la lecture des réglages d’alerte renvoie HTTP 503, la page Mise en serv
 Le SHA public `04dcc86` était stable et les sept contrôles de santé répondaient correctement. Les deux passages automatiques Watchtower de 23:03:58 et 23:04:58 UTC ont été observés dans la base Food Hub. Le rapprochement local conserve le diagnostic d’impression Clover publié et le rejeu des paliers de relève ajouté par #186 à la branche de #184. La vérification sur un téléphone marchand reste dans [#46](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé : Codex @ cloud · 2026-11-27
+## 2026-11-28 — Preuve des liaisons Clover dans la mise en service
+
+La checklist distingue une lecture réussie même si le périmètre est vide, une lecture indisponible et l’injection désactivée. Un accès local connu reste vérifiable quand il suffit pour les caisses du périmètre. Une liaison qui dépend de l’accès OAuth reste à vérifier si la lecture échoue. Les accès OAuth expirés restent en attente si les clés nécessaires au rafraîchissement sont absentes. Le contrôle des étiquettes demande un essai autorisé pour vérifier le ticket physique dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+Si la lecture des étiquettes Clover échoue ou ne renvoie aucun rapport pour un marchand connu, la ligne reste « À faire » et compte dans la progression. En l’absence de marchand connu et de rapport, cette étape est omise. La ligne indique la couverture du rapport sélectionné. La réception du ticket reste à observer sur son imprimante lors d’un essai autorisé.
+
+— signé Codex @ cloud · 2026-11-28 09:40 Montréal
 
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 

@@ -441,6 +441,119 @@ describe('Screen relay alerts without a console open', () => {
     else expect(manager?.uncertain).toBeUndefined();
   });
 
+  it.each(['sms', 'call'] as const)('refreshes screen support %s recipients after the previous role sends', async (channel) => {
+    await prepareZeroMinuteScreenCall();
+    const managerPhone = '+15145550126';
+    const ownerPhone = '+15145550127';
+    const oldSupport = '+15145550128';
+    const newSupport = '+15145550129';
+    const retainedSupport = '+15145550130';
+    await saveWatchSettings({ callAfterMin: 1, ownerAfterMin: 2, supportPhones: [oldSupport, retainedSupport] }, OWNER);
+    const repo = getRepo();
+    await repo.saveUser({ username: 'manager-support-refresh', name: 'Manager', phone: managerPhone,
+      role: 'manager', locations: [KITCHEN], active: true });
+    await repo.saveUser({ username: 'owner-support-refresh', name: 'Owner', phone: ownerPhone,
+      role: 'owner', locations: [KITCHEN], active: true, prefs: { alertSms: false } });
+    const previousSend = gate();
+    const finishPreviousSend = gate();
+    const sent: string[] = [];
+    const earlierRecipient = channel === 'sms' ? managerPhone : ownerPhone;
+    fetchMock.mockImplementation(async (input, init) => {
+      const call = String(input) === `${CALLS}.json`;
+      const to = new URLSearchParams(String(init?.body)).get('To')!;
+      if ((call ? 'call' : 'sms') === channel) {
+        sent.push(to);
+        if (to === earlierRecipient) {
+          previousSend.resolve();
+          await finishPreviousSend.promise;
+        }
+      }
+      return Response.json({ sid: call ? CALL_SID : `SM${'3'.repeat(32)}` }, { status: 201 });
+    });
+    if (channel === 'call') {
+      await runCron();
+      advanceTo(7);
+      await runCron();
+      expect(sent).toEqual([SHARED_PHONE, managerPhone]);
+      sent.length = 0;
+      advanceTo(8);
+    }
+
+    const pending = runCron();
+    try {
+      await Promise.race([previousSend.promise, pending.then(() => { throw new Error('Expected the preceding recipient to be in flight'); })]);
+      expect(sent).toEqual([earlierRecipient]);
+      await saveWatchSettings({ supportPhones: ['514.555.0129', retainedSupport] }, OWNER);
+    } finally {
+      finishPreviousSend.resolve();
+      await pending;
+    }
+
+    expect(sent).toEqual([earlierRecipient, newSupport, retainedSupport]);
+    const [incident] = await listIncidents({ status: ['open'] });
+    expect(incident).toMatchObject({ level: channel === 'sms' ? 1 : 3, locationCode: KITCHEN });
+    const supportReceipts = (await readOutbox()).filter((receipt) => receipt.channel === channel && receipt.purpose === 'alert_support');
+    expect(supportReceipts).toEqual(Array.from({ length: 2 }, () => expect.objectContaining({ incidentId: incident.id, ok: true })));
+  });
+
+  it('releases a removed screen support voice reservation and still calls retained support', async () => {
+    await prepareZeroMinuteScreenCall();
+    const removedSupport = '+15145550128';
+    const retainedSupport = '+15145550130';
+    await saveWatchSettings({ callAfterMin: 1, ownerAfterMin: 2, supportPhones: [removedSupport, retainedSupport] }, OWNER);
+    const calls: string[] = [];
+    fetchMock.mockImplementation(async (input, init) => {
+      const call = String(input) === `${CALLS}.json`;
+      if (call) calls.push(new URLSearchParams(String(init?.body)).get('To')!);
+      return Response.json({ sid: call ? CALL_SID : `SM${'3'.repeat(32)}` }, { status: 201 });
+    });
+    await runCron();
+    const [incident] = await listIncidents({ status: ['open'] });
+    advanceTo(7);
+    await runCron();
+    expect(calls).toEqual([SHARED_PHONE]);
+
+    const repo = getRepo();
+    const removedKey = `watch:screen-voice:${incident.id}:${createHash('sha256').update(removedSupport).digest('hex')}`;
+    const retainedKey = `watch:screen-voice:${incident.id}:${createHash('sha256').update(retainedSupport).digest('hex')}`;
+    const claim = repo.claimKv.bind(repo);
+    const claimed = vi.spyOn(repo, 'claimKv').mockImplementation(async (key, value) => {
+      const won = await claim(key, value);
+      if (won && key === removedKey) await saveWatchSettings({ supportPhones: [retainedSupport] }, OWNER);
+      return won;
+    });
+    try {
+      advanceTo(8);
+      await runCron();
+      expect(claimed).toHaveBeenCalledWith(removedKey, expect.anything());
+    } finally {
+      claimed.mockRestore();
+    }
+    expect(calls).toEqual([SHARED_PHONE, retainedSupport]);
+    expect(await repo.getKv(removedKey)).toBeNull();
+    expect(await repo.getKv(retainedKey)).toMatchObject({ attempted: true });
+    expect(await getIncident(incident.id)).toMatchObject({ level: 3, locationCode: KITCHEN });
+  });
+
+  it('skips a screen support SMS removed during an earlier support SMS', async () => {
+    await prepareZeroMinuteScreenCall();
+    const firstSupport = '+15145550128';
+    const removedSupport = '+15145550129';
+    const retainedSupport = '+15145550130';
+    await saveWatchSettings({ supportPhones: [firstSupport, removedSupport, retainedSupport] }, OWNER);
+    const messages: string[] = [];
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input) === `${CALLS}.json`) return Response.json({ sid: CALL_SID }, { status: 201 });
+      const to = new URLSearchParams(String(init?.body)).get('To')!;
+      messages.push(to);
+      if (to === firstSupport) await saveWatchSettings({ supportPhones: [firstSupport, retainedSupport] }, OWNER);
+      return Response.json({ sid: `SM${'3'.repeat(32)}` }, { status: 201 });
+    });
+
+    await runCron();
+    expect(messages).toEqual([firstSupport, retainedSupport]);
+  });
+
   it('defers the later voice stage until its committed first destination can be read', async () => {
     await prepareZeroMinuteScreenCall();
     await saveWatchSettings({ callAfterMin: 1, ownerAfterMin: 10 }, OWNER);

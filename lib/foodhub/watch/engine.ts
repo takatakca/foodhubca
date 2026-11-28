@@ -690,21 +690,35 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
     changed = stage.changed || i.steps.length !== stage.stepCount;
     await releaseUnstarted(stage.level);
   };
-  const maySend = async (verifyDestination?: (settings: WatchSettings) => boolean) => {
+  const readSupportPhones = async () => {
+    if (!screenAlert) return s.supportPhones;
+    const settings = await readScreenSettings();
+    if (!settings || !screenEscalationAllowed(i, settings, readTime())) {
+      await resetUnstartedStage();
+      return null;
+    }
+    return settings.supportPhones.map(normalizePhone).filter((phone): phone is string => Boolean(phone));
+  };
+  const maySend = async (verifyDestination?: (settings: WatchSettings) => boolean, supportPhone?: string): Promise<'send' | 'recipient-removed' | 'stopped'> => {
     // Read the policy before the final incident and device checks, which still catch an acknowledgement or move.
     const settings = screenAlert ? await readScreenSettings() : s;
     if (!settings || (screenAlert && !screenEscalationAllowed(i, settings, readTime()))
       || !(await mayNotify()) || !(await mayContinue(true)) || (verifyDestination && !verifyDestination(settings))) {
       // Once a provider request starts, its claim must not be replayed.
       await resetUnstartedStage();
-      return false;
+      return 'stopped';
+    }
+    if (screenAlert && supportPhone !== undefined && !settings.supportPhones.some((phone) => normalizePhone(phone) === supportPhone)) {
+      return 'recipient-removed';
     }
     if (stage) stage.started = true;
     recheckBeforeSend = deviceAlert;
-    return true;
+    return 'send';
   };
   const alertSms = async (to: string, body: string, purpose: string) => {
-    if (!(await maySend())) return null;
+    const permission = await maySend(undefined, purpose === 'alert_support' ? to : undefined);
+    if (permission === 'recipient-removed') return false;
+    if (permission === 'stopped') return null;
     return sendSms({ to, body }, { purpose, incidentId: i.id });
   };
 
@@ -749,9 +763,10 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
       }
     }
     const stageHadStarted = stage?.started;
-    if (!(await maySend(options?.verifyDestination))) {
+    const permission = await maySend(options?.verifyDestination, purpose === 'alert_support' ? destination : undefined);
+    if (permission !== 'send') {
       await releaseVoice();
-      return 'stopped';
+      return permission === 'recipient-removed' ? 'not-sent' : 'stopped';
     }
     called.add(destination);
     const result = await placeCall({ to: destination, say: callText(i, lang), lang }, {
@@ -877,8 +892,11 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
         dispatchStep('sms', `${u.name} (${maskContact(u.phone!)})`, r);
       }
       if (i.severity === 'critical') {
-        for (const p of s.supportPhones) {
+        const supportPhones = await readSupportPhones();
+        if (!supportPhones) return changed;
+        for (const p of supportPhones) {
           const r = await alertSms(p, smsText(i, 'fr'), 'alert_support');
+          if (r === false) continue;
           if (!r) return changed;
           dispatchStep('sms', `support (${maskContact(p)})`, r);
         }
@@ -941,7 +959,9 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
         const user = await currentCallRecipient(u).catch(() => null);
         if (user && await call(user.phone!, user.name, user.prefs?.lang ?? 'fr', 'alert_owner') === 'stopped') return changed;
       }
-      for (const p of s.supportPhones) {
+      const supportPhones = await readSupportPhones();
+      if (!supportPhones) return changed;
+      for (const p of supportPhones) {
         if (await call(p, 'support', 'fr', 'alert_support') === 'stopped') return changed;
       }
     }

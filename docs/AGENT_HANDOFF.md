@@ -1,3 +1,11 @@
+## 2026-11-28 — Contacts de soutien pendant la relève Watchtower
+
+Watchtower relit les numéros de soutien des alertes d’écran et de tablette avant de commencer les envois SMS ou vocaux au soutien, après les envois aux autres rôles. Il vérifie chaque numéro auprès des réglages courants avant la demande au fournisseur. Si un contact est retiré, Watchtower libère sa réservation vocale avant envoi et poursuit la relève vers les contacts encore autorisés. Un appel déjà demandé garde son reçu et son attribution à la cuisine.
+
+Les essais locaux utilisent un fournisseur simulé. La réception sur le numéro commun reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Destinations vocales entre deux passages de relève
 
 Chaque demande vocale d’une alerte d’écran réserve son numéro normalisé dans le registre de l’incident. Une réponse acceptée ou incertaine conserve cette réservation quel que soit le palier. Si le numéro d’un responsable devient ensuite la destination du premier appel ou du soutien, Watchtower consulte la même réservation. Les contacts distincts et les incidents d’autres cuisines gardent leur propre relève. Seule la tâche propriétaire de la réservation peut la libérer après une interruption avant envoi ou un refus définitif. Le registre du premier appel continue de protéger les anciens incidents qui disposent d’une empreinte.

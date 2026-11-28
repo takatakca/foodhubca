@@ -247,7 +247,7 @@ describe('welcome page ticket', () => {
 });
 
 describe('send a test order to my Clover', () => {
-  it('creates, prints and pays a TEST order on an approved merchant, for Clover’s own total', async () => {
+  it('creates a TEST order, requests printing and records payment for Clover’s own total', async () => {
     await finishCloverConnect({ code: 'GOOD-CODE', merchantId: MID });
     const r = await sendCloverTestOrder(MID);
     expect(r.ok).toBe(true);
@@ -258,6 +258,25 @@ describe('send a test order to my Clover', () => {
     expect(order.lineItems.map((l: any) => l.price)).toEqual([1450, 250, 250]);
     const pay = calls.find((c) => /\/payments$/.test(c.url))!.body;
     expect(pay).toMatchObject({ amount: 2242, taxAmount: 292, tender: { id: 'T-UBER' }, result: 'SUCCESS' });
+  });
+
+  it('records accepted Clover requests while a queued print still needs a physical ticket check', async () => {
+    process.env.CLOVER_MERCHANT_ID = MID; process.env.CLOVER_ACCESS_TOKEN = 'ENV-TOKEN';
+    const base = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => String(input).endsWith('/print_event')
+      ? Response.json({ id: 'QUEUED-TEST', state: 'QUEUED' }, { status: 202 }) : base(input, init));
+    const now = Date.now();
+    const result = await sendCloverTestOrder(MID, now, { tokenMerchant: true, actor: 'Owner' });
+
+    expect(result).toMatchObject({ ok: true, posOrderId: 'CLV1' });
+    expect(result.steps.find((step) => step.key === 'printed')).toEqual({
+      key: 'printed', ok: true, detail: {
+        fr: 'Clover a accepté la demande d’impression. Vérifiez le ticket sur l’imprimante de cuisine.',
+        en: 'Clover accepted the print request. Check the ticket at the kitchen printer.',
+      },
+    });
+    expect(await lastCloverTestOrder()).toEqual({ merchantId: MID, posOrderId: 'CLV1', at: new Date(now).toISOString() });
+    expect(calls.filter((call) => /\/payments$/.test(call.url))).toHaveLength(1);
   });
 
   it('refuses a merchant that is not approved, and allows 3 test orders an hour', async () => {
@@ -292,7 +311,7 @@ describe('send a test order to my Clover', () => {
     expect(calls.some((c) => c.url.endsWith('/atomic_order/orders'))).toBe(false);
   });
 
-  it('records “tested end to end” only when every step went through', async () => {
+  it('keeps the accepted-request history empty if Clover rejects the print request', async () => {
     process.env.CLOVER_MERCHANT_ID = MID; process.env.CLOVER_ACCESS_TOKEN = 'ENV-TOKEN';
     const base = globalThis.fetch;
     globalThis.fetch = vi.fn(async (input: any, init: any) => (String(input).endsWith('/print_event') ? new Response('{}', { status: 500 }) : base(input, init))) as any;

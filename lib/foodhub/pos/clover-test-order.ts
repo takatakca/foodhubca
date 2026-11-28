@@ -1,11 +1,8 @@
 // "Send a test order to my Clover": on the welcome page for approved app merchants, and in Settings → Clover app for the
 // owner, who may also test a register connected with an API token (CLOVER_ACCESS_TOKEN / CLOVER_MERCHANT_TOKENS) — the
 // way the group's own register is connected while the App Market app is still a draft that Clover will not install.
-// Shows a merchant — and a Clover App Market reviewer on a test merchant — exactly what Food Hub does with a delivery
-// order, end to end, on their own register: the order is created in Clover with the platform's order type (OPEN), the
-// kitchen ticket is sent to the Clover printer, then the order is paid with the platform's tender for exactly the
-// total Clover computed, tax included (PAID). Each step reports what Clover really answered — nothing is shown as done
-// unless Clover confirmed it.
+// The test checks three Clover API requests: create the order with the platform's type, request a kitchen print, and
+// record payment for the total Clover computed. The kitchen checks the physical ticket separately.
 // The order is clearly marked TEST, is never stored in Food Hub (no kitchen screen, no analytics, no payout check) and
 // is never read back as a platform order ("<platform> #<order>" titles are Food Hub's own). 3 test orders per hour per
 // merchant at most.
@@ -20,12 +17,12 @@ import { connectedCloverMerchantIds } from './clover-oauth';
 const LIMIT = 3;
 const WINDOW_MS = 60 * 60_000;
 const KEY = (mid: string) => `clover-test-orders:${mid}`;
-/** The last test order that went through every step (Settings → Clover app: "tested end to end"). */
+/** The most recent test order with all three requests accepted by Clover. */
 const LAST_OK_KEY = 'clover-test-order:last-ok';
 export interface LastTestOrder { merchantId: string; posOrderId: string; at: string }
 const CHANNEL = 'uber_eats' as const;
 
-/** detail is in French and English (Québec merchants see every screen in both); Clover's own error text is kept as is. */
+/** The wire key `printed` records whether Clover accepted the print request. Details are in French and English. */
 export interface TestOrderStep { key: 'created' | 'printed' | 'paid'; ok: boolean; detail: { fr: string; en: string } }
 const both = (x: string) => ({ fr: x, en: x });
 export type TestOrderResult =
@@ -74,7 +71,7 @@ async function takeSlot(mid: string, nowMs: number): Promise<boolean> {
   return true;
 }
 
-/** Last fully successful test order, or null. */
+/** Last test order with all three Clover requests accepted, or null. */
 export async function lastCloverTestOrder(): Promise<LastTestOrder | null> {
   return (await getRepo().getKv<LastTestOrder>(LAST_OK_KEY).catch(() => null)) ?? null;
 }
@@ -107,8 +104,10 @@ export async function sendCloverTestOrder(merchantId: string, nowMs = Date.now()
     en: `${label} #${order.displayId} → Clover ${posOrderId}${orderTypeId ? ` (order type “${label}”)` : ''}`,
   } });
 
-  const printed = await printCloverOrder(posOrderId, merchantId);
-  steps.push({ key: 'printed', ok: printed.ok, detail: printed.ok ? { fr: 'Envoyé à l’imprimante de cuisine Clover', en: printed.message } : { fr: `Clover : ${printed.message}`, en: `Clover: ${printed.message}` } });
+  const print = await printCloverOrder(posOrderId, merchantId);
+  steps.push({ key: 'printed', ok: print.ok, detail: print.ok
+    ? { fr: 'Clover a accepté la demande d’impression. Vérifiez le ticket sur l’imprimante de cuisine.', en: 'Clover accepted the print request. Check the ticket at the kitchen printer.' }
+    : { fr: `Clover : ${print.message}`, en: `Clover: ${print.message}` } });
 
   // Pay exactly what Clover computed (its own tax rates apply), so the order closes as PAID.
   const tender = await cloverTenderFor(merchantId, CHANNEL);
@@ -126,6 +125,6 @@ export async function sendCloverTestOrder(merchantId: string, nowMs = Date.now()
   const allOk = steps.every((s) => s.ok);
   if (allOk) await getRepo().setKv(LAST_OK_KEY, { merchantId, posOrderId, at: new Date(nowMs).toISOString() } satisfies LastTestOrder).catch(() => undefined);
   await logActivity({ actor: opts.actor || 'Clover', source: opts.actor ? 'dashboard' : 'platform', kind: 'settings', action: 'clover_test_order', status: allOk ? 'success' : 'failed',
-    summary: `Test order ${order.displayId} sent to Clover merchant ${merchantId}: ${steps.map((s) => `${s.key} ${s.ok ? 'ok' : `failed (${s.detail.en})`}`).join(', ')}.` });
+    summary: `Test order ${order.displayId} sent to Clover merchant ${merchantId}: ${steps.map((s) => `${s.key === 'printed' ? 'print request' : s.key} ${s.ok ? 'ok' : `failed (${s.detail.en})`}`).join(', ')}.` });
   return { ok: true, posOrderId, steps };
 }

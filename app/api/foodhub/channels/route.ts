@@ -57,7 +57,7 @@ export const GET = withPerm('stores:map', async (req, _ctx, actor) => {
       // Clover App Market app: Site URL + launch path to enter in the Clover developer dashboard, connected merchants.
       app: {
         ...cloverAppReadiness(), connectUrl: `${base}/api/foodhub/clover-connect/start`, merchants: await listCloverConnections().catch(() => []),
-        // Last test order that went through every step (created, printed, paid) on any register: "tested end to end".
+        // Last test order with all three API requests accepted by Clover.
         testOrder: await lastCloverTestOrder(),
       },
       // Every Clover app this server serves (Food Hub + the AI phone app once its env is set): keys set, addresses,

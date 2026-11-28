@@ -56,10 +56,25 @@ describe('Clover checklist evidence', () => {
 
   it('reports printer label coverage and keeps the physical ticket check open in both languages', () => {
     const covered = { ok: true, items: 3, unprintedCount: 0 };
-    expect(cloverPrintStep(covered, fr)).toMatchObject({ state: 'done', title: 'Étiquettes d’impression Clover', body: expect.stringMatching(/étiquette d’imprimante.*commande d’essai/) });
-    expect(cloverPrintStep(covered, en)).toMatchObject({ state: 'done', title: 'Clover printer labels', body: expect.stringMatching(/printer labels.*authorized test order/) });
-    expect(cloverPrintStep({ ...covered, unprintedCount: 1 }, en)).toMatchObject({ state: 'todo', body: expect.stringContaining('1 of 3') });
-    expect(cloverPrintStep({ ...covered, items: 0 }, en)).toMatchObject({ state: 'todo', body: expect.stringContaining('No items were checked') });
+    expect(cloverPrintStep(covered, fr, configured.clover)).toMatchObject({ state: 'done', title: 'Étiquettes d’impression Clover', body: expect.stringMatching(/étiquette d’imprimante.*commande d’essai/) });
+    expect(cloverPrintStep(covered, en, configured.clover)).toMatchObject({ state: 'done', title: 'Clover printer labels', body: expect.stringMatching(/printer labels.*authorized test order/) });
+    expect(cloverPrintStep({ ...covered, unprintedCount: 1 }, en, configured.clover)).toMatchObject({ state: 'todo', body: expect.stringContaining('1 of 3') });
+    expect(cloverPrintStep({ ...covered, items: 0 }, en, configured.clover)).toMatchObject({ state: 'todo', body: expect.stringContaining('No items were checked') });
+  });
+
+  it('keeps unavailable Clover printer evidence in the readiness count when a merchant is known', () => {
+    const oauthMerchant = { missing: ['CLOVER_ACCESS_TOKEN'], app: { configured: true, merchants: [{ status: 'active' }] } };
+    const unavailable = cloverPrintStep(null, fr, configured.clover);
+    expect(unavailable).toMatchObject({ state: 'todo', body: expect.stringContaining('La couverture des étiquettes d’impression Clover est indisponible.') });
+    const steps = [cloverStep({ ...configured, goLive: routing('checked') }, fr, loc), unavailable].filter((step) => step !== null);
+    expect(goLiveProgress(steps)).toMatchObject({ complete: false, ready: 1, counted: 2 });
+    expect(cloverPrintStep(null, en, oauthMerchant)).toMatchObject({ state: 'todo', body: expect.stringContaining('Clover printer label coverage is unavailable.') });
+  });
+
+  it('keeps a failed report for a selected merchant and omits the step when no merchant is known', () => {
+    const appKeysOnly = { missing: ['CLOVER_ACCESS_TOKEN'], app: { configured: true, merchants: [{ status: 'pending' }] } };
+    expect(cloverPrintStep({ ok: false, items: 0, unprintedCount: 0 }, en, appKeysOnly)).toMatchObject({ state: 'todo', body: expect.stringContaining('unavailable') });
+    expect(cloverPrintStep(null, en, appKeysOnly)).toBeNull();
   });
 });
 

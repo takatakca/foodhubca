@@ -80,9 +80,9 @@ function GoLiveStepper({ stages }: { stages: GoLiveStage[] }) {
 type CloverCheck = { report: { ok: boolean; unprintedCount: number; items: number; kitchenLabels: unknown[] } | null; taxes?: { ok: boolean; problems: string[]; problemsFr?: string[]; defaultPercent: number } };
 
 /** Clover register check: kitchen printing labels and tax rates (read from Clover). */
-function cloverCheckSteps(ck: CloverCheck, t: (fr: string, en: string) => string): Step[] {
+function cloverCheckSteps(ck: CloverCheck, clover: ChannelsData['clover'], t: (fr: string, en: string) => string): Step[] {
   const out: Step[] = [];
-  const print = cloverPrintStep(ck.report, t);
+  const print = cloverPrintStep(ck.report, t, clover);
   if (print) out.push(print);
   if (ck.taxes?.ok) {
     out.push({ group: t('Plateformes', 'Platforms'), key: 'clover-tax', state: ck.taxes.problems.length ? 'todo' : 'done', title: t('Taxes dans Clover', 'Taxes in Clover'),
@@ -189,7 +189,7 @@ export default function GoLivePage() {
           if (k === 'uber_eats' && r?.configured && n) return uberDirectStep(r.label, ch.goLive?.uberDirect, t);
           return { group: t('Plateformes', 'Platforms'), key: k, state: r?.configured && n ? 'done' : 'todo', title: r?.label ?? k, body: !r?.configured ? `${t('Manque :', 'Missing:')} ${r?.missing.join(', ') || '—'}` : n ? t(`${n} magasin(s) jumelé(s).`, `${n} store(s) mapped.`) : t('Branché, mais aucun magasin jumelé.', 'Connected, but no store mapped.'), href: r?.configured ? '/stores/mapping' : '/settings/channels', cta: r?.configured ? t('Jumeler', 'Map') : t('Brancher', 'Connect') };
         }),
-        ...cloverCheckSteps(ck, t),
+        ...cloverCheckSteps(ck, ch.clover, t),
         ...cloverAppSteps(ch.clover, t),
         { group: t('Argent', 'Money'), key: 'fees', state: unconfirmed.length ? 'warn' : 'done', title: t('Plans de commission confirmés', 'Commission plans confirmed'), body: unconfirmed.length ? `${t('À confirmer :', 'To confirm:')} ${unconfirmed.map((k) => ready(k)?.label ?? k).join(', ')}` : t('Conformes à vos contrats.', 'Match your contracts.'), href: '/money/fees', cta: t('Vérifier', 'Check') },
         { group: t('Ouverture', 'Opening'), key: 'live', state: ch.liveEnabled ? 'done' : 'todo', title: t('Mode direct', 'Live mode'), body: ch.liveEnabled ? t('Les actions partent vers les plateformes.', 'Actions are sent to the platforms.') : t('Dernière étape : LIVE_CONNECTORS_GLOBAL_ENABLED=true, quand tout le reste est vert.', 'Last step: LIVE_CONNECTORS_GLOBAL_ENABLED=true, once everything else is green.'), href: '/settings/channels', cta: t('Voir', 'See') },

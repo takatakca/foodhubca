@@ -251,16 +251,24 @@ export function cloverStep(ch: CloverRoutingInput, t: T, locName: (code: string)
   return { ...base, state: configured ? 'done' : 'todo', body, cta: t('Brancher', 'Connect') };
 }
 
-export function cloverPrintStep(report: { ok: boolean; unprintedCount: number; items: number } | null, t: T): Step | null {
-  if (!report?.ok) return null;
+export function cloverPrintStep(report: { ok: boolean; unprintedCount: number; items: number } | null, t: T, clover: CloverRoutingInput['clover']): Step | null {
+  const knownMerchant = clover.missing.length === 0 || (clover.tokenMerchants ?? 0) > 0
+    || clover.app?.merchants.some((merchant) => merchant.status !== 'pending');
+  if (!report && !knownMerchant) return null;
+  const base = {
+    group: t('Plateformes', 'Platforms'), key: 'clover-print', title: t('Étiquettes d’impression Clover', 'Clover printer labels'),
+    href: '/settings/channels', cta: t('Vérifier', 'Review'),
+  };
+  const checkTicket = t('Vérifiez le ticket sur l’imprimante de la cuisine avec une commande d’essai autorisée.', 'Check the ticket on the kitchen printer with an authorized test order.');
+  if (!report?.ok) {
+    const unavailable = t('La couverture des étiquettes d’impression Clover est indisponible.', 'Clover printer label coverage is unavailable.');
+    return { ...base, state: 'todo', body: `${unavailable} ${checkTicket}` };
+  }
   const coverage = report.items === 0 ? t('Aucun article n’a été vérifié.', 'No items were checked.') : report.unprintedCount
     ? t(`${report.unprintedCount} article(s) sur ${report.items} n’ont pas d’étiquette d’imprimante.`, `${report.unprintedCount} of ${report.items} item(s) have no printer label.`)
     : t('Les articles vérifiés ont une étiquette d’imprimante.', 'The checked items have printer labels.');
   return {
-    group: t('Plateformes', 'Platforms'), key: 'clover-print', state: report.items === 0 || report.unprintedCount ? 'todo' : 'done',
-    title: t('Étiquettes d’impression Clover', 'Clover printer labels'),
-    body: `${coverage} ${t('Vérifiez le ticket sur l’imprimante de la cuisine avec une commande d’essai autorisée.', 'Check the ticket on the kitchen printer with an authorized test order.')}`,
-    href: '/settings/channels', cta: t('Vérifier', 'Review'),
+    ...base, state: report.items === 0 || report.unprintedCount ? 'todo' : 'done', body: `${coverage} ${checkTicket}`,
   };
 }
 

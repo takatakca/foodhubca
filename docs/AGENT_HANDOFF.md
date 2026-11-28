@@ -1,3 +1,11 @@
+## 2026-11-28 — Libellés Clover dans les pages suivantes
+
+Une page pleine de types de commande ou de moyens de paiement déclenche la lecture suivante pour le même marchand. Un échec, un résultat malformé ou une page répétée conserve les références déjà lues et fait reprendre la page de commandes si un reçu reste impossible à classer. Les titres, notes et libellés utilisables permettent de traiter les autres reçus. Une page terminale vide permet de terminer la lecture.
+
+Les cinq régressions ont été reproduites sur `a394105`. Les essais locaux vérifient la découverte d’un libellé après 200 entrées, la reprise après une deuxième page indisponible ou répétée et l’absence de doublon après reprise. La pagination et le tri côté fournisseur restent à observer dans un bac à sable Clover autorisé. [PR #223](https://github.com/takatakca/foodhubca/pull/223) · [Checklist #46](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Insertion complète d’une commande native Clover
 
 La réconciliation sur `cab173a` conserve l’insertion complète des commandes et la protection du débranchement Uber de #220. La validation du tri secondaire et des pages Clover reste à faire dans un bac à sable autorisé.

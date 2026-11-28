@@ -2,7 +2,7 @@
 
 L’avis signé garde le débranchement enregistré jusqu’à une activation explicite plus récente. Une activation en attente réserve l’envoi facultatif pour cette liaison et cette demande. La liaison, l’autorisation et la réservation sont relues avant chaque envoi, y compris après un renouvellement OAuth. Une écriture conditionnelle conserve les changements indépendants. Si Uber accepte la demande ou si son résultat reste incertain, la réservation empêche un nouvel envoi automatique pour la même activation.
 
-Les 54 essais ciblés utilisent un fournisseur simulé. Ils couvrent les avis simultanés, une réponse incertaine, un débranchement pendant la lecture ou la réponse, et un renouvellement après HTTP 401. Utiliser « Vérifier avec Uber » dans Magasins pour un avis arrivé avant l’enregistrement de l’activation ou une demande restée en revue. Les essais marchands restent suivis dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46).
+Les 56 essais ciblés utilisent un fournisseur simulé. Un nouvel avis signé peut fermer l’alerte d’un débranchement déclaré par Uber même si le statut de routage reste à confirmer. La réactivation automatique exige toujours une autorisation locale plus récente que le débranchement. Ils couvrent les avis simultanés, une réponse incertaine, un débranchement pendant la lecture ou la réponse, et un renouvellement après HTTP 401. Utiliser « Vérifier avec Uber » dans Magasins pour un avis arrivé avant l’enregistrement de l’activation ou une demande restée en revue. Les essais marchands restent suivis dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé Codex @ cloud · 2026-11-28
 

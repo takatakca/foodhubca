@@ -113,6 +113,8 @@ async function labelCatalog(mid: string, token: string, path: 'order_types' | 't
 
   const read = async (): Promise<LabelCatalog> => {
     let lastId: string | undefined;
+    let complete = true;
+    const ids = new Set<string>();
     for (let page = 0; page < MAX_LABEL_PAGES && !controller.signal.aborted; page++) {
       const query: Record<string, string> = { limit: String(LABEL_PAGE) };
       if (page) query.offset = String(page * (LABEL_PAGE - 1));
@@ -122,19 +124,16 @@ async function labelCatalog(mid: string, token: string, path: 'order_types' | 't
       // Re-check the preceding boundary. A deletion or an ignored offset must not hide an unread label.
       if (lastId !== undefined && String(rows[0]?.id ?? '') !== lastId) return incomplete;
 
-      let malformedLabel = false;
-      const ids = new Set<string>();
       for (const row of lastId === undefined ? rows : rows.slice(1)) {
         if (typeof row?.id !== 'string' && typeof row?.id !== 'number') return incomplete;
         const id = String(row.id);
-        if (!id.trim() || labels.has(id) || ids.has(id)) return incomplete;
+        if (!id.trim() || ids.has(id)) return incomplete;
         ids.add(id);
         const label = usableLabel(row.label) ?? usableLabel(row.labelKey);
-        if (label === undefined) malformedLabel = true;
+        if (label === undefined) complete = false;
         else labels.set(id, label);
       }
-      if (malformedLabel) return incomplete;
-      if (rows.length < LABEL_PAGE) return { labels, complete: true };
+      if (rows.length < LABEL_PAGE) return { labels, complete };
       lastId = String(rows.at(-1).id);
     }
     return incomplete;

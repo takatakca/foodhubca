@@ -331,6 +331,27 @@ describe('platform orders received through Clover', () => {
     expect(await repo.listOrders()).toHaveLength(3);
   });
 
+  it('can read a later catalogue page while a preceding label remains unavailable', async () => {
+    const now = Date.now();
+    const since = now - 10 * min;
+    const repo = getRepo();
+    await repo.setKv(sinceKey, since);
+    const firstPage = [{ id: 'UNLABELLED' }, ...Array.from({ length: 199 }, (_, index) => ({ id: `LABEL-${index}`, label: 'Sur place' }))];
+    labelResponse = (catalog, query) => catalog === 'order_types' ? Response.json({
+      elements: query.has('offset') ? [...firstPage.slice(-1), { id: 'LATER-LABEL', label: 'DoorDash' }] : firstPage,
+    }) : undefined;
+    cloverOrders = [
+      cloverOrder('UNRESOLVED', now - 5 * min, { title: 'Table 4', orderType: { id: 'UNLABELLED' }, payments: { elements: [] } }),
+      cloverOrder('IDENTIFIED', now - 5 * min, { title: 'Table 5', orderType: { id: 'LATER-LABEL' }, payments: { elements: [] } }),
+    ];
+
+    expect(await importCloverPlatformOrders(MID, { now })).toMatchObject({
+      imported: 1, posOrderIds: ['IDENTIFIED'], error: expect.stringContaining('current order page will be retried'),
+    });
+    expect(await repo.getKv(sinceKey)).toBe(since);
+    expect(await repo.findOrder('doordash', 'clover-UNRESOLVED')).toBeNull();
+  });
+
   it('treats the overlap alone after a full catalogue page as a complete read', async () => {
     const now = Date.now();
     const since = now - 10 * min;

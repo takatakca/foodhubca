@@ -85,7 +85,8 @@ async function carriesOrder(e: InboxEntry): Promise<{ placedAt?: string | null; 
   // A DoorDash sandbox test has no kitchen deadline (the sandbox handler never cooks and never throws): never cut off.
   if (e.sandbox) return null;
   const { doorDashSandboxReason } = await import('./doordash/sandbox');
-  if (await doorDashSandboxReason(body)) return null;
+  // An ambiguous DoorDash order can still be real. Keep its cutoff even if the processing read later succeeds.
+  if (await doorDashSandboxReason(body).catch(() => null)) return null;
   const { classifyDoorDash } = await import('./webhooks/doordash');
   const c = classifyDoorDash(body);
   return c.kind === 'order' ? { placedAt: c.order?.placedAt ?? null } : null;

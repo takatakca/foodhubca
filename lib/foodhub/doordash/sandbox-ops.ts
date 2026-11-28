@@ -2,7 +2,7 @@
 // real one gets (doorDashAdapter: confirm with prep_time, reject with DoorDash's failure codes, ready, merchant cancel,
 // menu push, item / option availability, store open / closed). Nothing here touches the orders table, Clover, the
 // printers, the kitchen screens, Watchtower, the activity feed or the reports: the test list lives in its own KV document
-// (doordash/sandbox.ts). The DoorDash calls are refused for any store that is not a listed test store.
+// (doordash/sandbox.ts). Each outbound test-order action checks current eligibility in the adapter.
 import crypto from 'node:crypto';
 import { doorDashAdapter } from '../adapters/doordash';
 import { menuWithAlcoholRules } from '../alcohol/rules';
@@ -54,7 +54,7 @@ export function sandboxAsStoredOrder(o: SandboxOrder, cfg: SandboxConfig, readyT
 }
 
 /** A new test order from DoorDash's Order Create (or the same order delivered again). */
-export async function recordSandboxOrder(n: NormalizedOrder, reason: string): Promise<{ order: SandboxOrder; duplicate: boolean; cancelledBefore: boolean }> {
+export async function recordSandboxOrder(n: NormalizedOrder, reason: string, storeIds: string[]): Promise<{ order: SandboxOrder; duplicate: boolean; cancelledBefore: boolean }> {
   const out = await updateSandboxState((s) => {
     const existing = findSandboxOrder(s, n.externalOrderId);
     if (existing && !existing.placeholder) {
@@ -64,9 +64,11 @@ export async function recordSandboxOrder(n: NormalizedOrder, reason: string): Pr
     const at = nowIso();
     // The raw payload is left out: the test list stays small (DoorDash's own payload is in the webhook inbox).
     const kept: NormalizedOrder = { ...n, raw: null };
+    const storeAliases = storeIds.filter((id) => id !== n.channelStoreId);
+    const receipt = { order: kept, displayId: n.displayId, storeId: n.channelStoreId, storeAliases, reason };
     const order: SandboxOrder = existing
-      ? { ...existing, placeholder: false, order: kept, displayId: n.displayId, storeId: n.channelStoreId, reason }
-      : { id: n.externalOrderId, clientOrderId: `${SANDBOX_CLIENT_PREFIX}${crypto.randomUUID().slice(0, 12)}`, displayId: n.displayId, storeId: n.channelStoreId, reason, status: 'received', order: kept, receivedAt: at, updatedAt: at, events: [] };
+      ? { ...existing, ...receipt, placeholder: false }
+      : { ...receipt, id: n.externalOrderId, clientOrderId: `${SANDBOX_CLIENT_PREFIX}${crypto.randomUUID().slice(0, 12)}`, status: 'received', receivedAt: at, updatedAt: at, events: [] };
     addSandboxEvent(order, `TEST order received (${reason}) — not sent to Clover, not printed, no kitchen alert.`);
     s.orders = [order, ...s.orders.filter((o) => o.id !== order.id)];
     addSandboxLog(s, { kind: 'order', text: `Test order #${n.displayId || n.externalOrderId.slice(0, 8)} received for store ${n.channelStoreId || '(none)'}`, storeId: n.channelStoreId || null });
@@ -85,7 +87,7 @@ const LABEL: Record<SandboxAction, string> = { confirm: 'Confirmed on DoorDash',
  * One DoorDash call on a test order: confirm (PATCH order success + prep_time), reject (PATCH fail + DoorDash's failure
  * reason and errors[]), ready (order_ready_for_pickup), cancel (merchant cancellation, only once DoorDash allowlisted it).
  */
-export async function runSandboxOrderAction(orderId: string, action: SandboxAction, opts: { reason?: string; reasonCode?: CancelReason; details?: string; by?: string } = {}): Promise<SandboxOutcome> {
+export async function runSandboxOrderAction(orderId: string, action: SandboxAction, opts: { reason?: string; reasonCode?: CancelReason; details?: string; by?: string; automatic?: boolean } = {}): Promise<SandboxOutcome> {
   const state = await readSandboxState();
   const o = findSandboxOrder(state, orderId, orderId);
   if (!o) return { ok: false, message: `No sandbox test order ${orderId}.` };
@@ -95,18 +97,24 @@ export async function runSandboxOrderAction(orderId: string, action: SandboxActi
     return { ok: false, message: `Not sent: store ${o.storeId} is protected. Food Hub never touches it.`, order: o };
   }
   const cfg = await readSandboxConfig();
+  const aliases = Array.isArray(o.storeAliases) ? o.storeAliases : [];
+  const storeIds = [o.storeId, o.order?.channelStoreId, ...aliases]
+    .filter((id): id is string => typeof id === 'string')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const sandbox = { storeIds, automatic: opts.automatic };
   let res: ChannelResult;
   if (action === 'confirm') {
     const prep = await prepFor(cfg.locationCode || null);
     const ready = new Date(Date.now() + prep.minutes * 60_000).toISOString();
-    res = await doorDashAdapter.acceptOrder(sandboxAsStoredOrder(o, cfg, ready), o.clientOrderId);
+    res = await doorDashAdapter.acceptOrder(sandboxAsStoredOrder(o, cfg, ready), o.clientOrderId, sandbox);
   } else if (action === 'reject') {
     const text = opts.reasonCode ? `${CANCEL_REASON_LABELS[opts.reasonCode]}${opts.details ? ` — ${opts.details}` : ''}` : opts.reason || 'Other';
-    res = await doorDashAdapter.denyOrder(sandboxAsStoredOrder(o, cfg), text);
+    res = await doorDashAdapter.denyOrder(sandboxAsStoredOrder(o, cfg), text, sandbox);
   } else if (action === 'ready') {
-    res = await doorDashAdapter.markReady(sandboxAsStoredOrder(o, cfg), o.clientOrderId);
+    res = await doorDashAdapter.markReady(sandboxAsStoredOrder(o, cfg), o.clientOrderId, sandbox);
   } else {
-    res = await doorDashAdapter.cancelOrder(sandboxAsStoredOrder(o, cfg), opts.reasonCode ?? 'other', opts.details);
+    res = await doorDashAdapter.cancelOrder(sandboxAsStoredOrder(o, cfg), opts.reasonCode ?? 'other', opts.details, sandbox);
   }
   const message = res.ok ? `${LABEL[action]}${opts.by ? ` (${opts.by})` : ''}` : `${LABEL[action]} — not done: ${res.message}`;
   const saved = await updateSandboxState((s) => {
@@ -124,7 +132,7 @@ export async function runSandboxOrderAction(orderId: string, action: SandboxActi
 export async function autoConfirmSandboxOrder(order: SandboxOrder): Promise<SandboxOutcome | null> {
   const cfg = await readSandboxConfig();
   if (!cfg.autoConfirm || order.status !== 'received') return null;
-  return runSandboxOrderAction(order.id, 'confirm', { by: 'automatic' });
+  return runSandboxOrderAction(order.id, 'confirm', { by: 'automatic', automatic: true });
 }
 
 /** The menu the test store gets, built exactly like a real publish / menu pull: location prices, 86s, alcohol rules, hours. */

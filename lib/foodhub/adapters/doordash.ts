@@ -9,8 +9,8 @@ import { getBrandMenu } from '../menu/shared';
 import { toDoorDashMenu } from '../menu/translate';
 import { localTimeLabel } from '../time';
 import { CANCEL_REASON_LABELS } from '../types';
-import type { CancelReason, ChannelAdapter, DoorDashOrderDetails, NormalizedOrder, OrderLine, PlatformState, StoredOrder } from '../types';
-import { doorDashIntegrationIsSandbox, doorDashSandboxSecretSet, doorDashSandboxStoreRefusal } from '../doordash/sandbox';
+import type { CancelReason, ChannelAdapter, ChannelResult, DoorDashOrderDetails, NormalizedOrder, OrderLine, PlatformState, StoredOrder } from '../types';
+import { doorDashIntegrationIsSandbox, doorDashSandboxSecretSet, doorDashSandboxStoreRefusal, mappedDoorDashStoreIds, readSandboxConfig, sandboxOrderConfigRefusal } from '../doordash/sandbox';
 import { blockedResult, buildReadiness, chunk } from './common';
 
 const KEY = 'doordash' as const;
@@ -19,6 +19,8 @@ const KEY = 'doordash' as const;
 export function doorDashMerchantCancelEnabled() {
   return process.env.DOORDASH_MERCHANT_CANCEL === 'true';
 }
+
+const MERCHANT_CANCEL_REFUSAL = 'DoorDash cancellations after accepting need DoorDash’s approval (allowlist) — cancel it on the DoorDash tablet / Order Manager, or ask your DoorDash account manager and set DOORDASH_MERCHANT_CANCEL=true.';
 
 const DD_CANCEL: Partial<Record<CancelReason, string>> = { out_of_stock: 'ITEM_OUT_OF_STOCK', store_closed: 'STORE_CLOSED', too_busy: 'KITCHEN_BUSY' };
 
@@ -126,12 +128,37 @@ function readiness() {
   });
 }
 
-function send(method: string, path: string, body?: unknown, okStatus: 'done' | 'queued' = 'done') {
+interface SandboxOrderSend {
+  storeIds: readonly string[];
+  automatic?: boolean;
+}
+
+function send(method: string, path: string, body?: unknown, okStatus: 'done' | 'queued' = 'done', sandbox?: SandboxOrderSend & { merchantCancel?: boolean }) {
   const r = readiness();
   if (!r.canSend) return Promise.resolve(blockedResult(KEY, r));
   // DoorDash's documented retry rules (doordash/retry.ts): 400 never, 429 reported with "try again in 1 minute",
   // 5xx backed off (twice) except POST, which is never repeated blindly (a second menu POST is a duplicate menu).
-  return withDoorDashRetry(() => callApi(KEY, `${base()}${path}`, { method, headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) }, okStatus), { method });
+  return withDoorDashRetry(async () => {
+    if (sandbox) {
+      const blocked = sandboxOrderConfigRefusal(sandbox.storeIds);
+      if (blocked) return result(KEY, 'blocked', blocked);
+      if (sandbox.automatic) {
+        const config = await readSandboxConfig({ requireRead: true }).catch(() => null);
+        if (!config) return result(KEY, 'blocked', 'Could not verify the automatic sandbox confirmation setting.');
+        if (!config.autoConfirm) return result(KEY, 'blocked', 'Automatic sandbox confirmation is off.');
+      }
+      const mapped = await mappedDoorDashStoreIds().catch(() => null);
+      if (!mapped) return result(KEY, 'blocked', 'Could not verify the current DoorDash store mappings.');
+      if (sandbox.storeIds.some((id) => mapped.has(id))) return result(KEY, 'blocked', 'The order names a DoorDash store mapped in Food Hub.');
+      // Recheck the settings after the reads and on every retry before building the current credentials.
+      const changed = sandboxOrderConfigRefusal(sandbox.storeIds);
+      if (changed) return result(KEY, 'blocked', changed);
+      const current = readiness();
+      if (!current.canSend) return blockedResult(KEY, current);
+      if (sandbox.merchantCancel && !doorDashMerchantCancelEnabled()) return result(KEY, 'blocked', MERCHANT_CANCEL_REFUSAL);
+    }
+    return callApi(KEY, `${base()}${path}`, { method, headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) }, okStatus);
+  }, { method });
 }
 
 /** Marketplace base URL, JWT headers and readiness, shared with the other DoorDash modules (lib/foodhub/doordash/). */
@@ -139,7 +166,14 @@ export const doorDashBase = () => base();
 export const doorDashHeaders = () => headers();
 export const doorDashReadiness = () => readiness();
 
-export const doorDashAdapter: ChannelAdapter = {
+interface DoorDashAdapter extends ChannelAdapter {
+  acceptOrder(order: StoredOrder, posRef?: string, sandbox?: SandboxOrderSend): Promise<ChannelResult>;
+  denyOrder(order: StoredOrder, reason: string, sandbox?: SandboxOrderSend): Promise<ChannelResult>;
+  markReady(order: StoredOrder, posRef?: string, sandbox?: SandboxOrderSend): Promise<ChannelResult>;
+  cancelOrder(order: StoredOrder, reason: CancelReason, details?: string, sandbox?: SandboxOrderSend): Promise<ChannelResult>;
+}
+
+export const doorDashAdapter: DoorDashAdapter = {
   key: KEY,
   label: 'DoorDash (direct)',
   readiness,
@@ -149,14 +183,14 @@ export const doorDashAdapter: ChannelAdapter = {
     return checkSharedSecret(h, 'DOORDASH_WEBHOOK_SECRET', ['authorization', 'x-takatak-token']);
   },
   // prep_time = when the order will be ready (UTC), from the location's normal/busy prep time.
-  acceptOrder: (order, posRef) => send('PATCH', `/api/v1/orders/${encodeURIComponent(order.externalOrderId)}`, {
+  acceptOrder: (order, posRef, sandbox) => send('PATCH', `/api/v1/orders/${encodeURIComponent(order.externalOrderId)}`, {
     merchant_supplied_id: posRef || order.id,
     order_status: 'success',
     ...(order.timeline?.readyTarget ? { prep_time: new Date(order.timeline.readyTarget).toISOString() } : {}),
-  }),
+  }, 'done', sandbox),
   // Reject: DoorDash's documented failure_reason strings + item-level errors[] (codes from the order integration
   // guide), so fewer than 15% of failures land in DoorDash's "Other / vague" bucket (detailed error spec).
-  async denyOrder(order, reason) {
+  async denyOrder(order, reason, sandbox) {
     let unavailable = new Set<string>();
     try {
       const menu = order.brandName ? await getBrandMenu(order.brandName) : null;
@@ -166,23 +200,23 @@ export const doorDashAdapter: ChannelAdapter = {
       merchant_supplied_id: order.posOrderId || order.id,
       order_status: 'fail',
       ...doorDashFailure(order, reason, unavailable),
-    });
+    }, 'done', sandbox);
   },
-  markReady: (order, posRef) => send('PATCH', `/api/v1/orders/${encodeURIComponent(order.externalOrderId)}/events/order_ready_for_pickup`, {
+  markReady: (order, posRef, sandbox) => send('PATCH', `/api/v1/orders/${encodeURIComponent(order.externalOrderId)}/events/order_ready_for_pickup`, {
     merchant_supplied_id: posRef || order.posOrderId || order.id,
-  }),
+  }, 'done', sandbox),
   // Merchant order cancellation: PATCH /api/v1/orders/{id}/cancellation — only for integrations DoorDash allowlisted
   // (ask your DoorDash technical account manager), so it is offered only with DOORDASH_MERCHANT_CANCEL=true.
   // DoorDash then deactivates the store for STORE_CLOSED (12 h) or KITCHEN_BUSY (15 min).
-  async cancelOrder(order, reason, details) {
+  async cancelOrder(order, reason, details, sandbox) {
     if (!doorDashMerchantCancelEnabled()) {
-      return result(KEY, 'blocked', 'DoorDash cancellations after accepting need DoorDash’s approval (allowlist) — cancel it on the DoorDash tablet / Order Manager, or ask your DoorDash account manager and set DOORDASH_MERCHANT_CANCEL=true.');
+      return result(KEY, 'blocked', MERCHANT_CANCEL_REFUSAL);
     }
     const code = DD_CANCEL[reason] ?? 'OTHER';
     const res = await send('PATCH', `/api/v1/orders/${encodeURIComponent(order.externalOrderId)}/cancellation`, {
       cancel_reason: code,
       ...(details?.trim() ? { cancel_details: details.trim().slice(0, 200) } : {}),
-    });
+    }, 'done', sandbox && { ...sandbox, merchantCancel: true });
     if (!res.ok && (res.httpStatus === 401 || res.httpStatus === 403)) {
       return result(KEY, 'blocked', 'DoorDash refused the cancellation: this integration is not allowlisted for merchant cancellations yet — cancel it on the DoorDash tablet, and ask your DoorDash technical account manager.', { httpStatus: res.httpStatus });
     }

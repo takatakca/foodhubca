@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
   // Order Cart Validation is a question DoorDash waits on: answered here, never stored.
   if (isCartValidation(body)) return cartValidationResponse(body, { sandboxAuth });
   const c = classifyDoorDash(body);
-  // Sandbox or not is decided NOW and saved on the inbox entry: a retry or a Replay after DOORDASH_ENV changed stays a test.
+  // Keep confirmed sandbox evidence with the receipt. If mappings are unavailable, save the payload and let processing retry the decision.
   const sandbox = sandboxAuth ? SANDBOX_AUTH_REASON : await doorDashSandboxReason(body).catch(() => null);
   if (!(await saveThenProcess({ channel: 'doordash', kind: 'doordash', body, reference: c.reference, sandbox }))) return retryLater('doordash');
   return NextResponse.json({ ok: true, ...(c.kind === 'unparsed' ? { stored: 'unparsed' } : {}) }, { status: c.httpStatus });

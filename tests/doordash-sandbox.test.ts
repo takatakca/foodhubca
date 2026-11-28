@@ -7,13 +7,14 @@ import { refreshDoorDashReport, requestDoorDashReport, REPORT_REQUESTS } from '.
 import { setRetailFulfillmentCapacity } from '../lib/foodhub/doordash/retail';
 import { setDoorDashStoreStatus } from '../lib/foodhub/doordash/stores';
 import { validateDoorDashCart } from '../lib/foodhub/doordash/ocv';
-import { INBOX, getInboxEntry, receiveWebhook, runInboxEntry, type InboxEntry } from '../lib/foodhub/inbox';
+import { INBOX, getInboxEntry, receiveWebhook, runInboxEntry, sweepInbox, type InboxEntry } from '../lib/foodhub/inbox';
 import { setDoorDashSleep } from '../lib/foodhub/doordash/retry';
 import {
-  SANDBOX_STATE_KEY, doorDashIntegrationIsSandbox, doorDashSandboxActive, doorDashSandboxReason, doorDashSandboxReasonSync, doorDashSandboxStatus,
-  doorDashSandboxStoreIds, isDoorDashTestStore, readSandboxState, writeSandboxConfig,
+  SANDBOX_CONFIG_KEY, SANDBOX_IDS, SANDBOX_STATE_KEY, doorDashIntegrationIsSandbox, doorDashSandboxActive, doorDashSandboxReason, doorDashSandboxReasonSync, doorDashSandboxStatus,
+  doorDashSandboxStoreIds, isDoorDashTestStore, readSandboxState, writeSandboxConfig, writeSandboxState,
 } from '../lib/foodhub/doordash/sandbox';
 import { clearSandboxTests, pushSandboxMenu, runSandboxOrderAction, setSandboxItem, setSandboxStoreOnline } from '../lib/foodhub/doordash/sandbox-ops';
+import * as prep from '../lib/foodhub/prep';
 import { getRepo } from '../lib/foodhub/repo';
 import { handleDoorDashWebhook } from '../lib/foodhub/webhooks/doordash';
 import { listIncidents, runWatch } from '../lib/foodhub/watch/engine';
@@ -49,7 +50,7 @@ const cloverCalls = () => calls.filter((c) => c.host === 'api.clover.test');
 const ENV = ['DOORDASH_DEVELOPER_ID', 'DOORDASH_KEY_ID', 'DOORDASH_SIGNING_SECRET', 'DOORDASH_PROVIDER_TYPE', 'DOORDASH_WEBHOOK_SECRET', 'DOORDASH_ENV', 'DOORDASH_SANDBOX_STORE_IDS',
   'DOORDASH_MERCHANT_CANCEL', 'LIVE_CONNECTORS_GLOBAL_ENABLED', 'FOODHUB_FORCE_MEMORY', 'FOODHUB_RETRY_TIMER', 'CLOVER_BASE_URL', 'CLOVER_MERCHANT_ID', 'CLOVER_ACCESS_TOKEN',
   'FOODHUB_MENU_LOCKED_STORES', 'FOODHUB_VIA_CLOVER', 'CLOVER_MERCHANT_TOKENS', 'FOODHUB_POS_INJECTION', 'CLOVER_CLIENT_ID', 'DOORDASH_SANDBOX_WEBHOOK_SECRET', 'DASHBOARD_PASSWORD',
-  'DOORDASH_REPORTS_DEVELOPER_ID', 'DOORDASH_REPORTS_KEY_ID', 'DOORDASH_REPORTS_SIGNING_SECRET'];
+  'DOORDASH_BASE_URL', 'DOORDASH_REPORTS_DEVELOPER_ID', 'DOORDASH_REPORTS_KEY_ID', 'DOORDASH_REPORTS_SIGNING_SECRET'];
 const saved: Record<string, string | undefined> = {};
 
 beforeEach(() => {
@@ -64,6 +65,7 @@ beforeEach(() => {
   mockFetch();
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   setDoorDashSleep();
   for (const k of ENV) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
@@ -139,6 +141,13 @@ describe('detection', () => {
     expect(doorDashSandboxReasonSync(marked, {})).toBeNull();
     expect(doorDashSandboxReasonSync(marked, { DOORDASH_SANDBOX_STORE_IDS: 'sbx-1' })).toMatch(/provider_type/);
     expect(doorDashSandboxReasonSync({ external_order_id: 'o', client_order_id: 'takatak-test-abc' }, {})).toMatch(/client_order_id/);
+  });
+
+  it('does not require a mapping read for an ordinary order with no listed store ID', async () => {
+    process.env.DOORDASH_SANDBOX_STORE_IDS = 'sbx-1';
+    const mapping = vi.spyOn(getRepo(), 'listStores').mockRejectedValue(new Error('Synthetic mapping read outage'));
+    expect(await doorDashSandboxReason(ddOrder({}, 'unlisted-store'))).toBeNull();
+    expect(mapping).not.toHaveBeenCalled();
   });
 
   it('Po Poulet NDG (27982486) can never be a test store', () => {
@@ -219,6 +228,8 @@ describe('a sandbox order: saved as TEST, DoorDash flow as for real, nothing els
     process.env.DOORDASH_SANDBOX_STORE_IDS = 'sbx-1';
     await realStore();
     await handleDoorDashWebhook(ddOrder());
+    expect(doordashCalls()).toEqual([]);
+    expect((await readSandboxState()).orders[0].status).toBe('received');
     expect(await getRepo().listOrders({ since: new Date(Date.now() - 86400_000).toISOString(), limit: 50 })).toEqual([]);
     await handleDoorDashWebhook(ddOrder({ id: 'dd-real-1' }, 'dd-real'));
     const real = await getRepo().listOrders({ since: new Date(Date.now() - 86400_000).toISOString(), limit: 50 });
@@ -227,6 +238,141 @@ describe('a sandbox order: saved as TEST, DoorDash flow as for real, nothing els
     // A DoorDash cancel naming the test order (by our client_order_id) is still recognised as a test.
     const sbx = (await readSandboxState()).orders[0];
     expect(await doorDashSandboxReason({ external_order_id: '', client_order_id: sbx.clientOrderId })).toBeTruthy();
+  });
+});
+
+describe('sandbox order actions check current eligibility at send time', () => {
+  it.each(['confirm', 'reject', 'ready', 'cancel'] as const)('blocks %s with production credentials despite the retained test allowlist', async (action) => {
+    sandboxOn({ DOORDASH_MERCHANT_CANCEL: 'true' });
+    if (action === 'confirm' || action === 'reject') await writeSandboxConfig({ autoConfirm: false });
+    await handleDoorDashWebhook(ddOrder());
+    const before = (await readSandboxState()).orders[0].status;
+    calls.length = 0;
+    process.env.DOORDASH_ENV = 'production';
+    expect((await runSandboxOrderAction('dd-test-1', action)).ok).toBe(false);
+    expect(doordashCalls()).toEqual([]);
+    expect((await readSandboxState()).orders[0].status).toBe(before);
+  });
+
+  it('allows manual confirmation of a legacy receipt with a listed, unmapped location', async () => {
+    sandboxOn();
+    await writeSandboxConfig({ autoConfirm: false });
+    await handleDoorDashWebhook(ddOrder());
+    const state = await readSandboxState();
+    delete state.orders[0].storeAliases;
+    await writeSandboxState(state);
+    expect((await runSandboxOrderAction('dd-test-1', 'confirm')).ok).toBe(true);
+    expect(doordashCalls()[0].body).toMatchObject({ order_status: 'success' });
+  });
+
+  it.each(['removed from the allowlist', 'mapped by location ID', 'mapped by DoorDash ID', 'mapping lookup failed'])('blocks confirmation when the store is %s', async (scenario) => {
+    sandboxOn();
+    await writeSandboxConfig({ autoConfirm: false });
+    await handleDoorDashWebhook(ddOrder({ store: { merchant_supplied_id: 'sbx-1', id: 'test-platform' } }));
+    const repo = getRepo();
+    if (scenario === 'removed from the allowlist') process.env.DOORDASH_SANDBOX_STORE_IDS = 'other-test';
+    if (scenario === 'mapped by location ID') await repo.upsertStore({ ...await realStore(), channelStoreId: 'sbx-1' });
+    if (scenario === 'mapped by DoorDash ID') await repo.upsertStore({ ...await realStore(), meta: { platformStoreId: 'test-platform' } });
+    if (scenario === 'mapping lookup failed') vi.spyOn(repo, 'listStores').mockRejectedValueOnce(new Error('unavailable'));
+    expect((await runSandboxOrderAction('dd-test-1', 'confirm')).ok).toBe(false);
+    expect(doordashCalls()).toEqual([]);
+    expect((await readSandboxState()).orders[0].status).toBe('received');
+  });
+
+  it('accepts a current DoorDash store alias and blocks it if the store becomes protected', async () => {
+    sandboxOn({ DOORDASH_SANDBOX_STORE_IDS: 'test-platform' });
+    await handleDoorDashWebhook(ddOrder({ store: { merchant_supplied_id: 'test-location', id: 'test-platform' } }));
+    expect((await readSandboxState()).orders[0].status).toBe('confirmed');
+    expect(doordashCalls()).toHaveLength(1);
+    process.env.FOODHUB_MENU_LOCKED_STORES = 'doordash:test-platform';
+    const ready = await runSandboxOrderAction('dd-test-1', 'ready');
+    expect(ready.ok).toBe(false);
+    expect(ready.message).toMatch(/protected/);
+    expect(doordashCalls()).toHaveLength(1);
+  });
+
+  it('keeps a sandbox receipt when only the envelope names a listed store', async () => {
+    sandboxOn();
+    await handleDoorDashWebhook({
+      ...ddOrder({}, 'unlisted-location'),
+      store: { merchant_supplied_id: 'sbx-1' },
+      reference: 'takatak-sbx-1-1700000000000',
+    });
+    expect(doordashCalls()).toEqual([]);
+    expect((await readSandboxState()).orders[0].status).toBe('received');
+  });
+
+  it('checks the merchant cancellation permission after reading mappings', async () => {
+    sandboxOn({ DOORDASH_MERCHANT_CANCEL: 'true' });
+    await handleDoorDashWebhook(ddOrder());
+    calls.length = 0;
+    vi.spyOn(getRepo(), 'listStores').mockImplementationOnce(async () => {
+      delete process.env.DOORDASH_MERCHANT_CANCEL;
+      return [];
+    });
+    expect((await runSandboxOrderAction('dd-test-1', 'cancel')).ok).toBe(false);
+    expect(doordashCalls()).toEqual([]);
+    expect((await readSandboxState()).orders[0].status).toBe('confirmed');
+  });
+
+  it('uses the auto-confirm setting after waiting for the prep time', async () => {
+    sandboxOn();
+    const prepFor = prep.prepFor;
+    vi.spyOn(prep, 'prepFor').mockImplementationOnce(async (location) => {
+      await writeSandboxConfig({ autoConfirm: false });
+      return prepFor(location);
+    });
+    await handleDoorDashWebhook(ddOrder());
+    expect(doordashCalls()).toEqual([]);
+    expect((await readSandboxState()).orders[0].status).toBe('received');
+  });
+
+  it('keeps the receipt when the auto-confirm setting cannot be verified', async () => {
+    sandboxOn();
+    vi.spyOn(prep, 'prepFor').mockImplementationOnce(async () => {
+      vi.spyOn(getRepo(), 'getKv').mockRejectedValueOnce(new Error(`${SANDBOX_CONFIG_KEY} unavailable`));
+      return { ...prep.DEFAULT_PREP, minutes: prep.DEFAULT_PREP.normal };
+    });
+    await handleDoorDashWebhook(ddOrder());
+    expect(doordashCalls()).toEqual([]);
+    expect((await readSandboxState()).orders[0].status).toBe('received');
+  });
+
+  it('checks the current allowlist after waiting for the rejection menu', async () => {
+    sandboxOn();
+    await writeSandboxConfig({ autoConfirm: false, brandName: menu.brandName });
+    await handleDoorDashWebhook(ddOrder());
+    vi.spyOn(getRepo(), 'getMenu').mockImplementationOnce(async () => {
+      await Promise.resolve();
+      process.env.DOORDASH_SANDBOX_STORE_IDS = 'other-test';
+      return menu;
+    });
+    expect((await runSandboxOrderAction('dd-test-1', 'reject')).ok).toBe(false);
+    expect(doordashCalls()).toEqual([]);
+  });
+
+  it('checks the mode again after waiting for current store mappings', async () => {
+    sandboxOn();
+    await writeSandboxConfig({ autoConfirm: false });
+    await handleDoorDashWebhook(ddOrder());
+    vi.spyOn(getRepo(), 'listStores').mockImplementationOnce(async () => {
+      await Promise.resolve();
+      process.env.DOORDASH_ENV = 'production';
+      return [];
+    });
+    expect((await runSandboxOrderAction('dd-test-1', 'confirm')).ok).toBe(false);
+    expect(doordashCalls()).toEqual([]);
+  });
+
+  it('does not send a second PATCH after a sandbox request fails and the environment changes during retry backoff', async () => {
+    sandboxOn();
+    await writeSandboxConfig({ autoConfirm: false });
+    await handleDoorDashWebhook(ddOrder());
+    vi.mocked(fetch).mockResolvedValueOnce(json({}, 503));
+    setDoorDashSleep(async () => { process.env.DOORDASH_ENV = 'production'; });
+    expect((await runSandboxOrderAction('dd-test-1', 'confirm')).ok).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect((await readSandboxState()).orders[0].status).toBe('received');
   });
 });
 
@@ -345,6 +491,66 @@ const settle = async () => {
 };
 
 describe('the sandbox decision is taken when the webhook arrives (inbox tag)', () => {
+  it('keeps an ambiguous store-alias receipt for recovery until real mappings can be read', async () => {
+    Object.assign(process.env, { DOORDASH_ENV: 'production', DOORDASH_SANDBOX_STORE_IDS: 'listed-alias' });
+    const repo = getRepo();
+    const store = await realStore();
+    await repo.updateStore(store.id, { meta: { platformStoreId: 'listed-alias' } });
+    const body = ddOrder({ id: 'dd-mapping-outage', store: { merchant_supplied_id: 'dd-real', id: 'listed-alias' } });
+    const mapping = vi.spyOn(repo, 'listStores').mockRejectedValue(new Error('Synthetic mapping read outage'));
+
+    expect((await postWebhook(body)).status).toBe(202);
+    await settle();
+    const [entry] = await inboxEntries();
+    expect.soft(entry).toMatchObject({ body, status: 'failed', attempts: 1, nextAt: expect.any(String), lastError: expect.stringContaining('store mappings are unavailable') });
+    expect.soft(entry.sandbox).toBeUndefined();
+    expect.soft(await repo.getDoc(SANDBOX_IDS, 'order:dd-mapping-outage')).toBeNull();
+    expect.soft((await readSandboxState()).orders).toEqual([]);
+    expect.soft(await repo.findOrder('doordash', 'dd-mapping-outage')).toBeNull();
+    expect.soft(calls).toEqual([]);
+
+    mapping.mockRestore();
+    if (!entry.nextAt) return;
+    const dueAt = Date.parse(entry.nextAt) + 1;
+    expect(await sweepInbox({ now: dueAt })).toMatchObject({ processed: 1, failed: 0 });
+    expect(await sweepInbox({ now: dueAt + 1 })).toMatchObject({ processed: 0, failed: 0 });
+    expect(await getInboxEntry(entry.id)).toMatchObject({ status: 'done', orderId: expect.any(String) });
+    expect(await repo.findOrder('doordash', 'dd-mapping-outage')).toMatchObject({ locationCode: store.locationCode });
+    expect(cloverCalls().filter((call) => call.path.endsWith('/atomic_order/orders'))).toHaveLength(1);
+    expect(await repo.getDoc(SANDBOX_IDS, 'order:dd-mapping-outage')).toBeNull();
+  });
+
+  it('does not bypass the real order answer window when only the cutoff mapping read fails', async () => {
+    Object.assign(process.env, { DOORDASH_ENV: 'production', DOORDASH_SANDBOX_STORE_IDS: 'dd-real' });
+    await realStore();
+    const old = new Date(Date.now() - 5 * 60_000).toISOString();
+    const body = ddOrder({ id: 'dd-expired-outage', created_at: old }, 'dd-real');
+    const entry = await receiveWebhook({ channel: 'doordash', kind: 'doordash', body, receivedAt: old });
+    const repo = getRepo();
+    vi.spyOn(repo, 'listStores').mockRejectedValueOnce(new Error('Synthetic mapping read outage'));
+
+    expect(await runInboxEntry(entry.id)).toMatchObject({ status: 'failed', attempts: 0, nextAt: null, lastError: expect.stringContaining('answer window') });
+    expect(await repo.findOrder('doordash', 'dd-expired-outage')).toBeNull();
+    expect(await repo.getDoc(SANDBOX_IDS, 'order:dd-expired-outage')).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it.each(['sandbox integration', 'test client order ID', 'sandbox authorization'] as const)('keeps deterministic %s classification during a mapping read outage', async (signal) => {
+    Object.assign(process.env, { DOORDASH_ENV: signal === 'sandbox integration' ? 'sandbox' : 'production', DOORDASH_SANDBOX_STORE_IDS: 'dd-real', DOORDASH_SANDBOX_WEBHOOK_SECRET: 'dd-sandbox-secret' });
+    await realStore();
+    vi.spyOn(getRepo(), 'listStores').mockRejectedValue(new Error('Synthetic mapping read outage'));
+    const body = ddOrder({ id: 'dd-known-test', ...(signal === 'test client order ID' ? { client_order_id: 'takatak-test-fixture' } : {}) }, 'dd-real');
+    const auth = signal === 'sandbox authorization' ? 'dd-sandbox-secret' : 'dd-secret';
+    const reason = signal === 'sandbox authorization' ? /sandbox webhook secret/ : signal === 'sandbox integration' ? /DOORDASH_ENV=sandbox/ : /client_order_id/;
+
+    expect((await postWebhook(body, auth)).status).toBe(202);
+    await settle();
+    expect((await inboxEntries())[0]).toMatchObject({ status: 'done', sandbox: expect.stringMatching(reason) });
+    expect((await readSandboxState()).orders).toMatchObject([{ id: 'dd-known-test', status: 'received' }]);
+    expect(await getRepo().findOrder('doordash', 'dd-known-test')).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
   it('a Replay after DOORDASH_ENV was removed stays a test: no orders row, no Clover call', async () => {
     sandboxOn();
     expect((await postWebhook(ddOrder())).status).toBe(202);
@@ -369,7 +575,8 @@ describe('the sandbox decision is taken when the webhook arrives (inbox tag)', (
     const out = await runInboxEntry(e.id);
     expect(out?.status).toBe('done');
     expect(out?.result).toMatch(/sandbox test order/);
-    expect((await readSandboxState()).orders.map((o) => o.id)).toEqual(['dd-sbx-7']);
+    expect((await readSandboxState()).orders).toMatchObject([{ id: 'dd-sbx-7', status: 'received' }]);
+    expect(doordashCalls()).toEqual([]);
     expect(await getRepo().listOrders({ since: since(), limit: 50 })).toEqual([]);
     expect(cloverCalls()).toEqual([]);
   });
@@ -421,7 +628,8 @@ describe('the Sandbox subscription has its own Authorization value (DOORDASH_SAN
     expect((await postWebhook(ddOrder({ id: 'dd-sbx-9' }, 'dd-real'), 'dd-sandbox-secret')).status).toBe(202);
     await settle();
     expect((await inboxEntries())[0].sandbox).toMatch(/sandbox webhook secret/);
-    expect((await readSandboxState()).orders.map((o) => o.id)).toEqual(['dd-sbx-9']);
+    expect((await readSandboxState()).orders).toMatchObject([{ id: 'dd-sbx-9', status: 'received' }]);
+    expect(doordashCalls()).toEqual([]);
     expect(await getRepo().listOrders({ since: since(), limit: 50 })).toEqual([]);
     expect(cloverCalls()).toEqual([]);
     // The production value still works as before, and anything else is 401.

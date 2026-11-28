@@ -45,6 +45,7 @@ function oldestInboxEntries(docs: Doc<InboxEntry>[], limit: number): InboxEntry[
 
 type StoreSnapshot = Pick<ChannelStore, 'channel' | 'channelStoreId' | 'locationCode' | 'updatedAt' | 'meta' | 'cloverMerchantId'>
   & Partial<Pick<ChannelStore, 'brandName'>>;
+type InitialOrderState = Pick<StoredOrder, 'status' | 'posOrderId' | 'timeline'>;
 type JobReferenceFilter = Partial<Pick<FoodHubJob, 'kind' | 'channel'>> & {
   reason?: string;
   listedStoreId?: string;
@@ -57,7 +58,7 @@ export class KvUpdateConflict extends Error {}
 
 export interface FoodHubRepo {
   mode: 'supabase' | 'memory';
-  insertOrderIfNew(order: NormalizedOrder & Pick<StoredOrder, 'locationCode' | 'timeline' | 'posError'> & { createdAt?: string }): Promise<{ order: StoredOrder; isNew: boolean }>;
+  insertOrderIfNew(order: NormalizedOrder & Pick<StoredOrder, 'locationCode' | 'timeline' | 'posError'> & { createdAt?: string }, initialState?: InitialOrderState): Promise<{ order: StoredOrder; isNew: boolean }>;
   getOrder(id: string): Promise<StoredOrder | null>;
   findOrder(channel: ChannelKey, externalOrderId: string): Promise<StoredOrder | null>;
   updateOrder(id: string, patch: Partial<StoredOrder>): Promise<StoredOrder | null>;
@@ -145,12 +146,12 @@ function memState(): MemState {
 
 const memoryRepo: FoodHubRepo = {
   mode: 'memory',
-  async insertOrderIfNew(order) {
+  async insertOrderIfNew(order, initialState = { status: 'new' }) {
     const s = memState();
     for (const o of s.orders.values()) {
       if (o.channel === order.channel && o.externalOrderId === order.externalOrderId) return { order: o, isNew: false };
     }
-    const stored: StoredOrder = { ...order, id: crypto.randomUUID(), status: 'new', createdAt: order.createdAt ?? nowIso(), updatedAt: nowIso() };
+    const stored: StoredOrder = { ...order, ...initialState, id: crypto.randomUUID(), createdAt: order.createdAt ?? nowIso(), updatedAt: nowIso() };
     s.orders.set(stored.id, stored);
     return { order: stored, isNew: true };
   },
@@ -473,11 +474,14 @@ function supabaseRepo(): FoodHubRepo {
   const db = createServiceClient();
   const repo: FoodHubRepo = {
     mode: 'supabase',
-    async insertOrderIfNew(order) {
+    async insertOrderIfNew(order, initialState = { status: 'new' }) {
       const existing = await repo.findOrder(order.channel, order.externalOrderId);
       if (existing) return { order: existing, isNew: false };
       const { createdAt, timeline, posError, ...rest } = order;
-      const row: Row = { ...orderToRow({ ...rest, status: 'new', timeline, ...(posError === undefined ? {} : { posError }) }), data: rest };
+      const row: Row = {
+        ...orderToRow({ ...rest, timeline, ...(posError === undefined ? {} : { posError }), ...initialState }),
+        data: rest,
+      };
       if (createdAt) row.created_at = createdAt;
       const res = await db.from('fh_orders').insert(row).select('*').single();
       if (res.error) {

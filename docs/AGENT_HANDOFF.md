@@ -1,3 +1,11 @@
+## 2026-11-28 — Mise en pause pendant la réservation d’un palier Watchtower
+
+Watchtower restitue une réservation dont la vérification finale constate que l’opérateur a mis en sourdine ou pris en charge l’incident avant toute demande téléphonique ou SMS. La prochaine détection admissible peut reprendre le même palier. La libération et la clôture comparent la réservation exacte, y compris après un retour incertain de la base. Les réservations anciennes restent lisibles et celles des demandes déjà parties conservent leurs reçus et leur déduplication.
+
+Les essais revérifient la mise en sourdine d’une tablette et la prise en charge d’un relais avec fournisseurs simulés. La preuve physique reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Reprise d’une livraison confirmée avant la clôture de la commande
 
 Un avis signé « livré » est acquitté après l’écriture de la livraison et la réconciliation de la commande. Une erreur laisse le reçu réessayable. Le rejeu, l’actualisation manuelle et le passage de livraison des deux derniers jours peuvent clôturer la commande ouverte qui porte toujours cette réservation. La même écriture enregistre le statut et un seul événement de clôture. Elle compare la révision de la commande, y compris lorsque la donnée antérieure n’en a pas, et conserve une annulation ou une réservation de remplacement. Un nouvel appel de livreur est bloqué si la réservation liée indique déjà la remise.

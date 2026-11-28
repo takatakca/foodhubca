@@ -1,3 +1,9 @@
+## 2026-11-28 — Diagnostic des retenues dans le contrôle de santé Clover
+
+Le détail de santé du propriétaire et du cron distingue les retenues du catalogue des autres commandes ouvertes dont le reçu Clover reste à confirmer. Les compteurs décrivent les commandes examinées par le contrôle existant. Quand le contrôle Clover est en échec, la réponse HTTP 503 et le seuil de publication demeurent inchangés. Vérifier la commande dans le portail et la cuisine avant une relance explicite sur la version qui permet la reprise. [Checklist marchande](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-26 — Paiement Clover après déplacement d’une liaison
 
 La réconciliation locale de #183 sur `86d190c` conserve les références par magasin de #178 pour la saisie, la reprise, l’import et le paiement Clover. Les 161 essais ciblés couvrent aussi le règlement et l’impression sur la caisse confirmée et le contrôle manuel d’une liaison Uber Eats. Les réponses des fournisseurs sont simulées. La CI du SHA réconcilié et la réception marchande restent à vérifier avant publication.

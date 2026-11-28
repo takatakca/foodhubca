@@ -18,7 +18,8 @@ export async function GET(req: Request) {
   const cron = Boolean(process.env.CRON_SECRET) && safeEqual(bearer, process.env.CRON_SECRET!);
   const actor = cron ? null : await getActor(req).catch(() => null);
   const detailed = cron || Boolean(actor);
-  const h = await (detailed ? buildHealth({ includeWatchBackgroundCompletion: true }) : cachedHealth()).catch((error) => {
+  const includeCloverRoutingTriage = cron || (actor?.role === 'owner' && actor.locations.length === 0);
+  const h = await (detailed ? buildHealth({ includeWatchBackgroundCompletion: true, includeCloverRoutingTriage }) : cachedHealth()).catch((error) => {
     console.error('[foodhub] health check crashed —', error instanceof Error ? error.message : error);
     return { status: 'down' as const, at: new Date().toISOString() };
   });

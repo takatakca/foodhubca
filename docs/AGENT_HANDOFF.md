@@ -1,3 +1,11 @@
+## 2026-11-28 — Réconciliation du signal de lecture Android sur le serveur actuel
+
+La PR #226 reprend les commits de #219 et le serveur `cab173a`. Le signal de lecture reste associé à la cuisine et à l’inscription de la tablette. Les protections de la liaison Uber de #220 et les règles des réservations d’impression de #219 sont conservées.
+
+Les 65 tests ciblés couvrent la lecture et la réservation des tickets, le signal Android et la liaison Uber concurrente. Le parcours compilé, la CI de la tête exacte et le paquet Android restent à vérifier après cette réconciliation. Suivre l’ordre de mise en service de #219 et observer le ticket et la sonnerie dans un essai autorisé. [PR #219](https://github.com/takatakca/foodhubca/pull/219) · [Checklist #46](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Signal du service Android de la file d’impression
 
 Le signalement de lecture de la file d’impression utilise le cookie signé de la tablette et la cuisine de son inscription actuelle. Il reste séparé du signal d’écran, du son, de la visibilité et des décisions de relève. Réglages → Tablettes affiche l’heure du signalement associé à la cuisine actuelle et laisse l’état d’écran lisible si ce relevé est indisponible. Après un déplacement, un signalement tardif de l’ancienne cuisine est écarté de l’affichage.
@@ -43,6 +51,12 @@ Une reprise conserve tous les tickets déjà traités dans sa fenêtre active, y
 Après une coupure, le flux peut contenir plus de 50 tickets. L’application parcourt chaque lot à partir d’une borne fixe et avance sa date de reprise après le dernier lot traité. Après un redémarrage en cours de traitement, elle reprend la fenêtre enregistrée et conserve les protections existantes contre les doublons. Chaque lot vérifie le périmètre de cuisine et de tablette.
 
 Les essais locaux couvrent 51 commandes à la même heure, la séparation des cuisines, un jeton invalide et la reprise du curseur. Les règles de la tablette passent les tests Kotlin sur la JVM. Publier le serveur d’abord et confirmer son SHA exact avec `/api/release` avant de distribuer le nouveau paquet Android. Si l’ancien serveur renvoie un lot de 50 sans signaler la pagination, la tablette conserve sa date de reprise. La confirmation sur l’appareil exige le paquet Android mis à jour et un essai autorisé avec l’imprimante. [Checklist marchande #46](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé : Codex @ cloud · 2026-11-28
+
+## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
+
+Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.
 
 — signé : Codex @ cloud · 2026-11-28
 

@@ -1,3 +1,15 @@
+## 2026-11-28 — Preuve de version et passages Watchtower sur la base de #220
+
+La réconciliation locale de #187 conserve la double lecture du SHA et ajoute le SHA validé aux passages achevés de minuterie ou de cron. La santé anonyme reste limitée aux états des contrôles. Les sondes par réponse de #207 et les critères de publication suivis dans #181 restent des vérifications séparées. Les commandes et les appels marchands restent suivis dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-28
+
+## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
+
+Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-26 — Preuve de version pendant une bascule
 
 Le vérificateur HTTPS relit `/api/release` après ses sondes. Une révision différente au début ou à la fin invalide la preuve, y compris lorsque les endpoints intermédiaires répondent normalement.

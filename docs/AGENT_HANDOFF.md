@@ -1,3 +1,11 @@
+## 2026-11-28 — Libellés Clover dans les pages suivantes
+
+Une page pleine de types de commande ou de moyens de paiement déclenche la lecture suivante pour le même marchand. Un échec, un résultat malformé ou une page répétée conserve les références déjà lues et fait reprendre la page de commandes si un reçu reste impossible à classer. Les titres, notes et libellés utilisables permettent de traiter les autres reçus. Une page terminale vide permet de terminer la lecture.
+
+Les cinq régressions ont été reproduites sur `a394105`. Les essais locaux vérifient la découverte d’un libellé après 200 entrées, la reprise après une deuxième page indisponible ou répétée et l’absence de doublon après reprise. La pagination et le tri côté fournisseur restent à observer dans un bac à sable Clover autorisé. [PR #223](https://github.com/takatakca/foodhubca/pull/223) · [Checklist #46](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Réouverture après une pause minutée
 
 Le traitement planifié réserve un seul envoi dans `fh_kv` (`store-reopen:<id interne>`), puis relit la liaison, la pause et les protections avant d’appeler le fournisseur. Une nouvelle lecture qui rafraîchit seulement l’horodatage ne change pas la pause. Après une réponse confirmée, l’écriture conditionnelle conserve les modifications récentes. Les refus confirmés gardent les délais de 5, 15 puis 60 minutes. Une réponse perdue, un HTTP 5xx ou un arrêt du processus peut laisser l’issue inconnue. La réservation reste alors en place même après 90 secondes. Un seul avis est consigné et ses champs structurés restent dans la réservation. DoorDash reçoit une seule demande automatique lorsqu’une réponse est incertaine. Une réponse Skip en file reste à confirmer et ne change ni la pause ni le compteur des réouvertures terminées.

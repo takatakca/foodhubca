@@ -33,6 +33,8 @@ const FIRST_LOOKBACK_MS = 24 * 3600_000;
 const MAX_HISTORY_MS = 90 * FIRST_LOOKBACK_MS;
 const MAX_PAGES = 10;
 const PAGE = 100;
+const LABEL_PAGE = 200;
+const MAX_LABEL_PAGES = 10;
 
 interface ImportWindow {
   since: number;
@@ -82,22 +84,35 @@ async function cloverGet(mid: string, token: string, path: string, qs: Record<st
 }
 
 type LabelMap = ReadonlyMap<string, string> | null;
+type LabelCatalog = { labels: ReadonlyMap<string, string>; complete: boolean };
 
-async function labelMap(mid: string, token: string, path: 'order_types' | 'tenders'): Promise<LabelMap> {
-  const json = await cloverGet(mid, token, path, { limit: '200' }).catch(() => null);
-  if (!Array.isArray(json?.elements)) return null;
-  const m = new Map<string, string>();
-  for (const row of json.elements) {
-    if ((typeof row?.id !== 'string' && typeof row?.id !== 'number') || !String(row.id).trim()) return null;
-    const label = row.label ?? row.labelKey ?? '';
-    if (typeof label !== 'string') return null;
-    m.set(String(row.id), label);
+async function labelCatalog(mid: string, token: string, path: 'order_types' | 'tenders'): Promise<LabelCatalog> {
+  const labels = new Map<string, string>();
+  const incomplete = { labels, complete: false };
+  for (let page = 0; page < MAX_LABEL_PAGES; page++) {
+    const query: Record<string, string> = { limit: String(LABEL_PAGE) };
+    if (page) query.offset = String(page * LABEL_PAGE);
+    const json = await cloverGet(mid, token, path, query).catch(() => null);
+    const rows = json?.elements;
+    if (!Array.isArray(rows) || rows.length > LABEL_PAGE) return incomplete;
+
+    const pageLabels = new Map<string, string>();
+    for (const row of rows) {
+      if (typeof row?.id !== 'string' && typeof row?.id !== 'number') return incomplete;
+      const id = String(row.id);
+      const label = row.label ?? row.labelKey ?? '';
+      // Do not trust an offset that the provider ignored or a catalogue that shifted between requests.
+      if (!id.trim() || typeof label !== 'string' || labels.has(id) || pageLabels.has(id)) return incomplete;
+      pageLabels.set(id, label);
+    }
+    for (const [id, label] of pageLabels) labels.set(id, label);
+    if (rows.length < LABEL_PAGE) return { labels, complete: true };
   }
-  return m;
+  return incomplete;
 }
 
-function needsUnavailableLabel(ref: { id?: unknown; label?: unknown } | null | undefined, labels: LabelMap): boolean {
-  return labels === null && Boolean(ref?.id) && ref?.label == null;
+function needsUnavailableLabel(ref: { id?: unknown; label?: unknown } | null | undefined, catalog: LabelCatalog): boolean {
+  return !catalog.complete && Boolean(ref?.id) && ref?.label == null && !catalog.labels.has(String(ref?.id));
 }
 
 /** Platform of a Clover order: order type first, then payment tenders, then title and note. */
@@ -193,7 +208,7 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
   try {
     // Pin discovery even when the first provider page fails, so retries retain the same window.
     if (window !== pending) await repo.setKv(WINDOW_KEY(mid), window);
-    const [orderTypes, tenders] = await Promise.all([labelMap(mid, token, 'order_types'), labelMap(mid, token, 'tenders')]);
+    const [orderTypes, tenders] = await Promise.all([labelCatalog(mid, token, 'order_types'), labelCatalog(mid, token, 'tenders')]);
     const stores = await repo.listStores();
     const def = await defaultCloverMerchant();
     const storesHere = stores.filter((s) => (s.cloverMerchantId || def) === mid);
@@ -228,7 +243,7 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
         const id = String(co?.id ?? '');
         const created = Number(co?.createdTime) || 0;
         if (!id || created > until || known.has(id)) continue;
-        const channel = detectPlatform(co, orderTypes, tenders);
+        const channel = detectPlatform(co, orderTypes.labels, tenders.labels);
         const payments: any[] = co?.payments?.elements ?? [];
         if (!channel) {
           retryPage ||= needsUnavailableLabel(co?.orderType, orderTypes) || payments.some((payment) => needsUnavailableLabel(payment?.tender, tenders));
@@ -250,7 +265,7 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
         const lines = linesOf(co);
         const subtotal = Math.round(lines.reduce((s, l) => s + l.total, 0) * 100) / 100;
         const customer = co?.customers?.elements?.[0];
-        const label = String(co?.orderType?.label ?? orderTypes?.get(String(co?.orderType?.id ?? '')) ?? '');
+        const label = String(co?.orderType?.label ?? orderTypes.labels.get(String(co?.orderType?.id ?? '')) ?? '');
         const n: NormalizedOrder & { locationCode?: string; createdAt?: string } = {
           channel,
           marketplace: CHANNEL_MARKETPLACE[channel],

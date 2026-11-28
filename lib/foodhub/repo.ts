@@ -11,7 +11,9 @@ export interface Doc<T = Record<string, unknown>> { id: string; key?: string | n
 export interface DocFilter { since?: string; until?: string; keys?: string[]; limit?: number }
 
 type StoreSnapshot = Pick<ChannelStore, 'channel' | 'channelStoreId' | 'locationCode' | 'updatedAt' | 'meta' | 'cloverMerchantId'>
-  & Partial<Pick<ChannelStore, 'brandName'>>;
+  & Partial<Pick<ChannelStore, 'brandName'>> & {
+    availability?: { online: boolean; pausedUntil: string | null; lastStatusSource: string | null };
+  };
 
 export interface FoodHubRepo {
   mode: 'supabase' | 'memory';
@@ -150,6 +152,9 @@ const memoryRepo: FoodHubRepo = {
     const s = memState();
     const cur = s.stores.get(id);
     if (!cur) return null;
+    const availability = expected?.availability;
+    if (availability && (cur.online !== availability.online || (cur.pausedUntil ?? null) !== availability.pausedUntil
+      || (cur.lastStatusSource ?? null) !== availability.lastStatusSource)) return null;
     if (expected?.cloverMerchantId !== undefined && cur.cloverMerchantId !== expected.cloverMerchantId) return null;
     if (expected?.brandName !== undefined && cur.brandName !== expected.brandName) return null;
     if (expected && (cur.channel !== expected.channel || cur.channelStoreId !== expected.channelStoreId || cur.locationCode !== expected.locationCode
@@ -443,6 +448,12 @@ function supabaseRepo(): FoodHubRepo {
         if (expected.cloverMerchantId === null) query = query.is('clover_merchant_id', null);
         else if (expected.cloverMerchantId !== undefined) query = query.eq('clover_merchant_id', expected.cloverMerchantId);
         if (expected.brandName !== undefined) query = query.eq('brand_name', expected.brandName);
+        if (expected.availability) {
+          const { online, pausedUntil, lastStatusSource } = expected.availability;
+          query = query.eq('online', online);
+          query = pausedUntil === null ? query.is('paused_until', null) : query.eq('paused_until', pausedUntil);
+          query = lastStatusSource === null ? query.is('last_status_source', null) : query.eq('last_status_source', lastStatusSource);
+        }
       }
       const data = must(await query.select('*').maybeSingle());
       return data ? rowToStore(data) : null;

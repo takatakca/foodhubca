@@ -2,10 +2,19 @@
 
 Une commande directe reste visible dans la file de traitement du propriétaire lorsque sa cuisine est désactivée dans le catalogue. Food Hub conserve le reçu et la cuisine d’origine. Les demandes à Clover, la confirmation vers la plateforme et les tickets de cuisine attendent. La file de traitement conserve la commande sans alarme de préparation, et un accusé venu du fournisseur garde son statut réel. Réactiver la cuisine, vérifier la commande dans le portail, puis utiliser « Envoyer à Clover » avant de confirmer. Une réponse Clover déjà confirmée pendant une désactivation est comptabilisée sur la caisse d’origine. La demande de rapprochement d’une réponse incertaine est conservée pour éviter une seconde commande.
 
-Le catalogue conserve son repli habituel pour l’arrivée d’une nouvelle commande. La reprise d’une retenue demande une action explicite et une lecture réussie qui confirme la cuisine active. L’ancien serveur ignore la retenue écrite dans la commande et rendrait à nouveau une commande en attente admissible en cuisine. Avant un retour à cet ancien serveur, vérifier les retenues en cours et traiter leur destination avec le propriétaire. Voir [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+Le catalogue conserve son repli habituel pour l’arrivée d’une nouvelle commande. La reprise d’une retenue demande une action explicite et une lecture réussie qui confirme la cuisine active. Publier la version de repli #230 avant cette version. Elle conserve les retenues écrites en cas de retour arrière. Une version antérieure à #230 risque de remettre une commande retenue en cuisine. Vérifier les retenues en cours et traiter leur destination avec le propriétaire avant un retour à une telle version. Voir [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Version de repli pour les retenues de cuisine
 
 Cette version lit les retenues déjà enregistrées. Les commandes restent dans la file de traitement et à l’écart de la préparation, des tickets et des reprises Clover. Les états confirmés par le fournisseur, les annulations et les reçus Clover acquis gardent leur valeur. Une relance explicite de la commande retenue se fait avec la version qui peut reprendre la commande après vérification. L’arrivée des nouvelles commandes suit le parcours habituel jusqu’à la publication de cette version.
+
+— signé : Codex @ cloud · 2026-11-28
+
+## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
+
+Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.
 
 — signé : Codex @ cloud · 2026-11-28
 

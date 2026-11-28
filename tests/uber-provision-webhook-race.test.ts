@@ -29,7 +29,7 @@ function heldReply() {
   return { entered, release, wait: () => { start(); return waiting; } };
 }
 
-function provider(hold?: { method: 'GET' | 'PATCH'; wait: () => Promise<void> }) {
+function provider(hold?: { method: 'GET' | 'PATCH'; wait: () => Promise<void> }, patchStatus = 204) {
   let enabled = false;
   const methods: string[] = [];
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -39,12 +39,12 @@ function provider(hold?: { method: 'GET' | 'PATCH'; wait: () => Promise<void> })
     methods.push(method);
     expect(new Headers(init?.headers).get('authorization'))
       .toBe(method === 'DELETE' ? 'Bearer fixture-merchant-token' : 'Bearer fixture-app-token');
-    if (method === hold?.method) await hold.wait();
+    if (method === hold?.method && methods.filter((item) => item === method).length === 1) await hold.wait();
     if (method === 'GET') return Response.json({ order_manager_client_id: 'fixture-app-id', integration_enabled: enabled });
     if (method === 'PATCH') {
       expect(init?.body).toBe(JSON.stringify({ integration_enabled: true }));
-      enabled = true;
-      return new Response(null, { status: 204 });
+      enabled = patchStatus === 204;
+      return new Response(null, { status: patchStatus });
     }
     if (method === 'DELETE') return new Response(null, { status: 204 });
     throw new Error('Unexpected provider method');
@@ -209,6 +209,58 @@ describe('signed Uber provisioning receipts', () => {
       meta: { provisioned: true, retained: 'initial', uberPos: { integrationEnabled: false } },
     });
     expect(await repo.listActivity({ limit: 20 })).not.toContainEqual(expect.objectContaining({ action: 'platform_provisioned', status: 'success' }));
+  });
+
+  it('records a historical activation without sending an automatic PATCH', async () => {
+    const repo = getRepo();
+    const mapped = await mappedStore({ awaitingProvision: false, provisioned: true });
+    const calls = provider();
+    await (await signedEvent('historical-provisioning')).done;
+
+    expect(calls).toEqual(['GET']);
+    expect(await getInboxEntry('historical-provisioning')).toMatchObject({
+      status: 'done', result: 'store provisioning recorded; routing unconfirmed',
+    });
+    expect(await repo.getStore(mapped.id)).toMatchObject({ meta: { provisioned: true, uberPos: { integrationEnabled: false } } });
+  });
+
+  it('sends only one automatic PATCH for two simultaneous signed receipts of the same activation', async () => {
+    const repo = getRepo();
+    const mapped = await mappedStore({ uberPos: { storeId, orderManager: 'foodhub', integrationEnabled: false } });
+    const held = heldReply();
+    const calls = provider({ method: 'PATCH', wait: held.wait });
+    const { done: first } = await signedEvent('provision-concurrent-first');
+    try {
+      await Promise.race([held.entered, first.then(() => { throw new Error('The first PATCH was never issued'); })]);
+      await (await signedEvent('provision-concurrent-second')).done;
+      expect(await getInboxEntry('provision-concurrent-second')).toMatchObject({ status: 'done', result: 'store provisioning needs review' });
+      expect(await repo.getStore(mapped.id)).toEqual(mapped);
+      expect(calls).toEqual(['GET', 'PATCH']);
+
+      held.release();
+      await first;
+      expect(calls).toEqual(['GET', 'PATCH', 'GET']);
+      expect(await getInboxEntry('provision-concurrent-first')).toMatchObject({ status: 'done', result: 'store connected' });
+      expect(await repo.getStore(mapped.id)).toMatchObject({
+        meta: { awaitingProvision: false, uberPos: { integrationEnabled: true, orderManager: 'foodhub' } },
+      });
+    } finally {
+      held.release();
+      await first;
+    }
+  });
+
+  it('keeps an uncertain PATCH under review without consuming or retrying the authorization', async () => {
+    const repo = getRepo();
+    const mapped = await mappedStore();
+    const calls = provider(undefined, 503);
+    await (await signedEvent('provision-uncertain')).done;
+    await (await signedEvent('provision-uncertain-redelivery')).done;
+
+    expect(calls).toEqual(['GET', 'PATCH']);
+    expect(await repo.getStore(mapped.id)).toEqual(mapped);
+    expect(await getInboxEntry('provision-uncertain')).toMatchObject({ status: 'done', result: 'store provisioning needs review' });
+    expect(await getInboxEntry('provision-uncertain-redelivery')).toMatchObject({ status: 'done', result: 'store provisioning needs review' });
   });
 
   it('honors a new explicit activation and merges unrelated changes during its POS read', async () => {

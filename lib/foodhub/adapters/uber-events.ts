@@ -47,10 +47,19 @@ function activationAfterDisconnect(store: ChannelStore): boolean {
   return markers.every((marker) => marker == null || (typeof marker === 'string' && activated > Date.parse(marker)));
 }
 
+function automaticProvisioningKey(store: ChannelStore): string | null {
+  const at = typeof store.meta.provisionedAt === 'string' ? Date.parse(store.meta.provisionedAt) : NaN;
+  return store.meta.awaitingProvision === true && Number.isFinite(at) && activationAfterDisconnect(store)
+    ? `uber:provision:webhook:${store.id}:${at}` : null;
+}
+
 function canFinishProvisioning(store: ChannelStore): boolean {
-  return typeof store.meta.provisionedAt === 'string' && Number.isFinite(Date.parse(store.meta.provisionedAt))
-    && activationAfterDisconnect(store) && !isRelayStore(store) && !isViaClover('uber_eats')
+  return automaticProvisioningKey(store) !== null && !isRelayStore(store) && !isViaClover('uber_eats')
     && !menuChangesRefused(store) && uberEatsAdapter.readiness().canSend;
+}
+
+async function currentProvisioningClaim(repo: FoodHubRepo, key: string | null, owner: string | null): Promise<boolean> {
+  return key === null || (await repo.getKv<string>(key)) === owner;
 }
 
 async function currentProvisioning(repo: FoodHubRepo, before: ChannelStore): Promise<ChannelStore | null> {
@@ -64,11 +73,12 @@ async function currentProvisioning(repo: FoodHubRepo, before: ChannelStore): Pro
 
 async function saveProvisioning(
   repo: FoodHubRepo, before: ChannelStore, off: boolean, state: UberPosState | undefined, refreshRequested: boolean,
+  claim: { key: string | null; owner: string | null },
 ): Promise<ChannelStore | null> {
   const at = nowIso();
   for (let attempt = 0; attempt < 2; attempt++) {
     const current = await currentProvisioning(repo, before);
-    if (!current) return null;
+    if (!current || !await currentProvisioningClaim(repo, claim.key, claim.owner)) return null;
     const { uberPos: _old, ...meta } = current.meta;
     const saved = await repo.updateStore(current.id, {
       meta: {
@@ -182,27 +192,42 @@ export async function handleUberEvent(body: any): Promise<HandlerOutcome> {
       return provisionReview(before, 'Uber sent a provisioning event after a saved disconnect. Check current routing in Stores → Mapping.');
     }
 
+    const key = off ? null : automaticProvisioningKey(before);
+    let owner: string | null = null;
+    const claimed = 'An automatic webhook enable is already reserved for this Uber activation. Check current routing in Stores → Mapping.';
+    if (!await currentProvisioningClaim(repo, key, null)) return provisionReview(before, claimed);
+
     // Read what Uber reports. A pending, explicitly requested activation can finish switching the webhooks on.
     let pos = off ? null : await fetchUberPosData(storeId);
     const current = await currentProvisioning(repo, before);
     const changed = 'The Food Hub link or activation changed while handling a provisioning event. Review current Uber routing in Stores → Mapping.';
     if (!current) return provisionReview(before, changed);
     let providerAccepted: boolean | undefined;
-    if (pos?.ok && pos.state?.integrationEnabled === false && canFinishProvisioning(current)) {
+    if (key && pos?.ok && pos.state?.integrationEnabled === false && canFinishProvisioning(current)) {
+      owner = crypto.randomUUID();
+      if (!await repo.claimKv(key, owner)) return provisionReview(before, claimed);
+      let mayHaveSent = false;
       const enabled = await enableUberIntegration(storeId, async () => {
+        if (!await currentProvisioningClaim(repo, key, owner)) return false;
         const allowed = await currentProvisioning(repo, before);
-        return Boolean(allowed && canFinishProvisioning(allowed));
+        if (!allowed || !canFinishProvisioning(allowed)) return false;
+        mayHaveSent = true;
+        return true;
       });
-      if (enabled.ok) {
-        providerAccepted = true;
-        if (!await currentProvisioning(repo, before)) return provisionReview(before, changed, providerAccepted);
-        pos = await fetchUberPosData(storeId);
+      // The only releaser is this claimant. After any permitted send, retain the generation for operator review.
+      if (!mayHaveSent && await currentProvisioningClaim(repo, key, owner)) await repo.releaseKv(key);
+      if (!enabled.ok) return provisionReview(before, 'Uber webhook enable was not confirmed. Check current routing in Stores → Mapping.');
+      providerAccepted = true;
+      if (!await currentProvisioning(repo, before)) return provisionReview(before, changed, providerAccepted);
+      pos = await fetchUberPosData(storeId);
+      if (!pos.ok || pos.state?.integrationEnabled !== true) {
+        return provisionReview(before, 'Uber accepted the enable request. Check webhook status in Stores → Mapping.', providerAccepted);
       }
     }
 
     const state = pos?.ok ? pos.state : undefined;
     const refreshRequested = body.perform_refresh_menu === true;
-    const saved = await saveProvisioning(repo, before, off, state, refreshRequested);
+    const saved = await saveProvisioning(repo, before, off, state, refreshRequested, { key, owner });
     if (!saved) return provisionReview(before, changed, providerAccepted);
 
     const routingConfirmed = state?.orderManager === 'foodhub' && state.integrationEnabled === true;

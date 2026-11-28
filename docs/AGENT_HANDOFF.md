@@ -1,3 +1,11 @@
+## 2026-11-28 — Réconciliation de l’accueil Clover par marchand et par cuisine
+
+La branche de #196 incorpore `cab173a` et conserve les protections des liaisons Uber de #220. L’accueil signé filtre les liaisons, menus et tablettes selon le marchand et les cuisines du compte. Une caisse sans liaison renvoie vers Restaurants → Liaisons. Une cuisine explicitement désactivée renvoie vers Entreprise.
+
+Les 100 tests ciblés couvrent l’accueil, l’accès Clover, les périmètres et les changements concurrents de liaison. Vérifier le parcours signé et les contrôles GitHub sur la tête exacte avant revue propriétaire. La réception en cuisine se vérifie avec un marchand et un périmètre d’essai autorisés. [PR #196](https://github.com/takatakca/foodhubca/pull/196) · [Checklist #46](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-27 — Cuisine désactivée dans le parcours Clover
 
 Le parcours par marchand ou par cuisine exclut ses liaisons et tablettes lorsque la cuisine est explicitement désactivée. Les réglages Entreprise permettent de vérifier son état. Le parcours utilise les liaisons héritées déjà attribuées si la lecture du catalogue confirme qu’aucune désactivation ne s’y applique. Si la lecture du catalogue échoue, le parcours signale que la vérification de la cuisine est temporairement indisponible. Le propriétaire sans restriction garde son bilan global.
@@ -9,6 +17,12 @@ Le parcours par marchand ou par cuisine exclut ses liaisons et tablettes lorsque
 L’accueil Clover évalue les liaisons de la caisse du marchand dans les cuisines autorisées. Il annonce une caisse par défaut quand celle-ci fournit la liaison, puis vérifie les tablettes et le NIP dans le même périmètre. Une caisse sans liaison renvoie vers Restaurants → Liaisons. L’accueil de la console applique les cuisines du compte et le propriétaire sans restriction garde son bilan global.
 
 Les essais simulés couvrent une caisse inconnue, les cuisines d’un gestionnaire, une liaison explicite, une caisse par défaut et la perte d’un défaut devenu ambigu. Les preuves sur les comptes marchands sont suivies dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
+
+Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.
+
+— signé : Codex @ cloud · 2026-11-28
 
 ## 2026-11-26 — Paiement Clover après déplacement d’une liaison
 

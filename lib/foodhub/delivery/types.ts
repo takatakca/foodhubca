@@ -155,6 +155,8 @@ export interface PayLink {
 
 export interface DirectOrder {
   id: string;
+  /** Used to preserve competing direct-order updates. Older persisted orders may lack it. */
+  revision?: string;
   /** Short number said to the customer and printed on the Clover ticket. */
   number: string;
   source: DirectSource;

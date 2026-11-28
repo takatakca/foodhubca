@@ -1,3 +1,11 @@
+## 2026-11-28 — Reprise d’une livraison confirmée avant la clôture de la commande
+
+Un avis signé « livré » est acquitté après l’écriture de la livraison et la réconciliation de la commande. Une erreur laisse le reçu réessayable. Le rejeu, l’actualisation manuelle et le passage de livraison des deux derniers jours peuvent clôturer la commande ouverte qui porte toujours cette réservation. La même écriture enregistre le statut et un seul événement de clôture. Elle compare la révision de la commande, y compris lorsque la donnée antérieure n’en a pas, et conserve une annulation ou une réservation de remplacement. Un nouvel appel de livreur est bloqué si la réservation liée indique déjà la remise.
+
+Aucune migration n’est nécessaire. Pour une commande de plus de deux jours ou quand le passage planifié est arrêté, l’actualisation manuelle relit le statut livré déjà conservé. Les essais utilisent des fournisseurs simulés. La preuve du parcours marchand reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Refus vocal et numéro commun dans le même passage
 
 Un refus vocal définitif laisse un autre palier admissible essayer la destination normalisée dans le même passage. Le même palier essaie chaque destination une seule fois. Une réponse acceptée ou incertaine conserve la réservation pour l’incident et bloque les renvois de ce numéro. Les autres numéros et cuisines gardent leur traitement. La preuve de réponse réelle reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).

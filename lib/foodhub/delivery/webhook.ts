@@ -1,4 +1,4 @@
-// Courier fleet webhooks (DoorDash Drive, Uber Direct): verified, answered at once, applied after the response.
+// Courier fleet webhooks are verified first. Delivery completion is saved before acknowledging the receipt.
 // A payload that cannot be read or matched is kept ("delivery_webhooks"), never dropped.
 import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
@@ -41,9 +41,17 @@ export async function handleFleetWebhook(fleet: FleetKey, req: Request): Promise
     background(`keep ${fleet} webhook`, () => keep(fleet, body, 'Not a delivery event'));
     return NextResponse.json({ ok: true, ignored: 'not a delivery event' });
   }
-  background(`${fleet} ${ev.event} ${ev.ref}`, async () => {
+  const apply = async () => {
     const r = await applyFleetEvent(ev);
     if (!r.applied && r.reason) await keep(fleet, body, r.reason);
-  });
+  };
+  // A delivered receipt is safe to replay and must stay retryable if its order cannot be updated.
+  if (ev.status === 'delivered') {
+    try { await apply(); }
+    catch (error) {
+      console.error('[foodhub] could not finish delivered fleet event', error);
+      return NextResponse.json({ ok: false, error: 'Delivery status could not be saved. Retry this event.' }, { status: 503 });
+    }
+  } else background(`${fleet} ${ev.event} ${ev.ref}`, apply);
   return NextResponse.json({ ok: true });
 }

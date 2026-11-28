@@ -36,7 +36,7 @@ export async function fireDueScheduled(now = Date.now()): Promise<number> {
   const repo = getRepo();
   // Open orders only, with no createdAt bound: advance orders can be placed days before their fire time.
   const open = await repo.listOrders({ limit: 5000, statuses: ['new', 'accepted'] });
-  const due = open.filter((o) => o.timeline?.fireAt && !o.timeline.firedAt && Date.parse(o.timeline.fireAt) <= now);
+  const due = open.filter((o) => !o.timeline?.inactiveKitchenHold && o.timeline?.fireAt && !o.timeline.firedAt && Date.parse(o.timeline.fireAt) <= now);
   let fired = 0;
   for (const o of due) {
     const store = await repo.findStore(o.channel, o.channelStoreId);

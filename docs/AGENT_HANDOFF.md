@@ -15,6 +15,17 @@ L’activation renvoie et consigne le dernier état enregistré par l’écritur
 ## 2026-11-28 — Reprise et débranchement Uber sur le même candidat
 
 La répétition réunit les avis paginés de #218 et le débranchement protégé de #220. La console garde le choix explicite de caisse et présente le statut du routage séparément de la réception. Elle exécute une opération Uber à la fois par vue, conserve le résultat par magasin et indique la vérification requise après un débranchement si la liaison a changé pendant la demande. Les 174 tests ciblés, TypeScript et ESLint ciblé passent. Rejouer la compilation, les parcours signés sur PostgreSQL et la console dans Chromium. La preuve marchande est suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+## 2026-11-28 — Commandes directes liées à une cuisine désactivée
+
+Une commande directe reste visible dans la file de traitement du propriétaire lorsque sa cuisine est désactivée dans le catalogue. Food Hub conserve le reçu et la cuisine d’origine. Les demandes à Clover, la confirmation vers la plateforme et les tickets de cuisine attendent. La file de traitement conserve la commande sans alarme de préparation, et un accusé venu du fournisseur garde son statut réel. Réactiver la cuisine, vérifier la commande dans le portail, puis utiliser « Envoyer à Clover » avant de confirmer. Une réponse Clover déjà confirmée pendant une désactivation est comptabilisée sur la caisse d’origine. La demande de rapprochement d’une réponse incertaine est conservée pour éviter une seconde commande.
+
+Le catalogue conserve son repli habituel pour l’arrivée d’une nouvelle commande. La reprise d’une retenue demande une action explicite et une lecture réussie qui confirme la cuisine active. Publier la version de repli #230 avant cette version. Elle conserve les retenues écrites en cas de retour arrière. Une version antérieure à #230 risque de remettre une commande retenue en cuisine. Vérifier les retenues en cours et traiter leur destination avec le propriétaire avant un retour à une telle version. Voir [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-28
+
+## 2026-11-28 — Version de repli pour les retenues de cuisine
+
+Cette version lit les retenues déjà enregistrées. Les commandes restent dans la file de traitement et à l’écart de la préparation, des tickets et des reprises Clover. Les états confirmés par le fournisseur, les annulations et les reçus Clover acquis gardent leur valeur. Une relance explicite de la commande retenue se fait avec la version qui peut reprendre la commande après vérification. L’arrivée des nouvelles commandes suit le parcours habituel jusqu’à la publication de cette version.
 
 — signé : Codex @ cloud · 2026-11-28
 

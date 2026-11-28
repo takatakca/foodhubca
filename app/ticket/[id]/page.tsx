@@ -20,15 +20,17 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
   const [copy] = useState<string | null>(() => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('copy')));
   const [preview] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('autoprint') === '0');
   useEffect(() => { api<{ order: StoredOrder }>(`/api/foodhub/orders/${id}`).then((d) => setOrder(d.order)).catch((e) => setError(String(e.message || e))); }, [id]);
-  const mev = order ? order.timeline?.mev ?? null : undefined;
+  const held = order?.timeline?.inactiveKitchenHold;
+  const mev = order ? held ? null : order.timeline?.mev ?? null : undefined;
   const print = useMevPrint('stored', id, mev, copy, preview);
   useEffect(() => {
-    if (!order || printed.current || print.state === 'loading') return;
+    if (!order || held || printed.current || print.state === 'loading') return;
     printed.current = true;
     if (!preview) setTimeout(() => window.print(), 300);
-  }, [order, print.state, preview]);
+  }, [order, held, print.state, preview]);
   if (error) return <p style={{ padding: 16 }}>{error}</p>;
   if (!order) return <p style={{ padding: 16 }}>…</p>;
+  if (held) return <p style={{ padding: 16 }}>Billet en attente de vérification de la cuisine. / Ticket on hold pending kitchen review.</p>;
   const time = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString('fr-CA', { hour: '2-digit', minute: '2-digit' }) : '');
   // Read from a Too Good To Go e-mail: one big label per bag follows the ticket (lib/foodhub/tgtg-email/ingest.ts).
   const raw = order.raw as { source?: string; tgtg?: { code?: string; firstName?: string | null; quantity?: number; pickupLabel?: string | null } } | null;

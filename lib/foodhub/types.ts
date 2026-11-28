@@ -61,6 +61,10 @@ export interface OrderTimeline {
   cancelSeenBy?: string;
   /** Revenu Québec invoice issued by Takatak MEV (QCMEV): the current receipt as QCMEV rendered it (mev/outbox.ts). */
   mev?: MevRecord;
+  /** A direct order awaiting review because its mapped catalog kitchen was disabled. */
+  inactiveKitchenHold?: true;
+  /** When a held order was linked to its confirmed Clover receipt. */
+  inactiveKitchenReleasedAt?: string;
   /** Automatic Clover retries after a failed injection (order-retry.ts). */
   posRetry?: {
     attempts: number;

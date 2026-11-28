@@ -172,7 +172,7 @@ export function OrderDetail({ order, events, onChange, compact }: { order: FullO
             {actions.includes('deny') && <Button variant="outline" size="lg" className="text-stop" onClick={() => order.channel === 'skip' && !order.viaHub ? run(order.id, 'deny', { reason: 'Handled on Skip tablet' }) : setReasonFor('deny')} icon={<X className="size-5" />}>{order.channel === 'skip' && !order.viaHub ? t('Vers tablette Skip', 'To Skip tablet') : t('Refuser', 'Reject')}</Button>}
           </div>
           <div className="flex flex-wrap gap-2 empty:hidden [:not(:empty)~&]:mt-3">
-            {['accepted', 'ready'].includes(order.status) && [5, 10].map((m) => <Button key={m} variant="outline" loading={busy === 'delay'} onClick={() => run(order.id, 'delay', { delayMinutes: m })} icon={<AlarmClockPlus className="size-4" />}>+{m} min</Button>)}
+            {!tl.inactiveKitchenHold && ['accepted', 'ready'].includes(order.status) && [5, 10].map((m) => <Button key={m} variant="outline" loading={busy === 'delay'} onClick={() => run(order.id, 'delay', { delayMinutes: m })} icon={<AlarmClockPlus className="size-4" />}>+{m} min</Button>)}
             {actions.includes('complete') && prim !== 'complete' && <Button variant="outline" onClick={() => run(order.id, 'complete')}>{t('Terminer', 'Complete')}</Button>}
             {actions.includes('report_missing') && <Button variant="outline" onClick={() => setMissingOpen(true)} icon={<ShoppingBag className="size-4" />}>{t('Article manquant', 'Missing item')}</Button>}
             {actions.includes('adjust_price') && <Button variant="outline" onClick={() => setPriceOpen(true)} icon={<CircleDollarSign className="size-4" />}>{t('Changer le prix', 'Change the price')}</Button>}
@@ -181,7 +181,7 @@ export function OrderDetail({ order, events, onChange, compact }: { order: FullO
           {/* The quiet row only gets its rule and gap when a row above it shows (a cancelled order has none). */}
           <div className="flex flex-wrap gap-1 empty:hidden [:not(:empty)~&]:mt-3 [:not(:empty)~&]:border-t [:not(:empty)~&]:border-line [:not(:empty)~&]:pt-3">
             {actions.includes('print') && <Button variant="ghost" loading={busy === 'print'} onClick={() => run(order.id, 'print')} icon={<Printer className="size-4" />}>{t('Réimprimer (Clover)', 'Reprint (Clover)')}</Button>}
-            <a className={buttonClass('ghost', 'md')} href={`/ticket/${order.id}`} target="_blank" rel="noreferrer"><Printer className="size-4" aria-hidden />{t('Billet 80 mm', '80 mm ticket')}</a>
+            {!tl.inactiveKitchenHold && <a className={buttonClass('ghost', 'md')} href={`/ticket/${order.id}`} target="_blank" rel="noreferrer"><Printer className="size-4" aria-hidden />{t('Billet 80 mm', '80 mm ticket')}</a>}
             {actions.includes('cancel') && <Button variant="ghost" className="text-stop-2 hover:bg-stop-soft hover:text-stop-2" onClick={() => setReasonFor('cancel')} icon={<Undo2 className="size-4" />}>{t('Annuler la commande', 'Cancel order')}</Button>}
           </div>
           {['accepted', 'ready'].includes(order.status) && (order.channel === 'doordash' || order.channel === 'skip') && (

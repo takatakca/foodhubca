@@ -30,7 +30,7 @@ type JobReferenceFilter = Partial<Pick<FoodHubJob, 'kind' | 'channel'>> & {
 
 export interface FoodHubRepo {
   mode: 'supabase' | 'memory';
-  insertOrderIfNew(order: NormalizedOrder & { locationCode?: string; createdAt?: string }): Promise<{ order: StoredOrder; isNew: boolean }>;
+  insertOrderIfNew(order: NormalizedOrder & Pick<StoredOrder, 'locationCode' | 'timeline' | 'posError'> & { createdAt?: string }): Promise<{ order: StoredOrder; isNew: boolean }>;
   getOrder(id: string): Promise<StoredOrder | null>;
   findOrder(channel: ChannelKey, externalOrderId: string): Promise<StoredOrder | null>;
   updateOrder(id: string, patch: Partial<StoredOrder>): Promise<StoredOrder | null>;
@@ -390,8 +390,8 @@ function supabaseRepo(): FoodHubRepo {
     async insertOrderIfNew(order) {
       const existing = await repo.findOrder(order.channel, order.externalOrderId);
       if (existing) return { order: existing, isNew: false };
-      const { createdAt, ...rest } = order;
-      const row: Row = { ...orderToRow({ ...rest, status: 'new' }), data: rest };
+      const { createdAt, timeline, posError, ...rest } = order;
+      const row: Row = { ...orderToRow({ ...rest, status: 'new', timeline, ...(posError === undefined ? {} : { posError }) }), data: rest };
       if (createdAt) row.created_at = createdAt;
       const res = await db.from('fh_orders').insert(row).select('*').single();
       if (res.error) {

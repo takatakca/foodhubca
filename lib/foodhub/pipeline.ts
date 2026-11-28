@@ -260,7 +260,7 @@ export const RESUME_AFTER_MS = 90_000;
  * claimed, Clover expected, and old enough that its first processing has stopped (RESUME_AFTER_MS).
  */
 export function neverSentToClover(o: StoredOrder, now = Date.now()): boolean {
-  return o.status === 'new' && !o.posOrderId && !o.posError && !o.timeline?.posRetry && !o.viaPos && cloverExpected()
+  return o.status === 'new' && !o.posOrderId && !o.posError && !o.timeline?.posRetry && !o.timeline?.inactiveKitchenHold && !o.viaPos && cloverExpected()
     && now - Date.parse(o.createdAt) >= RESUME_AFTER_MS;
 }
 

@@ -3,6 +3,9 @@
 Une commande directe reste visible dans la file de traitement du propriétaire lorsque sa cuisine est désactivée dans le catalogue. Food Hub conserve le reçu et la cuisine d’origine. Les demandes à Clover, la confirmation vers la plateforme et les tickets de cuisine attendent. La file de traitement conserve la commande sans alarme de préparation, et un accusé venu du fournisseur garde son statut réel. Réactiver la cuisine, vérifier la commande dans le portail, puis utiliser « Envoyer à Clover » avant de confirmer. Une réponse Clover déjà confirmée pendant une désactivation est comptabilisée sur la caisse d’origine. La demande de rapprochement d’une réponse incertaine est conservée pour éviter une seconde commande.
 
 Le catalogue conserve son repli habituel pour l’arrivée d’une nouvelle commande. La reprise d’une retenue demande une action explicite et une lecture réussie qui confirme la cuisine active. L’ancien serveur ignore la retenue écrite dans la commande et rendrait à nouveau une commande en attente admissible en cuisine. Avant un retour à cet ancien serveur, vérifier les retenues en cours et traiter leur destination avec le propriétaire. Voir [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+## 2026-11-28 — Version de repli pour les retenues de cuisine
+
+Cette version lit les retenues déjà enregistrées. Les commandes restent dans la file de traitement et à l’écart de la préparation, des tickets et des reprises Clover. Les états confirmés par le fournisseur, les annulations et les reçus Clover acquis gardent leur valeur. Une relance explicite de la commande retenue se fait avec la version qui peut reprendre la commande après vérification. L’arrivée des nouvelles commandes suit le parcours habituel jusqu’à la publication de cette version.
 
 — signé : Codex @ cloud · 2026-11-28
 

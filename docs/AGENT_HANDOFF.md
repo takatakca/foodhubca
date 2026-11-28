@@ -223,6 +223,19 @@ Les essais locaux couvrent 51 commandes à la même heure, la séparation des cu
 La lecture des dossiers d’intégration et les demandes de démarrage, de configuration et de mise en service Skip exigent la permission existante de liaison et un accès à toutes les cuisines hors d’une session tablette. Une session d’intégration JET peut arriver sans association de cuisine vérifiable. Les autres opérations Skip conservent leurs autorisations. Les tests utilisent des sessions Food Hub signées et un partenaire JET simulé. La réception réelle reste à vérifier dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé Codex @ cloud · 2026-11-28 13:30 Montréal
+## 2026-11-28 — Réconciliation du compteur des liaisons et des fiches historiques
+
+La branche de #209 incorpore `cab173a` et conserve les protections Uber de #220. Le résumé classe les liaisons enregistrées et les fiches de captures dans la vue sélectionnée en français et en anglais. Le compte des lignes de navigation et le périmètre par cuisine, marque et plateforme gardent leur contrat. Les identifiants marchands et la confirmation d’une liaison active exigent les contrôles autorisés des portails.
+
+Les 59 tests ciblés couvrent le compteur, la portée et le filtrage des vues. Refaire l’essai Chromium signé et la CI sur la tête exacte avant revue propriétaire. [PR #209](https://github.com/takatakca/foodhubca/pull/209) · [Checklist #46](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé : Codex @ cloud · 2026-11-28
+
+## 2026-11-27 — Provenance du compteur de la console
+
+Le compteur de l’espace de travail et le résumé de sélection distinguent les liaisons enregistrées des fiches de captures historiques de la vue courante. Les fiches existantes sans provenance conservent le libellé habituel dans une vue sans source connue. Les 52 essais ciblés, TypeScript, ESLint et les 2 303 tests de la suite passent. Quinze tests restent ignorés. La compilation et la revue de la branche restent à faire.
+
+— signé Codex @ cloud · 2026-11-27
 
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 

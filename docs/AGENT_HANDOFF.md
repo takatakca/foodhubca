@@ -1,3 +1,11 @@
+## 2026-11-28 — Reprise d’un reçu DoorDash enregistré avant la cuisine
+
+Une première reprise peut retrouver la commande DoorDash directe avant le délai de 90 secondes qui protège l’envoi Clover déjà en cours. Elle conserve alors le reçu en attente jusqu’à l’échéance de ce délai. Le passage admissible reprend par le chemin de vérification Clover, qui recherche un reçu existant. L’annulation enregistrée avant l’interruption conserve la priorité. La protection s’applique au même magasin et les reçus sandbox suivent leur liste d’essai habituelle. Le contrôle de la fenêtre de réponse du fournisseur reste en vigueur.
+
+Les tests utilisent des reçus signés et des fournisseurs simulés. La preuve du parcours depuis le portail marchand jusqu’à la cuisine reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 
 Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.

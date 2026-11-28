@@ -9,10 +9,12 @@
 //      midnight, minus refunds, excluding delivery orders Food Hub injected).
 //   4. Saves one report the Command Center reads.
 // Read-only status checks never change anything on a platform.
+import { isDeepStrictEqual } from 'node:util';
 import { fetchDoorDashStoreStatus } from './adapters/doordash';
 import { isRelayStore } from './adapters/relay';
 import { fetchUberStoreStatus } from './adapters/uber-eats';
 import { recoverMissedUberOrders } from './adapters/uber-events';
+import { UBER_LINK_STATUS_FIELDS } from './adapters/uber-link';
 import { nowIso } from './config';
 import { logActivity } from './activity';
 import { CHANNEL_LABELS } from './config';
@@ -133,9 +135,31 @@ async function pool<T, R>(items: T[], size: number, fn: (t: T) => Promise<R>): P
 
 type Fetched = { ok: boolean; state: PlatformState; detail?: string; until?: string | null; error?: string };
 
+function storeIdentity(store: ChannelStore) {
+  return { storeId: store.id, channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, channelStoreId: store.channelStoreId };
+}
+
+function availability(store: ChannelStore) {
+  return { online: store.online, pausedUntil: store.pausedUntil ?? null, lastStatusSource: store.lastStatusSource ?? null };
+}
+
+function sameStatusRead(store: ChannelStore, current: ChannelStore): boolean {
+  return current.channel === store.channel
+    && current.channelStoreId === store.channelStoreId
+    && current.locationCode === store.locationCode
+    && current.brandName === store.brandName
+    && current.cloverMerchantId === store.cloverMerchantId
+    && isDeepStrictEqual(availability(current), availability(store))
+    && isDeepStrictEqual(current.meta.platformStatus, store.meta.platformStatus)
+    && (store.channel !== 'uber_eats' || (
+      UBER_LINK_STATUS_FIELDS.every((key) => current.meta[key] === store.meta[key])
+      && isDeepStrictEqual(current.meta.uberPos, store.meta.uberPos)
+    ));
+}
+
 /** Polls one store; `timedOut` reports back so the caller can stop hammering a platform that stopped answering. */
 async function pollStore(store: ChannelStore, opts: { skipReason?: string; timedOut?: (v: boolean) => void; onUberScopeRefused?: (reason: string) => void } = {}): Promise<StoreSyncRow> {
-  const base = { storeId: store.id, channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, channelStoreId: store.channelStoreId };
+  const base = storeIdentity(store);
   const previous = (store.meta?.platformStatus ?? null) as PlatformStatus | null;
   let fetched: Fetched | null = null;
   // Relay-mapped stores ("relay:<id>") are not platform API stores: their status is never read from the platform.
@@ -166,19 +190,18 @@ async function pollStore(store: ChannelStore, opts: { skipReason?: string; timed
     return { ...base, polled: false, ok: true, state, detail: previous?.detail, changed: false };
   }
 
-  if (!fetched.ok && fetched.state === 'unknown') {
-    // Keep the last good state but record the error so the dashboard can flag it.
-    const status: PlatformStatus = { ...(previous ?? { state: 'unknown', source: 'sync' }), checkedAt: nowIso(), source: 'sync', error: fetched.error } as PlatformStatus;
-    await getRepo().updateStore(store.id, { meta: { ...store.meta, platformStatus: status } });
-    return { ...base, polled: true, ok: false, state: previous?.state ?? 'unknown', detail: previous?.detail, error: fetched.error, changed: false };
-  }
-
+  // If the read failed, keep the last confirmed availability while reporting the error.
+  const unreadable = !fetched.ok && fetched.state === 'unknown';
+  const checkedAt = nowIso();
   // A pause made from TAKATAK stays "from TAKATAK" (with its reason and re-open time) as long as the platform agrees on the state.
   const keepDashboard = previous?.source === 'dashboard' && previous.state === fetched.state;
-  const status: PlatformStatus = keepDashboard
-    ? { ...previous, checkedAt: nowIso(), error: fetched.ok ? undefined : fetched.error }
-    : { state: fetched.state, detail: fetched.detail, until: fetched.until ?? null, checkedAt: nowIso(), source: 'sync', error: fetched.ok ? undefined : fetched.error };
-  const patch: Partial<ChannelStore> = { meta: { ...store.meta, platformStatus: status } };
+  const error = fetched.ok ? undefined : fetched.error;
+  const status: PlatformStatus = unreadable
+    ? { state: 'unknown', ...previous, checkedAt, source: 'sync', error }
+    : keepDashboard
+      ? { ...previous, checkedAt, error }
+      : { state: fetched.state, detail: fetched.detail, until: fetched.until ?? null, checkedAt, source: 'sync', error };
+  const patch: Partial<ChannelStore> = {};
   // The platform is the source of truth for whether the store takes orders.
   if (fetched.state === 'online' && !store.online) { patch.online = true; patch.pausedUntil = null; patch.lastStatusSource = `${store.channel}:platform`; }
   if ((fetched.state === 'paused' || fetched.state === 'deactivated') && store.online) {
@@ -186,14 +209,36 @@ async function pollStore(store: ChannelStore, opts: { skipReason?: string; timed
     patch.pausedUntil = fetched.state === 'paused' ? fetched.until ?? null : null;
     patch.lastStatusSource = `${store.channel}:platform`;
   }
-  await getRepo().updateStore(store.id, patch);
-  const changed = previous?.state !== fetched.state;
+  const repo = getRepo();
+  const ignored = (current: ChannelStore | null): StoreSyncRow => {
+    const latest = current?.meta.platformStatus as PlatformStatus | undefined;
+    return {
+      ...storeIdentity(current ?? store), polled: true, ok: false, state: latest?.state ?? 'unknown', detail: latest?.detail,
+      error: 'Store mapping or status changed during the platform read. The next sync will check again.',
+      changed: false,
+    };
+  };
+  // Only a result consistent with the state observed before the provider read may be written. A concurrent
+  // menu update can be merged without discarding it, but a new link, activation, pause or status wins.
+  let saved = false;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const current = await repo.getStore(store.id);
+    if (!current || !sameStatusRead(store, current)) return ignored(current);
+    const merged = { ...patch, meta: { ...current.meta, platformStatus: status } };
+    if (await repo.updateStore(current.id, merged, { ...current, availability: availability(current) })) {
+      saved = true;
+      break;
+    }
+  }
+  if (!saved) return ignored(await repo.getStore(store.id));
+
+  const changed = !unreadable && previous?.state !== fetched.state;
   if (changed && previous) {
     await logActivity({ actor: CHANNEL_LABELS[store.channel], source: 'platform', kind: 'store_status', action: `platform_${fetched.state}`, status: fetched.state === 'online' ? 'success' : 'info',
       channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, storeId: store.id,
       summary: `${store.brandName} · ${store.locationCode} on ${CHANNEL_LABELS[store.channel]} is now ${fetched.state}${fetched.detail ? ` (${fetched.detail})` : ''}`, detail: { from: previous.state, to: fetched.state } });
   }
-  return { ...base, polled: true, ok: fetched.ok, state: fetched.state, detail: fetched.detail, error: fetched.error, changed };
+  return { ...base, polled: true, ok: fetched.ok, state: status.state, detail: unreadable ? previous?.detail : fetched.detail, error, changed };
 }
 
 /** When the kitchen was expected to be done with an order: the later of arrival, fire time and ready target. */
@@ -269,7 +314,7 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
     // Each platform polls with its own pool, so one platform that hangs never starves the others; after
     // MAX_CONSECUTIVE_TIMEOUTS in a row the rest of that platform is skipped for this run (reported, not hidden).
     const errorRow = (s: ChannelStore, e: unknown): StoreSyncRow => ({
-      storeId: s.id, channel: s.channel, brandName: s.brandName, locationCode: s.locationCode, channelStoreId: s.channelStoreId,
+      ...storeIdentity(s),
       polled: true, ok: false, state: 'unknown' as PlatformState, error: e instanceof Error ? e.message : String(e), changed: false,
     });
     const pollPlatform = async (channel: ChannelKey) => {

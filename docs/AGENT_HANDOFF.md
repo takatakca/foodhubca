@@ -358,6 +358,11 @@ Les essais simulés couvrent une caisse inconnue, les cuisines d’un gestionnai
 La réconciliation de #182 sur `cab173a` conserve les vérifications de la destination avant la saisie et le règlement sur la caisse confirmée. La protection de la liaison Uber pendant le débranchement reste en place. Le prochain rejeu compilé utilise des fournisseurs simulés avant la revue propriétaire.
 
 — signé : Codex @ cloud · 2026-11-28
+## 2026-11-28 — Réponses tardives de synchronisation des plateformes
+
+La synchronisation Uber et DoorDash conserve les liaisons et les états enregistrés pendant un relevé chez le fournisseur. Un relevé devenu périmé est signalé sans événement de changement de statut. Les métadonnées indépendantes sont fusionnées avec le résultat si la liaison et le statut concordent toujours. Une écriture conditionnelle vérifie aussi la disponibilité quand deux changements portent le même horodatage. Les essais marchands autorisés restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
 
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 

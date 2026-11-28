@@ -1,3 +1,8 @@
+## 2026-11-28 — Avis d’activation Uber reçu pendant un débranchement
+
+L’avis signé garde le débranchement enregistré jusqu’à une activation explicite plus récente. Une activation en attente réserve l’envoi facultatif pour cette liaison et cette demande. La liaison, l’autorisation et la réservation sont relues avant chaque envoi, y compris après un renouvellement OAuth. Une écriture conditionnelle conserve les changements indépendants. Si Uber accepte la demande ou si son résultat reste incertain, la réservation empêche un nouvel envoi automatique pour la même activation.
+
+Les 54 essais ciblés utilisent un fournisseur simulé. Ils couvrent les avis simultanés, une réponse incertaine, un débranchement pendant la lecture ou la réponse, et un renouvellement après HTTP 401. Utiliser « Vérifier avec Uber » dans Magasins pour un avis arrivé avant l’enregistrement de l’activation ou une demande restée en revue. Les essais marchands restent suivis dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46).
 ## 2026-11-28 — Contacts de soutien pendant la relève Watchtower
 
 Watchtower relit les numéros de soutien des alertes d’écran et de tablette avant de commencer les envois SMS ou vocaux au soutien, après les envois aux autres rôles. Il vérifie chaque numéro auprès des réglages courants avant la demande au fournisseur. Si un contact est retiré, Watchtower libère sa réservation vocale avant envoi et poursuit la relève vers les contacts encore autorisés. Un appel déjà demandé garde son reçu et son attribution à la cuisine.

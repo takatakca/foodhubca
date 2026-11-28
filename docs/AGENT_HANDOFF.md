@@ -1,5 +1,7 @@
 ## 2026-11-28 — Périmètre magasin des avis Dasher DoorDash
 
+La réconciliation sur `cab173a` préserve les rapprochements DoorDash et les contrôles de liaison Uber de #220. Confirmer la CI du SHA exact. La sauvegarde et l’installation de l’index sur la cible suivent la procédure du propriétaire.
+
 ## 2026-11-28 — Index de rapprochement historique DoorDash
 
 La recherche du [#195](https://github.com/takatakca/foodhubca/pull/195) utilise l’index non unique `fh_orders_channel_pos_store_idx` sur `(channel, pos_order_id, channel_store_id)` pour les références Clover, avec ou sans magasin transmis. La recherche continue de couvrir tout l’historique et de détecter les doublons.
@@ -23,6 +25,12 @@ Quand une notification DoorDash donne seulement une référence client, Food Hub
 Les essais signés couvrent l’annulation, l’état du livreur, la mise en préparation et les références qui se chevauchent entre cuisines. Les preuves de livraison réelle restent suivies dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé : Codex @ cloud · 2026-11-26
+
+## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
+
+Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.
+
+— signé : Codex @ cloud · 2026-11-28
 
 ## 2026-11-26 — Paiement Clover après déplacement d’une liaison
 

@@ -376,7 +376,7 @@ function TestOrder({ ticket, t }: { ticket: string; t: T }) {
   }
   const label: Record<TestStep['key'], string> = {
     created: t('Commande créée dans Clover', 'Order created in Clover'),
-    printed: t('Billet envoyé à l’imprimante', 'Ticket sent to the printer'),
+    printed: t('Demande d’impression Clover', 'Clover print request'),
     paid: t('Payée avec le mode « Uber Eats »', 'Paid with the “Uber Eats” tender'),
   };
   const icon: Record<TestStep['key'], ReactNode> = { created: <Tags className="size-4" />, printed: <Printer className="size-4" />, paid: <Receipt className="size-4" /> };
@@ -392,7 +392,7 @@ function TestOrder({ ticket, t }: { ticket: string; t: T }) {
         <div className="min-w-0 flex-1 basis-64">
           <div className="text-xs font-bold tracking-[0.12em] text-ink-3 uppercase">{t('Vérification', 'Check')}</div>
           <h3 className="mt-1 text-lg font-extrabold">{t('Envoyez une commande test à votre caisse', 'Send a test order to your register')}</h3>
-          <p className="mt-1 text-[13px] text-ink-2">{t('Une commande TEST est créée dans Clover, s’imprime à la cuisine et se ferme payée — comme une vraie commande Uber Eats. Rien n’est envoyé aux plateformes.', 'A TEST order is created in Clover, prints in the kitchen and closes as paid — just like a real Uber Eats order. Nothing is sent to the platforms.')}</p>
+          <p className="mt-1 text-[13px] text-ink-2">{t('L’essai se déroule dans Clover. Il crée une commande TEST, demande l’impression du ticket et enregistre le paiement. Vérifiez le ticket sur l’imprimante de cuisine.', 'The test runs in Clover. It creates a TEST order, requests a ticket print and records payment. Check the ticket at the kitchen printer.')}</p>
         </div>
         <button type="button" onClick={send} disabled={busy} className={buttonClass('brand', 'lg')}>
           {busy ? <Loader2 className="size-4 animate-spin" /> : <Receipt className="size-4" />}{t('Envoyer une commande test', 'Send a test order')}

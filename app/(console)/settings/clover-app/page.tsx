@@ -30,7 +30,7 @@ type AppInfo = {
   supportEmail: string | null;
   legalStatus: { supportEmailSet: boolean; supportPhoneSet: boolean; approved: boolean };
   merchants: Merchant[];
-  /** Last test order that went through every step (created, printed, paid). */
+  /** Last test order with all three API requests accepted by Clover. */
   testOrder?: { merchantId: string; posOrderId: string; at: string } | null;
 };
 type MinutesSummary = {
@@ -88,9 +88,9 @@ export default function CloverAppPage() {
     { ok: app.legalStatus.approved, title: t('Pages légales relues et approuvées', 'Legal pages reviewed and approved'),
       body: t('Relisez la confidentialité et les conditions (avec un conseiller) ; une fois approuvées, la bannière « projet » disparaît.', 'Review privacy and terms (with an adviser); once approved, the “draft” banner goes away.'), href: app.legal.privacy,
       tech: 'FOODHUB_LEGAL_APPROVED=true' },
-    { ok: Boolean(app.testOrder), title: t('Testé de bout en bout sur une caisse', 'Tested end to end on a register'),
+    { ok: Boolean(app.testOrder), title: t('Requêtes de test acceptées par Clover', 'Test requests accepted by Clover'),
       body: app.testOrder
-        ? t(`Commande test créée, imprimée et payée sur ${app.testOrder.merchantId} (Clover ${app.testOrder.posOrderId}), le ${new Date(app.testOrder.at).toLocaleString('fr-CA')}.`, `Test order created, printed and paid on ${app.testOrder.merchantId} (Clover ${app.testOrder.posOrderId}), ${new Date(app.testOrder.at).toLocaleString('en-CA')}.`)
+        ? t(`Clover a accepté la création, la demande d’impression et le paiement de la commande test sur ${app.testOrder.merchantId} (Clover ${app.testOrder.posOrderId}), le ${new Date(app.testOrder.at).toLocaleString('fr-CA')}. Vérifiez le ticket sur l’imprimante de cuisine.`, `Clover accepted the creation, print request and payment for the test order on ${app.testOrder.merchantId} (Clover ${app.testOrder.posOrderId}), ${new Date(app.testOrder.at).toLocaleString('en-CA')}. Check the ticket at the kitchen printer.`)
         : t('Bouton « Envoyer une commande test » ci-dessous (caisse branchée par jeton API ou par l’app).', '“Send a test order” button below (register connected with an API token or through the app).') },
   ] : [];
   const ready = checks.filter((c) => c.ok).length;
@@ -351,8 +351,8 @@ type TestStep = { key: 'created' | 'printed' | 'paid'; ok: boolean; detail: { fr
 type TestResult = { ok: boolean; reason?: string; error?: string; steps?: TestStep[] };
 
 /**
- * The owner's Clover check on a real register: a TEST order created in Clover (platform order type), its kitchen ticket
- * printed, then paid for Clover's own total with the platform tender. Works for a register connected with an API token
+ * The owner's Clover check on a register creates a TEST order, requests a kitchen print, and records payment using
+ * Clover's total and the platform tender. Works for a register connected with an API token
  * (the group's own register while the App Market app is a draft) or through the app. Never stored in Food Hub.
  */
 function OwnerTestOrder({ merchants, onDone }: { merchants: string[]; onDone: () => void }) {
@@ -375,7 +375,7 @@ function OwnerTestOrder({ merchants, onDone }: { merchants: string[]; onDone: ()
   }
   const label: Record<TestStep['key'], string> = {
     created: t('Commande créée dans Clover', 'Order created in Clover'),
-    printed: t('Billet envoyé à l’imprimante', 'Ticket sent to the printer'),
+    printed: t('Demande d’impression Clover', 'Clover print request'),
     paid: t('Payée avec le mode « Uber Eats »', 'Paid with the “Uber Eats” tender'),
   };
   const icon: Record<TestStep['key'], ReactNode> = { created: <Tags className="size-4" />, printed: <Printer className="size-4" />, paid: <Receipt className="size-4" /> };
@@ -387,7 +387,7 @@ function OwnerTestOrder({ merchants, onDone }: { merchants: string[]; onDone: ()
     : null;
   return (
     <Section icon={<Receipt className="size-5" />} title={t('Envoyer une commande test à une caisse Clover', 'Send a test order to a Clover register')}
-      subtitle={t('Une commande TEST est créée dans la caisse, s’imprime à la cuisine et se ferme payée — comme une vraie commande Uber Eats. Rien n’est envoyé aux plateformes ; trois essais par heure.', 'A TEST order is created in the register, prints in the kitchen and closes as paid — just like a real Uber Eats order. Nothing is sent to the platforms; three tries per hour.')}>
+      subtitle={t('L’essai se déroule dans Clover. Il crée une commande TEST, demande l’impression du ticket et enregistre le paiement. Vérifiez le ticket sur l’imprimante de cuisine. Trois essais par heure.', 'The test runs in Clover. It creates a TEST order, requests a ticket print and records payment. Check the ticket at the kitchen printer. Three tries per hour.')}>
       {merchants.length === 0 ? (
         <div><p className="text-[14px] text-ink-3">{t('Aucune caisse branchée : branchez un marchand par l’app, ou demandez à votre technicien de poser le jeton API Clover sur le serveur.', 'No register connected: connect a merchant through the app, or ask your technician to put the Clover API token on the server.')}</p><TechDetails>CLOVER_ACCESS_TOKEN, CLOVER_MERCHANT_ID</TechDetails></div>
       ) : (

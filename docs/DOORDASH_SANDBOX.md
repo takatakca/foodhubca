@@ -20,9 +20,11 @@ A DoorDash webhook is a **sandbox test** when any one of these is true:
 | while one of the three above is set: the payload's store `provider_type` ends with `_sandbox` | that webhook is a test |
 | it is about a test order Food Hub already recorded (cancel, Dasher, adjustment…) | that webhook is a test, even after the settings changed |
 
-The decision is taken **when the webhook arrives** and saved on its webhook-inbox entry. A DoorDash retry, the
-recovery runner, or a **Replay** (Settings → Platforms → Webhook inbox) made after `DOORDASH_ENV` changed still
-treats it as a test: it never reaches the kitchen. The ids of every test order are also kept in a permanent list
+Confirmed sandbox evidence is saved on the webhook-inbox entry **when the webhook arrives**. If a listed store matches
+and Food Hub cannot read its mappings, it saves the unclassified receipt and retries the check within the usual order
+answer window. A DoorDash retry, the recovery runner, or a **Replay** (Settings → Platforms → Webhook inbox) made
+after `DOORDASH_ENV` changed still routes a confirmed test to the test list. The ids of every test order are also kept
+in a permanent list
 (never emptied by "Vider la liste des essais"), so a late DoorDash event about one stays a test. A test entry is
 never cut off by DoorDash's 3-minute answer window (it is not cooked), so a late or resent test order never becomes an
 inbox failure, an activity-feed line or a Watchtower alert.

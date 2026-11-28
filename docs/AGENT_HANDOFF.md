@@ -2,6 +2,8 @@
 
 Food Hub revérifie le mode bac à sable, la liste des magasins d’essai, les protections et les liaisons DoorDash avant chaque confirmation, refus, marquage comme prête ou annulation d’essai. Un rejeu après la bascule en production conserve le reçu d’essai dans son registre. Une lecture des liaisons indisponible bloque la réponse à DoorDash. Les anciens reçus restent utilisables lorsque leur identifiant de magasin satisfait les contrôles actuels.
 
+À la réception, si un identifiant figure dans la liste d’essai pendant une panne de lecture des liaisons, Food Hub garde le reçu en boîte de réception sans le marquer comme essai. La reprise attend une liaison vérifiable et applique le délai de réponse habituel d’une commande potentiellement réelle. Une preuve directe de bac à sable reste reconnue pendant la panne.
+
 Sur la base `7764c7e`, 14 contrôles échouent avec les nouvelles assertions et les réponses des fournisseurs simulées. Le correctif passe 149 tests ciblés, dont les réponses de commande courantes et les reprises après un changement de configuration. La preuve marchande reste suivie dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé : Codex @ cloud · 2026-11-28

@@ -202,24 +202,29 @@ export function payloadOrderRefs(body: any): { doordashId: string; clientOrderId
   };
 }
 
-/**
- * Why this payload is sandbox traffic, from the environment and the payload alone (null = not sandbox by these rules).
- * `mapped`: the ids of real (mapped) stores — a payload naming one is never a test-store webhook (rule 2).
- */
-export function doorDashSandboxReasonSync(body: any, env: Env = process.env, mapped: Set<string> = new Set()): string | null {
+/** Sandbox signals that do not depend on the current store mappings. */
+function explicitSandboxReason(body: any, env: Env): string | null {
   if (doorDashIntegrationIsSandbox(env)) return 'DOORDASH_ENV=sandbox';
-  const ids = doorDashSandboxStoreIds(env).filter((id) => !mapped.has(id));
-  if (ids.length) {
-    const named = payloadStoreIds(body);
-    const hit = named.find((id) => ids.includes(id));
-    if (hit && !named.some((id) => mapped.has(id))) return `test store ${hit} (DOORDASH_SANDBOX_STORE_IDS)`;
-  }
   if (doorDashSandboxActive(env)) {
     const marker = sandboxProviderTypeIn(body);
     if (marker) return `payload provider_type ${marker}`;
   }
   if (payloadOrderRefs(body).clientOrderId.startsWith(SANDBOX_CLIENT_PREFIX)) return 'a sandbox test order (client_order_id)';
   return null;
+}
+
+function listedSandboxStoreReason(body: any, env: Env, mapped?: ReadonlySet<string>): string | null {
+  const listed = doorDashSandboxStoreIds(env);
+  if (!listed.length) return null;
+  const named = payloadStoreIds(body);
+  if (named.some((id) => mapped?.has(id))) return null;
+  const hit = named.find((id) => listed.includes(id));
+  return hit ? `test store ${hit} (DOORDASH_SANDBOX_STORE_IDS)` : null;
+}
+
+/** Why this payload is sandbox traffic, excluding any store-list match when a supplied mapping identifies a real store. */
+export function doorDashSandboxReasonSync(body: any, env: Env = process.env, mapped?: ReadonlySet<string>): string | null {
+  return explicitSandboxReason(body, env) ?? listedSandboxStoreReason(body, env, mapped);
 }
 
 // ------------------------------------------------------------------------- the permanent sandbox order-id set (docs)
@@ -249,20 +254,27 @@ export async function isKnownSandboxOrder(doordashId: string, clientOrderId = ''
 }
 
 /**
- * Why this webhook is sandbox traffic, or null. Reads the stores table only when test stores are listed (a real store
- * is never a test store), and the permanent sandbox id set for events about a test order Food Hub already recorded.
+ * Why this webhook is sandbox traffic, or null. A store-list match needs verified mappings before it can be classified.
+ * The inbox saves the payload and retries an ambiguous match if that read fails.
  */
 export async function doorDashSandboxReason(body: any, env: Env = process.env): Promise<string | null> {
-  const mapped = doorDashSandboxStoreIds(env).length ? await mappedDoorDashStoreIds().catch(() => new Set<string>()) : new Set<string>();
-  const direct = doorDashSandboxReasonSync(body, env, mapped);
+  const direct = explicitSandboxReason(body, env);
   if (direct) return direct;
+  const possibleStoreReason = listedSandboxStoreReason(body, env);
+  const mapped = possibleStoreReason ? await mappedDoorDashStoreIds().catch(() => null) : undefined;
+  const storeReason = mapped && listedSandboxStoreReason(body, env, mapped);
+  if (storeReason) return storeReason;
   const { doordashId, clientOrderId } = payloadOrderRefs(body);
-  if (!doordashId && !clientOrderId) return null;
-  if (await isKnownSandboxOrder(doordashId, clientOrderId)) return `about sandbox test order ${doordashId || clientOrderId}`;
-  if (!doorDashSandboxActive(env)) return null;
-  const state = await readSandboxState().catch(() => null);
-  const hit = state && findSandboxOrder(state, doordashId, clientOrderId);
-  return hit ? `about sandbox test order ${hit.id}` : null;
+  if (doordashId || clientOrderId) {
+    if (await isKnownSandboxOrder(doordashId, clientOrderId)) return `about sandbox test order ${doordashId || clientOrderId}`;
+    if (doorDashSandboxActive(env)) {
+      const state = await readSandboxState().catch(() => null);
+      const hit = state && findSandboxOrder(state, doordashId, clientOrderId);
+      if (hit) return `about sandbox test order ${hit.id}`;
+    }
+  }
+  if (mapped === null) throw new Error('DoorDash store mappings are unavailable for sandbox classification.');
+  return null;
 }
 
 // ---------------------------------------------------------------------------------------------- the test list (KV)

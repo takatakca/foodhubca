@@ -733,6 +733,7 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
   const call = async (to: string, label: string, lang: 'fr' | 'en', purpose: string, options?: {
     verifyDestination?: (settings: WatchSettings) => boolean;
     firstReservation?: FirstScreenCallReservation;
+    recipient?: FoodHubUser;
   }) => {
     const normalized = normalizePhone(to);
     const destination = normalized ?? to;
@@ -760,6 +761,16 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
         await resetUnstartedStage();
         return 'stopped';
       }
+    }
+    if (screenAlert && options?.recipient) {
+      // The profile can change while the per-number claim is being stored.
+      const recipient = await currentCallRecipient(options.recipient).catch(() => undefined);
+      if (!recipient || (normalizePhone(recipient.phone) ?? recipient.phone) !== destination) {
+        await releaseVoice();
+        return recipient === undefined ? 'recipient-unavailable' : 'not-sent';
+      }
+      label = recipient.name;
+      lang = recipient.prefs?.lang ?? 'fr';
     }
     const stageHadStarted = stage?.started;
     const permission = await maySend(options?.verifyDestination, purpose === 'alert_support' ? destination : undefined);
@@ -923,17 +934,15 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
       const to = recipients(users, i, ['manager'], 'call');
       let attempted = false;
       for (const candidate of (to.length ? to : recipients(users, i, ['owner'], 'call')).slice(0, 2)) {
-        let user: FoodHubUser | null;
-        try {
-          user = await currentCallRecipient(candidate);
-        } catch {
+        const user = await currentCallRecipient(candidate).catch(() => undefined);
+        if (user === null) continue;
+        const outcome = user ? await call(user.phone!, user.name, user.prefs?.lang ?? 'fr', 'alert', { recipient: user }) : 'recipient-unavailable';
+        if (outcome === 'recipient-unavailable') {
           if (attempted) break;
           // No request started. Give back only our own reservation so the stage can retry.
           await resetUnstartedStage();
           return changed;
         }
-        if (!user) continue;
-        const outcome = await call(user.phone!, user.name, user.prefs?.lang ?? 'fr', 'alert');
         if (outcome === 'stopped') return changed;
         if (outcome === 'attempted') attempted = true;
       }
@@ -956,7 +965,7 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
         if (!shouldCall) continue;
         // A prior send may have waited while this owner changed their preferences.
         const user = await currentCallRecipient(u).catch(() => null);
-        if (user && await call(user.phone!, user.name, user.prefs?.lang ?? 'fr', 'alert_owner') === 'stopped') return changed;
+        if (user && await call(user.phone!, user.name, user.prefs?.lang ?? 'fr', 'alert_owner', { recipient: user }) === 'stopped') return changed;
       }
       const supportPhones = await readSupportPhones();
       if (!supportPhones) return changed;

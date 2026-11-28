@@ -1,3 +1,11 @@
+## 2026-11-28 — Profil personnel pendant la réservation d’un appel Watchtower
+
+Après la réservation du numéro d’un gérant ou du propriétaire, Watchtower relit son profil. Un changement de rôle, de périmètre, de consentement ou de numéro retient la demande et libère uniquement la réservation de ce passage. Les autres destinataires admissibles gardent leur propre traitement. Un numéro remplacé pendant la réservation attend un prochain palier admissible. Si le même numéro est conservé, la demande utilise la langue et le nom courants. Une lecture momentanément impossible peut rendre le palier gérant non commencé admissible au prochain passage.
+
+Les essais utilisent un fournisseur simulé. La preuve du téléphone et de l’attribution par cuisine en production reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Contacts de soutien pendant la relève Watchtower
 
 Watchtower relit les numéros de soutien des alertes d’écran et de tablette avant de commencer les envois SMS ou vocaux au soutien, après les envois aux autres rôles. Il vérifie chaque numéro auprès des réglages courants avant la demande au fournisseur. Si un contact est retiré, Watchtower libère sa réservation vocale avant envoi et poursuit la relève vers les contacts encore autorisés. Un appel déjà demandé garde son reçu et son attribution à la cuisine.

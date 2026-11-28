@@ -7,6 +7,7 @@ import { PATCH as patchProfile } from '../app/api/foodhub/auth/me/route';
 import { GET as callStatus } from '../app/api/foodhub/messages/call-status/route';
 import { GET as messages } from '../app/api/foodhub/messages/route';
 import { POST as heartbeat } from '../app/api/foodhub/screens/heartbeat/route';
+import { POST as saveTeamMember } from '../app/api/foodhub/users/route';
 import { GET as watchSettingsRead, PUT as watchSettingsWrite } from '../app/api/foodhub/watch/settings/route';
 import type { Actor } from '../lib/foodhub/activity';
 import { hashPassword, sessionCookieFor } from '../lib/foodhub/auth';
@@ -552,6 +553,133 @@ describe('Screen relay alerts without a console open', () => {
 
     await runCron();
     expect(messages).toEqual([firstSupport, retainedSupport]);
+  });
+
+  it.each([
+    { change: 'the manager moves to another kitchen', role: 'manager', patch: { locations: ['SECOND_TEST_KITCHEN'] }, stillEligible: false },
+    { change: 'the manager leaves the role', role: 'manager', patch: { role: 'operator' }, stillEligible: false },
+    { change: 'the owner replaces their phone', role: 'owner', patch: { phone: '+15145550129' }, stillEligible: false },
+    { change: 'the owner disables calls', role: 'owner', patch: { prefs: { alertCall: false } }, stillEligible: false },
+    { change: 'the owner updates their language and keeps the same number', role: 'owner', patch: { phone: '(514) 555-0126', prefs: { lang: 'en' } }, stillEligible: true },
+  ] as const)('rechecks the personal voice reservation when $change', async ({ role, patch, stillEligible }) => {
+    await prepareZeroMinuteScreenCall();
+    await saveLocation({ code: 'SECOND_TEST_KITCHEN', name: 'Second test kitchen', address: '', active: true });
+    await saveWatchSettings({ callAfterMin: 1, ownerAfterMin: role === 'owner' ? 2 : 30 }, OWNER);
+    const repo = getRepo();
+    const editedPhone = '+15145550126';
+    const retainedPhone = '+15145550127';
+    const managerPhone = '+15145550128';
+    const user = { role, locations: [KITCHEN], active: true, prefs: { alertSms: false } };
+    const edited = await repo.saveUser({ ...user, username: 'voice-a', name: 'Edited recipient', phone: editedPhone });
+    await repo.saveUser({ ...user, username: 'voice-b', name: 'Retained recipient', phone: retainedPhone });
+    if (role === 'owner') {
+      await repo.saveUser({ ...user, username: 'voice-manager', name: 'Manager', role: 'manager', phone: managerPhone });
+    }
+
+    const calls: { to: string; speech: string; ref: string }[] = [];
+    fetchMock.mockImplementation(async (input, init) => {
+      expect(String(input)).toBe(`${CALLS}.json`);
+      const form = new URLSearchParams(String(init?.body));
+      const ref = `CA${(calls.length + 1).toString(16).padStart(32, '0')}`;
+      calls.push({ to: form.get('To')!, speech: form.get('Twiml')!, ref });
+      return Response.json({ sid: ref }, { status: 201 });
+    });
+    await runCron();
+    const [incident] = await listIncidents({ status: ['open'] });
+    if (role === 'owner') {
+      advanceTo(7);
+      await runCron();
+    }
+
+    const cookie = (await sessionCookieFor(null, 'password')).split(';')[0];
+    const voiceKey = (phone: string) => `watch:screen-voice:${incident.id}:${createHash('sha256').update(phone).digest('hex')}`;
+    const release = vi.spyOn(repo, 'releaseKvIf');
+    const claim = repo.claimKv.bind(repo);
+    const claimed = vi.spyOn(repo, 'claimKv').mockImplementation(async (key, value) => {
+      const won = await claim(key, value);
+      if (won && key === voiceKey(editedPhone)) {
+        const result = await saveTeamMember(new Request(`${BASE}/users`, {
+          method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+          body: JSON.stringify({ username: edited.username, ...patch }),
+        }), undefined);
+        expect(result.status).toBe(200);
+      }
+      return won;
+    });
+    try {
+      advanceTo(role === 'owner' ? 8 : 7);
+      await runCron();
+      expect(claimed).toHaveBeenCalledWith(voiceKey(editedPhone), expect.anything());
+      if (!stillEligible) {
+        const [, reservation] = claimed.mock.calls.find(([key]) => key === voiceKey(editedPhone))!;
+        expect(release).toHaveBeenCalledExactlyOnceWith(voiceKey(editedPhone), reservation);
+      }
+    } finally {
+      claimed.mockRestore();
+      release.mockRestore();
+    }
+
+    const priorCalls = role === 'owner' ? [SHARED_PHONE, managerPhone] : [SHARED_PHONE];
+    expect(calls.map(({ to }) => to)).toEqual([...priorCalls, ...(stillEligible ? [editedPhone] : []), retainedPhone]);
+    if (stillEligible) {
+      expect(calls.find(({ to }) => to === editedPhone)?.speech).toContain('language="en-US"');
+      expect(await repo.getKv(voiceKey(editedPhone))).toMatchObject({ attempted: true });
+    } else {
+      expect(await repo.getKv(voiceKey(editedPhone))).toBeNull();
+    }
+    expect(await repo.getKv(voiceKey(retainedPhone))).toMatchObject({ attempted: true });
+    expect(calls.at(-1)?.speech).toContain('Test kitchen');
+    const receipts = (await readOutbox()).filter(({ channel }) => channel === 'call');
+    expect(receipts).toHaveLength(calls.length);
+    expect(receipts.every(({ incidentId }) => incidentId === incident.id)).toBe(true);
+    expect(receipts).toContainEqual(expect.objectContaining({ ref: calls.at(-1)?.ref, purpose: role === 'owner' ? 'alert_owner' : 'alert' }));
+    expect(await getIncident(incident.id)).toMatchObject({ level: role === 'owner' ? 3 : 2, locationCode: KITCHEN });
+    const sent = calls.length;
+    advanceTo(9);
+    await runCron();
+    expect(calls).toHaveLength(sent);
+  });
+
+  it('retries the manager stage when the post-reservation profile read fails before the first request', async () => {
+    await prepareZeroMinuteScreenCall();
+    await saveWatchSettings({ callAfterMin: 1, ownerAfterMin: 30 }, OWNER);
+    const repo = getRepo();
+    const phone = '+15145550126';
+    await repo.saveUser({ username: 'manager-voice-retry', name: 'Manager', role: 'manager',
+      locations: [KITCHEN], phone, active: true, prefs: { alertSms: false } });
+    const calls: string[] = [];
+    fetchMock.mockImplementation(async (input, init) => {
+      expect(String(input)).toBe(`${CALLS}.json`);
+      calls.push(new URLSearchParams(String(init?.body)).get('To')!);
+      return Response.json({ sid: CALL_SID }, { status: 201 });
+    });
+    await runCron();
+    const [incident] = await listIncidents({ status: ['open'] });
+    const voiceKey = `watch:screen-voice:${incident.id}:${createHash('sha256').update(phone).digest('hex')}`;
+    const read = vi.spyOn(repo, 'getUser');
+    const claim = repo.claimKv.bind(repo);
+    const claimed = vi.spyOn(repo, 'claimKv').mockImplementation(async (key, value) => {
+      const won = await claim(key, value);
+      if (won && key === voiceKey) read.mockRejectedValueOnce(new Error('Temporary profile read failure'));
+      return won;
+    });
+    try {
+      advanceTo(7);
+      await runCron();
+    } finally {
+      claimed.mockRestore();
+      read.mockRestore();
+    }
+    expect(calls).toEqual([SHARED_PHONE]);
+    expect(await repo.getKv(voiceKey)).toBeNull();
+    expect(await repo.getKv(`watch:screen-stage:${incident.id}:2`)).toBeNull();
+    expect(await getIncident(incident.id)).toMatchObject({ level: 1, locationCode: KITCHEN });
+
+    advanceTo(8);
+    await runCron();
+    expect(calls).toEqual([SHARED_PHONE, phone]);
+    expect(await repo.getKv(voiceKey)).toMatchObject({ attempted: true });
+    expect(await getIncident(incident.id)).toMatchObject({ level: 2, locationCode: KITCHEN });
   });
 
   it('defers the later voice stage until its committed first destination can be read', async () => {

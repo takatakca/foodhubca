@@ -334,10 +334,12 @@ export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: str
   const repo = getRepo();
   const cancelledMeanwhile = async () => (await repo.getOrder(order.id))?.status === 'cancelled';
   let current = order;
-  if (await cancelledMeanwhile()) {
+  const previous = await repo.getOrder(order.id);
+  if (previous?.status === 'cancelled') {
     await repo.addEvent(order.id, 'accept_skipped', { reason: 'Cancelled by the platform while it was being put in Clover — nothing sent to the platform; the Clover copy is removed.' });
     return { order: (await settleInClover((await repo.getOrder(order.id)) ?? current)) ?? current };
   }
+  if ((previous ?? current).timeline?.inactiveKitchenHold) return { order: previous ?? current };
   if (isDirectSkipOrder(order) && !posOrderId?.trim() && !order.posOrderId?.trim()) {
     return { order, accept: { channel: 'skip', status: 'blocked', ok: false, message: 'Skip requires a Clover order ID for automatic confirmation.' } };
   }

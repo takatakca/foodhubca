@@ -7,7 +7,7 @@ import { saveLocation } from '../lib/foodhub/catalog';
 import { buildPrintQueue, claimTabletPrint, platformToCook } from '../lib/foodhub/kitchen/print-queue';
 import { getInboxEntry, inboxSummary, receiveWebhook, replayInboxEntry, runInboxEntry, sweepInbox } from '../lib/foodhub/inbox';
 import { _resetOrderTypeCache } from '../lib/foodhub/pos/clover-order';
-import { allowedActions, applyExternalStatus, processIncomingOrder, resendToClover, runOrderAction } from '../lib/foodhub/pipeline';
+import { allowedActions, applyExternalStatus, autoAcceptAfterClover, processIncomingOrder, resendToClover, runOrderAction } from '../lib/foodhub/pipeline';
 import { runCloverRetries } from '../lib/foodhub/recovery';
 import { buildPulse } from '../lib/foodhub/pulse';
 import { getRepo } from '../lib/foodhub/repo';
@@ -205,6 +205,21 @@ describe('reading a durable kitchen hold from a newer build', () => {
     expect(out.order).toMatchObject({ status: 'accepted', posOrderId: 'CLV1' });
     expect(out.order.timeline?.inactiveKitchenHold).toBeUndefined();
     expect(sent('POST', /\/atomic_order\/orders$/)).toHaveLength(1);
+  });
+});
+
+describe('a confirmed Clover receipt on a retained kitchen hold', () => {
+  it('keeps an adopted receipt without sending automatic confirmation from a stale order snapshot', async () => {
+    const repo = getRepo();
+    const { order } = await repo.insertOrderIfNew({ ...await uberOrder('held-receipt-race'), locationCode: 'NDG_6284' });
+    const receipt = 'CLV-LATE-CONFIRMED';
+    await repo.patchOrder(order.id, { inactiveKitchenHold: true, posMerchantId: MID }, { posOrderId: receipt });
+    const retry = await resendToClover(order, { attempt: 1 });
+    expect(retry.pos).toMatchObject({ ok: true, adopted: true, posOrderId: receipt });
+    const result = await autoAcceptAfterClover(order, receipt);
+    expect(result.accept).toBeUndefined();
+    expect(result.order).toMatchObject({ status: 'new', posOrderId: receipt, timeline: { inactiveKitchenHold: true, posMerchantId: MID } });
+    expect(calls).toEqual([]);
   });
 });
 

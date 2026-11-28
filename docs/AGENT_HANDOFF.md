@@ -1,3 +1,11 @@
+## 2026-11-28 — Mise en pause pendant la réservation d’un palier Watchtower
+
+Watchtower restitue une réservation dont la vérification finale constate que l’opérateur a mis en sourdine ou pris en charge l’incident avant toute demande téléphonique ou SMS. La prochaine détection admissible peut reprendre le même palier. La libération et la clôture comparent la réservation exacte, y compris après un retour incertain de la base. Les réservations anciennes restent lisibles et celles des demandes déjà parties conservent leurs reçus et leur déduplication.
+
+Les essais revérifient la mise en sourdine d’une tablette et la prise en charge d’un relais avec fournisseurs simulés. La preuve physique reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Refus vocal et numéro commun dans le même passage
 
 Un refus vocal définitif laisse un autre palier admissible essayer la destination normalisée dans le même passage. Le même palier essaie chaque destination une seule fois. Une réponse acceptée ou incertaine conserve la réservation pour l’incident et bloque les renvois de ce numéro. Les autres numéros et cuisines gardent leur traitement. La preuve de réponse réelle reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).

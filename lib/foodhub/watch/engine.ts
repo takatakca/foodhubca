@@ -754,8 +754,9 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
       return 'stopped';
     }
     called.add(destination);
-    const result = await placeCall({ to: destination, say: callText(i, lang), lang }, { purpose, incidentId: i.id },
-      screenAlert ? { trackOutcome: true } : undefined);
+    const result = await placeCall({ to: destination, say: callText(i, lang), lang }, {
+      purpose, incidentId: i.id, ...(screenAlert ? { trackOutcome: true } : {}),
+    });
     if (result.definitelyUnsent) {
       await releaseVoice();
       if (options?.firstReservation) {

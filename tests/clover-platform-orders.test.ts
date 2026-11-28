@@ -11,8 +11,10 @@ let cloverOrders: any[] = [];
 let calls: string[] = [];
 let orderRequests: URLSearchParams[] = [];
 let orderResponse: ((query: URLSearchParams) => Response | Promise<Response> | undefined) | undefined;
+let labelResponse: ((catalog: 'order_types' | 'tenders') => Response | undefined) | undefined;
 
 const sinceKey = `clover_platform_orders_since:${MID}`;
+const windowKey = `clover_platform_orders_window:${MID}`;
 const day = 24 * 60 * 60_000;
 
 function mockClover() {
@@ -20,8 +22,8 @@ function mockClover() {
     const url = new URL(String(input));
     calls.push(url.pathname);
     const json = (j: unknown) => new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    if (url.pathname.endsWith('/order_types')) return json({ elements: [{ id: 'OT-DD', label: 'DoorDash' }, { id: 'OT-HERE', label: 'Sur place' }] });
-    if (url.pathname.endsWith('/tenders')) return json({ elements: [{ id: 'T-CASH', label: 'Cash' }, { id: 'T-UBER', label: 'Uber Eats' }] });
+    if (url.pathname.endsWith('/order_types')) return labelResponse?.('order_types') ?? json({ elements: [{ id: 'OT-DD', label: 'DoorDash' }, { id: 'OT-HERE', label: 'Sur place' }] });
+    if (url.pathname.endsWith('/tenders')) return labelResponse?.('tenders') ?? json({ elements: [{ id: 'T-CASH', label: 'Cash' }, { id: 'T-UBER', label: 'Uber Eats' }] });
     if (url.pathname.endsWith('/orders')) {
       const { searchParams } = url;
       orderRequests.push(searchParams);
@@ -59,7 +61,7 @@ beforeEach(() => {
   process.env.CLOVER_MERCHANT_ID = MID;
   process.env.CLOVER_ACCESS_TOKEN = 'ENV-TOKEN';
   delete process.env.FOODHUB_CLOVER_PLATFORM_ORDERS;
-  cloverOrders = []; calls = []; orderRequests = []; orderResponse = undefined;
+  cloverOrders = []; calls = []; orderRequests = []; orderResponse = undefined; labelResponse = undefined;
   mockClover();
 });
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -282,6 +284,55 @@ describe('platform orders received through Clover', () => {
     orderResponse = undefined;
     expect((await importCloverPlatformOrders(MID, { now })).posOrderIds).toEqual(['OLDER']);
     expect(await repo.getKv(sinceKey)).toBe(now - 2 * min + 1);
+  });
+
+  it.each([
+    { catalog: 'order_types', channel: 'doordash', receipt: { orderType: { id: 'OT-DD' } }, failure: () => new Response(null, { status: 503 }) },
+    { catalog: 'tenders', channel: 'uber_eats', receipt: { payments: { elements: [{ tender: { id: 'T-UBER' } }] } }, failure: () => Response.json({ unexpected: [] }) },
+  ] as const)('keeps page progress and replays a receipt whose $catalog labels were unavailable', async ({ catalog, channel, receipt, failure }) => {
+    const now = Date.now();
+    const since = now - 10 * min;
+    const placed = now - 5 * min;
+    const repo = getRepo();
+    const ordinary = { title: 'Table 4', payments: { elements: [] } };
+    await repo.upsertStore({ channel, channelStoreId: 'fixture-store', brandName: 'Fixture brand', locationCode: 'FIXTURE_KITCHEN', cloverMerchantId: MID, autoAccept: true, online: true, meta: {} });
+    await repo.setKv(sinceKey, since);
+    cloverOrders = [
+      ...Array.from({ length: 100 }, (_, i) => cloverOrder(`ORDER${String(i).padStart(4, '0')}`, placed, ordinary)),
+      cloverOrder('ORDER0100', placed, { ...ordinary, ...receipt }),
+      cloverOrder('ORDER0101', placed, { ...ordinary, orderType: { label: 'SkipTheDishes' } }),
+      cloverOrder('ORDER0102', placed),
+      cloverOrder('ORDER0103', placed, ordinary),
+    ];
+    labelResponse = (path) => path === catalog ? failure() : undefined;
+
+    const interrupted = await importCloverPlatformOrders(MID, { now });
+    expect.soft(interrupted).toMatchObject({ imported: 2, posOrderIds: ['ORDER0101', 'ORDER0102'], error: expect.stringContaining('platform labels are unavailable') });
+    expect.soft(await repo.getKv(sinceKey)).toBe(since);
+    expect.soft(await repo.getKv(windowKey)).toEqual({ since, until: now - 2 * min + 1, offset: 100, lastId: 'ORDER0099' });
+    expect.soft(await repo.findOrder(channel, 'clover-ORDER0100')).toBeNull();
+    expect(orderRequests.map((query) => query.get('offset'))).toEqual(['0', '99']);
+
+    labelResponse = undefined;
+    const recovered = await importCloverPlatformOrders(MID, { now: now + min });
+    expect(recovered).toMatchObject({ imported: 1, posOrderIds: ['ORDER0100'] });
+    expect(recovered.error).toBeUndefined();
+    expect(orderRequests[2]?.get('offset')).toBe('99');
+    expect(orderRequests[2]?.getAll('filter')).toEqual(orderRequests[1].getAll('filter'));
+    expect(await repo.findOrder(channel, 'clover-ORDER0100')).toMatchObject({ viaPos: 'clover', locationCode: 'FIXTURE_KITCHEN', posOrderId: 'ORDER0100' });
+    expect(await repo.getKv(sinceKey)).toBe(now - 2 * min + 1);
+    expect((await importCloverPlatformOrders(MID, { now: now + 2 * min })).imported).toBe(0);
+    expect(await repo.listOrders()).toHaveLength(3);
+  });
+
+  it('finishes a window when the label catalogs return empty successfully', async () => {
+    const now = Date.now();
+    cloverOrders = [cloverOrder('UNRECOGNIZED', now - 5 * min, { title: 'Table 4', orderType: { id: 'no-match' } })];
+    labelResponse = () => Response.json({ elements: [] });
+    const result = await importCloverPlatformOrders(MID, { now });
+    expect(result.imported).toBe(0);
+    expect(result.error).toBeUndefined();
+    expect(await getRepo().getKv(sinceKey)).toBe(now - 2 * min + 1);
   });
 
   it('reports a saved cursor outside Clover’s documented history without acknowledging it', async () => {

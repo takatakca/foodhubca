@@ -2,6 +2,8 @@
 
 La réconciliation sur `cab173a` conserve l’insertion complète des commandes et la protection du débranchement Uber de #220. La validation du tri secondaire et des pages Clover reste à faire dans un bac à sable autorisé.
 
+Si certains reçus dépendent de types de commande ou de moyens de paiement Clover temporairement illisibles, l’import termine les reçus identifiables sur la page et conserve cette page pour la reprise. La progression des pages précédentes reste enregistrée et le rapport de synchronisation signale l’erreur. Une liste de libellés vide lue avec succès permet de poursuivre l’import.
+
 L’import enregistre le statut, l’identifiant de commande Clover et la chronologie dans la même insertion. Une réponse perdue après l’écriture laisse donc une commande complète. Le rejeu retrouve cette commande sans doublon. La régression interrompt une insertion simulée et vérifie les états accepté et terminé après rejeu.
 
 Une ancienne ligne marquée nouvelle sans référence Clover exige une vérification de provenance et un contrôle atomique de son état avant toute correction. Le rejeu PostgreSQL du candidat et la validation du tri dans un bac à sable Clover autorisé restent rattachés à la PR et à la preuve marchande. [PR #223](https://github.com/takatakca/foodhubca/pull/223) · [Checklist #46](https://github.com/takatakca/foodhubca/issues/46)

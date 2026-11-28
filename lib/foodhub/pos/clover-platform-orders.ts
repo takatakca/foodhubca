@@ -80,18 +80,30 @@ async function cloverGet(mid: string, token: string, path: string, qs: Record<st
   return res.json();
 }
 
-async function labelMap(mid: string, token: string, path: 'order_types' | 'tenders'): Promise<Map<string, string>> {
-  const json = await cloverGet(mid, token, path, { limit: '200' }).catch(() => ({ elements: [] }));
+type LabelMap = ReadonlyMap<string, string> | null;
+
+async function labelMap(mid: string, token: string, path: 'order_types' | 'tenders'): Promise<LabelMap> {
+  const json = await cloverGet(mid, token, path, { limit: '200' }).catch(() => null);
+  if (!Array.isArray(json?.elements)) return null;
   const m = new Map<string, string>();
-  for (const e of Array.isArray(json?.elements) ? json.elements : []) if (e?.id) m.set(String(e.id), String(e.label ?? e.labelKey ?? ''));
+  for (const row of json.elements) {
+    if ((typeof row?.id !== 'string' && typeof row?.id !== 'number') || !String(row.id).trim()) return null;
+    const label = row.label ?? row.labelKey ?? '';
+    if (typeof label !== 'string') return null;
+    m.set(String(row.id), label);
+  }
   return m;
 }
 
+function needsUnavailableLabel(ref: { id?: unknown; label?: unknown } | null | undefined, labels: LabelMap): boolean {
+  return labels === null && Boolean(ref?.id) && ref?.label == null;
+}
+
 /** Platform of a Clover order: order type first, then payment tenders, then title and note. */
-export function detectPlatform(order: any, orderTypes: Map<string, string>, tenders: Map<string, string>): ChannelKey | null {
-  const typeLabel = order?.orderType?.label ?? orderTypes.get(String(order?.orderType?.id ?? ''));
+export function detectPlatform(order: any, orderTypes: LabelMap, tenders: LabelMap): ChannelKey | null {
+  const typeLabel = order?.orderType?.label ?? orderTypes?.get(String(order?.orderType?.id ?? ''));
   const payments: any[] = order?.payments?.elements ?? [];
-  const tenderLabels = payments.map((p) => p?.tender?.label ?? tenders.get(String(p?.tender?.id ?? '')));
+  const tenderLabels = payments.map((p) => p?.tender?.label ?? tenders?.get(String(p?.tender?.id ?? '')));
   for (const label of [typeLabel, ...tenderLabels]) {
     const ch = platformFromLabel(label);
     if (ch) return ch;
@@ -189,12 +201,17 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
         progress = { ...window, offset: 0, lastId: undefined };
         continue;
       }
+      let retryPage = false;
       for (const co of overlap ? rows.slice(1) : rows) {
         const id = String(co?.id ?? '');
         const created = Number(co?.createdTime) || 0;
         if (!id || created > until || known.has(id)) continue;
         const channel = detectPlatform(co, orderTypes, tenders);
-        if (!channel) continue; // an in-store order
+        const payments: any[] = co?.payments?.elements ?? [];
+        if (!channel) {
+          retryPage ||= needsUnavailableLabel(co?.orderType, orderTypes) || payments.some((payment) => needsUnavailableLabel(payment?.tender, tenders));
+          continue;
+        }
         const titleId = String(co?.title ?? '').replace(/^[^#]*#\s*/, '').trim().toLowerCase();
         if (ownScreenTitles.has(normalizeCloverOrderTitle(co?.title)) || (titleId && ownOrderCodes.has(`${channel}|${titleId}`))) continue;
         // The brand: the only store of that platform on this merchant, or the brand named in the Clover title / note.
@@ -204,12 +221,11 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
         const named = candidates.filter((s) => normName(s.brandName) && text.includes(normName(s.brandName)));
         const store = candidates.length === 1 ? candidates[0] : named.length === 1 ? named[0] : undefined;
         const location = store?.locationCode ?? onlyLocation(named.length ? named : candidates) ?? fallbackLocation;
-        const payments: any[] = co?.payments?.elements ?? [];
         const sum = (f: string) => fromCents(payments.reduce((s, p) => s + (Number(p?.[f]) || 0), 0));
         const lines = linesOf(co);
         const subtotal = Math.round(lines.reduce((s, l) => s + l.total, 0) * 100) / 100;
         const customer = co?.customers?.elements?.[0];
-        const label = String(co?.orderType?.label ?? orderTypes.get(String(co?.orderType?.id ?? '')) ?? '');
+        const label = String(co?.orderType?.label ?? orderTypes?.get(String(co?.orderType?.id ?? '')) ?? '');
         const n: NormalizedOrder & { locationCode?: string; createdAt?: string } = {
           channel,
           marketplace: CHANNEL_MARKETPLACE[channel],
@@ -255,6 +271,10 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
         await mevOnOrderChange(order);
         out.imported++;
         out.posOrderIds.push(id);
+      }
+      if (retryPage) {
+        out.error = 'Clover platform labels are unavailable. The current order page will be retried.';
+        break;
       }
       if (rows.length < PAGE) {
         exhausted = true;

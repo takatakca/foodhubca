@@ -1,3 +1,9 @@
+## 2026-11-28 — Numéro du premier appel entre deux passages de relève
+
+Une alerte d’écran relit la réservation de son premier appel avant les paliers suivants. Le même numéro, même présenté autrement dans les contacts de gestion ou de soutien, ne reçoit qu’une demande d’appel par incident à ce titre. Les autres contacts et les incidents d’autres cuisines gardent leur propre relève. Une ligne explicitement refusée avant le début de l’appel reste admissible à un palier suivant. Une lecture momentanément indisponible décale le palier jusqu’au prochain passage. Les réservations anciennes sans empreinte conservent le comportement antérieur.
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Libellés Clover dans les pages suivantes
 
 Une page pleine de types de commande ou de moyens de paiement déclenche la lecture suivante pour le même marchand. Un échec, un résultat malformé ou une page répétée conserve les références déjà lues et fait reprendre la page de commandes si un reçu reste impossible à classer. Les titres, notes et libellés utilisables permettent de traiter les autres reçus. Une page terminale vide permet de terminer la lecture.

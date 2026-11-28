@@ -16,6 +16,8 @@ export interface SendResult {
   ok: boolean; channel: MessageChannel; message: string; ref?: string; skipped?: boolean;
   /** Failed without an answer (timeout, dropped connection): the provider may still have sent it, so never resend blindly. */
   uncertain?: boolean;
+  /** The voice request was never sent, or the provider explicitly rejected it without starting a call. */
+  definitelyUnsent?: true;
 }
 export interface OutboxEntry {
   id: string; at: string; channel: MessageChannel; to: string; purpose: string; ok: boolean; skipped?: boolean; uncertain?: boolean;
@@ -159,14 +161,19 @@ export async function sendSms(input: { to: string; body: string; /** Our own Twi
 const xml = (s: string) => s.replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]!));
 
 /** A short spoken alert, read twice. */
-export async function placeCall(input: { to: string; say: string; lang?: 'fr' | 'en' }, meta: Meta): Promise<SendResult> {
+export async function placeCall(input: { to: string; say: string; lang?: 'fr' | 'en' }, meta: Meta, opts: { trackDefinitelyUnsent?: true } = {}): Promise<SendResult> {
   const to = normalizePhone(input.to);
   const simulated = to ? dry('call', to, input.say, meta) : null;
   if (simulated) return simulated;
   let r: SendResult;
-  if (!to) r = { ok: false, channel: 'call', message: 'Invalid phone number.' };
-  else if (!callConfigured()) r = { ok: false, skipped: true, channel: 'call', message: 'Phone calls are not set up (Twilio + TWILIO_FROM).' };
-  else {
+  let definitelyUnsent = false;
+  if (!to) {
+    definitelyUnsent = true;
+    r = { ok: false, channel: 'call', message: 'Invalid phone number.' };
+  } else if (!callConfigured()) {
+    definitelyUnsent = true;
+    r = { ok: false, skipped: true, channel: 'call', message: 'Phone calls are not set up (Twilio + TWILIO_FROM).' };
+  } else {
     const fr = (input.lang ?? 'fr') === 'fr';
     const voice = fr ? 'language="fr-CA" voice="Polly.Chantal"' : 'language="en-US" voice="Polly.Joanna"';
     const twiml = `<Response><Say ${voice}>${xml(input.say)}</Say><Pause length="1"/><Say ${voice}>${xml(input.say)}</Say></Response>`;
@@ -176,19 +183,22 @@ export async function placeCall(input: { to: string; say: string; lang?: 'fr' | 
         body: new URLSearchParams({ To: to, From: process.env.TWILIO_FROM!, Twiml: twiml }).toString(),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) r = { ok: false, channel: 'call', message: `Twilio HTTP ${res.status}: ${body?.message ?? ''}`.trim() };
-      else if (isTwilioCallSid(body?.sid)) r = { ok: true, channel: 'call', message: 'Calling', ref: body.sid };
+      if (!res.ok) {
+        definitelyUnsent = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 409;
+        r = { ok: false, channel: 'call', message: `Twilio HTTP ${res.status}: ${body?.message ?? ''}`.trim() };
+      } else if (isTwilioCallSid(body?.sid)) r = { ok: true, channel: 'call', message: 'Calling', ref: body.sid };
       else r = { ok: false, channel: 'call', message: 'Twilio did not confirm the call reference.', uncertain: true };
       await twilioCredit(r.ok, res.status, body);
     } catch (e) {
       r = networkFailure('call', e);
+      definitelyUnsent = !r.uncertain;
     }
   }
   const outcome = await record({ channel: 'call', to: to ? maskPhone(to) : '?', purpose: meta.purpose, ok: r.ok, skipped: r.skipped, uncertain: r.uncertain, message: r.message, ref: r.ref, incidentId: meta.incidentId, orderId: meta.orderId, by: meta.by, preview: input.say.slice(0, 160) });
   if (outcome === 'call-receipt-unconfirmed') {
     return { ...r, message: 'Demande d’appel acceptée. Enregistrement du reçu non confirmé dans le journal des messages. / Call request accepted. Receipt storage in the message log is unconfirmed.' };
   }
-  return r;
+  return opts.trackDefinitelyUnsent && definitelyUnsent ? { ...r, definitelyUnsent: true } : r;
 }
 
 /** Slack / Microsoft Teams / Google Chat / Discord incoming webhook (one URL in ALERT_WEBHOOK_URL). */

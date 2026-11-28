@@ -525,7 +525,7 @@ const KITCHEN_KINDS: IncidentKind[] = ['order_unaccepted', 'order_unseen', 'devi
 const FIRST_SCREEN_CALL_NEEDS_VOICE = 'Premier appel en attente de la configuration de Twilio Voice. / First call pending until Twilio Voice is configured.';
 const FIRST_SCREEN_CALL_RESERVED = 'Premier appel déjà réservé. Vérifiez le journal des messages pour connaître le résultat. / First call already reserved. Check the message log for its outcome.';
 const FIRST_SCREEN_CALL_RECEIPT_UNAVAILABLE = 'Destination du premier appel réservé à vérifier au prochain passage. / Reserved first-call destination will be checked on the next pass.';
-type FirstScreenCallReservation = { at: string; destinationFingerprint?: string };
+type FirstScreenCallReservation = { at: string; destinationFingerprint?: string; definitelyUnsent?: true };
 const firstScreenCallFingerprint = (destination: string) => crypto.createHash('sha256').update(destination).digest('hex');
 
 function isScreenDeviceIncident(kind: IncidentKind): boolean {
@@ -706,18 +706,34 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
     return sendSms({ to, body }, { purpose, incidentId: i.id });
   };
 
-  // A delayed tick can make several escalation stages due at once. One phone
-  // can be listed in multiple roles; later ticks can still escalate normally.
+  // A phone in multiple roles must not ring twice in this tick or repeat the first screen call on a later tick.
   const called = new Set<string>();
+  const firstCallKey = `watch:first-screen-call:${i.id}`;
   let reservedFirstDestination: string | undefined;
-  const call = async (to: string, label: string, lang: 'fr' | 'en', purpose: string, verifyDestination?: (settings: WatchSettings) => boolean) => {
+  let firstReservationChecked = false;
+  const rememberFirstReservation = (receipt: FirstScreenCallReservation | null) => {
+    firstReservationChecked = true;
+    reservedFirstDestination = receipt?.definitelyUnsent ? undefined : receipt?.destinationFingerprint;
+  };
+  const call = async (to: string, label: string, lang: 'fr' | 'en', purpose: string, options?: {
+    verifyDestination?: (settings: WatchSettings) => boolean;
+    firstReservation?: FirstScreenCallReservation;
+  }) => {
     const normalized = normalizePhone(to);
     const destination = normalized ?? to;
     if (called.has(destination) || (reservedFirstDestination && firstScreenCallFingerprint(destination) === reservedFirstDestination)) return 'not-sent';
     const stageHadStarted = stage?.started;
-    if (!(await maySend(verifyDestination))) return 'stopped';
+    if (!(await maySend(options?.verifyDestination))) return 'stopped';
     called.add(destination);
-    const result = await placeCall({ to: destination, say: callText(i, lang), lang }, { purpose, incidentId: i.id });
+    const result = await placeCall({ to: destination, say: callText(i, lang), lang }, { purpose, incidentId: i.id },
+      options?.firstReservation ? { trackDefinitelyUnsent: true } : undefined);
+    if (options?.firstReservation && result.definitelyUnsent) {
+      // Only this worker won the initial reservation. Keep it to avoid replaying the first rung while allowing
+      // a later role to try this destination because no call started.
+      await getRepo().setKv(firstCallKey, { ...options.firstReservation, definitelyUnsent: true }).catch(() => {
+        console.warn('[foodhub] Watchtower could not store the definite first-call refusal.');
+      });
+    }
     const attempted = Boolean(normalized) && !result.skipped;
     if (!attempted && stage) stage.started = stageHadStarted ?? false;
     dispatchStep('call', `${label} (${maskContact(destination)})`, result);
@@ -760,12 +776,9 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
       if (target && !waitingForVoice) {
         // Keep the claim across ticks and restarts, including when Twilio's reply is uncertain.
         const destination = normalizePhone(target.to) ?? target.to;
-        const destinationFingerprint = firstScreenCallFingerprint(destination);
-        const firstCallKey = `watch:first-screen-call:${i.id}`;
+        const firstReservation: FirstScreenCallReservation = { at: new Date(now).toISOString(), destinationFingerprint: firstScreenCallFingerprint(destination) };
         const repo = getRepo();
-        const claimed = deviceAlert
-          ? await repo.claimKv(firstCallKey, { at: new Date(now).toISOString(), destinationFingerprint }).catch(() => null)
-          : true;
+        const claimed = deviceAlert ? await repo.claimKv(firstCallKey, firstReservation).catch(() => null) : true;
         const receipt = claimed === false ? await repo.getKv<FirstScreenCallReservation>(firstCallKey).catch(() => null) : undefined;
         if (claimed === null || receipt === null) {
           if (!i.screenFirstCallPending) { i.screenFirstCallPending = true; changed = true; }
@@ -779,7 +792,10 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
               const current = firstAlertCallTarget(i.kind, latest.screenAlertPhone, deviceDispatch?.phone);
               return current?.purpose === target.purpose && (normalizePhone(current.to) ?? current.to) === destination;
             } : undefined;
-            if (await call(destination, target.purpose === 'alert_shared_screen' ? 'screen hotline' : i.locationCode ?? 'kitchen', 'fr', target.purpose, verifyDestination) === 'stopped') {
+            const outcome = await call(destination, target.purpose === 'alert_shared_screen' ? 'screen hotline' : i.locationCode ?? 'kitchen', 'fr', target.purpose, {
+              verifyDestination, firstReservation: deviceAlert ? firstReservation : undefined,
+            });
+            if (outcome === 'stopped') {
               if (deviceAlert) {
                 await repo.releaseKv(firstCallKey).catch(() => {
                   console.warn('[foodhub] Watchtower could not release an unstarted first phone reservation.');
@@ -788,9 +804,10 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
               }
               return changed;
             }
+            firstReservationChecked = true;
           } else {
             // Earlier claims did not record a destination. They still block a first-call replay.
-            reservedFirstDestination = receipt?.destinationFingerprint;
+            rememberFirstReservation(receipt ?? null);
             // Another tick may have released its unstarted SMS stage after the separately claimed voice attempt.
             if (smsDue) recheckBeforeSend = deviceAlert;
             note(FIRST_SCREEN_CALL_RESERVED);
@@ -828,6 +845,15 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
         }
       }
       if (!list.length) step('sms', '—', false, 'Aucun gérant de garde avec un cellulaire. / No manager on duty with a phone.');
+    }
+    if (screenAlert && !firstReservationChecked && (managerCallDue || ownerStageDue)) {
+      // A previous tick may have stored the first call and advanced the incident before this rung became due.
+      try {
+        rememberFirstReservation(await getRepo().getKv<FirstScreenCallReservation>(firstCallKey));
+      } catch {
+        note(FIRST_SCREEN_CALL_RECEIPT_UNAVAILABLE);
+        return changed;
+      }
     }
     if (managerCallDue) {
       if (!(await mayContinue())) return changed;

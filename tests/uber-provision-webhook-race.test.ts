@@ -61,8 +61,8 @@ async function mappedStore(meta: Record<string, unknown> = {}) {
   });
 }
 
-async function signedEvent(eventId: string, type = 'store.provisioned') {
-  const raw = JSON.stringify({ event_id: eventId, event_type: type, meta: { resource_id: storeId }, perform_refresh_menu: type === 'store.provisioned' });
+async function signedEvent(eventId: string, type = 'store.provisioned', meta: Record<string, string> = {}) {
+  const raw = JSON.stringify({ event_id: eventId, event_type: type, meta: { resource_id: storeId, ...meta }, perform_refresh_menu: type === 'store.provisioned' });
   const response = await receiveUber(new NextRequest('http://hub.local/api/foodhub/webhooks/uber-eats', {
     method: 'POST', body: raw, headers: { 'x-uber-signature': createHmac('sha256', webhookKey).update(raw).digest('hex') },
   }));
@@ -111,6 +111,50 @@ afterEach(() => {
   forgetUberTokenMemory();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('signed Uber availability notices during store changes', () => {
+  it.each(['disconnect', 'remap', 'availability', 'metadata'] as const)('preserves a concurrent %s before saving the notice', async (change) => {
+    const repo = getRepo();
+    const mapped = await mappedStore({ uberPos: { storeId, orderManager: 'foodhub', integrationEnabled: true } });
+    const calls = provider();
+    const held = heldReply();
+    const original = repo.updateStore.bind(repo);
+    let statusWrites = 0;
+    vi.spyOn(repo, 'updateStore').mockImplementation(async (id, patch, expected) => {
+      if (patch.lastStatusSource === 'uber_eats:webhook' && ++statusWrites === 1) await held.wait();
+      return original(id, patch, expected);
+    });
+    const eventId = 'status-race-' + change;
+    const { done } = await signedEvent(eventId, 'store.status.changed', { status: 'PAUSED' });
+    try {
+      await Promise.race([held.entered, done.then(() => { throw new Error('Expected availability write was never issued'); })]);
+      if (change === 'disconnect') await confirmedDisconnect();
+      if (change === 'remap') await original(mapped.id, { locationCode: 'NEW_KITCHEN', cloverMerchantId: 'TESTMERCH0002', meta: { retained: 'new link' } });
+      if (change === 'availability') await original(mapped.id, { online: false, pausedUntil: '2026-11-29T04:00:00.000Z', lastStatusSource: 'operator', meta: { ...mapped.meta, platformStatus: { state: 'paused', detail: 'operator reason' } } });
+      if (change === 'metadata') await original(mapped.id, { meta: { ...mapped.meta, retained: 'operator edit' } });
+      const changed = await repo.getStore(mapped.id);
+      expect(changed).not.toEqual(mapped);
+      held.release();
+      await done;
+
+      const saved = await repo.getStore(mapped.id);
+      const activity = (await repo.listActivity({ limit: 20 })).filter((entry) => entry.action === 'platform_paused');
+      if (change === 'metadata') {
+        expect(saved).toMatchObject({ online: false, lastStatusSource: 'uber_eats:webhook', meta: { retained: 'operator edit', platformStatus: { state: 'paused' } } });
+        expect(activity).toHaveLength(1);
+      } else {
+        expect(saved).toEqual(changed);
+        expect(activity).toEqual([]);
+      }
+      expect(await getInboxEntry(eventId)).toMatchObject({ status: 'done', result: change === 'metadata' ? 'store paused' : 'store status not applied; mapping or availability changed' });
+      expect(calls).toEqual(change === 'disconnect' ? ['DELETE'] : []);
+    } finally {
+      held.release();
+      await done;
+    }
+  });
 });
 
 describe('signed Uber provisioning receipts', () => {

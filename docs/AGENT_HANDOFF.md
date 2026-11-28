@@ -1,3 +1,9 @@
+## 2026-11-28 — Avis Uber de disponibilité pendant une modification de liaisonUn avis signé de disponibilité enregistre le statut sous condition que la ligne lue soit toujours courante. Si une modification indépendante des métadonnées intervient, le traitement peut relire la ligne et essayer une fois en conservant la modification. Un débranchement, une nouvelle liaison ou une nouvelle disponibilité garde son état et le reçu indique que l’avis n’a pas été appliqué. Vérifier l’état courant dans Magasins si une nouvelle observation est nécessaire.
+
+Les quatre nouveaux rejeux signés échouent sur la tête de #239 avant le correctif, puis passent avec le fournisseur simulé. La preuve de réception marchande reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Avis d’activation Uber reçu pendant un débranchement
 
 L’avis signé garde le débranchement enregistré jusqu’à une activation explicite plus récente. Une activation en attente réserve l’envoi facultatif pour cette liaison et cette demande. La liaison, l’autorisation et la réservation sont relues avant chaque envoi, y compris après un renouvellement OAuth. Une écriture conditionnelle conserve les changements indépendants. Si Uber accepte la demande ou si son résultat reste incertain, la réservation empêche un nouvel envoi automatique pour la même activation.

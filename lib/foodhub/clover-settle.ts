@@ -13,7 +13,9 @@ import { CHANNEL_LABELS, nowIso } from './config';
 import { closeCancelledCloverOrder, cloverRecordPaymentEnabled, confirmedCloverPayment, externalPaymentId, recordCloverPayment } from './pos/clover-books';
 import { getRepo, hasUnresolvedLegacySkipCloverReceipt, LEGACY_SKIP_CLOVER_REVIEW, type SkipLifecycleResult } from './repo';
 import { isTgtgEmailOrder } from './tgtg-email/ids';
-import type { OrderTimeline, StoredOrder } from './types';
+import type { ChannelStore, OrderTimeline, StoredOrder } from './types';
+
+export type VerifiedCloverStore = Pick<ChannelStore, 'locationCode' | 'cloverMerchantId'>;
 
 async function patch(order: StoredOrder, t: OrderTimeline): Promise<StoredOrder> {
   return (await getRepo().patchOrder(order.id, t)) ?? { ...order, timeline: { ...(order.timeline ?? {}), ...t } };
@@ -62,11 +64,12 @@ export async function holdUnresolvedLegacySkipCloverReceipt(order: StoredOrder):
 /**
  * Every status change of a platform order goes through here, so this is also where the Revenu Québec invoice (Takatak
  * MEV) follows the order: sale once accepted, credit note when cancelled after it (mev/hooks.ts). Off = no cost.
+ * In the same flow that creates a hand-entered order, keep using the register selected for creation.
  */
-export async function settleInClover(order: StoredOrder | null): Promise<StoredOrder | null> {
+export async function settleInClover(order: StoredOrder | null, verifiedStore?: VerifiedCloverStore): Promise<StoredOrder | null> {
   const current = order && hasUnresolvedLegacySkipCloverReceipt(order)
     ? await holdUnresolvedLegacySkipCloverReceipt(order) : order;
-  const settled = current && hasUnresolvedLegacySkipCloverReceipt(current) ? current : await settleCloverOnly(current);
+  const settled = current && hasUnresolvedLegacySkipCloverReceipt(current) ? current : await settleCloverOnly(current, verifiedStore);
   await mevOnOrderChange(settled ?? current);
   return settled;
 }
@@ -148,7 +151,7 @@ async function holdUnknownSkipRegister(order: StoredOrder): Promise<StoredOrder>
   return held ?? order;
 }
 
-async function settleCloverOnly(order: StoredOrder | null): Promise<StoredOrder | null> {
+async function settleCloverOnly(order: StoredOrder | null, verifiedStore?: VerifiedCloverStore): Promise<StoredOrder | null> {
   const posOrderId = order?.posOrderId;
   if (!order || !posOrderId) return order;
   // Orders that came through Clover's own platform integration are already paid / closed by that integration.
@@ -163,7 +166,7 @@ async function settleCloverOnly(order: StoredOrder | null): Promise<StoredOrder 
     const leftKitchen = order.status === 'dispatched' || order.status === 'completed';
     const paidOnAccept = order.viaHub === 'screen' && (order.status === 'accepted' || order.status === 'ready');
     if ((leftKitchen || paidOnAccept) && !order.timeline?.posPaymentId && cloverRecordPaymentEnabled()) {
-      const store = await repo.findStore(order.channel, order.channelStoreId);
+      const store = verifiedStore ?? await repo.findStore(order.channel, order.channelStoreId);
       if (order.locationCode && store?.locationCode && order.locationCode !== store.locationCode) {
         if (paymentIdentity) {
           const payment = await checkSkipPayment(paymentIdentity);
@@ -211,7 +214,7 @@ async function settleCloverOnly(order: StoredOrder | null): Promise<StoredOrder 
           summary: `${tag} was cancelled after it was recorded as paid in Clover — check the payout; refund it in Clover if the platform did not pay you.` });
         return closed ?? patch(order, { posClosedAt: nowIso() });
       }
-      const merchantId = (await repo.findStore(order.channel, order.channelStoreId))?.cloverMerchantId;
+      const merchantId = (verifiedStore ?? await repo.findStore(order.channel, order.channelStoreId))?.cloverMerchantId;
       const r = await closeCancelledCloverOrder(closing, merchantId, { flagOnly: isTgtgEmailOrder(closing) });
       const finished = reservation ? await finishClaim(r.ok ? { posClosedAt: nowIso() } : {}) : null;
       if (reservation && !finished) return (await repo.getOrder(order.id)) ?? order;

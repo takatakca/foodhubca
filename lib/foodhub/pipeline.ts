@@ -9,7 +9,7 @@ import { CHANNEL_LABELS, nowIso } from './config';
 import { allCloverMerchants, cloverAutoPrintEnabled, cloverBaseUrl, cloverExpected, cloverInjectionEnabled, cloverToken, defaultCloverMerchant, injectOrder, type InjectResult } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, cloverOrderTypeForOrder, cloverReceiptMarker, cloverTotalGap, describeMappingWarnings, findCloverOrderByTitle, mapOrderLines, platformFoodCents, printKitchenTicket } from './pos/clover-order';
 import { cloverRetryDelaysS, noteLastOrder, scheduleCloverRetry } from './order-retry';
-import { holdUnresolvedLegacySkipCloverReceipt, settleInClover } from './clover-settle';
+import { holdUnresolvedLegacySkipCloverReceipt, settleInClover, type VerifiedCloverStore } from './clover-settle';
 import { mevOnOrderChange } from './mev/hooks';
 import { closeCancelledCloverOrder } from './pos/clover-books';
 import { doorDashMerchantCancelEnabled } from './adapters/doordash';
@@ -35,6 +35,10 @@ export interface PipelineOutcome {
   pos?: { ok: boolean; posOrderId?: string; error?: string; skipped?: boolean };
   accept?: ChannelResult;
 }
+
+type StoreMapping = Pick<ChannelStore, 'id' | 'locationCode' | 'brandName' | 'cloverMerchantId'>;
+
+export class StoreMappingChangedError extends Error {}
 
 /** One line for the webhook inbox: what became of an incoming order. */
 export function pipelineOutcomeText(out: PipelineOutcome): string {
@@ -169,11 +173,17 @@ const RELAY_CANCELLATION_HOLD = 'Cancelled by the relay partner before Clover pr
  * opts.holdClover: the source knows the order must not reach any register yet (a Too Good To Go e-mail whose store
  * name is not mapped): it is stored and shown on the Command Center, never sent to Clover, never printed, never
  * accepted automatically — the reason is kept as its POS error until the store is mapped (or a person sends it).
+ * opts.expectedStoreMapping: hand entry already authorized a store mapping. Refuse any change before saving the order.
  */
-export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string; retrying?: boolean } = {}): Promise<PipelineOutcome> {
+export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string; retrying?: boolean; expectedStoreMapping?: StoreMapping } = {}): Promise<PipelineOutcome> {
   const repo = getRepo();
   const relayNotice = n.viaHub === 'relay' ? await readRelayCancellation(n.channel, n.externalOrderId) : null;
   const store = n.channelStoreId ? await repo.findStore(n.channel, n.channelStoreId) : null;
+  const expected = opts.expectedStoreMapping;
+  if (expected && (!store || store.id !== expected.id || store.locationCode !== expected.locationCode
+    || store.brandName !== expected.brandName || (store.cloverMerchantId || null) !== (expected.cloverMerchantId || null))) {
+    throw new StoreMappingChangedError('Store mapping changed while processing the order.');
+  }
   const brandName = store?.brandName || n.brandName;
 
   // Link every line and option to the Clover inventory through the brand's master menu (or the menu it shares):
@@ -236,7 +246,7 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
   }
   if (!isNew && !cancelledAtIntake) {
     // A later delivery can finish an interrupted send for this direct store or for the original non-Skip path.
-    if (sameSource && neverSentToClover(order)) return resumeUnsentOrder(order);
+    if (!expected && sameSource && neverSentToClover(order)) return resumeUnsentOrder(order);
     if (directSkip && sameSource && opts.retrying && hasDirectSkipReceipt(order)) {
       // A receipt already exists. Never create or print it again when a later confirmation check needs a retry.
       if (order.status === 'cancelled' || order.status === 'failed') {
@@ -348,7 +358,7 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
   // soon as Clover has it — never before (posBlocksAccept), and only for a mapped store.
   const acceptNow = Boolean(store) && (store?.autoAccept || n.viaHub === 'screen');
   if (acceptNow && !posBlocksAccept && !sourceHold) {
-    const r = await autoAcceptAfterClover(current, pos.ok ? pos.posOrderId : undefined);
+    const r = await autoAcceptAfterClover(current, pos.ok ? pos.posOrderId : undefined, expected ? store ?? undefined : undefined);
     current = r.order;
     accept = r.accept;
   } else if (!pos.ok && pos.mappingChanged) {
@@ -694,7 +704,7 @@ export async function recordCloverSuccess(order: StoredOrder, store: ChannelStor
  * Accept on the platform once Clover has the order, or when Clover is optional for this deployment. Direct Skip
  * requires a receipt. A cancellation that lands meanwhile always wins, and the Clover copy is removed.
  */
-export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: string): Promise<{ order: StoredOrder; accept?: ChannelResult }> {
+export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: string, verifiedStore?: VerifiedCloverStore): Promise<{ order: StoredOrder; accept?: ChannelResult }> {
   const repo = getRepo();
   const recordedSkip = hasDirectSkipReceipt(order);
   let current = recordedSkip ? await checkRecordedSkipReceipt(order) : ((await repo.getOrder(order.id)) ?? order);
@@ -703,7 +713,7 @@ export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: str
       ? 'Cancelled by the platform while it was being put in Clover — nothing sent to the platform; the Clover copy is removed.'
       : 'Skip moved this order to its tablet before confirmation; its Clover receipt is kept for settlement.';
     await repo.addEvent(order.id, 'accept_skipped', { reason });
-    return { order: (await settleInClover(current)) ?? current };
+    return { order: (await settleInClover(current, verifiedStore)) ?? current };
   }
   if (current.timeline?.inactiveKitchenHold) return { order: current };
   if (recordedSkip && current.status !== 'new') return { order: current };
@@ -746,14 +756,14 @@ export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: str
           ? 'Accepted on the platform, but the platform cancelled the order meanwhile — check the platform; the Clover copy is removed.'
           : 'The platform confirmed the order while tablet handoff was being recorded. Check the provider; the Clover receipt is kept for settlement.';
         await repo.addEvent(order.id, 'needs_attention', { reason });
-        current = (await settleInClover(current)) ?? current;
+        current = (await settleInClover(current, verifiedStore)) ?? current;
       }
       return { order: current, accept };
     }
     current = accepted;
     await repo.addEvent(order.id, 'accepted', { auto: true, response: summarize(accept) });
     // Accepted = sold: follow the existing fiscal and screen-payment policy.
-    if (current.viaHub === 'screen') current = (await settleInClover(current)) ?? current;
+    if (current.viaHub === 'screen') current = (await settleInClover(current, verifiedStore)) ?? current;
     else await mevOnOrderChange(current);
   } else {
     current = recordedSkip ? (await repo.patchOrder(order.id, {}, { channelError: accept.message }, (fresh) => fresh.status === 'new')) ?? (await repo.getOrder(order.id)) ?? current

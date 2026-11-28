@@ -332,6 +332,13 @@ L’accueil Clover évalue les liaisons de la caisse du marchand dans les cuisin
 
 Les essais simulés couvrent une caisse inconnue, les cuisines d’un gestionnaire, une liaison explicite, une caisse par défaut et la perte d’un défaut devenu ambigu. Les preuves sur les comptes marchands sont suivies dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
 
+
+## 2026-11-28 — Routage de la saisie sur la version publiée
+
+La réconciliation de #182 sur `cab173a` conserve les vérifications de la destination avant la saisie et le règlement sur la caisse confirmée. La protection de la liaison Uber pendant le débranchement reste en place. Le prochain rejeu compilé utilise des fournisseurs simulés avant la revue propriétaire.
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 
 Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.
@@ -555,6 +562,15 @@ Les sessions limitées à une cuisine affichent les messages rattachés à un in
 Le réalignement local sur #194 `7764c7e` conserve les fichiers de périmètre et leurs essais. Le brouillon suit la file de revue du propriétaire.
 
 — signé : Codex @ cloud · 2026-11-27
+
+
+## 2026-11-26 — Vérification de la liaison au moment de la saisie d’écran
+
+La saisie d’une commande depuis un écran vérifie que la liaison choisie correspond encore à la cuisine, à la marque et à la caisse Clover au moment de traiter la commande. Si la liaison a été modifiée, supprimée ou recréée pendant la saisie, Food Hub demande de recharger l’écran et de confirmer la cuisine. Le conflit est signalé avant l’enregistrement de la commande et l’envoi à Clover. Le paiement de la saisie utilise la même liaison que la création de la commande Clover. Les essais marchands restent suivis dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+Sur l’arbre attendu de #178 `85c8163`, les 158 tests ciblés, TypeScript et ESLint passent. Le contrôle de liaison à la saisie coexiste avec la déduplication par magasin. En cas de doublon, la réponse de la saisie garde le format de #178.
+
+— signé : Codex @ cloud · 2026-11-26
 
 ## 2026-11-26 — Paiement Clover après déplacement d’une liaison
 

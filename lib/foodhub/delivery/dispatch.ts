@@ -140,8 +140,12 @@ export interface DispatchOutcome { ok: boolean; message: string; messageFr?: str
 export async function dispatchOrder(orderId: string, actor: Actor, opts: { fleet?: FleetKey; auto?: boolean; now?: number } = {}): Promise<DispatchOutcome> {
   let order = await getDirectOrder(orderId);
   if (!order) throw new Error('Order not found.');
-  const running = await activeDelivery(order);
-  if (running) return { ok: false, message: `A courier is already booked (${FLEET_LABELS[running.fleet]}, ${running.status}).`, order, delivery: running };
+  const booking = order.deliveryId ? await getDelivery(order.deliveryId) : null;
+  if (booking?.status === 'delivered') {
+    order = (await finishDeliveredOrder(booking)) ?? order;
+    return { ok: false, message: 'The booked courier already delivered this order.', order, delivery: booking };
+  }
+  if (booking && !TERMINAL.includes(booking.status)) return { ok: false, message: `A courier is already booked (${FLEET_LABELS[booking.fleet]}, ${booking.status}).`, order, delivery: booking };
   const s = await getDeliverySettings();
   const problems = await dispatchProblems(order, s, opts.now);
   if (problems.length) {
@@ -216,7 +220,14 @@ export async function cancelCourier(orderId: string, actor: Actor, reason: strin
   }
   const at = nowIso();
   // From the delivery as stored now: a courier event that landed during the cancel call keeps its fields.
-  const delivery = await withDeliveryLock(d.id, () => updateDelivery(d, (cur) => ({ ...cur, status: 'cancelled', cancelReason: reason, timeline: [...cur.timeline, { at, status: 'cancelled', message: `Cancelled by ${actor.name}${reason ? ` — ${reason}` : ''}` }] })));
+  const { delivery, recorded } = await withDeliveryLock(d.id, async () => {
+    const current = (await getDelivery(d.id)) ?? d;
+    if (TERMINAL.includes(current.status)) return { delivery: current, recorded: false };
+    const saved = await saveDelivery({ ...current, status: 'cancelled', cancelReason: reason,
+      timeline: [...current.timeline, { at, status: 'cancelled', message: `Cancelled by ${actor.name}${reason ? ` — ${reason}` : ''}` }] });
+    return { delivery: saved, recorded: true };
+  });
+  if (!recorded) return { ok: delivery.status === 'cancelled', message: `Delivery is already ${delivery.status}.`, order: (await getDirectOrder(order.id)) ?? order, delivery };
   order = await addDirectEvent(order, 'courier_cancelled', `Courier cancelled${reason ? ` — ${reason}` : ''}`, actor.name);
   await logActivity({ actor: actor.name, source: actor.source, kind: 'order', action: 'courier_cancel', status: 'success', brandName: order.brandName, locationCode: order.locationCode, summary: `${order.number}: courier cancelled on ${FLEET_LABELS[d.fleet]}${reason ? ` — ${reason}` : ''}` });
   return { ok: true, message: 'Courier cancelled.', order, delivery };
@@ -252,6 +263,18 @@ const STATUS_TEXT: Record<string, string> = {
   delivered: 'Delivered', returning: 'Coming back to the kitchen', returned: 'Returned to the kitchen', cancelled: 'Cancelled by the courier service', failed: 'Failed',
 };
 
+const OPEN_DELIVERY_ORDERS = ['new', 'in_kitchen', 'ready', 'out_for_delivery'];
+
+/** The delivery can outlive a failed order write. Only the order that still owns it can be completed. */
+async function finishDeliveredOrder(delivery: Delivery): Promise<DirectOrder | null> {
+  const order = await getDirectOrder(delivery.orderId);
+  const stillOpen = (current: DirectOrder) => current.deliveryId === delivery.id
+    && current.fulfillment === 'delivery' && OPEN_DELIVERY_ORDERS.includes(current.status);
+  if (!order || !stillOpen(order)) return order;
+  return addDirectEvent(order, 'delivered', STATUS_TEXT.delivered, delivery.courier?.name,
+    { status: 'completed', attention: undefined }, stillOpen);
+}
+
 type FleetEventResult = { applied: boolean; delivery?: Delivery; reason?: string };
 
 /** A fleet webhook: move the delivery forward (never backwards) and the order with it. */
@@ -277,6 +300,10 @@ async function applyToDelivery(found: Delivery, ev: FleetEvent): Promise<FleetEv
     d = { ...d, status: ev.status!, ...(ev.status === 'cancelled' && ev.cancelReason ? { cancelReason: ev.cancelReason } : {}), timeline: [...d.timeline, { at: ev.at, status: ev.status!, message: `${STATUS_TEXT[ev.status!] ?? ev.status}${ev.cancelReason ? ` — ${ev.cancelReason}` : ''}${d.courier?.name ? ` (${d.courier.name})` : ''}` }] };
   }
   d = await saveDelivery(d);
+  if (d.status === 'delivered') {
+    await finishDeliveredOrder(d);
+    return { applied: Boolean(moves), delivery: d };
+  }
   let order = await getDirectOrder(d.orderId);
   if (!order || !moves) return { applied: Boolean(moves), delivery: d };
   // A webhook for a delivery that is no longer the order's current one only updates its own record.
@@ -284,7 +311,6 @@ async function applyToDelivery(found: Delivery, ev: FleetEvent): Promise<FleetEv
   const st = d.status;
   if (st === 'assigned' || st === 'at_pickup' || st === 'picked_up') d = await textTracking(order, d);
   if (st === 'picked_up') order = await addDirectEvent(order, 'courier_picked_up', STATUS_TEXT.picked_up, d.courier?.name, { status: 'out_for_delivery' });
-  else if (st === 'delivered') order = await addDirectEvent(order, 'delivered', STATUS_TEXT.delivered, d.courier?.name, { status: 'completed', attention: undefined });
   else if (st === 'cancelled' || st === 'returned' || st === 'failed') {
     const msg = `${STATUS_TEXT[st]}${d.cancelReason ? ` — ${d.cancelReason}` : ''}. ${st === 'returned' ? 'The food is back at the kitchen.' : 'Call another courier or call the customer.'}`;
     order = await addDirectEvent(order, `courier_${st}`, msg, FLEET_LABELS[d.fleet], { attention: msg });
@@ -303,12 +329,27 @@ async function applyToDelivery(found: Delivery, ev: FleetEvent): Promise<FleetEv
 export async function tickDispatch(now = Date.now()): Promise<{ checked: number; booked: number }> {
   const s = await getDeliverySettings();
   const since = new Date(now - 2 * 86400_000).toISOString();
-  const orders = (await listDirectOrders({ since, limit: 1000 })).filter((o) => o.fulfillment === 'delivery' && o.source !== 'clover_online' && ['new', 'in_kitchen', 'ready'].includes(o.status));
+  const orders = (await listDirectOrders({ since, limit: 1000 })).filter((o) => o.fulfillment === 'delivery' && o.source !== 'clover_online' && OPEN_DELIVERY_ORDERS.includes(o.status));
+  let checked = 0;
   let booked = 0;
   for (const o of orders) {
+    if (o.status !== 'out_for_delivery') checked++;
+    if (o.deliveryId) {
+      try {
+        const delivery = await getDelivery(o.deliveryId);
+        if (delivery?.status === 'delivered') {
+          await finishDeliveredOrder(delivery);
+          continue;
+        }
+        if (delivery && !TERMINAL.includes(delivery.status)) continue;
+      } catch (error) {
+        console.warn('[foodhub] could not reconcile a booked delivery during dispatch', error);
+        continue;
+      }
+    }
+    if (o.status === 'out_for_delivery') continue;
     const rule = ruleFor(s, o.locationCode);
     if (!rule.enabled || !rule.autoDispatch) continue;
-    if (await activeDelivery(o)) continue;
     const auto = o.autoDispatch ?? { attempts: 0 };
     if (auto.attempts >= MAX_AUTO_ATTEMPTS) continue;
     if (auto.lastAt && now - Date.parse(auto.lastAt) < AUTO_RETRY_MS) continue;
@@ -323,13 +364,17 @@ export async function tickDispatch(now = Date.now()): Promise<{ checked: number;
       await addDirectEvent(r.order, 'auto_dispatch_stopped', `Auto-dispatch stopped after ${MAX_AUTO_ATTEMPTS} tries — ${r.message}`, AUTO_ACTOR.name, { attention: `Auto-dispatch stopped — ${r.message}` });
     }
   }
-  return { checked: orders.length, booked };
+  return { checked, booked };
 }
 
 /** Refreshes running deliveries from the fleet (when webhooks are not set up yet, or one was missed). */
 export async function refreshDelivery(deliveryId: string): Promise<Delivery | null> {
   const d = await getDelivery(deliveryId);
-  if (!d || TERMINAL.includes(d.status)) return d;
+  if (!d) return d;
+  if (TERMINAL.includes(d.status)) {
+    if (d.status === 'delivered') await finishDeliveredOrder(d);
+    return d;
+  }
   const res = await FLEETS[d.fleet].get(d.id, d.fleetDeliveryId);
   if (!res.ok) return d;
   await applyFleetEvent({

@@ -27,10 +27,15 @@ export function newId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}${crypto.randomBytes(4).toString('hex')}`;
 }
 
+function orderDocument(order: DirectOrder) {
+  const data = { ...order, updatedAt: nowIso(), revision: crypto.randomUUID() };
+  return { id: data.id, key: data.sourceRef ? `${data.source}:${data.sourceRef}` : data.locationCode, at: data.createdAt, data };
+}
+
 export async function saveDirectOrder(order: DirectOrder): Promise<DirectOrder> {
-  const next = { ...order, updatedAt: nowIso() };
-  await getRepo().putDocs<DirectOrder>(DIRECT_ORDERS, [{ id: next.id, key: next.sourceRef ? `${next.source}:${next.sourceRef}` : next.locationCode, at: next.createdAt, data: next }]);
-  return next;
+  const doc = orderDocument(order);
+  await getRepo().putDocs<DirectOrder>(DIRECT_ORDERS, [doc]);
+  return doc.data;
 }
 
 export async function getDirectOrder(id: string): Promise<DirectOrder | null> {
@@ -49,11 +54,27 @@ export async function listDirectOrders(opts: { since?: string; limit?: number; l
   return opts.locationCodes?.length ? list.filter((o) => opts.locationCodes!.includes(o.locationCode)) : list;
 }
 
-export async function addDirectEvent(order: DirectOrder, type: string, message: string, by?: string, patch: Partial<DirectOrder> = {}): Promise<DirectOrder> {
-  // Re-read so two writers (courier webhook + a person's click) keep each other's events.
-  const cur = (await getDirectOrder(order.id)) ?? order;
+async function saveDirectEvent(order: DirectOrder, ev: DirectEvent, patch: Partial<DirectOrder>, applies?: (current: DirectOrder) => boolean): Promise<DirectOrder | null> {
+  const repo = getRepo();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const current = await getDirectOrder(order.id);
+    if (applies && (!current || !applies(current))) return null;
+    const cur = current ?? order;
+    if (patch.status && cur.status !== order.status && (cur.status === 'completed' || cur.status === 'cancelled')) {
+      throw new Error(`Order ${cur.number} is already ${cur.status}.`);
+    }
+    const next = { ...cur, ...patch, events: [...(cur.events ?? []), ev].slice(-200) };
+    if (!current) return saveDirectOrder(next);
+    const doc = orderDocument(next);
+    if (await repo.replaceDocIfRevision(DIRECT_ORDERS, doc, current.revision)) return doc.data;
+  }
+  throw new Error('Direct order changed while recording its event. Retry against the current order.');
+}
+
+export async function addDirectEvent(order: DirectOrder, type: string, message: string, by?: string, patch: Partial<DirectOrder> = {}, applies?: (current: DirectOrder) => boolean): Promise<DirectOrder> {
   const ev: DirectEvent = { at: nowIso(), type, message, ...(by ? { by } : {}) };
-  const saved = await saveDirectOrder({ ...cur, ...patch, events: [...(cur.events ?? []), ev].slice(-200) });
+  const saved = await saveDirectEvent(order, ev, patch, applies);
+  if (!saved) return (await getDirectOrder(order.id)) ?? order;
   // Every step of an own order passes here: paid, picked up, cancelled → the Revenu Québec invoice follows (Takatak MEV).
   // Nothing at all when MEV is off; never throws.
   const { mevMode } = await import('../mev/config');

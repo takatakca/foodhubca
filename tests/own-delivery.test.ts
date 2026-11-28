@@ -5,10 +5,10 @@ import crypto from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveLocationAlcohol } from '../lib/foodhub/alcohol/rules';
 import { saveLocation } from '../lib/foodhub/catalog';
-import { applyFleetEvent, cancelCourier, dispatchOrder, dispatchProblems, tickDispatch } from '../lib/foodhub/delivery/dispatch';
+import { applyFleetEvent, cancelCourier, dispatchOrder, dispatchProblems, refreshDelivery, tickDispatch } from '../lib/foodhub/delivery/dispatch';
 import { driveBody, driveEventStatus } from '../lib/foodhub/delivery/doordash-drive';
 import { createDirectOrder, runDirectAction } from '../lib/foodhub/delivery/orders';
-import { getDelivery, getDirectOrder, saveDeliverySettings } from '../lib/foodhub/delivery/store';
+import { getDelivery, getDirectOrder, saveDelivery, saveDeliverySettings, saveDirectOrder } from '../lib/foodhub/delivery/store';
 import { uberDeliveryBody, uberDirect } from '../lib/foodhub/delivery/uber-direct';
 import { handleFleetWebhook } from '../lib/foodhub/delivery/webhook';
 import { receiveWebsiteOrder } from '../lib/foodhub/delivery/website';
@@ -267,6 +267,107 @@ describe('DoorDash Drive webhooks', () => {
 });
 
 describe('auto-dispatch and cancel', () => {
+  it('replays a signed delivery after a transient order-store failure, with one completion in history', async () => {
+    const o = await order();
+    const d = (await dispatchOrder(o.id, actor)).delivery!;
+    const repo = getRepo();
+    const getDoc = repo.getDoc.bind(repo);
+    let interrupted = false;
+    const spy = vi.spyOn(repo, 'getDoc').mockImplementation(async (collection, id) => {
+      if (!interrupted && collection === 'direct_orders' && id === o.id) {
+        interrupted = true;
+        throw new Error('Fixture order store temporarily unavailable');
+      }
+      return getDoc(collection, id);
+    });
+    const body = { event_name: 'DASHER_DROPPED_OFF', external_delivery_id: d.id };
+    try {
+      const first = await driveHook(body);
+      await vi.waitFor(() => expect(interrupted).toBe(true));
+      expect((await getDelivery(d.id))?.status).toBe('delivered');
+      expect((await getDirectOrder(o.id))?.status).not.toBe('completed');
+      expect((await driveHook(body)).status).toBe(200);
+      expect((await driveHook(body)).status).toBe(200);
+      await vi.waitFor(async () => expect((await getDirectOrder(o.id))?.status).toBe('completed'));
+      expect((await getDirectOrder(o.id))?.events.filter((event) => event.type === 'delivered')).toHaveLength(1);
+      expect(first.status).toBe(503);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('repairs a delivered booking through refresh without a fleet request and respects replaced or cancelled orders', async () => {
+    for (const mode of ['open', 'replacement', 'cancelled'] as const) {
+      const initial = await order();
+      const d = (await dispatchOrder(initial.id, actor)).delivery!;
+      const booked = (await getDirectOrder(initial.id))!;
+      await saveDelivery({ ...d, status: 'delivered' });
+      if (mode === 'replacement') await saveDirectOrder({ ...booked, deliveryId: 'fixture-replacement' });
+      if (mode === 'cancelled') await saveDirectOrder({ ...booked, status: 'cancelled' });
+      calls = [];
+      await refreshDelivery(d.id);
+      await refreshDelivery(d.id);
+      const current = (await getDirectOrder(initial.id))!;
+      expect(current.status).toBe(mode === 'open' ? 'completed' : mode === 'replacement' ? booked.status : 'cancelled');
+      expect(current.events.filter((event) => event.type === 'delivered')).toHaveLength(mode === 'open' ? 1 : 0);
+      if (mode === 'replacement') expect(current.deliveryId).toBe('fixture-replacement');
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it('rechecks the booking if a replacement wins while completing an older order revision', async () => {
+    const initial = await order();
+    const d = (await dispatchOrder(initial.id, actor)).delivery!;
+    const booked = (await getDirectOrder(initial.id))!;
+    // A booking saved before the revision field was introduced is still a valid comparison snapshot.
+    const { revision: _revision, ...historical } = booked;
+    const repo = getRepo();
+    await repo.putDocs('direct_orders', [{ id: booked.id, key: booked.locationCode, at: booked.createdAt, data: historical }]);
+    const replace = repo.replaceDocIfRevision.bind(repo);
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    let intercepted = false;
+    const spy = vi.spyOn(repo, 'replaceDocIfRevision').mockImplementation(async (collection, doc, expected) => {
+      if (!intercepted && collection === 'direct_orders' && doc.id === booked.id) {
+        intercepted = true;
+        started.resolve();
+        await resume.promise;
+      }
+      return replace(collection, doc, expected);
+    });
+    const delivery = driveHook({ event_name: 'DASHER_DROPPED_OFF', external_delivery_id: d.id });
+    try {
+      await Promise.race([started.promise, delivery.then(() => { throw new Error('Expected conditional order update'); })]);
+      await saveDirectOrder({ ...booked, deliveryId: 'newer-delivery', attention: 'operator evidence' });
+      resume.resolve();
+      expect((await delivery).status).toBe(200);
+      const current = (await getDirectOrder(booked.id))!;
+      expect(current).toMatchObject({ status: booked.status, deliveryId: 'newer-delivery', attention: 'operator evidence' });
+      expect(current.events.some((event) => event.type === 'delivered')).toBe(false);
+    } finally {
+      resume.resolve();
+      await delivery;
+      spy.mockRestore();
+    }
+  });
+
+  it('reconciles a terminal delivery from the tick and before a manual rebooking', async () => {
+    const first = await order();
+    const second = await order();
+    const a = (await dispatchOrder(first.id, actor)).delivery!;
+    const b = (await dispatchOrder(second.id, actor)).delivery!;
+    const inTransit = (await getDirectOrder(first.id))!;
+    await saveDirectOrder({ ...inTransit, status: 'out_for_delivery' });
+    await saveDelivery({ ...a, status: 'delivered' });
+    calls = [];
+    expect((await tickDispatch()).booked).toBe(0);
+    expect((await getDirectOrder(first.id))?.status).toBe('completed');
+    await saveDelivery({ ...b, status: 'delivered' });
+    const blocked = await dispatchOrder(second.id, actor);
+    expect(blocked).toMatchObject({ ok: false, order: { status: 'completed', deliveryId: b.id } });
+    expect(calls).toEqual([]);
+  });
+
   it('books at ready time − lead minutes, stops above the fee limit', async () => {
     await saveDeliverySettings({ locations: { NDG: { enabled: true, autoDispatch: true, leadMinutes: 10, maxDistanceKm: 8, postalPrefixes: [], maxAutoFee: 15 } } });
     const o = await order();

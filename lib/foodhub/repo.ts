@@ -59,6 +59,8 @@ export interface FoodHubRepo {
   getUser(username: string): Promise<FoodHubUser | null>;
   saveUser(user: Omit<FoodHubUser, 'id' | 'createdAt'> & { id?: string; createdAt?: string }): Promise<FoodHubUser>;
   putDocs<T>(collection: string, docs: Doc<T>[]): Promise<void>;
+  /** Replace only the requested revision. An absent revision matches historical documents. */
+  replaceDocIfRevision<T extends { revision?: string }>(collection: string, doc: Doc<T>, expected?: string): Promise<boolean>;
   listDocs<T>(collection: string, filter?: DocFilter): Promise<Doc<T>[]>;
   getDoc<T>(collection: string, id: string): Promise<Doc<T> | null>;
   deleteDocs(collection: string, ids: string[]): Promise<void>;
@@ -208,6 +210,12 @@ const memoryRepo: FoodHubRepo = {
     const col = st.docs.get(collection) ?? new Map();
     for (const d of docs) col.set(d.id, JSON.parse(JSON.stringify(d)));
     st.docs.set(collection, col);
+  },
+  async replaceDocIfRevision(collection, doc, expected) {
+    const current = memState().docs?.get(collection)?.get(doc.id);
+    if (!current || (current.data.revision ?? undefined) !== expected) return false;
+    await memoryRepo.putDocs(collection, [doc]);
+    return true;
   },
   async listDocs<T>(collection: string, filter: DocFilter = {}) {
     const col = memState().docs?.get(collection);
@@ -526,6 +534,11 @@ function supabaseRepo(): FoodHubRepo {
         const rows = docs.slice(i, i + 500).map((d) => ({ collection, id: d.id, key: d.key ?? null, at: d.at ?? null, data: d.data, updated_at: nowIso() }));
         must(await db.from('fh_docs').upsert(rows, { onConflict: 'collection,id' }));
       }
+    },
+    async replaceDocIfRevision(collection, doc, expected) {
+      let update = db.from('fh_docs').update({ key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso() }).eq('collection', collection).eq('id', doc.id);
+      update = expected === undefined ? update.is('data->>revision', null) : update.eq('data->>revision', expected);
+      return Boolean(must(await update.select('id').maybeSingle()));
     },
     async listDocs<T>(collection: string, filter: DocFilter = {}) {
       const limit = filter.limit ?? 100_000;

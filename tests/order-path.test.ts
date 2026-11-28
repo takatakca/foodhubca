@@ -208,6 +208,42 @@ describe('a direct platform order mapped to a disabled catalog kitchen', () => {
     expect(await claimTabletPrint(claim)).toMatchObject({ claimed: false, reason: 'already_printed' });
   });
 
+  it('keeps direct Skip held in its atomic intake and allows one explicit release after reopening', async () => {
+    const repo = getRepo();
+    const channelStoreId = 'skip-hold-test';
+    await repo.upsertStore({ channel: 'skip', channelStoreId, brandName: 'Po Poulet', locationCode, cloverMerchantId: MID, autoAccept: true, online: true, meta: {} });
+    await setKitchenActive(false);
+    const order: NormalizedOrder = { ...await uberOrder('skip-held-at-intake'), channel: 'skip', marketplace: 'skip', channelStoreId };
+    const applyLifecycle = repo.applySkipLifecycle.bind(repo);
+    const captured = vi.spyOn(repo, 'applySkipLifecycle').mockImplementation(async (operation) => {
+      const result = await applyLifecycle(operation);
+      if (operation.kind === 'intake') {
+        expect(result.order).toMatchObject({ status: 'new', timeline: { inactiveKitchenHold: true }, posError: expect.stringContaining('Kitchen disabled') });
+        expect(platformToCook(result.order!)).toBe(false);
+      }
+      return result;
+    });
+    try {
+      const held = (await processIncomingOrder(order)).order;
+      const identity = { orderId: held.id, externalOrderId: order.externalOrderId };
+      expect(await repo.applySkipLifecycle({ kind: 'prepare_jet', ...identity, signal: 'fallback' })).toMatchObject({ outcome: 'inactive_kitchen' });
+      await setKitchenActive(true);
+      expect((await resendToClover(held)).inactiveKitchenHeld).toBe(true);
+      expect(calls).toEqual([]);
+      const released = await resendToClover(held, { manual: true, by: 'Test' });
+      expect(released.order).toMatchObject({ status: 'new', posOrderId: 'CLV1', timeline: { inactiveKitchenReleasedAt: expect.any(String) } });
+      expect(released.order.posError).toBeUndefined();
+      expect(released.order.timeline?.inactiveKitchenHold).toBeUndefined();
+      expect(platformToCook(released.order)).toBe(true);
+      expect(sent('POST', /\/atomic_order\/orders$/)).toHaveLength(1);
+      expect(sent('POST', /\/print_event$/)).toHaveLength(1);
+      expect((await resendToClover(released.order, { manual: true })).pos.ok).toBe(true);
+      expect(sent('POST', /\/atomic_order\/orders$/)).toHaveLength(1);
+    } finally {
+      captured.mockRestore();
+    }
+  });
+
   it('keeps the platform acknowledgement and prevents a held scheduled order from firing', async () => {
     await setKitchenActive(false);
     await applyExternalStatus('uber_eats', 'held-scheduled-ack', 'accepted', {});

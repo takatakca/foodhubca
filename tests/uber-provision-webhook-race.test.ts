@@ -286,6 +286,40 @@ describe('signed Uber provisioning receipts', () => {
     }
   });
 
+  it('records signed provider-only reconnection when POS data is unavailable', async () => {
+    const repo = getRepo();
+    const mapped = await mappedStore({ provisioned: true, uberPos: { storeId, orderManager: 'foodhub', integrationEnabled: true } });
+    const methods: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe(api + posPath);
+      methods.push(init?.method ?? 'GET');
+      return new Response(null, { status: 404 });
+    }));
+    await (await signedEvent('provider-disconnect', 'store.deprovisioned')).done;
+    const disconnected = await repo.getStore(mapped.id);
+    expect(disconnected?.meta).toMatchObject({ provisioned: false, awaitingProvision: false });
+    expect(disconnected?.meta).not.toHaveProperty('uberDisconnectedAt');
+    await (await signedEvent('provider-reconnect')).done;
+
+    expect(methods).toEqual(['GET']);
+    expect(await getInboxEntry('provider-reconnect')).toMatchObject({ status: 'done', result: 'store provisioning recorded; routing unconfirmed' });
+    const reconnected = await repo.getStore(mapped.id);
+    expect(reconnected?.meta).toMatchObject({ provisioned: true, awaitingProvision: false });
+    expect(reconnected?.meta).not.toHaveProperty('uberPos');
+    expect(await repo.listActivity({ limit: 20 })).toContainEqual(expect.objectContaining({ action: 'platform_provisioned', status: 'info' }));
+  });
+
+  it('keeps an older pending activation read-only after a provider deprovision', async () => {
+    const repo = getRepo();
+    const mapped = await mappedStore({ provisioned: false, provisionChangedAt: '2026-11-27T12:00:00.000Z' });
+    const calls = provider();
+    await (await signedEvent('provider-reconnect-with-older-activation')).done;
+
+    expect(calls).toEqual(['GET']);
+    expect(await getInboxEntry('provider-reconnect-with-older-activation')).toMatchObject({ status: 'done', result: 'store provisioning recorded; routing unconfirmed' });
+    expect(await repo.getStore(mapped.id)).toMatchObject({ meta: { provisioned: true, awaitingProvision: false } });
+  });
+
   it('keeps normal deprovisioning local and preserves the receipt parser', async () => {
     const repo = getRepo();
     const mapped = await mappedStore({ provisioned: true, uberPos: { storeId, orderManager: 'foodhub', integrationEnabled: true } });

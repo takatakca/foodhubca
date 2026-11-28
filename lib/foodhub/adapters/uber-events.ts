@@ -41,16 +41,22 @@ async function kept(body: unknown, reason: string, reference: string | null = nu
   return { result: `kept: ${reason}` };
 }
 
-function activationAfterDisconnect(store: ChannelStore): boolean {
-  const { provisionedAt, provisioned, provisionChangedAt, uberDisconnectedAt } = store.meta;
-  const activated = typeof provisionedAt === 'string' ? Date.parse(provisionedAt) : NaN;
-  const markers = [uberDisconnectedAt, provisioned === false ? provisionChangedAt : undefined];
-  return markers.every((marker) => marker == null || (typeof marker === 'string' && activated > Date.parse(marker)));
+function pendingActivationTime(store: ChannelStore): number | null {
+  const { awaitingProvision, provisionedAt } = store.meta;
+  if (awaitingProvision !== true || typeof provisionedAt !== 'string') return null;
+  const at = Date.parse(provisionedAt);
+  return Number.isFinite(at) ? at : null;
+}
+
+function activationAfterDisconnect(at: number | null, marker: unknown): boolean {
+  return marker == null || (at !== null && typeof marker === 'string' && at > Date.parse(marker));
 }
 
 function automaticProvisioningKey(store: ChannelStore): string | null {
-  const at = typeof store.meta.provisionedAt === 'string' ? Date.parse(store.meta.provisionedAt) : NaN;
-  return store.meta.awaitingProvision === true && Number.isFinite(at) && activationAfterDisconnect(store)
+  const at = pendingActivationTime(store);
+  const { provisioned, provisionChangedAt, uberDisconnectedAt } = store.meta;
+  return at !== null && activationAfterDisconnect(at, uberDisconnectedAt)
+    && (provisioned !== false || activationAfterDisconnect(at, provisionChangedAt))
     ? `uber:provision:webhook:${store.id}:${at}` : null;
 }
 
@@ -210,7 +216,8 @@ export async function handleUberEvent(
     const before = storeId ? await repo.findStore('uber_eats', storeId) : null;
     const off = event === 'store.deprovisioned';
     if (!before) return provisionReview(null, 'Uber sent a store provisioning event without a current Food Hub mapping.');
-    if (!off && !activationAfterDisconnect(before)) {
+    // A signed provider reconnection can clear a provider-only alert. A saved owner disconnect requires a new pending activation.
+    if (!off && !activationAfterDisconnect(pendingActivationTime(before), before.meta.uberDisconnectedAt)) {
       return provisionReview(before, 'Uber sent a provisioning event after a saved disconnect. Check current routing in Stores → Mapping.');
     }
 

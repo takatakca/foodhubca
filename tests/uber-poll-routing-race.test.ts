@@ -3,6 +3,7 @@ import { forgetUberTokenMemory } from '../lib/foodhub/adapters/uber-eats';
 import { recoverMissedUberOrders } from '../lib/foodhub/adapters/uber-events';
 import { _resetOrderTypeCache } from '../lib/foodhub/pos/clover-order';
 import { getRepo } from '../lib/foodhub/repo';
+import { fireDueScheduled } from '../lib/foodhub/scheduling';
 
 const startedAt = Date.now();
 const placedAt = new Date(startedAt - 180_000).toISOString();
@@ -95,8 +96,14 @@ describe('missed Uber order routing', () => {
   it('keeps a confirmed Clover receipt while withholding automatic acceptance after disconnect', async () => {
     const { repo, calls } = await fixture('receipt', 'disconnect');
     expect(await recoverMissedUberOrders(startedAt)).toEqual({ recovered: 2 });
-    expect(await repo.findOrder('uber_eats', 'order-a')).toMatchObject({ status: 'new', posOrderId: 'receipt-register-a',
+    const held = await repo.findOrder('uber_eats', 'order-a');
+    expect(held).toMatchObject({ status: 'new', posOrderId: 'receipt-register-a',
       timeline: { posMerchantId: 'register-a' }, channelError: expect.stringContaining('Verify the Uber link') });
     expect(calls.some((call) => call.includes('order-a/accept'))).toBe(false);
+    await repo.patchOrder(held!.id, { fireAt: placedAt });
+    vi.stubEnv('FOODHUB_CLOVER_AUTOPRINT', 'on');
+    const beforeFire = calls.length;
+    expect(await fireDueScheduled(startedAt)).toBe(0);
+    expect(calls).toHaveLength(beforeFire);
   });
 });

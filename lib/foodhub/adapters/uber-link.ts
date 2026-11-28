@@ -1,6 +1,8 @@
 import type { ChannelStore } from '../types';
 import type { UberPosState } from './uber-eats';
 
+export const UBER_POLL_ROUTE_REVIEW = 'Verify the Uber link and Clover register before sending or accepting this recovered order.';
+
 export const UBER_LINK_STATUS_FIELDS = [
   'awaitingProvision', 'provisioned', 'provisionedAt', 'provisionChangedAt', 'uberDisconnectedAt', 'menuRefreshRequested',
 ] as const;

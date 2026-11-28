@@ -5,6 +5,7 @@ import { logActivity } from './activity';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { cloverAutoPrintEnabled } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, printKitchenTicket } from './pos/clover-order';
+import { UBER_POLL_ROUTE_REVIEW } from './adapters/uber-link';
 import { getRepo } from './repo';
 import { localTimeLabel } from './time';
 import type { NormalizedOrder, StoredOrder } from './types';
@@ -36,7 +37,8 @@ export async function fireDueScheduled(now = Date.now()): Promise<number> {
   const repo = getRepo();
   // Open orders only, with no createdAt bound: advance orders can be placed days before their fire time.
   const open = await repo.listOrders({ limit: 5000, statuses: ['new', 'accepted'] });
-  const due = open.filter((o) => o.timeline?.fireAt && !o.timeline.firedAt && Date.parse(o.timeline.fireAt) <= now);
+  const due = open.filter((o) => o.timeline?.fireAt && !o.timeline.firedAt && Date.parse(o.timeline.fireAt) <= now
+    && o.channelError !== UBER_POLL_ROUTE_REVIEW && o.posError !== UBER_POLL_ROUTE_REVIEW);
   let fired = 0;
   for (const o of due) {
     const store = await repo.findStore(o.channel, o.channelStoreId);

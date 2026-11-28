@@ -254,6 +254,17 @@ Une ancienne ligne marquée nouvelle sans référence Clover exige une vérifica
 L’import conserve sa fenêtre de création et reprend après sa limite de dix pages. La borne d’import n’avance qu’après une réponse complète. La reprise teste un horodatage partagé sur plus de 1 000 commandes, une suppression avant le prochain lot, deux lectures qui se chevauchent et les réponses Clover malformées ou en erreur. La fenêtre de 24 heures s’applique à la première lecture. Un curseur existant hors des 90 jours documentés est conservé pour rapprochement.
 
 Les 68 tests locaux utilisent des réponses simulées. Clover documente les bornes de création et le tri à plusieurs champs. Confirmer le tri secondaire et la pagination dans un bac à sable autorisé, puis vérifier la CI du SHA exact et les critères de #46 avant revue et publication par le propriétaire. Conserver la revue distincte de #189 et #208. [Référence Orders v3](https://docs.clover.com/dev/reference/ordergetorders) [Pagination](https://docs.clover.com/dev/docs/orders-faqs) [Tri](https://docs.clover.com/dev/docs/sorting-collections)
+## 2026-11-28 — Réconciliation de l’attribution des reçus Clover natifs
+
+La branche de #208 incorpore `cab173a` avec les protections Uber de #220. Une commande Clover dont le code affiché coïncide reste distincte si le premier reçu confirme une autre caisse et une autre cuisine, et que la destination est liée explicitement. Le contrôle des identifiants POS, des titres complets des commandes saisies et des magasins protégés est préservé.
+
+Les 78 tests ciblés couvrent le reçu, la déduplication, l’import et les ventes Clover, ainsi que la protection de liaison de #220. Refaire la CI et les rejeux sur la tête exacte. Revoir la coexistence avec le rattachement OAuth de #189 et la reprise paginée de #223 avant revue propriétaire. [PR #208](https://github.com/takatakca/foodhubca/pull/208) · [Checklist #46](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé : Codex @ cloud · 2026-11-28
+
+## 2026-11-28 — Références identiques dans deux cuisines Clover
+
+Quand deux commandes distinctes portent le même code affiché, un reçu Food Hub confirmé dans une autre cuisine et sur une autre caisse permet l’import de la commande native vers la destination explicitement liée. La caisse du reçu provient du correctif #183. Une caisse inconnue, commune ou ambiguë garde le contrôle de doublon existant. Les références Clover déjà connues et les titres complets des commandes saisies à l’écran restent protégés. L’essai utilise l’entrée normale de commande et une réponse Clover simulée, puis un rafraîchissement du statut du commerce avant l’import de l’autre cuisine.
 
 — signé : Codex @ cloud · 2026-11-28
 

@@ -1,3 +1,11 @@
+## 2026-11-28 — Réponses de commande DoorDash en bac à sable
+
+Food Hub revérifie le mode bac à sable, la liste des magasins d’essai, les protections et les liaisons DoorDash avant chaque confirmation, refus, marquage comme prête ou annulation d’essai. Un rejeu après la bascule en production conserve le reçu d’essai dans son registre. Une lecture des liaisons indisponible bloque la réponse à DoorDash. Les anciens reçus restent utilisables lorsque leur identifiant de magasin satisfait les contrôles actuels.
+
+Sur la base `7764c7e`, 14 contrôles échouent avec les nouvelles assertions et les réponses des fournisseurs simulées. Le correctif passe 149 tests ciblés, dont les réponses de commande courantes et les reprises après un changement de configuration. La preuve marchande reste suivie dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-26 — Paiement Clover après déplacement d’une liaison
 
 La réconciliation locale de #183 sur `86d190c` conserve les références par magasin de #178 pour la saisie, la reprise, l’import et le paiement Clover. Les 161 essais ciblés couvrent aussi le règlement et l’impression sur la caisse confirmée et le contrôle manuel d’une liaison Uber Eats. Les réponses des fournisseurs sont simulées. La CI du SHA réconcilié et la réception marchande restent à vérifier avant publication.

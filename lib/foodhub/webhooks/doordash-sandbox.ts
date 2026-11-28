@@ -1,8 +1,7 @@
 // DoorDash SANDBOX webhooks (doordash/sandbox.ts says which ones): processed into the "DoorDash sandbox tests" list only.
 // Same classification and same HTTP answers as real traffic (classifyDoorDash: 202 for Order Create, 200 otherwise), and
-// the same DoorDash calls back (doordash/sandbox-ops.ts) — but no order row, no Clover, no ticket, no kitchen ring, no
-// Watchtower alert, no activity-feed line, nothing in money or reports. Never throws: a test never sits in the inbox as
-// a failure.
+// DoorDash callbacks follow current sandbox configuration (doordash/sandbox-ops.ts). Test orders stay out of the order
+// table, Clover, tickets, kitchen alerts, Watchtower, activity feeds, and reports. Errors stay in the sandbox log.
 import { doorDashCourierStatus } from '../courier';
 import { isProtectedDoorDashId } from '../doordash/guard';
 import { addSandboxEvent, addSandboxLog, findSandboxOrder, payloadOrderRefs, payloadStoreIds, rememberSandboxOrderIds, type SandboxOrder } from '../doordash/sandbox';
@@ -29,7 +28,8 @@ async function handle(raw: any, reason: string): Promise<HandlerOutcome> {
   const body = flattenDelivery(raw);
   const c = classifyDoorDash(raw);
   // Po Poulet NDG (and every locked store) is never touched, not even by a sandbox test: nothing is answered or sent.
-  const protectedId = payloadStoreIds(body).find((id) => isProtectedDoorDashId(id));
+  const storeIds = payloadStoreIds(body);
+  const protectedId = storeIds.find((id) => isProtectedDoorDashId(id));
   if (protectedId) {
     await updateSandboxState((s) => addSandboxLog(s, { kind: 'ignored', text: `Sandbox ${c.kind} webhook names protected store ${protectedId} — ignored, nothing sent.`, ok: false, storeId: protectedId }));
     return { result: 'sandbox test: ignored (protected store)' };
@@ -40,7 +40,9 @@ async function handle(raw: any, reason: string): Promise<HandlerOutcome> {
   if (c.kind === 'cancel' || c.kind === 'dasher' || c.kind === 'release' || c.kind === 'adjustment') await rememberSandboxOrderIds(doordashId, clientOrderId);
 
   if (c.kind === 'order') {
-    const { order, duplicate, cancelledBefore } = await recordSandboxOrder(c.order!, reason);
+    // Only the Order Create store itself can authorize a later outbound action.
+    const orderStore = (body?.order ?? body)?.store;
+    const { order, duplicate, cancelledBefore } = await recordSandboxOrder(c.order!, reason, payloadStoreIds({ store: orderStore }));
     if (duplicate) return { result: 'sandbox test order: duplicate (already received)' };
     if (cancelledBefore) return { result: 'sandbox test order: cancelled before it arrived — not confirmed' };
     const confirmed = await autoConfirmSandboxOrder(order);

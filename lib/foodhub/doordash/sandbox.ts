@@ -17,8 +17,8 @@
 //
 // A sandbox order is kept in its own list (Settings → Platforms → DoorDash sandbox tests), NEVER in the orders table:
 // so it is never sent to Clover, never printed, never rings a kitchen screen, never raises a Watchtower alert, SMS or
-// call, and never counts in money or reports. Its DoorDash-facing flow (confirm, reject, ready, cancel, menu pull,
-// menu push, item and store availability) uses the same DoorDash calls as a real order, aimed only at the test store.
+// call, and never counts in money or reports. Outbound test-order actions additionally require the current
+// integration to be in sandbox mode and the order's store to still be listed, unmapped and unprotected.
 //
 // Without DOORDASH_ENV=sandbox, DOORDASH_SANDBOX_STORE_IDS and DOORDASH_SANDBOX_WEBHOOK_SECRET, Food Hub behaves as
 // before: a DOORDASH_PROVIDER_TYPE ending with _sandbox alone changes nothing (the status only warns about it), and
@@ -96,6 +96,15 @@ export function doorDashSandboxActive(env: Env = process.env): boolean {
 export function isDoorDashSandboxStoreId(id: unknown, env: Env = process.env): boolean {
   const v = String(id ?? '').trim();
   return Boolean(v) && doorDashSandboxStoreIds(env).includes(v);
+}
+
+/** Synchronous policy for a recorded test order, rechecked just before sending. */
+export function sandboxOrderConfigRefusal(storeIds: readonly string[]): string | null {
+  if (!doorDashIntegrationIsSandbox()) return 'Sandbox order actions require DOORDASH_ENV=sandbox. The test receipt is kept.';
+  if (storeIds.some(isProtectedDoorDashId)) return 'The order names a protected DoorDash store.';
+  const listed = doorDashSandboxStoreIds();
+  if (!storeIds.some((id) => listed.includes(id))) return 'The order store is not in the current DOORDASH_SANDBOX_STORE_IDS.';
+  return null;
 }
 
 /** Every id a mapped (real) DoorDash store is known by: its location id and DoorDash's own store number. */
@@ -269,6 +278,8 @@ export interface SandboxOrder {
   clientOrderId: string;
   displayId?: string;
   storeId: string;
+  /** Additional order store identifiers from the authenticated payload. Older receipts have only storeId. */
+  storeAliases?: string[];
   reason: string;
   status: SandboxOrderStatus;
   /** A cancel that arrived before the order: kept so the order is never confirmed when it lands. */
@@ -315,8 +326,9 @@ export async function writeSandboxState(s: SandboxState): Promise<void> {
   await getRepo().setKv(SANDBOX_STATE_KEY, { ...s, orders: s.orders.slice(0, MAX_ORDERS), log: s.log.slice(0, MAX_LOG) });
 }
 
-export async function readSandboxConfig(): Promise<SandboxConfig> {
-  const c = (await getRepo().getKv<Partial<SandboxConfig>>(SANDBOX_CONFIG_KEY).catch(() => null)) ?? {};
+export async function readSandboxConfig(opts: { requireRead?: boolean } = {}): Promise<SandboxConfig> {
+  const read = getRepo().getKv<Partial<SandboxConfig>>(SANDBOX_CONFIG_KEY);
+  const c = (await (opts.requireRead ? read : read.catch(() => null))) ?? {};
   return { ...(c.brandName ? { brandName: String(c.brandName) } : {}), ...(c.locationCode ? { locationCode: String(c.locationCode) } : {}), autoConfirm: c.autoConfirm !== false };
 }
 

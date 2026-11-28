@@ -42,7 +42,7 @@ export async function withDoorDashRetry(run: () => Promise<ChannelResult>, opts:
   let res = await run();
   let backoffs = 0;
   let waited429 = 0;
-  while (!res.ok) {
+  while (!res.ok && res.status !== 'blocked') {
     const cls = retryClass(res.httpStatus, opts.retryPost && method.toUpperCase() === 'POST' ? 'PUT' : method);
     if (cls === 'never') return res;
     if (cls === 'rate_limit') {

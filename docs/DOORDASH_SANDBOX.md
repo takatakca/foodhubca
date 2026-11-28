@@ -134,7 +134,10 @@ When DoorDash gives production credentials, in this order:
    matches a real store, and anything still signed with the sandbox value stays a test instead of reaching the kitchen.
 
 Food Hub then treats DoorDash orders on the production subscriptions as real orders (Clover, kitchen, reports). Old
-test entries in the webhook inbox stay tests even if replayed.
+test entries in the webhook inbox stay tests even if replayed. Food Hub keeps their sandbox receipts. Confirmation,
+rejection, ready, and cancellation are sent only when the current integration is explicitly in sandbox mode and the
+order's store is still listed as a test store, unmapped in Food Hub, and unprotected. Food Hub checks those conditions
+again before each attempt and keeps the receipt if it cannot verify the mappings.
 
 ## If something looks wrong
 

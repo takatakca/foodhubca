@@ -286,6 +286,139 @@ describe('Screen relay alerts without a console open', () => {
     expect(await listIncidents({ status: ['open'] })).toHaveLength(1);
   });
 
+  it.each(['shared line', 'kitchen fallback'] as const)('keeps the committed %s from ringing again on later role calls', async (scenario) => {
+    await prepareZeroMinuteScreenCall();
+    const fallback = scenario === 'kitchen fallback';
+    const firstPhone = fallback ? KITCHEN_PHONE : SHARED_PHONE;
+    const duplicate = fallback ? '514.555.0123' : '(514) 555-0124';
+    const managerPhone = '+15145550126';
+    const ownerPhone = '+15145550127';
+    const supportPhone = '+15145550128';
+    const repo = getRepo();
+    if (fallback) await saveLocation({ code: KITCHEN, name: 'Test kitchen', address: '', active: true, phone: KITCHEN_PHONE });
+    await saveWatchSettings({ screenAlertPhone: fallback ? null : SHARED_PHONE, callAfterMin: 1, ownerAfterMin: 2, supportPhones: [firstPhone, supportPhone] }, OWNER);
+    for (const [username, role, phone] of [
+      ['manager-overlap', 'manager', duplicate], ['manager-new', 'manager', managerPhone],
+      ['owner-overlap', 'owner', duplicate], ['owner-new', 'owner', ownerPhone],
+    ] as const) {
+      await repo.saveUser({ username, name: username, role, locations: [KITCHEN], phone, active: true, prefs: { alertSms: false } });
+    }
+
+    const calls: string[] = [];
+    fetchMock.mockImplementation(async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (!path.endsWith('Calls.json')) return Response.json({ sid: 'SMsimulated' }, { status: 201 });
+      calls.push(new URLSearchParams(String(init?.body)).get('To')!);
+      return Response.json({ sid: CALL_SID }, { status: 201 });
+    });
+    await runCron();
+    const [incident] = await listIncidents({ status: ['open'] });
+    expect(incident.level).toBe(1);
+    expect(incident.screenFirstCallPending).toBeUndefined();
+    expect(calls).toEqual([firstPhone]);
+
+    // Later ticks must remember the dispatched line, even if the current configured line has since changed.
+    await saveWatchSettings({ screenAlertPhone: managerPhone }, OWNER);
+    advanceTo(7);
+    await runCron();
+    expect((await getIncident(incident.id))?.level).toBe(2);
+    expect(calls).toEqual([firstPhone, managerPhone]);
+    advanceTo(8);
+    await runCron();
+    expect((await getIncident(incident.id))?.level).toBe(3);
+    expect(calls).toEqual([firstPhone, managerPhone, ownerPhone, supportPhone]);
+    const voice = (await readOutbox()).filter(({ channel }) => channel === 'call');
+    expect(voice.map(({ incidentId }) => incidentId)).toEqual(Array(4).fill(incident.id));
+    expect(voice.filter(({ purpose }) => purpose === (fallback ? 'alert_kitchen' : 'alert_shared_screen'))).toHaveLength(1);
+  });
+
+  it.each([
+    { result: 'a definite provider refusal', httpStatus: 400, legacy: false, allowLaterAttempt: true },
+    { result: 'only a legacy reservation without a destination', httpStatus: 201, legacy: true, allowLaterAttempt: true },
+    { result: 'an ambiguous provider refusal', httpStatus: 503, legacy: false, allowLaterAttempt: false },
+  ])('only suppresses the repeat when a first destination may have been dialed after $result', async ({ httpStatus, legacy, allowLaterAttempt }) => {
+    await prepareZeroMinuteScreenCall();
+    await saveWatchSettings({ callAfterMin: 1, ownerAfterMin: 10 }, OWNER);
+    const repo = getRepo();
+    await repo.saveUser({ username: 'first-number-manager', name: 'First number manager', role: 'manager',
+      locations: [KITCHEN], phone: '(514) 555-0124', active: true, prefs: { alertSms: false } });
+    const calls: string[] = [];
+    fetchMock.mockImplementation(async (input, init) => {
+      expect(new URL(String(input)).pathname).toMatch(/Calls\.json$/);
+      calls.push(new URLSearchParams(String(init?.body)).get('To')!);
+      const first = calls.length === 1;
+      return first && httpStatus !== 201
+        ? Response.json({ message: 'Synthetic provider result' }, { status: httpStatus })
+        : Response.json({ sid: CALL_SID }, { status: 201 });
+    });
+    await runCron();
+    const [incident] = await listIncidents({ status: ['open'] });
+    expect(incident.level).toBe(1);
+    if (legacy) await repo.setKv(`watch:first-screen-call:${incident.id}`, { at: new Date().toISOString() });
+    advanceTo(7);
+    await runCron();
+    expect((await getIncident(incident.id))?.level).toBe(2);
+    expect(calls).toEqual(allowLaterAttempt ? [SHARED_PHONE, SHARED_PHONE] : [SHARED_PHONE]);
+  });
+
+  it('defers the later voice stage until its committed first destination can be read', async () => {
+    await prepareZeroMinuteScreenCall();
+    await saveWatchSettings({ callAfterMin: 1, ownerAfterMin: 10 }, OWNER);
+    const repo = getRepo();
+    const managerPhone = '+15145550126';
+    await repo.saveUser({ username: 'distinct-manager', name: 'Manager', role: 'manager', locations: [KITCHEN],
+      phone: managerPhone, active: true, prefs: { alertSms: false } });
+    fetchMock.mockImplementation(async (input) => {
+      expect(new URL(String(input)).pathname).toMatch(/Calls\.json$/);
+      return Response.json({ sid: CALL_SID }, { status: 201 });
+    });
+    await runCron();
+    const [incident] = await listIncidents({ status: ['open'] });
+    const getKv = repo.getKv.bind(repo);
+    const read = vi.spyOn(repo, 'getKv').mockImplementation(async (key) => {
+      if (key === `watch:first-screen-call:${incident.id}`) throw new Error('Synthetic ledger read failure');
+      return getKv(key);
+    });
+    try {
+      advanceTo(7);
+      await runCron();
+      expect((await getIncident(incident.id))?.level).toBe(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(await repo.getKv(`watch:screen-stage:${incident.id}:2`)).toBeNull();
+    } finally {
+      read.mockRestore();
+    }
+    advanceTo(8);
+    await runCron();
+    expect((await getIncident(incident.id))?.level).toBe(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(new URLSearchParams(String(fetchMock.mock.calls[1][1]?.body)).get('To')).toBe(managerPhone);
+  });
+
+  it('retains the same configured line separately for independent screens at two kitchens', async () => {
+    await prepareZeroMinuteScreenCall();
+    const otherKitchen = 'QA_SECOND_WATCH_KITCHEN';
+    advanceTo(0);
+    await saveLocation({ code: otherKitchen, name: 'Second test kitchen', address: '', active: true });
+    await saveHours({ locations: { [KITCHEN]: allDayWeek(), [otherKitchen]: allDayWeek() }, brands: {}, holidays: [] });
+    const screen = await addScreen({ name: 'Second screen', platform: 'skip', locationCode: otherKitchen, viewUrl: 'https://relay.example.test/s02/' }, OWNER);
+    if ('error' in screen) throw new Error(screen.error);
+    await reportScreen(screen.id, 'skip', 0);
+    advanceTo(6);
+    const calls: string[] = [];
+    fetchMock.mockImplementation(async (input, init) => {
+      expect(new URL(String(input)).pathname).toMatch(/Calls\.json$/);
+      calls.push(new URLSearchParams(String(init?.body)).get('To')!);
+      return Response.json({ sid: CALL_SID }, { status: 201 });
+    });
+    await runCron();
+    const incidents = await listIncidents({ status: ['open'] });
+    const voice = (await readOutbox()).filter(({ channel }) => channel === 'call');
+    expect(incidents.map(({ locationCode }) => locationCode).sort()).toEqual([KITCHEN, otherKitchen].sort());
+    expect(voice.map(({ incidentId }) => incidentId).sort()).toEqual(incidents.map(({ id }) => id).sort());
+    expect(calls).toEqual([SHARED_PHONE, SHARED_PHONE]);
+  });
+
   it('calls the owner who opted into urgent voice and opted out of SMS', async () => {
     await prepareZeroMinuteScreenCall();
     await saveWatchSettings({ callAfterMin: 1, ownerAfterMin: 2 }, OWNER);

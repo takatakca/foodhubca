@@ -1,3 +1,9 @@
+## 2026-11-28 — Numéro du premier appel entre deux passages de relève
+
+Une alerte d’écran relit la réservation de son premier appel avant les paliers suivants. Le même numéro, même présenté autrement dans les contacts de gestion ou de soutien, ne reçoit qu’une demande d’appel par incident à ce titre. Les autres contacts et les incidents d’autres cuisines gardent leur propre relève. Une ligne explicitement refusée avant le début de l’appel reste admissible à un palier suivant. Une lecture momentanément indisponible décale le palier jusqu’au prochain passage. Les réservations anciennes sans empreinte conservent le comportement antérieur.
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Arrêt de l’escalade pendant un envoi Watchtower
 
 Pour les écrans en attente ou hors ligne et les tablettes hors ligne, Watchtower relit l’activation, la règle et les heures calmes avant les réservations de paliers suivants et avant chaque envoi. Si le réglage change ou devient illisible, un palier non commencé redevient admissible à un prochain passage. Un appel déjà demandé garde son reçu et sa cuisine. Les envois restants attendent et le palier déjà commencé garde sa réservation pour éviter un doublon. Les essais utilisent un fournisseur simulé. La réception réelle est suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).

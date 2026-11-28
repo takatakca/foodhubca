@@ -6,9 +6,9 @@ Une alerte d’écran relit la réservation de son premier appel avant les palie
 
 ## 2026-11-28 — Libellés Clover dans les pages suivantes
 
-Une page pleine de types de commande ou de moyens de paiement déclenche la lecture suivante pour le même marchand. Un échec, un résultat malformé ou une page répétée conserve les références déjà lues et fait reprendre la page de commandes si un reçu reste impossible à classer. Les titres, notes et libellés utilisables permettent de traiter les autres reçus. Une page terminale vide permet de terminer la lecture.
+Une page pleine de types de commande ou de moyens de paiement déclenche une lecture qui vérifie le dernier identifiant de la page précédente. Si cette borne a bougé, si un libellé manque ou si la lecture dépasse 15 secondes, l’import conserve les libellés déjà confirmés et reprend la page de commandes si un reçu dépend des données manquantes. Un identifiant sans libellé laisse la lecture des pages suivantes continuer. Les titres, notes et libellés utilisables permettent de traiter les autres reçus. Une liste vide reçue à la première page est complète.
 
-Les cinq régressions ont été reproduites sur `a394105`. Les essais locaux vérifient la découverte d’un libellé après 200 entrées, la reprise après une deuxième page indisponible ou répétée et l’absence de doublon après reprise. La pagination et le tri côté fournisseur restent à observer dans un bac à sable Clover autorisé. [PR #223](https://github.com/takatakca/foodhubca/pull/223) · [Checklist #46](https://github.com/takatakca/foodhubca/issues/46)
+Les 74 essais ciblés utilisent des réponses Clover simulées. Ils couvrent le libellé au-delà de 200 entrées, la borne déplacée, un libellé absent ou invalide, une réponse lente et le rejeu sans doublon. La pagination et le tri côté fournisseur restent à observer dans un bac à sable Clover autorisé. [PR #223](https://github.com/takatakca/foodhubca/pull/223) · [Checklist #46](https://github.com/takatakca/foodhubca/issues/46)
 
 — signé Codex @ cloud · 2026-11-28
 

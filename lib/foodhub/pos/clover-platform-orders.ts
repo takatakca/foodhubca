@@ -35,6 +35,7 @@ const MAX_PAGES = 10;
 const PAGE = 100;
 const LABEL_PAGE = 200;
 const MAX_LABEL_PAGES = 10;
+const LABEL_READ_BUDGET_MS = 15_000;
 
 interface ImportWindow {
   since: number;
@@ -74,10 +75,13 @@ export function cloverPlatformOrdersEnabled() {
 
 export { isPlatformTender, platformFromLabel };
 
-async function cloverGet(mid: string, token: string, path: string, qs: Record<string, string> | URLSearchParams = {}): Promise<any> {
+async function cloverGet(
+  mid: string, token: string, path: string, qs: Record<string, string> | URLSearchParams = {}, signal?: AbortSignal,
+): Promise<any> {
   const q = new URLSearchParams(qs);
   const res = await cloverFetch(`${cloverBaseUrl()}/v3/merchants/${encodeURIComponent(mid)}/${path}${q.toString() ? `?${q}` : ''}`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+    signal,
   });
   if (!res.ok) throw new Error(`Clover ${path} HTTP ${res.status}`);
   return res.json();
@@ -86,40 +90,72 @@ async function cloverGet(mid: string, token: string, path: string, qs: Record<st
 type LabelMap = ReadonlyMap<string, string> | null;
 type LabelCatalog = { labels: ReadonlyMap<string, string>; complete: boolean };
 
+function usableLabel(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+type LabelRef = { id?: unknown; label?: unknown } | null | undefined;
+
+function referencedLabel(ref: LabelRef, labels: LabelMap): string | undefined {
+  return usableLabel(ref?.label) ?? labels?.get(String(ref?.id ?? ''));
+}
+
 async function labelCatalog(mid: string, token: string, path: 'order_types' | 'tenders'): Promise<LabelCatalog> {
   const labels = new Map<string, string>();
   const incomplete = { labels, complete: false };
-  for (let page = 0; page < MAX_LABEL_PAGES; page++) {
-    const query: Record<string, string> = { limit: String(LABEL_PAGE) };
-    if (page) query.offset = String(page * LABEL_PAGE);
-    const json = await cloverGet(mid, token, path, query).catch(() => null);
-    const rows = json?.elements;
-    if (!Array.isArray(rows) || rows.length > LABEL_PAGE) return incomplete;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<LabelCatalog>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(incomplete);
+    }, LABEL_READ_BUDGET_MS);
+  });
 
-    const pageLabels = new Map<string, string>();
-    for (const row of rows) {
-      if (typeof row?.id !== 'string' && typeof row?.id !== 'number') return incomplete;
-      const id = String(row.id);
-      const label = row.label ?? row.labelKey ?? '';
-      // Do not trust an offset that the provider ignored or a catalogue that shifted between requests.
-      if (!id.trim() || typeof label !== 'string' || labels.has(id) || pageLabels.has(id)) return incomplete;
-      pageLabels.set(id, label);
+  const read = async (): Promise<LabelCatalog> => {
+    let lastId: string | undefined;
+    let complete = true;
+    const ids = new Set<string>();
+    for (let page = 0; page < MAX_LABEL_PAGES && !controller.signal.aborted; page++) {
+      const query: Record<string, string> = { limit: String(LABEL_PAGE) };
+      if (page) query.offset = String(page * (LABEL_PAGE - 1));
+      const json = await cloverGet(mid, token, path, query, controller.signal).catch(() => null);
+      const rows = json?.elements;
+      if (controller.signal.aborted || !Array.isArray(rows) || rows.length > LABEL_PAGE) return incomplete;
+      // Re-check the preceding boundary. A deletion or an ignored offset must not hide an unread label.
+      if (lastId !== undefined && String(rows[0]?.id ?? '') !== lastId) return incomplete;
+
+      for (const row of lastId === undefined ? rows : rows.slice(1)) {
+        if (typeof row?.id !== 'string' && typeof row?.id !== 'number') return incomplete;
+        const id = String(row.id);
+        if (!id.trim() || ids.has(id)) return incomplete;
+        ids.add(id);
+        const label = usableLabel(row.label) ?? usableLabel(row.labelKey);
+        if (label === undefined) complete = false;
+        else labels.set(id, label);
+      }
+      if (rows.length < LABEL_PAGE) return { labels, complete };
+      lastId = String(rows.at(-1).id);
     }
-    for (const [id, label] of pageLabels) labels.set(id, label);
-    if (rows.length < LABEL_PAGE) return { labels, complete: true };
+    return incomplete;
+  };
+
+  try {
+    return await Promise.race([read(), deadline]);
+  } finally {
+    clearTimeout(timer);
   }
-  return incomplete;
 }
 
-function needsUnavailableLabel(ref: { id?: unknown; label?: unknown } | null | undefined, catalog: LabelCatalog): boolean {
-  return !catalog.complete && Boolean(ref?.id) && ref?.label == null && !catalog.labels.has(String(ref?.id));
+function needsUnavailableLabel(ref: LabelRef, catalog: LabelCatalog): boolean {
+  return !catalog.complete && Boolean(ref?.id) && referencedLabel(ref, catalog.labels) === undefined;
 }
 
 /** Platform of a Clover order: order type first, then payment tenders, then title and note. */
 export function detectPlatform(order: any, orderTypes: LabelMap, tenders: LabelMap): ChannelKey | null {
-  const typeLabel = order?.orderType?.label ?? orderTypes?.get(String(order?.orderType?.id ?? ''));
+  const typeLabel = referencedLabel(order?.orderType, orderTypes);
   const payments: any[] = order?.payments?.elements ?? [];
-  const tenderLabels = payments.map((p) => p?.tender?.label ?? tenders?.get(String(p?.tender?.id ?? '')));
+  const tenderLabels = payments.map((p) => referencedLabel(p?.tender, tenders));
   for (const label of [typeLabel, ...tenderLabels]) {
     const ch = platformFromLabel(label);
     if (ch) return ch;
@@ -265,7 +301,7 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
         const lines = linesOf(co);
         const subtotal = Math.round(lines.reduce((s, l) => s + l.total, 0) * 100) / 100;
         const customer = co?.customers?.elements?.[0];
-        const label = String(co?.orderType?.label ?? orderTypes.labels.get(String(co?.orderType?.id ?? '')) ?? '');
+        const label = referencedLabel(co?.orderType, orderTypes.labels) ?? '';
         const n: NormalizedOrder & { locationCode?: string; createdAt?: string } = {
           channel,
           marketplace: CHANNEL_MARKETPLACE[channel],

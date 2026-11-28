@@ -29,7 +29,7 @@ const responses: Record<string, unknown> = {
   channels: {
     mode: 'supabase', dashboardProtected: true, liveEnabled: true, clover: { configured: true, missing: [] },
     channels: platforms.map((channel) => ({ channel, label: channel, viaClover: true })),
-    goLive: { clover: { unreachableStores: [] }, sessionSecret: { set: true, strong: true } },
+    goLive: { clover: { routingStatus: 'checked', injectionEnabled: true, unreachableStores: [] }, sessionSecret: { set: true, strong: true } },
   },
   'watch/settings': {
     channels: { email: true, sms: true, call: true, chat: true, ai: true },
@@ -41,7 +41,8 @@ const responses: Record<string, unknown> = {
   stores: { stores: [] },
   'recon/fees': { fees: { confirmed: Object.fromEntries(platforms.map((platform) => [platform, true])) } },
   catalog: { locations: [{ code: 'KITCHEN', name: 'Kitchen', active: true, phone: '+15555550123' }] },
-  'clover-labels': { report: null },
+  // Keep Clover ready so the progress assertions isolate changes in alert readiness.
+  'clover-labels': { report: { ok: true, items: 1, unprintedCount: 0 } },
   screens: { agentConfigured: true, screens: [{ platform: 'doordash', locationCode: 'KITCHEN', status: 'online' }] },
 };
 

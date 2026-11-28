@@ -1,3 +1,9 @@
+## 2026-11-28 — Refus vocal et numéro commun dans le même passage
+
+Un refus vocal définitif laisse un autre palier admissible essayer la destination normalisée dans le même passage. Le même palier essaie chaque destination une seule fois. Une réponse acceptée ou incertaine conserve la réservation pour l’incident et bloque les renvois de ce numéro. Les autres numéros et cuisines gardent leur traitement. La preuve de réponse réelle reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Profil personnel pendant la réservation d’un appel Watchtower
 
 Après la réservation du numéro d’un gérant ou du propriétaire, Watchtower relit son profil. Un changement de rôle, de périmètre, de consentement ou de numéro retient la demande et libère uniquement la réservation de ce passage. Les autres destinataires admissibles gardent leur propre traitement. Un numéro remplacé pendant la réservation attend un prochain palier admissible. Si le même numéro est conservé, la demande utilise la langue et le nom courants. Une lecture momentanément impossible peut rendre le palier gérant non commencé admissible au prochain passage.

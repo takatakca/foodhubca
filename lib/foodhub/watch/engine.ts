@@ -613,7 +613,7 @@ function screenStageReservations(i: Incident) {
       if (owned.delete(key)) await repo.releaseKv(key);
     },
     async settle() {
-      // Keep every owned stage in flight until this run has used its shared destination dedupe set.
+      // Keep every owned stage in flight until this run finishes checking destinations across stages.
       for (const [key, reservation] of owned) {
         await repo.setKv(key, { ...reservation, settled: true }).catch(() => {
           console.warn('[foodhub] Watchtower could not settle a screen escalation reservation.');
@@ -721,8 +721,8 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
     return sendSms({ to, body }, { purpose, incidentId: i.id });
   };
 
+  const called = new Map<string, number | 'all-stages'>();
   // The old first-call fingerprint remains evidence for screen incidents started before per-destination reservations.
-  const called = new Set<string>();
   const firstCallKey = `watch:first-screen-call:${i.id}`;
   let reservedFirstDestination: string | undefined;
   let firstReservationChecked = false;
@@ -737,7 +737,10 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
   }) => {
     const normalized = normalizePhone(to);
     const destination = normalized ?? to;
-    if (called.has(destination) || (reservedFirstDestination && firstScreenCallFingerprint(destination) === reservedFirstDestination)) return 'not-sent';
+    const callStage = stage?.level ?? 1;
+    const previousCall = called.get(destination);
+    if (previousCall === 'all-stages' || previousCall === callStage
+      || (reservedFirstDestination && firstScreenCallFingerprint(destination) === reservedFirstDestination)) return 'not-sent';
     const repo = getRepo();
     const key = screenAlert && normalized ? `watch:screen-voice:${i.id}:${firstScreenCallFingerprint(normalized)}` : null;
     const reservation: ScreenVoiceReservation | undefined = key ? { id: crypto.randomUUID(), startedAt: Date.now() } : undefined;
@@ -778,10 +781,11 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
       await releaseVoice();
       return permission === 'recipient-removed' ? 'not-sent' : 'stopped';
     }
-    called.add(destination);
     const result = await placeCall({ to: destination, say: callText(i, lang), lang }, {
       purpose, incidentId: i.id, ...(screenAlert ? { trackOutcome: true } : {}),
     });
+    // A confirmed screen-call refusal leaves the destination eligible in later stages of this pass.
+    called.set(destination, screenAlert && result.definitelyUnsent ? callStage : 'all-stages');
     if (result.definitelyUnsent) {
       await releaseVoice();
       if (options?.firstReservation) {

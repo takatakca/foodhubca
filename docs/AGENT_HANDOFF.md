@@ -1,3 +1,9 @@
+## 2026-11-28 — Périmètre du compte pour l’intégration Skip
+
+La lecture des dossiers d’intégration et les demandes de démarrage, de configuration et de mise en service Skip exigent la permission existante de liaison et un accès à toutes les cuisines hors d’une session tablette. Une session d’intégration JET peut arriver sans association de cuisine vérifiable. Les autres opérations Skip conservent leurs autorisations. Les tests utilisent des sessions Food Hub signées et un partenaire JET simulé. La réception réelle reste à vérifier dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28 13:30 Montréal
+
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 
 Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.

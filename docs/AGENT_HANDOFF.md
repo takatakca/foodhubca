@@ -1,5 +1,7 @@
 ## 2026-11-28 — Insertion complète d’une commande native Clover
 
+La réconciliation sur `cab173a` conserve l’insertion complète des commandes et la protection du débranchement Uber de #220. La validation du tri secondaire et des pages Clover reste à faire dans un bac à sable autorisé.
+
 L’import enregistre le statut, l’identifiant de commande Clover et la chronologie dans la même insertion. Une réponse perdue après l’écriture laisse donc une commande complète. Le rejeu retrouve cette commande sans doublon. La régression interrompt une insertion simulée et vérifie les états accepté et terminé après rejeu.
 
 Une ancienne ligne marquée nouvelle sans référence Clover exige une vérification de provenance et un contrôle atomique de son état avant toute correction. Le rejeu PostgreSQL du candidat et la validation du tri dans un bac à sable Clover autorisé restent rattachés à la PR et à la preuve marchande. [PR #223](https://github.com/takatakca/foodhubca/pull/223) · [Checklist #46](https://github.com/takatakca/foodhubca/issues/46)
@@ -11,6 +13,12 @@ Une ancienne ligne marquée nouvelle sans référence Clover exige une vérifica
 L’import conserve sa fenêtre de création et reprend après sa limite de dix pages. La borne d’import n’avance qu’après une réponse complète. La reprise teste un horodatage partagé sur plus de 1 000 commandes, une suppression avant le prochain lot, deux lectures qui se chevauchent et les réponses Clover malformées ou en erreur. La fenêtre de 24 heures s’applique à la première lecture. Un curseur existant hors des 90 jours documentés est conservé pour rapprochement.
 
 Les 68 tests locaux utilisent des réponses simulées. Clover documente les bornes de création et le tri à plusieurs champs. Confirmer le tri secondaire et la pagination dans un bac à sable autorisé, puis vérifier la CI du SHA exact et les critères de #46 avant revue et publication par le propriétaire. Conserver la revue distincte de #189 et #208. [Référence Orders v3](https://docs.clover.com/dev/reference/ordergetorders) [Pagination](https://docs.clover.com/dev/docs/orders-faqs) [Tri](https://docs.clover.com/dev/docs/sorting-collections)
+
+— signé : Codex @ cloud · 2026-11-28
+
+## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
+
+Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.
 
 — signé : Codex @ cloud · 2026-11-28
 

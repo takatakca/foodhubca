@@ -224,16 +224,23 @@ export async function uberGetJson(path: string, kind: TokenKind = 'orders'): Pro
 /** A write on the Uber API (app token, live switch, one retry on 401). Never throws; 'blocked' when nothing was sent. */
 export function uberSend(method: string, path: string, body?: unknown) { return send(method, path, body); }
 
-async function send(method: string, path: string, body?: unknown, okStatus: 'done' | 'queued' = 'done') {
+async function send(
+  method: string, path: string, body?: unknown, okStatus: 'done' | 'queued' = 'done', stillAllowed?: () => Promise<boolean>,
+) {
   const r = readiness();
   if (!r.canSend) return blockedResult(KEY, r);
   try {
     const init = { method, body: body === undefined ? undefined : JSON.stringify(body) };
-    const first = await callApi(KEY, `${base()}${path}`, { ...init, headers: await headers() }, okStatus);
+    const request = async () => {
+      const authorizedHeaders = await headers();
+      if (stillAllowed && !await stillAllowed()) return result(KEY, 'blocked', 'Uber provisioning changed before the request was sent.');
+      return callApi(KEY, `${base()}${path}`, { ...init, headers: authorizedHeaders }, okStatus);
+    };
+    const first = await request();
     // 401 = the cached token died (secret rotated / revoked): refresh once and retry.
     if (first.httpStatus !== 401 || process.env.UBER_ACCESS_TOKEN) return first;
     await invalidateUberToken();
-    return await callApi(KEY, `${base()}${path}`, { ...init, headers: await headers() }, okStatus);
+    return await request();
   } catch (error) {
     return result(KEY, 'error', error instanceof Error ? error.message : String(error));
   }
@@ -481,8 +488,8 @@ export async function fetchUberPosData(storeId: string, { inspection = false }: 
  * PATCH /v1/eats/stores/{id}/pos_data {integration_enabled: true} — "toggles on order fulfillment webhooks including
  * orders.notification" (Uber Going Live guide). A write: needs the live switch like every other change on Uber.
  */
-export function enableUberIntegration(storeId: string) {
-  return send('PATCH', `/v1/eats/stores/${encodeURIComponent(storeId)}/pos_data`, { integration_enabled: true });
+export function enableUberIntegration(storeId: string, stillAllowed?: () => Promise<boolean>) {
+  return send('PATCH', `/v1/eats/stores/${encodeURIComponent(storeId)}/pos_data`, { integration_enabled: true }, 'done', stillAllowed);
 }
 
 /**

@@ -1,3 +1,11 @@
+## 2026-11-28 — Avis d’activation Uber reçu pendant un débranchement
+
+L’avis signé garde le débranchement enregistré jusqu’à une activation explicite plus récente. La liaison et l’autorisation sont relues avant chaque envoi facultatif, y compris après un renouvellement OAuth. Une écriture conditionnelle conserve les changements indépendants et indique qu’une liaison est à revoir si elle a changé pendant la demande. Le traitement ne tente pas d’annuler un envoi déjà parti.
+
+Les 51 essais ciblés utilisent un fournisseur simulé. Ils couvrent un débranchement pendant la lecture, pendant la réponse à l’envoi et pendant le renouvellement après HTTP 401. Le cas d’une nouvelle activation autorisée reste couvert. Un avis reçu avant l’enregistrement de cette activation peut demander une nouvelle vérification dans Magasins. Les avis distincts conservent leur ordre de traitement dans la boîte de réception, et les essais marchands restent dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 
 Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.

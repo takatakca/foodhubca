@@ -1265,6 +1265,66 @@ describe('Screen relay alerts without a console open', () => {
     return { incident, tick, firstPhone, second, secondPhone };
   }
 
+  it('keeps a manager call receipt and stops the next call when Watchtower is switched off in flight', async () => {
+    const { incident, tick, firstPhone } = await prepareManagerVoice();
+    const stop = new Request(ownerRequest('watch/settings'), {
+      method: 'PUT', body: JSON.stringify({ settings: { enabled: false } }),
+    });
+    fetchMock.mockImplementation(async (_input, init) => {
+      const to = new URLSearchParams(String(init?.body)).get('To');
+      if (to === firstPhone) expect((await watchSettingsWrite(stop, undefined)).status).toBe(200);
+      return Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 });
+    });
+
+    await tick(2);
+    expect.soft(fetchMock).toHaveBeenCalledTimes(1);
+    expect.soft(await readOutbox()).toMatchObject([{ incidentId: incident.id, purpose: 'alert', ok: true, ref: CALL_SID }]);
+    expect(await getRepo().getKv(`watch:screen-stage:${incident.id}:2`)).toMatchObject({ settled: true });
+    await saveWatchSettings({ enabled: true }, OWNER);
+    await tick(3);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['disabled rule', 'unreadable settings'])('retries an unstarted manager stage after %s during reservation', async (reason) => {
+    const { incident, tick, secondPhone } = await prepareManagerVoice('owner');
+    const repo = getRepo();
+    const stageKey = `watch:screen-stage:${incident.id}:2`;
+    const claim = repo.claimKv.bind(repo);
+    const read = repo.getKv.bind(repo);
+    const prior = await saveWatchSettings({}, OWNER);
+    let reserved = false;
+    const reserve = vi.spyOn(repo, 'claimKv').mockImplementation(async (key, value) => {
+      const claimed = await claim(key, value);
+      if (key === stageKey && claimed) {
+        reserved = true;
+        if (reason === 'disabled rule') {
+          await saveWatchSettings({ rules: { ...prior.rules, screen_down: { enabled: true, escalate: false } } }, OWNER);
+        }
+      }
+      return claimed;
+    });
+    const settings = vi.spyOn(repo, 'getKv').mockImplementation(async (key) => {
+      if (reason === 'unreadable settings' && reserved && key === 'watch:settings') throw new Error('Temporary settings read failure');
+      return read(key);
+    });
+    fetchMock.mockImplementation(async () => Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+    try {
+      await tick(2);
+      expect(reserved).toBe(true);
+      expect.soft(fetchMock).not.toHaveBeenCalled();
+      expect.soft(await repo.getKv(stageKey)).toBeNull();
+      expect.soft(await getIncident(incident.id)).toMatchObject({ level: 1, locationCode: KITCHEN });
+    } finally {
+      settings.mockRestore();
+      reserve.mockRestore();
+    }
+    await saveWatchSettings({ rules: prior.rules }, OWNER);
+    await tick(3);
+    await tick(4);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(new URLSearchParams(String(fetchMock.mock.calls[0][1]?.body)).get('To')).toBe(secondPhone);
+  });
+
   it.each([
     { reason: 'the next manager goes off duty', prefs: { onDuty: false } },
     { reason: 'the next manager disables calls', prefs: { alertCall: false } },

@@ -31,6 +31,11 @@ Cette version lit les retenues déjà enregistrées. Les commandes restent dans 
 Le détail de santé du propriétaire et du cron distingue les retenues du catalogue des autres commandes ouvertes dont le reçu Clover reste à confirmer. Les compteurs décrivent les commandes examinées par le contrôle existant. Quand le contrôle Clover est en échec, la réponse HTTP 503 et le seuil de publication demeurent inchangés. Vérifier la commande dans le portail et la cuisine avant une relance explicite sur la version qui permet la reprise. [Checklist marchande](https://github.com/takatakca/foodhubca/issues/46)
 
 — signé : Codex @ cloud · 2026-11-28
+## 2026-11-28 — Arrêt de l’escalade pendant un envoi Watchtower
+
+Pour les écrans en attente ou hors ligne et les tablettes hors ligne, Watchtower relit l’activation, la règle et les heures calmes avant les réservations de paliers suivants et avant chaque envoi. Si le réglage change ou devient illisible, un palier non commencé redevient admissible à un prochain passage. Un appel déjà demandé garde son reçu et sa cuisine. Les envois restants attendent et le palier déjà commencé garde sa réservation pour éviter un doublon. Les essais utilisent un fournisseur simulé. La réception réelle est suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28 13 h Montréal
 
 ## 2026-11-28 — Destination du premier appel Watchtower
 

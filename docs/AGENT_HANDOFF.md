@@ -214,6 +214,11 @@ Après une coupure, le flux peut contenir plus de 50 tickets. L’application pa
 Les essais locaux couvrent 51 commandes à la même heure, la séparation des cuisines, un jeton invalide et la reprise du curseur. Les règles de la tablette passent les tests Kotlin sur la JVM. Publier le serveur d’abord et confirmer son SHA exact avec `/api/release` avant de distribuer le nouveau paquet Android. Si l’ancien serveur renvoie un lot de 50 sans signaler la pagination, la tablette conserve sa date de reprise. La confirmation sur l’appareil exige le paquet Android mis à jour et un essai autorisé avec l’imprimante. [Checklist marchande #46](https://github.com/takatakca/foodhubca/issues/46)
 
 — signé : Codex @ cloud · 2026-11-28
+## 2026-11-28 — Périmètre du compte pour l’intégration Skip
+
+La lecture des dossiers d’intégration et les demandes de démarrage, de configuration et de mise en service Skip exigent la permission existante de liaison et un accès à toutes les cuisines hors d’une session tablette. Une session d’intégration JET peut arriver sans association de cuisine vérifiable. Les autres opérations Skip conservent leurs autorisations. Les tests utilisent des sessions Food Hub signées et un partenaire JET simulé. La réception réelle reste à vérifier dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28 13:30 Montréal
 
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 

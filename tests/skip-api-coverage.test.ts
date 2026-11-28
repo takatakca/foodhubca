@@ -2,6 +2,7 @@
 // receives, against mocked HTTP (no network). Coverage table: docs/SKIP_API_COVERAGE.md.
 import crypto from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GET as getSkipOnboarding, POST as postSkipOnboarding } from '../app/api/foodhub/skip/onboarding/route';
 import { parseSkipOrder, skipAdapter, skipFailureBody, skipFailureCode } from '../lib/foodhub/adapters/skip';
 import {
   amendSkipOrderLegacy, describeSkipModificationErrors, getSkipAmendmentLegacy, getSkipModificationState, goLiveSkipLocation, modifySkipOrder, onboardSkipLocation, parseSkipModificationCallback,
@@ -11,6 +12,8 @@ import {
 import { publishSkipMenus, validateSkipMenusPayload } from '../lib/foodhub/menu/skip-catalogue';
 import { configureSkipOnboarding, finalOrderDifference, handleSkipFinalOrder, handleSkipModificationCallback, handleSkipOrderTime, listSkipOnboarding, pushSkipServiceTimes, recordSkipOnboarding, SKIP_ONBOARDING, startSkipOnboarding } from '../lib/foodhub/skip-ops';
 import { SYSTEM_ACTOR } from '../lib/foodhub/activity';
+import { sessionCookieFor } from '../lib/foodhub/auth';
+import { enrollDevice } from '../lib/foodhub/identity/devices';
 import { getRepo } from '../lib/foodhub/repo';
 import type { StoredOrder, WeeklyHours } from '../lib/foodhub/types';
 
@@ -274,6 +277,56 @@ describe('partner onboarding', () => {
       method: 'PUT', url: `https://jet.test/partners/onboarding/${sid}/configuration`,
       body: { catalogue: { config: { locationId: 'CONFIRMED-POS' } }, order: { config: { locationId: 'CONFIRMED-POS' } } },
     }]);
+  });
+});
+
+describe('Skip account onboarding scope', () => {
+  const sessionId = '3fa85f64-5717-4562-b3fc-2c963f66afa6';
+  const pendingStart = { action: 'start', market: 'CA', jetLocationId: 'fixture-jet-location', posLocationId: 'fixture-pos-location' };
+  const configure = { action: 'configure', sessionId, posLocationId: pendingStart.posLocationId, orderUrl: 'https://hub.example.test/api/foodhub/webhooks/skip/orders' };
+  const goLive = { action: 'go-live', posLocationId: pendingStart.posLocationId };
+
+  const request = (cookie: string, body?: Record<string, unknown>) => new Request('http://hub.local/api/foodhub/skip/onboarding', {
+    headers: { cookie, 'content-type': 'application/json' },
+    ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+  });
+
+  beforeEach(async () => {
+    vi.stubEnv('SESSION_SECRET', 'skip-onboarding-scope-fictional-fixture-secret');
+    mockFetch([[/\/(onboard|configuration|go-live)$/, () => ({ status: 202 })]]);
+    await recordSkipOnboarding({ eventType: 'onboardingActionRequired', sessionId, stage: 'awaitingConfiguration', timestamp: new Date().toISOString() });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(['one kitchen', 'a tablet session'])('denies a manager restricted to %s before reading sessions or sending any onboarding action', async (restriction) => {
+    const locationCode = 'fixture-kitchen';
+    const manager = await getRepo().saveUser({ username: 'fixture-manager', name: 'Fixture manager', role: 'manager', locations: restriction === 'one kitchen' ? [locationCode] : [], active: true });
+    const deviceId = restriction === 'a tablet session' ? (await enrollDevice({ name: 'Fixture tablet', locationCode }, SYSTEM_ACTOR)).device.id : undefined;
+    const cookie = (await sessionCookieFor(manager, 'password', deviceId)).split(';')[0];
+    const read = await getSkipOnboarding(request(cookie), undefined);
+    expect.soft(read.status).toBe(403);
+    expect.soft(await read.text()).not.toContain(sessionId);
+    for (const action of [pendingStart, configure, goLive]) {
+      expect.soft((await postSkipOnboarding(request(cookie, action), undefined)).status).toBe(403);
+    }
+    expect.soft(calls).toEqual([]);
+    expect.soft((await listSkipOnboarding()).pending).toEqual([]);
+  });
+
+  it.each(['manager', 'owner'] as const)('keeps account-wide onboarding available to the %s role', async (role) => {
+    const user = await getRepo().saveUser({ username: `fixture-${role}-all`, name: 'Fixture account user', role, locations: [], active: true });
+    const cookie = (await sessionCookieFor(user, 'password')).split(';')[0];
+    const read = await getSkipOnboarding(request(cookie), undefined);
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({ sessions: [{ sessionId }] });
+    for (const action of [pendingStart, configure, goLive]) {
+      expect((await postSkipOnboarding(request(cookie, action), undefined)).status).toBe(200);
+    }
+    expect(calls.map(({ url, method }) => [new URL(url).pathname, method])).toEqual([
+      ['/partners/CA/locations/onboard', 'POST'],
+      [`/partners/onboarding/${sessionId}/configuration`, 'PUT'],
+      [`/partners/locations/${pendingStart.posLocationId}/go-live`, 'POST'],
+    ]);
   });
 });
 

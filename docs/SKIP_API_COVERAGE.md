@@ -112,7 +112,7 @@ Everything that changes something on Skip needs the keys **and** `LIVE_CONNECTOR
 |---|---|---|
 | `POST app/api/foodhub/skip/modification` | orders:act (manager PIN to send) | validate / send / read the state of an out-of-stock, substitution or weight change |
 | `GET`, `POST app/api/foodhub/skip/service-times` | menu:edit | preview / send the Food Hub opening hours as JET service times, store by store |
-| `GET`, `POST app/api/foodhub/skip/onboarding` | stores:map | start, configure, go live; sessions and next step |
+| `GET`, `POST app/api/foodhub/skip/onboarding` | `stores:map` with account-wide access outside a tablet session | start, configure, go live, list sessions and next steps |
 | `POST app/api/foodhub/skip/catalogue` | menu:edit | check (dry run) and send a catalogue already in JET's shape |
 | `GET`, `POST app/api/foodhub/skip/daas` | admin | collect points, register the delivery webhook, notification configuration, assistance, simulation |
 | `GET`, `POST app/api/foodhub/skip/logistics` | admin | the 24 delivery-pool / delivery-state operations, with a dry run |

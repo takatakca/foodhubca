@@ -1,3 +1,11 @@
+## 2026-11-28 — Reprise d’un reçu DoorDash enregistré avant la cuisine
+
+Une première reprise peut retrouver la commande DoorDash directe avant le délai de 90 secondes qui protège l’envoi Clover déjà en cours. Elle conserve alors le reçu en attente jusqu’à l’échéance de ce délai. Le passage admissible reprend par le chemin de vérification Clover, qui recherche un reçu existant. L’annulation enregistrée avant l’interruption conserve la priorité. La protection s’applique au même magasin et les reçus sandbox suivent leur liste d’essai habituelle. Le contrôle de la fenêtre de réponse du fournisseur reste en vigueur.
+
+Les tests utilisent des reçus signés et des fournisseurs simulés. La preuve du parcours depuis le portail marchand jusqu’à la cuisine reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Profil personnel pendant la réservation d’un appel Watchtower
 
 Après la réservation du numéro d’un gérant ou du propriétaire, Watchtower relit son profil. Un changement de rôle, de périmètre, de consentement ou de numéro retient la demande et libère uniquement la réservation de ce passage. Les autres destinataires admissibles gardent leur propre traitement. Un numéro remplacé pendant la réservation attend un prochain palier admissible. Si le même numéro est conservé, la demande utilise la langue et le nom courants. Une lecture momentanément impossible peut rendre le palier gérant non commencé admissible au prochain passage.

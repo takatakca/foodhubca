@@ -25,6 +25,7 @@ import { isViaClover } from './adapters/via-clover';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { deadlineFor, ORDER_DEADLINE_MIN } from './deadline';
 import { e2eHookMs } from './e2e-hooks';
+import { DoorDashIntakePending } from './order-retry';
 import { getRepo } from './repo';
 import type { ChannelKey, NormalizedOrder } from './types';
 
@@ -298,7 +299,10 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     const nextS = retryDelaysS()[started.attempts - 1];
-    const failed: InboxEntry = { ...started, status: 'failed', lastError: reason.slice(0, 500), nextAt: nextS !== undefined && !opts.replayBy ? new Date(Date.now() + nextS * 1000).toISOString() : null, updatedAt: nowIso() };
+    const nextAt = error instanceof DoorDashIntakePending && (!opts.replayBy || entry.nextAt)
+      ? error.retryAt
+      : nextS !== undefined && !opts.replayBy ? new Date(Date.now() + nextS * 1000).toISOString() : null;
+    const failed: InboxEntry = { ...started, status: 'failed', lastError: reason.slice(0, 500), nextAt, updatedAt: nowIso() };
     await save(failed).catch((e) => console.error('[foodhub] could not save the failed inbox entry', e));
     // Handled, not a crash: the webhook stays in the inbox (retried by itself, or Replay).
     console.warn(`[foodhub] ${entry.channel} webhook ${entry.reference ?? entry.id} kept in the inbox (try ${failed.attempts}${failed.nextAt ? `, next at ${failed.nextAt}` : ', waits for Replay'}): ${reason}`);

@@ -8,7 +8,7 @@ import { getCatalog } from './catalog';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { allCloverMerchants, cloverAutoPrintEnabled, cloverBaseUrl, cloverExpected, cloverInjectionEnabled, cloverToken, defaultCloverMerchant, injectOrder, type InjectResult } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, cloverOrderTypeForOrder, cloverReceiptMarker, cloverTotalGap, describeMappingWarnings, findCloverOrderByTitle, mapOrderLines, platformFoodCents, printKitchenTicket } from './pos/clover-order';
-import { cloverRetryDelaysS, noteLastOrder, scheduleCloverRetry } from './order-retry';
+import { cloverRetryDelaysS, DoorDashIntakePending, noteLastOrder, scheduleCloverRetry } from './order-retry';
 import { holdUnresolvedLegacySkipCloverReceipt, settleInClover, type VerifiedCloverStore } from './clover-settle';
 import { mevOnOrderChange } from './mev/hooks';
 import { closeCancelledCloverOrder } from './pos/clover-books';
@@ -18,7 +18,7 @@ import { reportSkipMissingItems } from './adapters/skip';
 import { isViaClover } from './adapters/via-clover';
 import { adjustDoorDashOrder, adjustmentFromMissing, doorDashAdjustEnabled } from './doordash/orders';
 import { adjustUberOrderPrice, isUberMerchantDelivery, reportUberOutOfItems, setUberRestaurantDeliveryStatus, type UberAdjustReason } from './adapters/uber-api';
-import { applyCourierUpdate, pendingKey, readPending } from './courier';
+import { applyCourierUpdate, pendingKey, readPending, type PendingPlatformEvents } from './courier';
 import { readRelayCancellation } from './inbox';
 import { getBrandMenu } from './menu/shared';
 import { prepFor } from './prep';
@@ -175,7 +175,7 @@ const RELAY_CANCELLATION_HOLD = 'Cancelled by the relay partner before Clover pr
  * accepted automatically — the reason is kept as its POS error until the store is mapped (or a person sends it).
  * opts.expectedStoreMapping: hand entry already authorized a store mapping. Refuse any change before saving the order.
  */
-export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string; retrying?: boolean; expectedStoreMapping?: StoreMapping } = {}): Promise<PipelineOutcome> {
+export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string; retrying?: boolean; retryingDoorDash?: boolean; expectedStoreMapping?: StoreMapping } = {}): Promise<PipelineOutcome> {
   const repo = getRepo();
   const relayNotice = n.viaHub === 'relay' ? await readRelayCancellation(n.channel, n.externalOrderId) : null;
   const store = n.channelStoreId ? await repo.findStore(n.channel, n.channelStoreId) : null;
@@ -245,8 +245,21 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
     return { ...accepted, duplicate: false, resumed: true, pos: { ok: true, posOrderId: pos.posOrderId } };
   }
   if (!isNew && !cancelledAtIntake) {
+    const retryingDoorDash = opts.retryingDoorDash && n.channel === 'doordash' && !n.viaPos && !n.viaHub;
+    const matchesDoorDash = !order.viaPos && !order.viaHub && order.channelStoreId === n.channelStoreId;
+    if (retryingDoorDash && matchesDoorDash && waitingForFirstCloverSend(order)) {
+      // A first run may stop before consuming an earlier cancellation. Recover it before trying Clover again.
+      const pending = await repo.getKv<PendingPlatformEvents>(pendingKey(order.channel, order.externalOrderId));
+      if (pending?.status && !pending.consumedAt && /cancel|fail/i.test(pending.status.platformState)) {
+        const cancelled = await applyExternalStatus(order.channel, order.externalOrderId, pending.status.platformState, pending.status.detail);
+        if (!cancelled) throw new Error('DoorDash order disappeared while applying its pending cancellation.');
+        return { order: cancelled, duplicate: false };
+      }
+      const resumeAt = Date.parse(order.createdAt) + RESUME_AFTER_MS;
+      if (Date.now() < resumeAt) throw new DoorDashIntakePending(new Date(resumeAt).toISOString());
+    }
     // A later delivery can finish an interrupted send for this direct store or for the original non-Skip path.
-    if (!expected && sameSource && neverSentToClover(order)) return resumeUnsentOrder(order);
+    if (!expected && sameSource && (!retryingDoorDash || matchesDoorDash) && neverSentToClover(order)) return resumeUnsentOrder(order);
     if (directSkip && sameSource && opts.retrying && hasDirectSkipReceipt(order)) {
       // A receipt already exists. Never create or print it again when a later confirmation check needs a retry.
       if (order.status === 'cancelled' || order.status === 'failed') {

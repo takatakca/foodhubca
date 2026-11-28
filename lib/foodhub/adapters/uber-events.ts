@@ -5,9 +5,9 @@ import { logActivity } from '../activity';
 import { nowIso } from '../config';
 import { applyCourierUpdate, readPending } from '../courier';
 import { publishMenu } from '../ops';
-import { applyExternalStatus, pipelineOutcomeText, processIncomingOrder } from '../pipeline';
+import { applyExternalStatus, pipelineOutcomeText, processIncomingOrder, UberPollRouteChangedError } from '../pipeline';
 import { handleUberReportWebhook } from '../recon/automation';
-import { getRepo } from '../repo';
+import { getRepo, type FoodHubRepo } from '../repo';
 import type { ChannelStore, PlatformStatus } from '../types';
 import { UBER_POLL_MISMATCH_REASON } from '../uber-review';
 import { listUberCanceledOrders } from './uber-api';
@@ -15,6 +15,18 @@ import { uberPosForStore } from './uber-link';
 import { keepUnparsed, uberDeliveryStatus } from '../webhook-utils';
 import { enableUberIntegration, fetchUberOrder, fetchUberPosData, listUberCreatedOrders, parseUberOrder, uberApiBase, uberEatsAdapter } from './uber-eats';
 import { isViaClover } from './via-clover';
+
+const RECOVERY_LINK_FIELDS = ['awaitingProvision', 'provisioned', 'provisionedAt', 'provisionChangedAt', 'uberDisconnectedAt'] as const;
+
+/** Recheck the same connection and kitchen, without invalidating unrelated store settings or fresh status observations. */
+async function currentRecoveryStore(repo: FoodHubRepo, before: ChannelStore): Promise<ChannelStore | null> {
+  if (isViaClover('uber_eats') || !uberEatsAdapter.readiness().canSend) return null;
+  const current = await repo.findStore('uber_eats', before.channelStoreId);
+  if (!current || current.id !== before.id || current.brandName !== before.brandName
+    || current.locationCode !== before.locationCode || current.cloverMerchantId !== before.cloverMerchantId
+    || uberPosForStore(current)?.orderManager !== 'foodhub') return null;
+  return RECOVERY_LINK_FIELDS.every((key) => current.meta[key] === before.meta[key]) ? current : null;
+}
 
 /** Routine Uber events with nothing to do in Food Hub: noted in the activity log, never an alert. */
 const NOTED = /^orders\.release$|^orders\.scheduled\.reminder/;
@@ -41,7 +53,7 @@ async function kept(body: unknown, reason: string, reference: string | null = nu
 /** Processes one Uber webhook body. Throws when the work failed (the inbox then retries it). */
 export async function handleUberEvent(
   body: any,
-  polled?: { orderId: string; storeId: string },
+  polled?: { orderId: string; storeId: string; currentStore: () => Promise<ChannelStore | null> },
 ): Promise<HandlerOutcome> {
   const event = String(body?.event_type || '');
   // Order events carry the order id in meta.resource_id; delivery.state_changed in meta.order_id.
@@ -50,8 +62,16 @@ export async function handleUberEvent(
   if (event === 'orders.notification' || event === 'orders.scheduled.notification') {
     const href = body.resource_href || orderId;
     if (!href) return kept(body, 'Uber order notification without resource_href or order id');
+    const readOrder = async () => {
+      if (polled && !await polled.currentStore()) throw new UberPollRouteChangedError();
+      return fetchUberOrder(href);
+    };
     // One immediate retry; after that the inbox replays the notification (Uber does not resend it).
-    const details = await fetchUberOrder(href).catch(() => fetchUberOrder(href));
+    const details = await readOrder().catch((error: unknown) => {
+      if (error instanceof UberPollRouteChangedError) throw error;
+      return readOrder();
+    });
+    if (polled && !await polled.currentStore()) throw new UberPollRouteChangedError();
     const detailStoreId = details?.store?.id;
     if (polled && (String(details?.id ?? '') !== polled.orderId
       || (detailStoreId != null && String(detailStoreId) !== polled.storeId))) {
@@ -75,7 +95,7 @@ export async function handleUberEvent(
     // Already cancelled / denied on Uber by the time Food Hub read it (a late replay): recorded as cancelled — never sent
     // to Clover, never accepted (the pipeline applies a cancel that arrived first).
     if (ENDED.test(String(details?.current_state ?? ''))) await applyExternalStatus('uber_eats', order.externalOrderId, 'cancelled', { event: `current_state ${details.current_state}`, reason: `Already ${String(details.current_state).toLowerCase()} on Uber when Food Hub read it` });
-    const out = await processIncomingOrder(order);
+    const out = await processIncomingOrder(order, { currentUberPollStore: polled?.currentStore });
     return { result: pipelineOutcomeText(out), orderId: out.order.id };
   }
   if (event === 'orders.cancel' || event === 'orders.failure') {
@@ -223,8 +243,12 @@ export async function recoverMissedUberOrders(now = Date.now()): Promise<{ recov
   let recovered = 0;
   let error: string | undefined;
   intake: for (const s of intakeStores) {
+    const currentStore = () => currentRecoveryStore(repo, s);
     let waiting: Array<{ id: string; placedAt: string | null }>;
-    try { waiting = await listUberCreatedOrders(s.channelStoreId); } catch (e) {
+    try {
+      if (!await currentStore()) continue;
+      waiting = await listUberCreatedOrders(s.channelStoreId);
+    } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       if (/token refused/i.test(error)) break; // scope not granted: the same for every store
       continue;
@@ -237,9 +261,10 @@ export async function recoverMissedUberOrders(now = Date.now()): Promise<{ recov
       try {
         outcome = await handleUberEvent(
           { event_type: 'orders.notification', meta: { resource_id: o.id, user_id: s.channelStoreId, status: 'pos' }, resource_href: `${uberApiBase()}/v2/eats/order/${encodeURIComponent(o.id)}` },
-          { orderId: o.id, storeId: s.channelStoreId },
+          { orderId: o.id, storeId: s.channelStoreId, currentStore },
         );
       } catch (e) {
+        if (e instanceof UberPollRouteChangedError) continue intake;
         error = e instanceof Error ? e.message : String(e);
         if (/token refused/i.test(error)) break intake; // the order-details token is shared by every store
         continue;

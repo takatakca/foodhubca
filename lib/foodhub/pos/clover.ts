@@ -98,7 +98,7 @@ export function cloverOrderDiscount(order: Pick<StoredOrder, 'marketplace' | 'di
   return { name: `${label} promotion`.slice(0, 64), amount: -cents };
 }
 
-export async function injectOrder(order: StoredOrder, merchantId?: string | null, opts: { orderTypeId?: string | null } = {}): Promise<InjectResult> {
+export async function injectOrder(order: StoredOrder, merchantId?: string | null, opts: { orderTypeId?: string | null; beforeCreate?: () => Promise<InjectResult | undefined> } = {}): Promise<InjectResult> {
   if (!cloverInjectionEnabled()) return { ok: false, skipped: true, error: 'POS injection is turned off (FOODHUB_POS_INJECTION=off).' };
   const mid = merchantId || (await defaultCloverMerchant());
   // No merchant for this store: harmless only when Clover is not configured at all; otherwise the store mapping is incomplete.
@@ -113,13 +113,15 @@ export async function injectOrder(order: StoredOrder, merchantId?: string | null
   if (draft.lineItems === 0) return { ok: false, error: 'Order has no line items to inject.' };
   const discount = cloverOrderDiscount(order, draft.linesCents);
   const body = (discount ? buildCloverOrderCart(order, { orderTypeId: opts.orderTypeId, discount }) : draft).body;
+  const blocked = await opts.beforeCreate?.();
+  if (blocked) return blocked;
 
   try {
     const res = await cloverFetch(`${cloverBaseUrl()}/v3/merchants/${encodeURIComponent(mid)}/atomic_order/orders`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(body),
-    });
+    }, opts.beforeCreate ? { retries: 0 } : undefined);
     const text = await res.text();
     // 4xx: Clover refused it (nothing created). 5xx: a gateway may have answered after Clover created it — uncertain.
     if (!res.ok) return { ok: false, error: `Clover returned HTTP ${res.status}: ${text.slice(0, 300)}`, httpStatus: res.status, uncertain: res.status >= 500 };

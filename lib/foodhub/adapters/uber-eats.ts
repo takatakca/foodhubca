@@ -224,16 +224,21 @@ export async function uberGetJson(path: string, kind: TokenKind = 'orders'): Pro
 /** A write on the Uber API (app token, live switch, one retry on 401). Never throws; 'blocked' when nothing was sent. */
 export function uberSend(method: string, path: string, body?: unknown) { return send(method, path, body); }
 
-async function send(method: string, path: string, body?: unknown, okStatus: 'done' | 'queued' = 'done') {
+async function send(method: string, path: string, body?: unknown, okStatus: 'done' | 'queued' = 'done', stillAllowed?: () => Promise<boolean>, blockedMessage = 'Uber routing changed before the request was sent.') {
   const r = readiness();
   if (!r.canSend) return blockedResult(KEY, r);
   try {
     const init = { method, body: body === undefined ? undefined : JSON.stringify(body) };
-    const first = await callApi(KEY, `${base()}${path}`, { ...init, headers: await headers() }, okStatus);
+    const request = async () => {
+      const authorizedHeaders = await headers();
+      if (stillAllowed && !await stillAllowed()) return result(KEY, 'blocked', blockedMessage);
+      return callApi(KEY, `${base()}${path}`, { ...init, headers: authorizedHeaders }, okStatus);
+    };
+    const first = await request();
     // 401 = the cached token died (secret rotated / revoked): refresh once and retry.
     if (first.httpStatus !== 401 || process.env.UBER_ACCESS_TOKEN) return first;
     await invalidateUberToken();
-    return await callApi(KEY, `${base()}${path}`, { ...init, headers: await headers() }, okStatus);
+    return await request();
   } catch (error) {
     return result(KEY, 'error', error instanceof Error ? error.message : String(error));
   }
@@ -268,6 +273,24 @@ const CURRENT_CANCEL: Record<CancelReason, string> = {
   out_of_stock: 'ITEM_ISSUE', store_closed: 'KITCHEN_CLOSED', too_busy: 'RESTAURANT_TOO_BUSY', customer_request: 'CUSTOMER_CALLED_TO_CANCEL', pos_issue: 'POS_OFFLINE', other: 'OTHER',
 };
 
+export const acceptUberOrder = (
+  order: Parameters<ChannelAdapter['acceptOrder']>[0], posRef?: string, stillAllowed?: () => Promise<boolean>, blockedMessage?: string,
+) => {
+  // Send the kitchen's pickup estimate so Uber can dispatch the courier accordingly.
+  const ready = Date.parse(order.timeline?.readyTarget ?? '');
+  const future = Number.isFinite(ready) && ready > Date.now();
+  if (currentOrderApi()) {
+    return send('POST', `/v1/delivery/order/${encodeURIComponent(order.externalOrderId)}/accept`, {
+      accepted_by: 'TAKATAK Food Hub', ...(posRef ? { external_reference_id: posRef } : {}), ...(future ? { ready_for_pickup_time: new Date(ready).toISOString() } : {}),
+    }, 'done', stillAllowed, blockedMessage);
+  }
+  return send('POST', `/v1/eats/orders/${encodeURIComponent(order.externalOrderId)}/accept_pos_order`, {
+    reason: 'Accepted by TAKATAK Food Hub',
+    ...(posRef ? { external_reference_id: posRef } : {}),
+    ...(future ? { pickup_time: Math.floor(ready / 1000) } : {}),
+  }, 'done', stillAllowed, blockedMessage);
+};
+
 export const uberEatsAdapter: ChannelAdapter = {
   key: KEY,
   label: 'Uber Eats (direct)',
@@ -283,23 +306,7 @@ export const uberEatsAdapter: ChannelAdapter = {
   // Store prep time: Uber's Store API suite now documents "Update Prep Time" (POST /v1/delivery/store/{id}/
   // update-store-prep-time) — sent from Settings → prep time (lib/foodhub/adapters/uber-api.ts, pushPrepTimeToUber).
   // Per order, the ready time still goes with the accept (pickup_time) and with "+5 min" (updateReadyTime below).
-  acceptOrder: (order, posRef) => {
-    // pickup_time (Unix seconds) = when the food will be ready, from the location's normal/busy prep time or the cook's
-    // estimate — Uber dispatches the courier on it instead of its own default.
-    const ready = Date.parse(order.timeline?.readyTarget ?? '');
-    const future = Number.isFinite(ready) && ready > Date.now();
-    if (currentOrderApi()) {
-      // Order Fulfillment suite: POST /v1/delivery/order/{id}/accept (ready_for_pickup_time RFC 3339).
-      return send('POST', `/v1/delivery/order/${encodeURIComponent(order.externalOrderId)}/accept`, {
-        accepted_by: 'TAKATAK Food Hub', ...(posRef ? { external_reference_id: posRef } : {}), ...(future ? { ready_for_pickup_time: new Date(ready).toISOString() } : {}),
-      });
-    }
-    return send('POST', `/v1/eats/orders/${encodeURIComponent(order.externalOrderId)}/accept_pos_order`, {
-      reason: 'Accepted by TAKATAK Food Hub',
-      ...(posRef ? { external_reference_id: posRef } : {}),
-      ...(future ? { pickup_time: Math.floor(ready / 1000) } : {}),
-    });
-  },
+  acceptOrder: acceptUberOrder,
   denyOrder: (order, reason) => currentOrderApi()
     ? send('POST', `/v1/delivery/order/${encodeURIComponent(order.externalOrderId)}/deny`, { deny_reason: { info: (reason || 'Rejected by restaurant').slice(0, 200), type: CURRENT_REASON.find(([re]) => re.test(reason))?.[1] ?? 'OTHER' } })
     : send('POST', `/v1/eats/orders/${encodeURIComponent(order.externalOrderId)}/deny_pos_order`, {

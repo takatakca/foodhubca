@@ -579,7 +579,7 @@ function screenEscalationAllowed(i: Incident, settings: WatchSettings, now: numb
 }
 
 const SCREEN_STAGE_SETTLE_MS = 2 * 60_000;
-type ScreenStageReservation = { startedAt: number; settled?: true };
+type ScreenStageReservation = { id?: string; startedAt: number; settled?: true };
 type ScreenStageDecision = 'dispatch' | 'defer' | 'settled' | 'unconfirmed';
 
 /** A reservation never expires for sending. Its age only bounds how long a later stage waits after a crash. */
@@ -597,10 +597,16 @@ function screenStageReservations(i: Incident) {
       if (!(await stillOpen())) return 'defer';
       const key = `watch:screen-stage:${i.id}:${level}`;
       const startedAt = Date.now();
-      if (await repo.claimKv(key, { startedAt })) {
-        if (!(await stillOpen())) return 'defer';
-        owned.set(key, { startedAt });
-        return 'dispatch';
+      const reservation = { id: crypto.randomUUID(), startedAt };
+      if (await repo.claimKv(key, reservation)) {
+        try {
+          if (!(await stillOpen())) return 'defer';
+          owned.set(key, reservation);
+          return 'dispatch';
+        } finally {
+          // A pause or failed check here prevented every provider request for this stage.
+          if (!owned.has(key)) await repo.releaseKvIf(key, reservation);
+        }
       }
       const previous = await repo.getKv<ScreenStageReservation>(key);
       if (previous?.settled) return 'settled';
@@ -609,13 +615,16 @@ function screenStageReservations(i: Incident) {
     },
     async releaseUnstarted(level: number) {
       const key = `watch:screen-stage:${i.id}:${level}`;
+      const reservation = owned.get(key);
+      if (!reservation) return;
       // Never settle this reservation after an ambiguous deletion. Another worker may now hold it.
-      if (owned.delete(key)) await repo.releaseKv(key);
+      owned.delete(key);
+      await repo.releaseKvIf(key, reservation);
     },
     async settle() {
       // Keep every owned stage in flight until this run finishes checking destinations across stages.
       for (const [key, reservation] of owned) {
-        await repo.setKv(key, { ...reservation, settled: true }).catch(() => {
+        await repo.updateKvIf(key, reservation, { ...reservation, settled: true }).catch(() => {
           console.warn('[foodhub] Watchtower could not settle a screen escalation reservation.');
         });
       }

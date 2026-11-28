@@ -1895,11 +1895,11 @@ describe('Screen relay alerts without a console open', () => {
     const repo = getRepo();
     const stageKey = `watch:screen-stage:${incident.id}:2`;
     const replacement = { startedAt: START + 2 * 60_000 + 1 };
-    const releaseKv = repo.releaseKv.bind(repo);
+    const releaseKvIf = repo.releaseKvIf.bind(repo);
     const readUser = vi.spyOn(repo, 'getUser').mockRejectedValueOnce(new Error('Temporary user storage error'));
-    const release = vi.spyOn(repo, 'releaseKv').mockImplementationOnce(async (key) => {
+    const release = vi.spyOn(repo, 'releaseKvIf').mockImplementationOnce(async (key, expected) => {
       expect(key).toBe(stageKey);
-      await releaseKv(key);
+      expect(await releaseKvIf(key, expected)).toBe(true);
       expect(await repo.claimKv(key, replacement)).toBe(true);
       throw new Error('Release returned an ambiguous result');
     });

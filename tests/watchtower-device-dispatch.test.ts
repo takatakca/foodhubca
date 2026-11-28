@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GET as cronWatch } from '../app/api/foodhub/cron/watch/route';
 import { DELETE as revokeTablet } from '../app/api/foodhub/devices/[id]/route';
-import { GET as incidentsById } from '../app/api/foodhub/incidents/route';
+import { GET as incidentsById, POST as updateIncident } from '../app/api/foodhub/incidents/route';
 import { GET as getCallStatus } from '../app/api/foodhub/messages/call-status/route';
 import { POST as relayHeartbeat } from '../app/api/foodhub/screens/heartbeat/route';
 import { PATCH as updateRelayScreen } from '../app/api/foodhub/screens/[id]/route';
@@ -463,4 +463,72 @@ it('defers on loss of a live device read and resumes without duplicating the acc
   const receipts = await listOutbox();
   expect(receipts.filter((entry) => entry.channel === 'call')).toMatchObject([{ ref: ACCEPTED_CALL_SID, ok: true, incidentId: incident.id }]);
   expect(receipts).toContainEqual(expect.objectContaining({ channel: 'sms', incidentId: incident.id, ok: true }));
+});
+
+
+it.each([
+  { kind: 'device_offline', level: 1, action: 'snooze' },
+  { kind: 'screen_down', level: 2, action: 'ack' },
+] as const)('retries a $kind stage $level after an operator $action during its claim', async ({ kind, level, action }) => {
+  const password = 'fixture-stage-operator-password';
+  vi.stubEnv('DASHBOARD_PASSWORD', password);
+  await saveWatchSettings({ callAfterMin: level === 2 ? 2 : 30, ownerAfterMin: 45 }, OWNER);
+  const { incident, tick } = await openIncident(kind);
+  const repo = getRepo();
+  const stageKey = `watch:screen-stage:${incident.id}:${level}`;
+  const setAction = async (action: 'ack' | 'snooze' | 'reopen') => {
+    const response = await updateIncident(new Request(`${BASE}/incidents`, {
+      method: 'POST', headers: {
+        authorization: `Basic ${Buffer.from(`owner:${password}`).toString('base64')}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ id: incident.id, action, minutes: 5 }),
+    }), undefined);
+    expect(response.status).toBe(200);
+    return (await response.json()).incident;
+  };
+
+  if (level === 2) {
+    expect(await tick(7)).toMatchObject({ escalated: 1 });
+  }
+  const initialReceipts = await listOutbox();
+  const initialRequests = provider.mock.calls.length;
+  const claimKv = repo.claimKv.bind(repo);
+  let paused = false;
+  const claim = vi.spyOn(repo, 'claimKv').mockImplementation(async (key, value) => {
+    const claimed = await claimKv(key, value);
+    if (key === stageKey && claimed) {
+      expect(await setAction(action)).toMatchObject({ status: action === 'ack' ? 'acknowledged' : 'snoozed' });
+      paused = true;
+    }
+    return claimed;
+  });
+  try {
+    expect(await tick(level === 1 ? 7 : 8)).toMatchObject({ escalated: 0 });
+  } finally {
+    claim.mockRestore();
+  }
+  expect(paused).toBe(true);
+  expect(provider).toHaveBeenCalledTimes(initialRequests);
+  expect(await listOutbox()).toEqual(initialReceipts);
+  const reservationAfterPause = await repo.getKv(stageKey);
+
+  if (action === 'ack') {
+    at(11);
+    expect(await setAction('reopen')).toMatchObject({ status: 'open' });
+  }
+  expect(await tick(12)).toMatchObject({ escalated: 1 });
+  const newRequests = provider.mock.calls.slice(initialRequests).map(([input, init]) => ({
+    path: String(input).split('/').at(-1), to: new URLSearchParams(String(init?.body)).get('To'),
+  }));
+  expect(newRequests).toEqual(level === 1
+    ? [{ path: 'Calls.json', to: HOTLINE }, { path: 'Messages.json', to: MANAGER_PHONE }]
+    : [{ path: 'Calls.json', to: MANAGER_PHONE }]);
+  expect(reservationAfterPause).toBeNull();
+  const receipts = await listOutbox();
+  expect(receipts).toHaveLength(initialReceipts.length + newRequests.length);
+  expect(receipts).toEqual(expect.arrayContaining(initialReceipts));
+  expect(receipts.every((receipt) => receipt.incidentId === incident.id)).toBe(true);
+  expect(await tick(13)).toMatchObject({ escalated: 0 });
+  expect(provider).toHaveBeenCalledTimes(initialRequests + newRequests.length);
 });

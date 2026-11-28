@@ -1,6 +1,20 @@
+## 2026-11-28 — Réconciliation de l’attribution des reçus Clover natifs
+
+La branche de #208 incorpore `cab173a` avec les protections Uber de #220. Une commande Clover dont le code affiché coïncide reste distincte si le premier reçu confirme une autre caisse et une autre cuisine, et que la destination est liée explicitement. Le contrôle des identifiants POS, des titres complets des commandes saisies et des magasins protégés est préservé.
+
+Les 78 tests ciblés couvrent le reçu, la déduplication, l’import et les ventes Clover, ainsi que la protection de liaison de #220. Refaire la CI et les rejeux sur la tête exacte. Revoir la coexistence avec le rattachement OAuth de #189 et la reprise paginée de #223 avant revue propriétaire. [PR #208](https://github.com/takatakca/foodhubca/pull/208) · [Checklist #46](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Références identiques dans deux cuisines Clover
 
 Quand deux commandes distinctes portent le même code affiché, un reçu Food Hub confirmé dans une autre cuisine et sur une autre caisse permet l’import de la commande native vers la destination explicitement liée. La caisse du reçu provient du correctif #183. Une caisse inconnue, commune ou ambiguë garde le contrôle de doublon existant. Les références Clover déjà connues et les titres complets des commandes saisies à l’écran restent protégés. L’essai utilise l’entrée normale de commande et une réponse Clover simulée, puis un rafraîchissement du statut du commerce avant l’import de l’autre cuisine.
+
+— signé : Codex @ cloud · 2026-11-28
+
+## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
+
+Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.
 
 — signé : Codex @ cloud · 2026-11-28
 

@@ -17,9 +17,12 @@ const READ_SCOPE = 'eats.store';
 const ORDER_SCOPES = 'eats.order eats.store eats.store.status.write';
 const STORE = 'synthetic-mapped-store';
 const POS_PATH = `/v1/eats/stores/${STORE}/pos_data`;
+const STATUS_PATH = `/v1/eats/store/${STORE}/status`;
 const fetchMock = vi.fn<typeof fetch>();
 let tokenScopes: string[];
 let posRequests: Array<{ path: string; method: string; bearer: string | null }>;
+let statusBearers: Array<string | null>;
+let statusHttp: number;
 let allowOrderToken: boolean;
 let allowStoreToken: boolean;
 let refusedReads: number;
@@ -55,6 +58,8 @@ beforeEach(async () => {
   forgetUberTokenMemory();
   tokenScopes = [];
   posRequests = [];
+  statusBearers = [];
+  statusHttp = 200;
   allowOrderToken = false;
   allowStoreToken = true;
   integrationEnabled = false;
@@ -79,6 +84,10 @@ beforeEach(async () => {
     if (url.origin === API && method === 'GET' && url.pathname === `/v1/eats/stores/${STORE}`) {
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer store-token-1');
       return Response.json({ name: 'Test brand', location: { address: '100 Test Street' } });
+    }
+    if (url.origin === API && url.pathname === STATUS_PATH && method === 'GET') {
+      statusBearers.push(new Headers(init?.headers).get('authorization'));
+      return statusHttp === 200 ? Response.json({ status: 'ONLINE' }) : new Response(null, { status: statusHttp });
     }
     if (url.origin === API && url.pathname === POS_PATH) {
       posRequests.push({ path: url.pathname, method, bearer: new Headers(init?.headers).get('authorization') });
@@ -280,13 +289,23 @@ describe('manual Uber store inspection', () => {
     expect(posRequests).toEqual([]);
   });
 
-  it('keeps background status and activation reads on the existing token path', async () => {
+  it('shares the read token across inspection and scheduled status while activation still needs the order token', async () => {
     vi.stubEnv('UBER_OAUTH_SCOPE', ORDER_SCOPES);
     expect((await (await check()).json()).rows[0].ok).toBe(true);
-    expect(await fetchUberStoreStatus(STORE)).toMatchObject({ ok: false, state: 'unknown', error: expect.stringContaining('invalid_scope') });
+    expect(await fetchUberStoreStatus(STORE)).toMatchObject({ ok: true, state: 'online' });
     expect(await fetchUberPosData(STORE)).toMatchObject({ ok: false, error: expect.stringContaining('invalid_scope') });
-    expect(tokenScopes).toEqual([READ_SCOPE, ORDER_SCOPES, ORDER_SCOPES]);
-    expect(posRequests).toHaveLength(1);
+    expect(tokenScopes).toEqual([READ_SCOPE, ORDER_SCOPES]);
+    expect(statusBearers).toEqual(['Bearer store-token-1']);
+    expect(posRequests).toEqual([{ path: POS_PATH, method: 'GET', bearer: 'Bearer store-token-1' }]);
+  });
+
+  it('keeps the static status override without refreshing it after a 401', async () => {
+    vi.stubEnv('UBER_ACCESS_TOKEN', 'synthetic-static-token');
+    vi.stubEnv('UBER_OAUTH_SCOPE', 'eats.order');
+    statusHttp = 401;
+    expect(await fetchUberStoreStatus(STORE)).toEqual({ ok: false, state: 'unknown', error: 'Uber status HTTP 401' });
+    expect(tokenScopes).toEqual([]);
+    expect(statusBearers).toEqual(['Bearer synthetic-static-token']);
   });
 
   it('keeps enable:true behind the live switch and on the existing order token path', async () => {

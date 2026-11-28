@@ -381,6 +381,9 @@ La réconciliation de #182 sur `cab173a` conserve les vérifications de la desti
 ## 2026-11-28 — Réponses tardives de synchronisation des plateformes
 
 La synchronisation Uber et DoorDash conserve les liaisons et les états enregistrés pendant un relevé chez le fournisseur. Un relevé devenu périmé est signalé sans événement de changement de statut. Les métadonnées indépendantes sont fusionnées avec le résultat si la liaison et le statut concordent toujours. Une écriture conditionnelle vérifie aussi la disponibilité quand deux changements portent le même horodatage. Le relevé DoorDash relit le verrou avant toute requête. Pour les sessions limitées, le rapport cache les lignes dont la liaison a changé ainsi que les totaux et erreurs du compte. Les essais marchands autorisés restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+## 2026-11-28 — Autorisation du relevé de statut Uber
+
+Le GET planifié utilise le jeton existant de lecture des magasins, avec la portée `eats.store`. Une configuration qui exclut cette portée écarte la requête. Un refus OAuth explicite termine les lectures Uber restantes du passage et laisse la reprise au passage suivant. Les jetons, demandes et droits utilisés pour les commandes, l’activation et les changements de statut suivent leurs parcours existants. La vérification marchande reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé Codex @ cloud · 2026-11-28
 

@@ -19,7 +19,7 @@ export interface OrderFilter {
 export interface ActivityFilter { limit?: number; since?: string; until?: string; kinds?: ActivityKind[]; locationCodes?: string[] }
 /** Generic document store (payout lines, statement imports, reconciliation cases, ledger approvals…). */
 export interface Doc<T = Record<string, unknown>> { id: string; key?: string | null; at?: string | null; data: T }
-export interface DocFilter { since?: string; until?: string; keys?: string[]; kinds?: string[]; statuses?: string[]; limit?: number }
+export interface DocFilter { since?: string; until?: string; keys?: string[]; kinds?: string[]; statuses?: string[]; locationCode?: string; limit?: number }
 type InboxDueFilter = { interruptedAt: string; retryAt: string; limit: number };
 
 const INBOX_INTERRUPTED = ['received', 'processing'];
@@ -336,6 +336,7 @@ const memoryRepo: FoodHubRepo = {
     if (filter.since) list = list.filter((d) => (d.at ?? '') >= filter.since!);
     if (filter.until) list = list.filter((d) => (d.at ?? '') < filter.until!);
     if (filter.keys?.length) list = list.filter((d) => d.key && filter.keys!.includes(d.key));
+    if (filter.locationCode !== undefined) list = list.filter((d) => (d.data as { locationCode?: string } | null)?.locationCode === filter.locationCode);
     if (filter.kinds?.length) list = list.filter((d) => filter.kinds!.includes((d.data as { kind: string }).kind));
     if (filter.statuses?.length) list = list.filter((d) => filter.statuses!.includes((d.data as { status: string }).status));
     list.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? '') || ((filter.keys?.length || filter.kinds?.length) ? a.id.localeCompare(b.id) : 0));
@@ -454,6 +455,15 @@ function rowToUser(r: Row): FoodHubUser {
   };
 }
 
+// PostgREST's logical filters need quoted values for punctuation in document IDs and timestamps.
+function rowsAfter(column: 'created_at' | 'at', row: { at: string | null; id: string }, includeUndated = false): string {
+  const quote = (value: string) => `"${value.replace(/[\\"]/g, '\\$&')}"`;
+  const id = quote(row.id);
+  if (row.at === null) return `and(${column}.is.null,id.gt.${id})`;
+  const at = quote(row.at);
+  return `${column}.lt.${at},and(${column}.eq.${at},id.gt.${id})${includeUndated ? `,${column}.is.null` : ''}`;
+}
+
 function must<T>(res: { data: T; error: { message: string } | null }): T {
   if (res.error) throw new Error(`Supabase: ${res.error.message}`);
   return res.data;
@@ -520,10 +530,14 @@ function supabaseRepo(): FoodHubRepo {
     async listOrders(filter = {}) {
       // PostgREST returns at most 1000 rows per request on Supabase: page through.
       const limit = filter.limit ?? 200;
+      const exhaustive = limit === Number.POSITIVE_INFINITY;
       const out: StoredOrder[] = [];
+      let after: { at: string; id: string } | undefined;
       for (let from = 0; from < limit; from += 1000) {
-        const to = Math.min(limit, from + 1000) - 1;
-        let q = db.from('fh_orders').select('*').order('created_at', { ascending: false }).order('id').range(from, to);
+        const count = Math.min(limit - from, 1000);
+        let q = db.from('fh_orders').select('*').order('created_at', { ascending: false }).order('id');
+        q = exhaustive ? q.limit(count) : q.range(from, from + count - 1);
+        if (after) q = q.or(rowsAfter('created_at', after));
         if (filter.statuses?.length) q = q.in('status', filter.statuses);
         if (filter.since) q = q.gte('created_at', filter.since);
         if (filter.until) q = q.lt('created_at', filter.until);
@@ -533,7 +547,11 @@ function supabaseRepo(): FoodHubRepo {
         if (filter.directOnly) q = q.is('data->>viaHub', null).is('data->>viaPos', null);
         const rows = (must(await q) ?? []) as Row[];
         out.push(...rows.map(rowToOrder));
-        if (rows.length < to - from + 1) break;
+        if (rows.length < count) break;
+        if (exhaustive) {
+          const tail = rows.at(-1)!;
+          after = { at: tail.created_at, id: tail.id };
+        }
       }
       return out;
     },
@@ -735,19 +753,28 @@ function supabaseRepo(): FoodHubRepo {
     },
     async listDocs<T>(collection: string, filter: DocFilter = {}) {
       const limit = filter.limit ?? 100_000;
+      const exhaustive = limit === Number.POSITIVE_INFINITY;
       const out: Doc<T>[] = [];
       const keys = filter.keys?.length ? filter.keys : null;
+      let after: { at: string | null; id: string } | undefined;
       for (let from = 0; from < limit; from += 1000) {
-        const to = Math.min(limit, from + 1000) - 1;
-        let q = db.from('fh_docs').select('id,key,at,data').eq('collection', collection).order('at', { ascending: false, nullsFirst: false }).order('id').range(from, to);
+        const count = Math.min(limit - from, 1000);
+        let q = db.from('fh_docs').select('id,key,at,data').eq('collection', collection).order('at', { ascending: false, nullsFirst: false }).order('id');
+        q = exhaustive ? q.limit(count) : q.range(from, from + count - 1);
+        if (after) q = q.or(rowsAfter('at', after, !filter.since && !filter.until));
         if (filter.since) q = q.gte('at', filter.since);
         if (filter.until) q = q.lt('at', filter.until);
         if (keys) q = q.in('key', keys.slice(0, 500));
         if (filter.kinds?.length) q = q.in('data->>kind', filter.kinds);
         if (filter.statuses?.length) q = q.in('data->>status', filter.statuses);
+        if (filter.locationCode !== undefined) q = q.eq('data->>locationCode', filter.locationCode);
         const rows = (must(await q) ?? []) as Row[];
         out.push(...rows.map((r) => ({ id: r.id, key: r.key, at: r.at, data: r.data as T })));
-        if (rows.length < to - from + 1) break;
+        if (rows.length < count) break;
+        if (exhaustive) {
+          const tail = rows.at(-1)!;
+          after = { at: tail.at, id: tail.id };
+        }
       }
       return out;
     },

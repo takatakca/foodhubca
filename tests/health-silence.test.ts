@@ -7,6 +7,7 @@ import { allDayWeek, saveHours } from '../lib/foodhub/hours';
 import { buildHealth } from '../lib/foodhub/health';
 import { noteLastOrder } from '../lib/foodhub/order-retry';
 import { getRepo } from '../lib/foodhub/repo';
+import type { OrderTimeline } from '../lib/foodhub/types';
 import { listIncidents, runWatch, saveWatchSettings } from '../lib/foodhub/watch/engine';
 import { WATCH_BACKGROUND_COMPLETION_KEY } from '../lib/foodhub/watch/types';
 
@@ -79,8 +80,9 @@ describe('/api/health', () => {
       channel: 'uber_eats', marketplace: 'uber_eats', externalOrderId, channelStoreId: 'synthetic-store', fulfillment: 'delivery',
       placedAt: now, currency: 'CAD', subtotal: 1, tax: 0, deliveryFee: 0, tip: 0, discount: 0, total: 1, lines: [], raw: {},
     });
-    const timeline = { inactiveKitchenHold: marker, posRetry: { attempts: 0, nextAt } };
-    await repo.patchOrder(order.id, timeline, { posError: 'Synthetic POS error' });
+    // Persisted JSON can contain a legacy string marker even when new writes accept only the literal true.
+    const storedTimeline = { inactiveKitchenHold: marker, posRetry: { attempts: 0, nextAt } };
+    await repo.patchOrder(order.id, storedTimeline as unknown as OrderTimeline, { posError: 'Synthetic POS error' });
     return order.id;
   }
 

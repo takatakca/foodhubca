@@ -1,8 +1,22 @@
+## 2026-11-28 — Réconciliation du compteur des liaisons et des fiches historiques
+
+La branche de #209 incorpore `cab173a` et conserve les protections Uber de #220. Le résumé classe les liaisons enregistrées et les fiches de captures dans la vue sélectionnée en français et en anglais. Le compte des lignes de navigation et le périmètre par cuisine, marque et plateforme gardent leur contrat. Les identifiants marchands et la confirmation d’une liaison active exigent les contrôles autorisés des portails.
+
+Les 59 tests ciblés couvrent le compteur, la portée et le filtrage des vues. Refaire l’essai Chromium signé et la CI sur la tête exacte avant revue propriétaire. [PR #209](https://github.com/takatakca/foodhubca/pull/209) · [Checklist #46](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-27 — Provenance du compteur de la console
 
 Le compteur de l’espace de travail et le résumé de sélection distinguent les liaisons enregistrées des fiches de captures historiques de la vue courante. Les fiches existantes sans provenance conservent le libellé habituel dans une vue sans source connue. Les 52 essais ciblés, TypeScript, ESLint et les 2 303 tests de la suite passent. Quinze tests restent ignorés. La compilation et la revue de la branche restent à faire.
 
 — signé Codex @ cloud · 2026-11-27
+
+## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
+
+Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.
+
+— signé : Codex @ cloud · 2026-11-28
 
 ## 2026-11-26 — Paiement Clover après déplacement d’une liaison
 

@@ -69,7 +69,7 @@ async function currentProvisioningClaim(repo: FoodHubRepo, key: string | null, o
   return key === null || (await repo.getKv<string>(key)) === owner;
 }
 
-async function currentProvisioning(repo: FoodHubRepo, before: ChannelStore): Promise<ChannelStore | null> {
+async function currentUberLink(repo: FoodHubRepo, before: ChannelStore): Promise<ChannelStore | null> {
   const current = await repo.getStore(before.id);
   if (!current || current.channel !== before.channel || current.channelStoreId !== before.channelStoreId
     || current.locationCode !== before.locationCode || current.brandName !== before.brandName
@@ -84,7 +84,7 @@ async function saveProvisioning(
 ): Promise<ChannelStore | null> {
   const at = nowIso();
   for (let attempt = 0; attempt < 2; attempt++) {
-    const current = await currentProvisioning(repo, before);
+    const current = await currentUberLink(repo, before);
     if (!current || !await currentProvisioningClaim(repo, claim.key, claim.owner)) return null;
     const { uberPos: _old, ...meta } = current.meta;
     const saved = await repo.updateStore(current.id, {
@@ -228,7 +228,7 @@ export async function handleUberEvent(
 
     // Read what Uber reports. A pending, explicitly requested activation can finish switching the webhooks on.
     let pos = off ? null : await fetchUberPosData(storeId);
-    const current = await currentProvisioning(repo, before);
+    const current = await currentUberLink(repo, before);
     const changed = 'The Food Hub link or activation changed while handling a provisioning event. Review current Uber routing in Stores → Mapping.';
     if (!current) return provisionReview(before, changed);
     let providerAccepted: boolean | undefined;
@@ -238,7 +238,7 @@ export async function handleUberEvent(
       let mayHaveSent = false;
       const enabled = await enableUberIntegration(storeId, async () => {
         if (!await currentProvisioningClaim(repo, key, owner)) return false;
-        const allowed = await currentProvisioning(repo, before);
+        const allowed = await currentUberLink(repo, before);
         if (!allowed || !canFinishProvisioning(allowed)) return false;
         mayHaveSent = true;
         return true;
@@ -247,7 +247,7 @@ export async function handleUberEvent(
       if (!mayHaveSent && await currentProvisioningClaim(repo, key, owner)) await repo.releaseKv(key);
       if (!enabled.ok) return provisionReview(before, 'Uber webhook enable was not confirmed. Check current routing in Stores → Mapping.');
       providerAccepted = true;
-      if (!await currentProvisioning(repo, before)) return provisionReview(before, changed, providerAccepted);
+      if (!await currentUberLink(repo, before)) return provisionReview(before, changed, providerAccepted);
       pos = await fetchUberPosData(storeId);
       if (!pos.ok || pos.state?.integrationEnabled !== true) {
         return provisionReview(before, 'Uber accepted the enable request. Check webhook status in Stores → Mapping.', providerAccepted);
@@ -277,10 +277,21 @@ export async function handleUberEvent(
     if (!store) return { result: 'store not mapped — ignored' };
     const online = String(body.meta?.status || '').toUpperCase() === 'ONLINE';
     const platformStatus: PlatformStatus = { state: online ? 'online' : 'paused', detail: online ? undefined : String(body.meta?.status || 'Changed on Uber Eats'), until: null, checkedAt: nowIso(), source: 'webhook' };
-    await repo.updateStore(store.id, { online, lastStatusSource: 'uber_eats:webhook', meta: { ...store.meta, platformStatus } });
+    const saveStatus = (current: ChannelStore) => repo.updateStore(current.id, {
+      online, lastStatusSource: 'uber_eats:webhook', meta: { ...current.meta, platformStatus },
+    }, current);
+    let saved = await saveStatus(store);
+    if (!saved) {
+      // Keep independent metadata edits. A different link or availability warrants a new observation.
+      const current = await currentUberLink(repo, store);
+      if (current && current.online === store.online && current.pausedUntil === store.pausedUntil
+        && current.lastStatusSource === store.lastStatusSource
+        && isDeepStrictEqual(current.meta.platformStatus, store.meta.platformStatus)) saved = await saveStatus(current);
+    }
+    if (!saved) return { result: 'store status not applied; mapping or availability changed' };
     if (store.online !== online) {
       await logActivity({ actor: 'Uber Eats', source: 'platform', kind: 'store_status', action: online ? 'platform_online' : 'platform_paused', status: online ? 'success' : 'info',
-        channel: 'uber_eats', brandName: store.brandName, locationCode: store.locationCode, storeId: store.id, summary: `${store.brandName} · ${store.locationCode} on Uber Eats is now ${online ? 'online' : 'paused'}` });
+        channel: 'uber_eats', brandName: saved.brandName, locationCode: saved.locationCode, storeId: saved.id, summary: `${saved.brandName} · ${saved.locationCode} on Uber Eats is now ${online ? 'online' : 'paused'}` });
     }
     return { result: `store ${online ? 'online' : 'paused'}` };
   }

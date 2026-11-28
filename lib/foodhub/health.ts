@@ -37,6 +37,7 @@ export interface HealthReport {
   at: string;
   checks: Record<'database' | 'sync' | 'recovery' | 'inbox' | 'clover' | 'console', HealthCheck> & {
     watchtower: HealthCheck & { lastBackgroundCompletion?: WatchBackgroundCompletion | null };
+    clover: HealthCheck & { routingTriage?: { inactiveKitchenHolds: number; otherUnresolved: number } };
   };
   platforms: PlatformHealth[];
   /** E-mail, SMS, AI, screens relay, Too Good To Go mailbox: shown on the Overview, never part of the status. */
@@ -90,7 +91,12 @@ export function cachedHealth(): Promise<HealthReport> {
   return p;
 }
 
-export async function buildHealth(opts: { now?: number; uptimeSec?: number; includeWatchBackgroundCompletion?: boolean } = {}): Promise<HealthReport> {
+export async function buildHealth(opts: {
+  now?: number;
+  uptimeSec?: number;
+  includeWatchBackgroundCompletion?: boolean;
+  includeCloverRoutingTriage?: boolean;
+} = {}): Promise<HealthReport> {
   const now = opts.now ?? Date.now();
   const repo = getRepo();
   const checks = {} as HealthReport['checks'];
@@ -181,6 +187,18 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number; incl
       : notInClover.length || merchantsDown
         ? { status: 'warn', detail: `${notInClover.length} order(s) being retried in Clover; ${merchantsDown} merchant(s) did not answer the last sync.`, detailFr: `${notInClover.length} commande(s) en nouvel essai Clover ; ${merchantsDown} marchand(s) sans réponse à la dernière synchro.` }
         : { status: 'ok', detail: 'Clover receives the orders.', detailFr: 'Clover reçoit les commandes.' };
+
+  if (opts.includeCloverRoutingTriage && checks.clover.status === 'down') {
+    const inactiveKitchenHolds = gaveUp.filter(({ timeline }) =>
+      timeline && typeof timeline === 'object' && 'inactiveKitchenHold' in timeline && timeline.inactiveKitchenHold === true,
+    ).length;
+    if (inactiveKitchenHolds) {
+      const otherUnresolved = gaveUp.length - inactiveKitchenHolds;
+      checks.clover.routingTriage = { inactiveKitchenHolds, otherUnresolved };
+      checks.clover.detail = `${inactiveKitchenHolds} open order(s) held after their kitchen was disabled in the catalog. ${otherUnresolved} other unresolved order(s) without a confirmed Clover receipt. Verify the order in the provider portal and the kitchen before an explicit Clover retry from a release that supports resuming holds.`;
+      checks.clover.detailFr = `${inactiveKitchenHolds} commande(s) ouverte(s) retenue(s) après la désactivation dans le catalogue de leur cuisine. ${otherUnresolved} autre(s) commande(s) ouverte(s) dont le reçu Clover reste à confirmer. Vérifiez la commande dans le portail du fournisseur et la cuisine avant de relancer Clover avec une version qui permet la reprise.`;
+    }
+  }
 
   // The same two conditions proxy.ts answers "Locked" for: then no screen opens, nobody can accept or pause anything.
   const noPassword = liveConnectorsGloballyEnabled() && !process.env.DASHBOARD_PASSWORD;

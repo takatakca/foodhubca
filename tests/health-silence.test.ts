@@ -2,10 +2,12 @@
 // orders goes quiet for hours while its stores are open.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as healthRoute } from '../app/api/health/route';
+import { hashPassword } from '../lib/foodhub/auth';
 import { allDayWeek, saveHours } from '../lib/foodhub/hours';
 import { buildHealth } from '../lib/foodhub/health';
 import { noteLastOrder } from '../lib/foodhub/order-retry';
 import { getRepo } from '../lib/foodhub/repo';
+import type { OrderTimeline } from '../lib/foodhub/types';
 import { listIncidents, runWatch, saveWatchSettings } from '../lib/foodhub/watch/engine';
 import { WATCH_BACKGROUND_COMPLETION_KEY } from '../lib/foodhub/watch/types';
 
@@ -66,6 +68,82 @@ describe('/api/health', () => {
     const h = await buildHealth();
     expect(h.checks.clover.status).toBe('down');
     expect(h.status).toBe('down');
+  });
+
+  const basic = (username: string, password: string) => `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
+  const requestHealth = (authorization?: string) => healthRoute(new Request('http://hub.local/api/health', { headers: authorization ? { authorization } : undefined }));
+
+  async function openCloverMiss(externalOrderId: string, marker?: boolean | string, nextAt: string | null = null) {
+    const repo = getRepo();
+    const now = new Date().toISOString();
+    const { order } = await repo.insertOrderIfNew({
+      channel: 'uber_eats', marketplace: 'uber_eats', externalOrderId, channelStoreId: 'synthetic-store', fulfillment: 'delivery',
+      placedAt: now, currency: 'CAD', subtotal: 1, tax: 0, deliveryFee: 0, tip: 0, discount: 0, total: 1, lines: [], raw: {},
+    });
+    // Persisted JSON can contain a legacy string marker even when new writes accept only the literal true.
+    const storedTimeline = { inactiveKitchenHold: marker, posRetry: { attempts: 0, nextAt } };
+    await repo.patchOrder(order.id, storedTimeline as unknown as OrderTimeline, { posError: 'Synthetic POS error' });
+    return order.id;
+  }
+
+  it('separates durable catalog holds from other unresolved orders only in trusted health details', async () => {
+    process.env.CLOVER_MERCHANT_ID = 'M1'; process.env.CLOVER_ACCESS_TOKEN = 't';
+    const repo = getRepo();
+    await repo.setKv('watch:last', { at: new Date().toISOString() });
+    await openCloverMiss('retained-ticket-fixture', true);
+    await openCloverMiss('transport-error-fixture');
+    await openCloverMiss('legacy-string-marker-fixture', 'true');
+    await openCloverMiss('pending-retry-fixture', true, new Date(Date.now() + 60_000).toISOString());
+    const confirmed = await openCloverMiss('already-confirmed-pos-fixture', true);
+    await repo.updateOrder(confirmed, { posOrderId: 'synthetic-confirmed-receipt' });
+    for (const role of ['manager', 'owner'] as const) {
+      await repo.saveUser({ username: `scoped-${role}`, name: 'Scoped user', role, locations: ['TEST'], active: true, passwordHash: hashPassword('scoped-pass-123') });
+    }
+    const orders = vi.spyOn(repo, 'listOrders');
+    for (const auth of [basic('owner', 'Owner-pass-123'), 'Bearer cron-test']) {
+      orders.mockClear();
+      const res = await requestHealth(auth);
+      expect(res.status).toBe(503);
+      const { checks } = await res.json();
+      expect(checks.clover).toMatchObject({
+        status: 'down', detail: expect.stringContaining('disabled in the catalog'),
+        detailFr: expect.stringContaining('désactivation dans le catalogue'),
+        routingTriage: { inactiveKitchenHolds: 1, otherUnresolved: 2 },
+      });
+      expect(JSON.stringify(checks.clover)).not.toContain('fixture');
+      expect(orders).toHaveBeenCalledOnce();
+    }
+    for (const role of ['manager', 'owner'] as const) {
+      const res = await requestHealth(basic(`scoped-${role}`, 'scoped-pass-123'));
+      expect(res.status).toBe(503);
+      const { checks } = await res.json();
+      expect(checks.clover.detail).toBe('3 open order(s) Clover did not receive.');
+      expect(checks.clover).not.toHaveProperty('routingTriage');
+    }
+    for (const auth of [undefined, 'Bearer wrong-cron-token']) {
+      const res = await requestHealth(auth);
+      expect(res.status).toBe(503);
+      const body = await res.json();
+      expect(Object.keys(body).sort()).toEqual(['at', 'checks', 'ok', 'status']);
+      expect(body.checks.clover).toBe('down');
+    }
+  });
+
+  it('keeps an intentional open hold at 503 and drops the triage detail once the cancellation resolves it', async () => {
+    process.env.CLOVER_MERCHANT_ID = 'M1'; process.env.CLOVER_ACCESS_TOKEN = 't';
+    const repo = getRepo();
+    await repo.setKv('watch:last', { at: new Date().toISOString() });
+    const id = await openCloverMiss('cancelled-hold-fixture', true);
+    const auth = 'Bearer cron-test';
+    const held = await requestHealth(auth);
+    expect(held.status).toBe(503);
+    expect((await held.json()).checks.clover.routingTriage).toEqual({ inactiveKitchenHolds: 1, otherUnresolved: 0 });
+    await repo.updateOrder(id, { status: 'cancelled' });
+    const resolved = await requestHealth(auth);
+    expect(resolved.status).toBe(200);
+    expect((await resolved.json()).checks.clover).toEqual({
+      status: 'ok', detail: 'Clover receives the orders.', detailFr: 'Clover reçoit les commandes.',
+    });
   });
 
   it('shows allowlisted background completion only in the authenticated health detail', async () => {

@@ -26,6 +26,9 @@ Le catalogue conserve son repli habituel pour l’arrivée d’une nouvelle comm
 ## 2026-11-28 — Version de repli pour les retenues de cuisine
 
 Cette version lit les retenues déjà enregistrées. Les commandes restent dans la file de traitement et à l’écart de la préparation, des tickets et des reprises Clover. Les états confirmés par le fournisseur, les annulations et les reçus Clover acquis gardent leur valeur. Une relance explicite de la commande retenue se fait avec la version qui peut reprendre la commande après vérification. L’arrivée des nouvelles commandes suit le parcours habituel jusqu’à la publication de cette version.
+## 2026-11-28 — Diagnostic des retenues dans le contrôle de santé Clover
+
+Le détail de santé du propriétaire et du cron distingue les retenues du catalogue des autres commandes ouvertes dont le reçu Clover reste à confirmer. Les compteurs décrivent les commandes examinées par le contrôle existant. Quand le contrôle Clover est en échec, la réponse HTTP 503 et le seuil de publication demeurent inchangés. Vérifier la commande dans le portail et la cuisine avant une relance explicite sur la version qui permet la reprise. [Checklist marchande](https://github.com/takatakca/foodhubca/issues/46)
 
 — signé : Codex @ cloud · 2026-11-28
 

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET, POST } from '../app/api/foodhub/sync/route';
 import { sessionCookieFor } from '../lib/foodhub/auth';
+import { DEVICES } from '../lib/foodhub/identity/devices';
 import { getRepo } from '../lib/foodhub/repo';
 import { runSync, type StoreSyncRow, type SyncReport } from '../lib/foodhub/sync';
 import type { ChannelStore, Role } from '../lib/foodhub/types';
@@ -16,11 +17,11 @@ const remote = 'SCOPE_KITCHEN_B';
 const pause = 'Fixture pause at this store';
 const privateError = 'Fixture global provider error';
 
-async function signed(role: Role, locations: string[]) {
+async function signed(role: Role, locations: string[], deviceId?: string) {
   const actor = await getRepo().saveUser({
     username: 'fixture-sync-' + role, name: 'Fixture sync viewer', role, locations, active: true,
   });
-  return (await sessionCookieFor(actor, 'password')).split(';', 1)[0];
+  return (await sessionCookieFor(actor, deviceId ? 'pin' : 'password', deviceId)).split(';', 1)[0];
 }
 
 function req(cookie?: string, params?: Record<string, unknown>) {
@@ -51,7 +52,7 @@ function makeReport(...stores: StoreSyncRow[]): SyncReport {
     at, durationMs: 42, businessDayStart: '2026-11-28T05:00:00.000Z', trigger: 'private-run',
     reopened: 12, autoCompleted: 15, itemsReenabled: 4, holidayClosures: 6,
     scheduledPublishes: 3, reportsSent: 9, scheduledFired: 11,
-    uberMissed: { recovered: 8, cancelled: 7, error: privateError },
+    uberMissed: { recovered: 8, error: privateError },
     cloverInventory: { turnedOff: 7, turnedOn: 2, priceChanges: 3, errors: [privateError] },
     recon: { opened: 5, closed: 2 }, cloverConfigured: true,
     clover: [{ merchantId: 'private-clover', locationCodes: [remote], ok: true, gross: 190, tips: 19, tax: 0, refunds: 20, net: 170, payments: 9 }],
@@ -133,6 +134,31 @@ describe('authenticated sync report location scope', () => {
     expect(await post.json()).toEqual({ ok: true, ran: true, reason: null, report });
     expect(runSync).toHaveBeenCalledWith({ trigger: 'dashboard', force: true });
     expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it('uses the current tablet kitchen even for an account with access to all kitchens', async () => {
+    const deviceId = 'synthetic-sync-report-tablet';
+    const cookie = await signed('owner', [], deviceId);
+    const repo = getRepo();
+    const [first, second] = await Promise.all([store('visible'), store('elsewhere', remote)]);
+    const report = makeReport(status(first), status(second));
+    await repo.setKv('sync:last', report);
+    const enroll = (locationCode: string, revoked = false) => repo.putDocs(DEVICES, [{
+      id: deviceId, data: { id: deviceId, name: 'Synthetic report tablet', locationCode, enrolledAt: at, enrolledBy: 'fixture', revoked },
+    }]);
+    await enroll(local);
+    const read = await GET(req(cookie), undefined);
+    expect(read.headers.get('cache-control')).toBe('private, no-store');
+    expect(await read.json()).toEqual({ ok: true, report: scopedReport(status(first)) });
+    await enroll(remote);
+    vi.mocked(runSync).mockResolvedValueOnce({ ran: true, report });
+    const post = await POST(req(cookie, {}), undefined);
+    expect(post.headers.get('cache-control')).toBe('private, no-store');
+    expect(await post.json()).toEqual({ ok: true, ran: true, reason: null, report: scopedReport(status(second)) });
+    await enroll(remote, true);
+    const revoked = await GET(req(cookie), undefined);
+    expect(revoked.status).toBe(401);
+    expect(await revoked.json()).not.toHaveProperty('report');
   });
 
   it('returns no report on a cold start and no store rows when the current mappings cannot be read', async () => {

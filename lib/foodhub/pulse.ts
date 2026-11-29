@@ -7,7 +7,7 @@ import { deviceStatus, listDevices } from './identity/devices';
 import { allowedActions } from './pipeline';
 import { getPrepSettings, DEFAULT_PREP } from './prep';
 import { getRepo } from './repo';
-import { isWaitingScheduled } from './scheduling';
+import { isWaitingScheduled, kitchenAttentionAt, listRecentUnseenReleases, unseenKitchenAgeMs } from './scheduling';
 import { startOfLocalDayMs } from './time';
 import type { PlatformStatus, StoredOrder } from './types';
 import { customerContact } from './watch/customer';
@@ -21,7 +21,7 @@ export function liveOrder(o: StoredOrder, now = Date.now()) {
   return {
     id: o.id, channel: o.channel, displayId: o.displayId || o.externalOrderId.slice(0, 8), externalOrderId: o.externalOrderId,
     brandName: o.brandName ?? null, locationCode: o.locationCode ?? null, status: o.status, fulfillment: o.fulfillment,
-    customerName: o.customerName ?? null, customerTel: c.tel, createdAt: o.createdAt, placedAt: o.placedAt,
+    customerName: o.customerName ?? null, customerTel: c.tel, createdAt: o.createdAt, placedAt: o.placedAt, kitchenAttentionAt: kitchenAttentionAt(o),
     total: o.total, subtotal: o.subtotal, tax: o.tax, tip: o.tip, deliveryFee: o.deliveryFee, discount: o.discount,
     notes: o.notes ?? null, lines: o.lines.map((l) => ({ name: l.name, quantity: l.quantity, total: l.total, notes: l.notes ?? null, modifiers: l.modifiers.map((m) => ({ name: m.name, quantity: m.quantity })) })),
     deadlineAt: o.status === 'new' ? deadlineFor(o) : null,
@@ -42,8 +42,9 @@ export async function buildPulse(opts: { locationCodes?: string[]; now?: number 
   const repo = getRepo();
   const dayStart = startOfLocalDayMs(now);
 
-  const [orders, stores, incidents, devices, sync, prep] = await Promise.all([
+  const [orders, releases, stores, incidents, devices, sync, prep] = await Promise.all([
     repo.listOrders({ since: new Date(Math.min(dayStart, now - 6 * 3600_000)).toISOString(), limit: 1500, locationCodes: scope }),
+    listRecentUnseenReleases(now, scope),
     repo.listStores(),
     listIncidents({
       since: new Date(now - 3 * 86400_000).toISOString(), limit: 1000, locationCodes: scope,
@@ -56,9 +57,10 @@ export async function buildPulse(opts: { locationCodes?: string[]; now?: number 
   const today = orders.filter((o) => Date.parse(o.createdAt) >= dayStart);
   const counted = today.filter((o) => o.status !== 'cancelled');
   // Pop-up: every new order, plus auto-accepted orders nobody has looked at yet (last 3 hours).
-  const incoming = orders
-    .filter((o) => !o.timeline?.inactiveKitchenHold && !isWaitingScheduled(o, now) && (o.status === 'new' || (o.status === 'accepted' && !o.timeline?.seenAt && now - Date.parse(o.createdAt) < 3 * 3600_000)))
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  const attention = new Map([...releases, ...orders].map((o) => [o.id, o]));
+  const incoming = [...attention.values()]
+    .filter((o) => o.status === 'new' ? !o.timeline?.inactiveKitchenHold && !isWaitingScheduled(o, now) : unseenKitchenAgeMs(o, now) !== null)
+    .sort((a, b) => kitchenAttentionAt(a).localeCompare(kitchenAttentionAt(b)))
     .slice(0, 20)
     .map((o) => liveOrder(o, now));
   // Cancelled by the customer or the platform in the last 30 min, not yet confirmed by the kitchen:

@@ -1,3 +1,11 @@
+## 2026-11-28 — Signal en cuisine des commandes planifiées
+
+Le signal de cuisine et le délai de l’alerte « commande non vue » repartent de l’heure de mise en préparation enregistrée. Une lecture bornée retrouve les commandes planifiées acceptées et mises en préparation dans les trois dernières heures, même si elles datent de plusieurs jours. Chaque cuisine retrouve sa propre file. L’heure de création reste dans le dossier. Les achats du jour et les autres alertes conservent leur fenêtre habituelle.
+
+Deux essais reproduisent sur `36b2587` la disparition d’une commande libérée de la file d’arrivée et de Watchtower. Le correctif conserve les retenues et la confirmation de lecture. Les 120 essais ciblés utilisent des commandes et des cuisines d’essai. La réception marchande et le son de l’écran physique restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Identité des suivis de commande Uber
 
 Une modification client ou une réponse Uber à une rupture de stock reste à vérifier lorsque les détails contredisent la commande ou le magasin d’origine. Le reçu signé garde le motif de vérification et attend un rejeu. La consultation et le rejeu par une équipe limitée suivent la cuisine de la commande enregistrée, même après un déplacement du magasin. Un avis historique sans identifiant de magasin redondant reste recevable si la commande correspond.

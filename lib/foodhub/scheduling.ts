@@ -33,6 +33,26 @@ export function isWaitingScheduled(o: Pick<StoredOrder, 'timeline' | 'status'>, 
   return Boolean(o.timeline?.fireAt && !o.timeline.firedAt && Date.parse(o.timeline.fireAt) > now && ['new', 'accepted'].includes(o.status));
 }
 
+const KITCHEN_ATTENTION_MS = 3 * 3600_000;
+
+export function kitchenAttentionAt(o: Pick<StoredOrder, 'createdAt' | 'status' | 'timeline'>): string {
+  return o.status === 'accepted' ? o.timeline?.firedAt ?? o.createdAt : o.createdAt;
+}
+
+export function unseenKitchenAgeMs(o: StoredOrder, now: number): number | null {
+  if (o.status !== 'accepted' || o.timeline?.seenAt || o.timeline?.inactiveKitchenHold || isWaitingScheduled(o, now)) return null;
+  const age = now - Date.parse(kitchenAttentionAt(o));
+  return age >= 0 && age < KITCHEN_ATTENTION_MS ? age : null;
+}
+
+/** A release can be recent even when the order was placed days ago. Read this lane separately from history. */
+export function listRecentUnseenReleases(now: number, locationCodes?: string[]): Promise<StoredOrder[]> {
+  return getRepo().listOrders({
+    statuses: ['accepted'], limit: 500, locationCodes,
+    unseenFiredWithin: { since: new Date(now - KITCHEN_ATTENTION_MS).toISOString(), through: new Date(now).toISOString() },
+  });
+}
+
 /** Housekeeping: print the kitchen ticket of every scheduled order whose fire time has come. */
 export async function fireDueScheduled(now = Date.now()): Promise<number> {
   const repo = getRepo();

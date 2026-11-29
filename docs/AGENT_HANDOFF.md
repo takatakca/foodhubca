@@ -1,3 +1,11 @@
+## 2026-11-28 — Réunir la checklist #191 et les preuves de relève
+
+L’assemblage reprend la tête exacte `b78410731c63b8a8cd7934ff0655835e4af119b6` de #191 sur `b1caea5`. Les liaisons directes, le relais et l’import Clover gardent leurs vérifications distinctes. La disponibilité des tablettes et les numéros de relève suivent les cuisines actives autorisées. La checklist conserve les avertissements de lecture Clover et reste visible quand la lecture des réglages d’alerte répond HTTP 503. Le nouveau diagnostic des appels des tablettes signale aussi la configuration indisponible dans ce cas. La normalisation des numéros garde la lecture de l’issue terminale Watchtower.
+
+La tête de #191 conserve sa CI d’origine et signale un conflit avec la branche de publication dans GitHub. Les 300 essais ciblés de cette composition couvrent notamment les avertissements d’écran et de tablette lorsque les réglages d’appel sont indisponibles. TypeScript et le lint des fichiers modifiés réussissent. La réception physique d’une commande, d’un ticket ou d’un appel reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28 23:37 Montréal
+
 ## 2026-11-28 — Vérifier la caisse avant l’impression DoorDash planifiée
 
 Pour une réception DoorDash directe qui conserve une empreinte, le planificateur vérifie la cuisine du reçu et compare sa caisse enregistrée à la caisse effective de la liaison actuelle. L’empreinte vérifie aussi l’identité et la configuration de la liaison d’origine. Le contrôle se répète juste avant chaque requête d’impression après le chargement des accès Clover. Un changement de liaison libère la commande dans sa cuisine d’origine avec une erreur d’impression et un message de revue. Une commande ancienne sans empreinte garde sa règle d’impression à la caisse attestée après un changement de caisse dans la même cuisine.
@@ -1009,6 +1017,22 @@ Les essais signés reproduisent une désactivation pendant la réponse du fourni
 Watchtower cesse de détecter les alertes de tablette et de relais pour une cuisine désactivée dans le catalogue. Les appareils restent jumelés et la surveillance reprend à la réactivation. L’historique d’un incident déjà ouvert précise le motif de fermeture. Avant chaque incident d’appareil admissible à la relève, une lecture récente du catalogue reporte l’ensemble de sa relève si la cuisine est devenue inactive ou si son état ne peut être lu. Un ancien jumelage vers une cuisine absente d’un catalogue accessible garde son comportement. Si la lecture des écrans du relais échoue, Watchtower conserve leur dernier état et reporte leur relève. La surveillance des tablettes natives continue, et le passage partiel ne remplace pas le dernier passage complet.
 
 Les essais signés couvrent les quatre types d’alerte de tablette et de relais, la réactivation, l’indisponibilité du catalogue et une désactivation pendant que le fournisseur répond à l’alerte précédente. Les preuves de réception sur appareil et téléphone sont suivies dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-26
+
+## 2026-11-26 — Appels pour les tablettes hors ligne dans la mise en service
+
+La mise en service indique la configuration de la relève pour les cuisines du périmètre qui ont une tablette jumelée. La règle « Tablette éteinte », son escalade, Twilio Voice et une destination configurée doivent être disponibles pour que cette vérification affiche « Prêt ». Une ligne commune peut servir de destination, ou le téléphone de chaque cuisine concernée. Les destinations ne sont pas affichées. Un essai contrôlé reste nécessaire pour vérifier la réception du premier appel dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-26
+
+## 2026-11-26 — Préparation des plateformes et du téléphone de relève
+
+Mise en service distingue les liaisons directes, le relais de commandes, DoorDash en bac à sable et l’import Clover. Un relais nécessite son webhook et une liaison de magasin vers une cuisine active. Une liaison directe enregistrée indique le niveau de configuration et invite à vérifier la réception par une commande d’essai. La confirmation Uber enregistrée est comptée pour les cuisines actives du périmètre. Si la lecture du catalogue échoue, la checklist signale que la confirmation est à vérifier. Le bandeau de fin indique que la configuration est terminée.
+
+Les téléphones de cuisine suivent la même validation que les appels Watchtower. Quand aucune destination utilisable n’est configurée pour le relais, les réglages indiquent où ajouter un téléphone. Une saisie invalide dans Entreprise est refusée avant sauvegarde. Une modification qui omet le téléphone le conserve. Vider volontairement le champ le retire. Les preuves de commande, d’impression et d’appel restent suivies dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+La couverture des tablettes vérifie au moins une tablette en ligne par cuisine active du périmètre. Un appareil hors ligne dans une cuisine désactivée et une tablette de secours hors ligne ne bloquent pas cette couverture. Le guide indique les cuisines actives sans tablette ou sans tablette en ligne. Il affiche l’absence de cuisine active quand le périmètre est vide.
 
 — signé : Codex @ cloud · 2026-11-26
 

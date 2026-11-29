@@ -27,13 +27,13 @@ const platforms = ['uber_eats', 'doordash', 'skip'];
 const rule = { enabled: true, escalate: true };
 const responses: Record<string, unknown> = {
   channels: {
-    mode: 'supabase', dashboardProtected: true, liveEnabled: true, clover: { configured: true, missing: [] },
+    mode: 'supabase', dashboardProtected: true, liveEnabled: true, clover: { configured: true, missing: [], platformOrdersEnabled: true },
     channels: platforms.map((channel) => ({ channel, label: channel, viaClover: true })),
     goLive: { clover: { routingStatus: 'checked', injectionEnabled: true, unreachableStores: [] }, sessionSecret: { set: true, strong: true } },
   },
   'watch/settings': {
     channels: { email: true, sms: true, call: true, chat: true, ai: true },
-    settings: { enabled: true, rules: { screen_down: rule, screen_waiting: rule } },
+    settings: { enabled: true, rules: { device_offline: rule, screen_down: rule, screen_waiting: rule } },
     screenAlertPhoneConfigured: true,
   },
   users: { users: [{ role: 'owner', phone: '+15555550123', active: true, hasPin: true, locations: [] }] },
@@ -63,8 +63,8 @@ beforeEach(() => { ui.lang = 'en'; ui.values.clear(); ui.mount.length = 0; });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 it.each([
-  ['fr', 'Réglages d’alerte indisponibles', 'Réglages des appels indisponibles.', 'Chaque cuisine a un téléphone configuré.'],
-  ['en', 'Alert settings unavailable', 'Call settings unavailable.', 'Every kitchen has a phone configured.'],
+  ['fr', 'Réglages d’alerte indisponibles', 'Réglages des appels indisponibles.', 'Chaque cuisine active de votre périmètre a un téléphone configuré.'],
+  ['en', 'Alert settings unavailable', 'Call settings unavailable.', 'Each active kitchen in your scope has a configured phone.'],
 ])('keeps the %s checklist visible with required alert readiness unknown on a 503', async (lang, alertTitle, callBody, phoneBody) => {
   ui.lang = lang;
   const { steps, error } = await loadPage({ route: 'watch/settings', status: 503 });
@@ -75,6 +75,7 @@ it.each([
     expect.objectContaining({ key: 'screens-relay', state: 'done' }),
     expect.objectContaining({ key: 'alerts-settings', state: 'todo', title: alertTitle }),
     expect.objectContaining({ key: 'screens-calls', state: 'warn', body: callBody }),
+    expect.objectContaining({ key: 'tablet-calls', state: 'warn', body: callBody }),
     expect.objectContaining({ key: 'kphone', state: 'done', body: phoneBody }),
   ]));
   expect(goLiveProgress(steps ?? [])).toMatchObject({ complete: false, todo: 1 });
@@ -83,8 +84,7 @@ it.each([
 it('keeps verified alert rows ready when settings are available', async () => {
   const { steps, error } = await loadPage();
   expect(error).toBe('');
-  expect(steps).toEqual(expect.arrayContaining(['email', 'sms', 'screens-calls'].map((key) => expect.objectContaining({ key, state: 'done' }))));
-  expect(steps?.find((step) => step.key === 'kphone')).toMatchObject({ body: 'Every kitchen has a phone configured.' });
+  expect(steps).toEqual(expect.arrayContaining(['email', 'sms', 'screens-calls', 'tablet-calls', 'kphone'].map((key) => expect.objectContaining({ key, state: 'done' }))));
   expect(goLiveProgress(steps ?? [])).toMatchObject({ complete: true, todo: 0 });
 });
 

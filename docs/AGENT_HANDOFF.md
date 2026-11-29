@@ -1,3 +1,11 @@
+## 2026-11-29 — Confirmer le signal d’écran de la tablette dans sa cuisine
+
+Tablettes et Mise en service exigent un signal récent signé pour confirmer une tablette en ligne dans sa cuisine actuelle. Le jumelage et une réaffectation attendent le signal suivant. La révision d’affectation protège aussi le retour à la cuisine de départ, y compris lorsqu’un signal de l’ancienne affectation est déjà en cours. La date héritée reste visible comme observation enregistrée sur les tablettes hors ligne.
+
+La lecture ajoute uniquement l’horodatage confirmé à la réponse de consultation. Les données historiques, le seuil existant, les états d’alerte et l’impression suivent leurs règles actuelles. Les essais locaux utilisent des sessions signées et des tablettes de test. Le retour de la tablette physique reste suivi dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-29
+
 ## 2026-11-29 — Conserver la confirmation d’intégration Skip avant acquittement
 
 Le callback signé attend l’enregistrement de l’état de la session avant de répondre HTTP 200. Si l’écriture est indisponible, il répond HTTP 503 et tente de conserver le diagnostic dans les charges utiles à examiner. L’état conservé reste consultable sous Plateformes → Skip pour les comptes déjà autorisés. Le callback enregistre une observation du fournisseur pour la session concernée. Le rapprochement marchand et la réception en cuisine restent suivis dans la checklist. [#46](https://github.com/takatakca/foodhubca/issues/46)

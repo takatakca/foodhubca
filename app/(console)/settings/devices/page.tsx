@@ -20,9 +20,25 @@ import { playSound, unlockAudio } from '@/lib/ui/sound';
 import { useI18n } from '@/lib/i18n/client';
 import { cn } from '@/lib/ui/cn';
 
-type Device = { id: string; name: string; locationCode: string; enrolledBy: string; enrolledAt: string; lastSeenAt?: string | null; printListenerObservedAt?: string; soundOn?: boolean | null; visible?: boolean | null; battery?: number | null; charging?: boolean | null; signedIn?: string | null; status: 'online' | 'offline' | 'never' | 'revoked' };
+type Device = {
+  id: string;
+  name: string;
+  locationCode: string;
+  enrolledBy: string;
+  enrolledAt: string;
+  lastSeenAt?: string | null;
+  confirmedScreenSignalAt?: string | null;
+  printListenerObservedAt?: string;
+  soundOn?: boolean | null;
+  visible?: boolean | null;
+  battery?: number | null;
+  charging?: boolean | null;
+  signedIn?: string | null;
+  status: 'online' | 'offline' | 'never' | 'revoked';
+};
 /** What the enrol / edit pop-ups keep on this device when closed by mistake (a name and a location — nothing secret). */
 type TabletForm = { name: string; locationCode: string };
+const hasRecentScreenSignal = (d: Device) => d.status === 'online' && Boolean(d.confirmedScreenSignalAt);
 
 export default function DevicesPage() {
   const { t, lang } = useI18n();
@@ -41,7 +57,7 @@ export default function DevicesPage() {
   useEffect(() => { load(); const id = setInterval(load, 15_000); return () => clearInterval(id); }, [load]);
 
   const byLoc = useMemo(() => locations.map((l) => ({ ...l, devices: devices.filter((d) => d.locationCode === l.code) })).filter((l) => l.devices.length || can('stores:map')), [locations, devices, can]);
-  const offline = devices.filter((d) => d.status !== 'online').length;
+  const offline = devices.filter((d) => !hasRecentScreenSignal(d)).length;
   const manage = can('stores:map');
 
   // "Lock" is a sign-out on this tablet: the same one as the avatar menu, so the person's drafts are cleared too.
@@ -62,7 +78,7 @@ export default function DevicesPage() {
           {t('Cet écran est une tablette de cuisine :', 'This screen is a kitchen tablet:')} <strong>{devices.find((d) => d.id === here)?.name ?? '…'}</strong>
         </Banner>
       )}
-      {loaded && offline > 0 && <Banner tone="warn" className="mb-4">{offline === 1 ? t('1 tablette sans signal d’écran récent.', '1 tablet without a recent screen signal.') : t(`${offline} tablettes sans signal d’écran récent.`, `${offline} tablets without a recent screen signal.`)}</Banner>}
+      {loaded && offline > 0 && <Banner tone="warn" className="mb-4">{offline === 1 ? t('1 tablette sans signal d’écran récent confirmé.', '1 tablet without a confirmed recent screen signal.') : t(`${offline} tablettes sans signal d’écran récent confirmé.`, `${offline} tablets without a confirmed recent screen signal.`)}</Banner>}
 
       {!loaded && !err && <SkeletonList count={3} />}
       {loaded && devices.length === 0 && (
@@ -100,26 +116,35 @@ export default function DevicesPage() {
 
 function DeviceCard({ d, here, manage, lang, onRename, onRemove }: { d: Device; here: boolean; manage: boolean; lang: 'fr' | 'en'; onRename: () => void; onRemove: () => void }) {
   const { t, loc } = useI18n();
-  const online = d.status === 'online';
+  const online = hasRecentScreenSignal(d);
+  const offline = d.status === 'offline';
+  const signalTone = online ? 'go' : offline ? 'stop' : 'wait';
+  const signalStatus = online ? t('En ligne', 'Online') : offline ? t('Hors ligne', 'Offline') : t('Signal d’écran à confirmer', 'Screen signal to confirm');
   const Battery = d.charging ? BatteryCharging : (d.battery ?? 1) < 0.25 ? BatteryLow : BatteryMedium;
   return (
     <Card className="p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <div className={cn('grid size-10 shrink-0 place-items-center rounded-md', online ? 'bg-go/10 text-go-2' : 'bg-stop/10 text-stop')}><MonitorSmartphone className="size-5" /></div>
+        <div className={cn('grid size-10 shrink-0 place-items-center rounded-md', online ? 'bg-go/10 text-go-2' : offline ? 'bg-stop/10 text-stop' : 'bg-raised text-ink-3')}><MonitorSmartphone className="size-5" /></div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 truncate font-bold text-ink">{d.name}{here && <Badge tone="info">{t('cet écran', 'this screen')}</Badge>}</div>
-            <div className="text-small mt-0.5 flex flex-wrap items-center gap-x-1.5 text-ink-3"><StatusDot tone={online ? 'go' : 'stop'} pulse={online} /><span>{t('Signal de l’écran', 'Screen signal')}</span><span aria-hidden="true">·</span><span>{online ? t('En ligne', 'Online') : d.status === 'never' ? t('Jamais vue', 'Never seen') : `${t('Hors ligne', 'Offline')} · ${ago(d.lastSeenAt, lang)}`}</span></div>
+            <div className="text-small mt-0.5 flex flex-wrap items-center gap-x-1.5 text-ink-3">
+              <StatusDot tone={signalTone} pulse={online} />
+              <span>{signalStatus}</span>
+              {offline && d.lastSeenAt && <><span aria-hidden="true">·</span><time dateTime={d.lastSeenAt}>
+                {d.confirmedScreenSignalAt ? ago(d.lastSeenAt, lang) : t(`Dernière observation enregistrée ${ago(d.lastSeenAt, lang)}`, `Last recorded observation ${ago(d.lastSeenAt, lang)}`)}
+              </time></>}
+            </div>
           </div>
         </div>
       </div>
-      <div className="mt-3 flex flex-wrap gap-1.5">
+      {d.confirmedScreenSignalAt && <div className="mt-3 flex flex-wrap gap-1.5">
         {d.soundOn === false ? <Badge tone="stop" icon={<VolumeX className="size-3" />}>{t('Son bloqué', 'Sound blocked')}</Badge> : d.soundOn ? <Badge tone="go" icon={<Volume2 className="size-3" />}>{t('Son actif', 'Sound on')}</Badge> : null}
         {d.visible === false && <Badge tone="wait" icon={<EyeOff className="size-3" />}>{t('Écran caché', 'Screen hidden')}</Badge>}
         {d.visible && <Badge icon={<Eye className="size-3" />}>{t('Visible', 'Visible')}</Badge>}
         {typeof d.battery === 'number' && <Badge tone={d.battery < 0.2 && !d.charging ? 'stop' : 'neutral'} icon={<Battery className="size-3" />}>{Math.round(d.battery * 100)} %</Badge>}
         {d.signedIn && <Badge tone="dark">{d.signedIn}</Badge>}
-      </div>
+      </div>}
       {d.printListenerObservedAt && (
         <p className="text-small mt-3 text-ink-3">
           {t('Consultation signalée de la file d’impression Android', 'Android print queue read reported')}{' · '}

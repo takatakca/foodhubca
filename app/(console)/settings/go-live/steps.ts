@@ -137,7 +137,7 @@ export function goLiveKitchenCoverage(
   };
 }
 
-export type GoLiveTablet = { locationCode: string; status: DeviceStatus };
+export type GoLiveTablet = { locationCode: string; status: DeviceStatus; confirmedScreenSignalAt?: string | null };
 
 export function nativeTabletGoLiveStep(
   activeLocations: ReadonlySet<string>, devices: ReadonlyArray<GoLiveTablet>, t: T, locName: (code: string) => string,
@@ -152,10 +152,10 @@ export function nativeTabletGoLiveStep(
 
   const paired = new Set<string>();
   const online = new Set<string>();
-  for (const { locationCode, status } of devices) {
+  for (const { locationCode, status, confirmedScreenSignalAt } of devices) {
     if (status === 'revoked' || !activeLocations.has(locationCode)) continue;
     paired.add(locationCode);
-    if (status === 'online') online.add(locationCode);
+    if (status === 'online' && confirmedScreenSignalAt) online.add(locationCode);
   }
   const kitchens = [...activeLocations];
   const missing = kitchens.filter((code) => !paired.has(code));
@@ -166,7 +166,7 @@ export function nativeTabletGoLiveStep(
   const offline = kitchens.filter((code) => !online.has(code));
   if (offline.length) {
     const names = offline.map(locName).join(', ');
-    return { ...base, state: 'warn', body: t(`Aucune tablette en ligne pour ${names}.`, `No tablet online for ${names}.`) };
+    return { ...base, state: 'warn', body: t(`Aucun signal d’écran récent confirmé pour ${names}.`, `No confirmed recent screen signal for ${names}.`) };
   }
   return { ...base, state: 'done', body: t('Chaque cuisine active a une tablette en ligne.', 'Every active kitchen has a tablet online.') };
 }

@@ -2,19 +2,20 @@ import { NextResponse } from 'next/server';
 import { approvalGate, inScope, withPerm } from '@/lib/foodhub/auth';
 import { getCatalog } from '@/lib/foodhub/catalog';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
-import { deviceFromRequest, deviceStatus, enrollDevice, listDevices } from '@/lib/foodhub/identity/devices';
+import { confirmedScreenSignalAt, deviceFromRequest, deviceStatus, enrollDevice, listDevices } from '@/lib/foodhub/identity/devices';
 import { listPrintListenerObservations } from '@/lib/foodhub/identity/print-listener';
 
 export const dynamic = 'force-dynamic';
 
 // Kitchen tablets: list (with live status) and "make this screen a kitchen tablet".
 export const GET = withPerm('view', async (req, _ctx, actor) => {
-  const now = Date.now();
   const here = await deviceFromRequest(req);
   const visibleDevices = (await listDevices()).filter((d) => !d.revoked && inScope(actor, d.locationCode));
+  const now = Date.now();
   const printListener = await listPrintListenerObservations(visibleDevices);
   const devices = visibleDevices.map((d) => ({
-    ...d, status: deviceStatus(d, now), userAgent: undefined, lastHeartbeat: undefined, printListenerObservedAt: printListener.get(d.id),
+    ...d, status: deviceStatus(d, now), confirmedScreenSignalAt: confirmedScreenSignalAt(d, now),
+    userAgent: undefined, lastHeartbeat: undefined, assignmentRevision: undefined, printListenerObservedAt: printListener.get(d.id),
   }));
   return ok({ devices, thisDevice: here ? here.id : null });
 });

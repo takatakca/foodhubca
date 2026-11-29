@@ -1,3 +1,11 @@
+## 2026-11-29 — Conserver la confirmation d’intégration Skip avant acquittement
+
+Le callback signé attend l’enregistrement de l’état de la session avant de répondre HTTP 200. Si l’écriture est indisponible, il répond HTTP 503 et tente de conserver le diagnostic dans les charges utiles à examiner. L’état conservé reste consultable sous Plateformes → Skip pour les comptes déjà autorisés. Le callback enregistre une observation du fournisseur pour la session concernée. Le rapprochement marchand et la réception en cuisine restent suivis dans la checklist. [#46](https://github.com/takatakca/foodhubca/issues/46)
+
+Deux régressions échouent sur `ae13695`. Les 128 essais ciblés passent avec le correctif. Ils bloquent l’écriture de la session pour contrôler l’ordre de l’acquittement, puis simulent une indisponibilité de cette écriture.
+
+— signé Codex @ cloud · 2026-11-29
+
 ## 2026-11-29 — Retrouver l’issue vérifiée d’un appel Watchtower
 
 Le contrôle explicite du reçu affiche immédiatement l’issue terminale enregistrée et son heure de vérification. Le journal Messages envoyés retrouve cette preuve liée au même reçu pour le propriétaire à périmètre global. L’historique relit la preuve enregistrée, avec le même périmètre que la consultation du reçu et sans lecture du fournisseur. Un statut transitoire permet de relancer la consultation. Le statut « Appel terminé » indique que la réponse humaine reste à confirmer.

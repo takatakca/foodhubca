@@ -4,11 +4,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { POST as replayInbox } from '../app/api/foodhub/inbox/route';
 import { POST as cancelWebhook } from '../app/api/foodhub/webhooks/skip/cancel/route';
 import { POST as backupWebhook } from '../app/api/foodhub/webhooks/skip/failed/route';
+import { POST as onboardingWebhook } from '../app/api/foodhub/webhooks/skip/onboarding/route';
 import { hashPassword } from '../lib/foodhub/auth';
 import { readPending } from '../lib/foodhub/courier';
 import { INBOX, replayInboxEntry, sweepInbox, type InboxEntry } from '../lib/foodhub/inbox';
 import * as mevHooks from '../lib/foodhub/mev/hooks';
 import { getRepo } from '../lib/foodhub/repo';
+import { listSkipOnboarding, SKIP_ONBOARDING } from '../lib/foodhub/skip-ops';
 
 const { deferred } = vi.hoisted(() => ({ deferred: [] as Array<() => Promise<void>> }));
 vi.mock('next/server', async (original) => ({
@@ -20,6 +22,7 @@ const SECRET = 'synthetic-durable-skip-notice-secret';
 const ORDER = 'fixture-durable-skip-order';
 const STORE = 'fixture-durable-skip-store';
 const KITCHEN = 'FIXTURE_DURABLE_KITCHEN';
+const SESSION = '57f0e225-5127-4c7f-8cf2-83f0173e20c2';
 const fetchMock = vi.fn<typeof fetch>();
 
 function backup() {
@@ -41,6 +44,15 @@ function signed(path: string, payload: unknown) {
   const hash = createHmac('sha256', SECRET).update(body).digest('base64');
   return new NextRequest(`http://hub.local/api/foodhub/webhooks/skip/${path}`, {
     method: 'POST', body, headers: { 'x-jet-connect-hash': `t=${Date.now()},signature=${hash}` },
+  });
+}
+
+function signedOnboarding() {
+  const timestamp = new Date().toISOString();
+  const body = JSON.stringify({ sessionId: SESSION, eventType: 'onboardingLocationLive', stage: 'live', timestamp });
+  const signature = createHmac('sha256', SECRET).update(`${timestamp}\n${body}`).digest('hex');
+  return new NextRequest('http://hub.local/api/foodhub/webhooks/skip/onboarding', {
+    method: 'POST', body, headers: { 'x-webhook-timestamp': timestamp, 'x-webhook-signature': `sha256=${signature}` },
   });
 }
 
@@ -68,6 +80,7 @@ async function retryAt() {
 beforeEach(async () => {
   vi.stubEnv('FOODHUB_FORCE_MEMORY', 'true');
   vi.stubEnv('SKIP_WEBHOOK_HMAC_SECRET', SECRET);
+  vi.stubEnv('SKIP_ONBOARDING_HMAC_SECRET', SECRET);
   vi.stubEnv('FOODHUB_MEV', 'off');
   vi.stubGlobal('__foodhubMem', undefined);
   fetchMock.mockReset().mockRejectedValue(new Error('Unexpected provider request'));
@@ -84,6 +97,52 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+it('does not acknowledge a signed onboarding notice until its session is stored', async () => {
+  const repo = getRepo();
+  const save = repo.putDocs.bind(repo);
+  let startWrite!: () => void;
+  let allowWrite!: () => void;
+  const writing = new Promise<void>((resolve) => { startWrite = resolve; });
+  const proceed = new Promise<void>((resolve) => { allowWrite = resolve; });
+  vi.spyOn(repo, 'putDocs').mockImplementation(async (collection, records) => {
+    if (collection === SKIP_ONBOARDING) {
+      startWrite();
+      await proceed;
+    }
+    return save(collection, records);
+  });
+  const response = onboardingWebhook(signedOnboarding());
+  const acknowledgedEarly = await Promise.race([response.then(() => true), writing.then(() => false)]);
+  allowWrite();
+  const result = await response;
+  const stored = await listSkipOnboarding();
+  await finishDeferred();
+
+  expect(result.status).toBe(200);
+  expect(await result.json()).toEqual({ ok: true });
+  expect(acknowledgedEarly).toBe(false);
+  expect(stored.sessions).toMatchObject([{ sessionId: SESSION, stage: 'live', lastEvent: 'onboardingLocationLive' }]);
+});
+
+it('returns an unavailable response when the signed onboarding session cannot be stored', async () => {
+  const repo = getRepo();
+  const save = repo.putDocs.bind(repo);
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  vi.spyOn(repo, 'putDocs').mockImplementation(async (collection, records) => {
+    if (collection === SKIP_ONBOARDING) throw new Error('Synthetic onboarding session write unavailable');
+    return save(collection, records);
+  });
+
+  const response = await onboardingWebhook(signedOnboarding());
+  await finishDeferred();
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({ ok: false, error: 'Food Hub could not save this Skip onboarding notification.' });
+  expect((await listSkipOnboarding()).sessions).toEqual([]);
+  expect(await repo.listJobs()).toEqual(expect.arrayContaining([expect.objectContaining({
+    kind: 'webhook_unparsed', channel: 'skip', reference: SESSION, status: 'error',
+  })]));
 });
 
 it.each(['failed', 'cancel'] as const)('durably saves a signed %s notice before its successful echo', async (path) => {

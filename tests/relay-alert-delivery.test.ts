@@ -1734,6 +1734,88 @@ describe('Screen relay alerts without a console open', () => {
     return { incident, tick, firstPhone, second, secondPhone };
   }
 
+  it.each([
+    { stage: 1, delay: 'smsAfterMin', claimed: 'first call', purpose: 'alert_shared_screen' },
+    { stage: 2, delay: 'callAfterMin', claimed: 'stage', purpose: 'alert' },
+    { stage: 3, delay: 'ownerAfterMin', claimed: 'destination', purpose: 'alert_owner' },
+  ] as const)('waits for the new stage $stage delay saved during its $claimed reservation', async ({ stage, delay, claimed, purpose }) => {
+    const { incident, tick } = await openScreenIncident(offlineScreen);
+    await saveWatchSettings({ screenAlertPhone: SHARED_PHONE, callAfterMin: 2, ownerAfterMin: 3 }, OWNER);
+    const repo = getRepo();
+    const managerPhone = '+15145550126';
+    const ownerPhone = '+15145550127';
+    const contact = { locations: [KITCHEN], active: true, prefs: { alertSms: false, alertCall: true } };
+    await repo.saveUser({ ...contact, username: 'deadline-manager', name: 'Manager', phone: managerPhone, role: 'manager' });
+    await repo.saveUser({ ...contact, username: 'deadline-owner', name: 'Owner', phone: ownerPhone, role: 'owner' });
+    fetchMock.mockImplementation(async () => Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+    for (let minute = 1; minute < stage; minute++) await tick(minute);
+
+    const destination = [SHARED_PHONE, managerPhone, ownerPhone][stage - 1];
+    const stageKey = `watch:screen-stage:${incident.id}:${stage}`;
+    const claimKey = claimed === 'first call' ? `watch:first-screen-call:${incident.id}`
+      : claimed === 'destination' ? `watch:screen-voice:${incident.id}:${createHash('sha256').update(destination).digest('hex')}`
+        : stageKey;
+    const claim = repo.claimKv.bind(repo);
+    let postponed = false;
+    const spy = vi.spyOn(repo, 'claimKv').mockImplementation(async (key, value) => {
+      const won = await claim(key, value);
+      if (won && key === claimKey && !postponed) {
+        postponed = true;
+        await saveWatchSettings({ [delay]: 9 }, OWNER);
+      }
+      return won;
+    });
+    try {
+      await tick(stage);
+      expect(postponed).toBe(true);
+      expect.soft(fetchMock).toHaveBeenCalledTimes(stage - 1);
+      expect.soft(await repo.getKv(stageKey)).toBeNull();
+      expect.soft(await repo.getKv(claimKey)).toBeNull();
+      expect.soft(await getIncident(incident.id)).toMatchObject({ level: stage - 1, locationCode: KITCHEN });
+    } finally {
+      spy.mockRestore();
+    }
+
+    await tick(8);
+    expect.soft(fetchMock).toHaveBeenCalledTimes(stage - 1);
+    await tick(9);
+    await tick(10);
+    const callsToDestination = fetchMock.mock.calls.filter(([, init]) => new URLSearchParams(String(init?.body)).get('To') === destination);
+    expect(callsToDestination).toHaveLength(1);
+    const receipts = (await readOutbox()).filter((entry) => entry.incidentId === incident.id && entry.purpose === purpose);
+    expect(receipts).toMatchObject([{ channel: 'call', ok: true, ref: CALL_SID }]);
+  });
+
+  it('releases a postponed manager stage even when there are no current recipients', async () => {
+    const { incident, tick } = await openScreenIncident(offlineScreen);
+    await saveWatchSettings({ callAfterMin: 2, ownerAfterMin: 30 }, OWNER);
+    await tick(1);
+    const repo = getRepo();
+    const stageKey = `watch:screen-stage:${incident.id}:2`;
+    const claim = repo.claimKv.bind(repo);
+    const spy = vi.spyOn(repo, 'claimKv').mockImplementation(async (key, value) => {
+      const won = await claim(key, value);
+      if (won && key === stageKey) await saveWatchSettings({ callAfterMin: 9 }, OWNER);
+      return won;
+    });
+    try {
+      await tick(2);
+      expect.soft(await repo.getKv(stageKey)).toBeNull();
+      expect.soft(await getIncident(incident.id)).toMatchObject({ level: 1, locationCode: KITCHEN });
+    } finally {
+      spy.mockRestore();
+    }
+
+    const phone = '+15145550126';
+    await repo.saveUser({ username: 'next-manager', name: 'Manager', phone, role: 'manager', locations: [KITCHEN], active: true, prefs: { alertSms: false } });
+    fetchMock.mockImplementation(async () => Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+    await tick(8);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await tick(9);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${CALLS}.json`, expect.objectContaining({ method: 'POST' }));
+    expect(await getIncident(incident.id)).toMatchObject({ level: 2 });
+  });
+
   it('keeps a manager call receipt and stops the next call when Watchtower is switched off in flight', async () => {
     const { incident, tick, firstPhone } = await prepareManagerVoice();
     const stop = new Request(ownerRequest('watch/settings'), {

@@ -1,3 +1,11 @@
+## 2026-11-28 — Délais de relève des écrans avant envoi
+
+Watchtower relit le délai de chaque palier avant et après sa réservation, puis avant chaque envoi destiné à une alerte d’écran ou de tablette hors ligne. Si le propriétaire prolonge le délai pendant une réservation, Watchtower libère le palier dont aucun envoi n’a commencé. Une demande déjà partie conserve son reçu, sa destination réservée et l’attribution à la cuisine de l’incident.
+
+Quatre régressions reproduites sur `81feb1b` couvrent le premier appel commun, la voix du gérant, la voix du propriétaire et un palier de gérant sans destinataire au moment du changement. Les 208 essais ciblés utilisent une téléphonie simulée. Le résultat de l’appel marchand reste suivi dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28 20:34 Montréal
+
 ## 2026-11-28 — Confirmation DoorDash interrompue après réception Clover
 
 Après une interruption, un rejeu conserve dans la boîte de réception la commande DoorDash directe déjà liée à sa caisse Clover lorsque la décision automatique reste en attente. Il associe le reçu à la commande et demande de vérifier son statut chez DoorDash et sur la caisse d’origine avant de confirmer ou de réimprimer. Le rejeu conserve la référence et ne crée ni commande Clover, ni ticket, ni confirmation DoorDash. L’intention automatique est enregistrée avec le reçu. Une erreur de transport ou une réponse HTTP 5xx laisse l’issue à vérifier. Les anciens reçus sans cette information gardent leur traitement habituel.

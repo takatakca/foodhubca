@@ -573,9 +573,13 @@ export function firstAlertCallTarget(kind: IncidentKind, sharedPhone: string | n
   return to ? { to, purpose: shared ? 'alert_shared_screen' : 'alert_kitchen' } : null;
 }
 
-function screenEscalationAllowed(i: Incident, settings: WatchSettings, now: number): boolean {
+type EscalationLevel = 1 | 2 | 3;
+
+function screenEscalationAllowed(i: Incident, settings: WatchSettings, now: number, level: EscalationLevel): boolean {
   const rule = settings.rules[i.kind];
+  const afterMin = level === 1 ? settings.smsAfterMin : level === 2 ? settings.callAfterMin : settings.ownerAfterMin;
   return settings.enabled && rule.enabled && rule.escalate
+    && minutesSince(i.openedAt, now) >= afterMin
     && (i.severity === 'critical' || !inQuietHours(settings, now, foodhubTimeZone()));
 }
 
@@ -692,7 +696,7 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
       note('Réservation du palier d’appel à vérifier au prochain passage. / Call stage reservation will be checked on the next pass.');
     });
   };
-  let stage: { level: number; previousLevel: number; started: boolean; changed: boolean; stepCount: number } | undefined;
+  let stage: { level: EscalationLevel; previousLevel: number; started: boolean; changed: boolean; stepCount: number } | undefined;
   const resetUnstartedStage = async () => {
     if (!stage || stage.started) return;
     i.level = stage.previousLevel;
@@ -702,7 +706,7 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
   const readSupportPhones = async () => {
     if (!screenAlert) return s.supportPhones;
     const settings = await readScreenSettings();
-    if (!settings || !screenEscalationAllowed(i, settings, readTime())) {
+    if (!settings || !screenEscalationAllowed(i, settings, readTime(), stage?.level ?? 1)) {
       await resetUnstartedStage();
       return null;
     }
@@ -711,7 +715,7 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
   const maySend = async (verifyDestination?: (settings: WatchSettings) => boolean, supportPhone?: string): Promise<'send' | 'recipient-removed' | 'stopped'> => {
     // Read the policy before the final incident and device checks, which still catch an acknowledgement or move.
     const settings = screenAlert ? await readScreenSettings() : s;
-    if (!settings || (screenAlert && !screenEscalationAllowed(i, settings, readTime()))
+    if (!settings || (screenAlert && !screenEscalationAllowed(i, settings, readTime(), stage?.level ?? 1))
       || !(await mayNotify()) || !(await mayContinue(true)) || (verifyDestination && !verifyDestination(settings))) {
       // Once a provider request starts, its claim must not be replayed.
       await resetUnstartedStage();
@@ -816,18 +820,24 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
     return attempted ? 'attempted' : 'not-sent';
   };
 
-  const reserve = async (level: number, firstSettings?: WatchSettings): Promise<ScreenStageDecision> => {
+  const reserve = async (level: EscalationLevel, firstSettings?: WatchSettings): Promise<ScreenStageDecision> => {
     if (!reservations) return 'dispatch';
     const settings = firstSettings ?? await readScreenSettings();
-    if (!settings || !screenEscalationAllowed(i, settings, readTime())) return 'defer';
+    if (!settings || !screenEscalationAllowed(i, settings, readTime(), level)) return 'defer';
     try {
-      return await reservations.reserve(level);
+      const decision = await reservations.reserve(level);
+      if (decision !== 'dispatch') return decision;
+      // Even a stage with no current recipients must wait if the owner extended its deadline during the claim.
+      const latest = await readScreenSettings();
+      if (latest && screenEscalationAllowed(i, latest, readTime(), level)) return 'dispatch';
+      await releaseUnstarted(level);
+      return 'defer';
     } catch {
       note('Réservation de l’escalade à vérifier au prochain passage. / Escalation reservation will be checked on the next pass.');
       return 'defer';
     }
   };
-  const advance = (level: number, decision: ScreenStageDecision) => {
+  const advance = (level: EscalationLevel, decision: ScreenStageDecision) => {
     if (deviceAlert && decision === 'dispatch') {
       stage = { level, previousLevel: i.level, started: false, changed, stepCount: i.steps.length };
     }
@@ -842,7 +852,7 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
     // Refresh the shared destination before reserving any stage so a failed read can retry next tick.
     const routing = screenAlert && firstCallDue ? await readScreenSettings() : s;
     if (!routing) return changed;
-    if (screenAlert && firstCallDue && !screenEscalationAllowed(i, routing, readTime())) return changed;
+    if (screenAlert && firstCallDue && !screenEscalationAllowed(i, routing, readTime(), 1)) return changed;
     const firstStage = smsDue ? await reserve(1, routing) : 'dispatch';
     if (firstStage === 'defer') return changed;
     if (firstCallDue) {

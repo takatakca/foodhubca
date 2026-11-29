@@ -17,7 +17,7 @@ import { enrollDevice, heartbeat as tabletHeartbeat } from '../lib/foodhub/ident
 import type { OutboxEntry } from '../lib/foodhub/notify';
 import type { CallStatus } from '../lib/foodhub/notify/call-status';
 import { getRepo, type Doc } from '../lib/foodhub/repo';
-import { addScreen, getScreen, updateScreen, type Heartbeat, type ScreenPlatform } from '../lib/foodhub/screens';
+import { addScreen, getScreen, SCREENS, updateScreen, type Heartbeat, type ScreenPlatform } from '../lib/foodhub/screens';
 import { INCIDENTS, actOnIncident, getIncident, listIncidents, runWatch, saveWatchSettings, type WatchReport } from '../lib/foodhub/watch/engine';
 import { WATCH_BACKGROUND_COMPLETION_KEY, type Incident } from '../lib/foodhub/watch/types';
 
@@ -1814,6 +1814,76 @@ describe('Screen relay alerts without a console open', () => {
     await tick(9);
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${CALLS}.json`, expect.objectContaining({ method: 'POST' }));
     expect(await getIncident(incident.id)).toMatchObject({ level: 2 });
+  });
+
+  it('waits for the postponed first call after a screen binding read delayed the dispatch', async () => {
+    const { incident, screenId, tick } = await openScreenIncident(offlineScreen);
+    await saveWatchSettings({ screenAlertPhone: SHARED_PHONE }, OWNER);
+    const repo = getRepo();
+    const claim = repo.claimKv.bind(repo);
+    const read = repo.getDoc.bind(repo);
+    let destinationClaimed = false;
+    let postponed = false;
+    const reserve = vi.spyOn(repo, 'claimKv').mockImplementation(async (key, value) => {
+      const won = await claim(key, value);
+      if (won && key.startsWith(`watch:screen-voice:${incident.id}:`)) destinationClaimed = true;
+      return won;
+    });
+    const screenRead = vi.spyOn(repo, 'getDoc').mockImplementation(async (kind, id) => {
+      if (destinationClaimed && kind === SCREENS && id === screenId && !postponed) {
+        postponed = true;
+        await saveWatchSettings({ smsAfterMin: 9 }, OWNER);
+      }
+      return read(kind, id);
+    });
+    fetchMock.mockImplementation(async () => Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+    try {
+      await tick(1);
+      expect(postponed).toBe(true);
+      expect.soft(fetchMock).not.toHaveBeenCalled();
+      expect.soft(await repo.getKv(`watch:first-screen-call:${incident.id}`)).toBeNull();
+      expect.soft(await getIncident(incident.id)).toMatchObject({ level: 0 });
+    } finally {
+      screenRead.mockRestore();
+      reserve.mockRestore();
+    }
+
+    await tick(8);
+    expect.soft(fetchMock).not.toHaveBeenCalled();
+    await tick(9);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await readOutbox()).toMatchObject([{ incidentId: incident.id, purpose: 'alert_shared_screen', ok: true, ref: CALL_SID }]);
+  });
+
+  it('preserves a postponed manager stage when the last eligible profile disappears during the read', async () => {
+    const { incident, second, tick } = await prepareManagerVoice('owner');
+    const repo = getRepo();
+    const read = repo.getUser.bind(repo);
+    let postponed = false;
+    const profile = vi.spyOn(repo, 'getUser').mockImplementation(async (username) => {
+      if (username === second.username && !postponed) {
+        postponed = true;
+        await saveWatchSettings({ callAfterMin: 9 }, OWNER);
+        await repo.saveUser({ ...second, active: false });
+      }
+      return read(username);
+    });
+    try {
+      await tick(2);
+      expect(postponed).toBe(true);
+      expect.soft(await repo.getKv(`watch:screen-stage:${incident.id}:2`)).toBeNull();
+      expect.soft(await getIncident(incident.id)).toMatchObject({ level: 1 });
+    } finally {
+      profile.mockRestore();
+    }
+
+    await repo.saveUser({ ...second, active: true });
+    fetchMock.mockResolvedValueOnce(Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+    await tick(8);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await tick(9);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await readOutbox()).toMatchObject([{ incidentId: incident.id, purpose: 'alert', ok: true, ref: CALL_SID }]);
   });
 
   it('keeps a manager call receipt and stops the next call when Watchtower is switched off in flight', async () => {

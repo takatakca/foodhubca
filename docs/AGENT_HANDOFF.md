@@ -2,9 +2,9 @@
 
 Watchtower relit le délai de chaque palier avant et après sa réservation, puis avant chaque envoi destiné à une alerte d’écran ou de tablette hors ligne. Si le propriétaire prolonge le délai pendant une réservation, Watchtower libère le palier dont aucun envoi n’a commencé. Une demande déjà partie conserve son reçu, sa destination réservée et l’attribution à la cuisine de l’incident.
 
-Quatre régressions reproduites sur `81feb1b` couvrent le premier appel commun, la voix du gérant, la voix du propriétaire et un palier de gérant sans destinataire au moment du changement. Les 208 essais ciblés utilisent une téléphonie simulée. Le résultat de l’appel marchand reste suivi dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+Quatre régressions reproduites sur `81feb1b` couvrent le premier appel commun, la voix du gérant, la voix du propriétaire et un palier de gérant sans destinataire au moment du changement. Deux régressions supplémentaires couvrent le report pendant la lecture de la liaison d’écran et pendant la disparition du dernier profil admissible. Le passage conserve les contrôles finaux d’état de l’alerte et de la cuisine. Les 210 essais ciblés utilisent une téléphonie simulée. Le résultat de l’appel marchand reste suivi dans [#46](https://github.com/takatakca/foodhubca/issues/46).
 
-— signé Codex @ cloud · 2026-11-28 20:34 Montréal
+— signé Codex @ cloud · 2026-11-28 20:39 Montréal
 
 ## 2026-11-28 — Confirmation DoorDash interrompue après réception Clover
 

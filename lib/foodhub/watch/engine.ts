@@ -712,9 +712,17 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
     }
     return settings.supportPhones.map(normalizePhone).filter((phone): phone is string => Boolean(phone));
   };
+  const readDispatchSettings = async () => {
+    if (!screenAlert) return s;
+    const settings = await readScreenSettings();
+    if (!settings || !screenEscalationAllowed(i, settings, readTime(), stage?.level ?? 1)
+      || !(await mayNotify()) || !(await mayContinue(true))) return null;
+    // Incident and device reads can wait while the owner changes the deadline or destination.
+    return readScreenSettings();
+  };
   const maySend = async (verifyDestination?: (settings: WatchSettings) => boolean, supportPhone?: string): Promise<'send' | 'recipient-removed' | 'stopped'> => {
     // Read the policy before the final incident and device checks, which still catch an acknowledgement or move.
-    const settings = screenAlert ? await readScreenSettings() : s;
+    const settings = await readDispatchSettings();
     if (!settings || (screenAlert && !screenEscalationAllowed(i, settings, readTime(), stage?.level ?? 1))
       || !(await mayNotify()) || !(await mayContinue(true)) || (verifyDestination && !verifyDestination(settings))) {
       // Once a provider request starts, its claim must not be replayed.
@@ -969,6 +977,13 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
         }
         if (outcome === 'stopped') return changed;
         if (outcome === 'attempted') attempted = true;
+      }
+      if (screenAlert && !attempted) {
+        const settings = await readScreenSettings();
+        if (!settings || !screenEscalationAllowed(i, settings, readTime(), 2)) {
+          await resetUnstartedStage();
+          return changed;
+        }
       }
       if (!deviceAlert) advance(2, permission);
     }

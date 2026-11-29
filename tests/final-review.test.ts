@@ -1,5 +1,6 @@
 // Release 1.4.0 review follow-ups: the behaviours the adversarial review found untested.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as cloverSettlement from '../lib/foodhub/clover-settle';
 import { basicOwner, clientIp, resetThrottle } from '../lib/foodhub/session';
 import { acceptNeedsClover, allowedActions, applyExternalStatus, processIncomingOrder } from '../lib/foodhub/pipeline';
 import { readPending } from '../lib/foodhub/courier';
@@ -63,8 +64,17 @@ describe('never accept an order Clover did not receive', () => {
   });
 });
 
-describe('auto-complete respects scheduled orders and never sweeps ancient ones', () => {
+describe('auto-complete respects the current kitchen order', () => {
   beforeEach(() => { process.env.FOODHUB_FORCE_MEMORY = 'true'; (globalThis as any).__foodhubMem = undefined; delete process.env.FOODHUB_AUTO_COMPLETE_MIN; });
+  afterEach(() => vi.restoreAllMocks());
+
+  async function insertAccepted(ext: string, createdAt: number, timeline: StoredOrder['timeline'] = {}) {
+    const repo = getRepo();
+    const { order: o } = await repo.insertOrderIfNew(incoming(ext, { createdAt: new Date(createdAt).toISOString() }));
+    await repo.updateOrder(o.id, { status: 'accepted', timeline });
+    return o.id;
+  }
+
   it('ages a scheduled order from its fire time, not its arrival', () => {
     const now = Date.now();
     const o = order({ createdAt: new Date(now - 5 * H).toISOString(), timeline: { fireAt: new Date(now - 1 * H).toISOString() } });
@@ -73,18 +83,79 @@ describe('auto-complete respects scheduled orders and never sweeps ancient ones'
   it('completes a 2-hour-old accepted order, keeps a waiting scheduled order and a 3-day-old one', async () => {
     const repo = getRepo();
     const now = Date.now();
-    const mk = async (ext: string, createdAt: number, timeline: StoredOrder['timeline'] = {}) => {
-      const { order: o } = await repo.insertOrderIfNew({ ...incoming(ext, { createdAt: new Date(createdAt).toISOString() }) });
-      await repo.updateOrder(o.id, { status: 'accepted', timeline });
-      return o.id;
-    };
-    const stale = await mk('stale', now - 2 * H);
-    const scheduled = await mk('sched', now - 3 * H, { fireAt: new Date(now + 2 * H).toISOString(), scheduledFor: new Date(now + 2.5 * H).toISOString() });
-    const ancient = await mk('ancient', now - 72 * H);
+    const stale = await insertAccepted('stale', now - 2 * H);
+    const scheduled = await insertAccepted('sched', now - 3 * H, { fireAt: new Date(now + 2 * H).toISOString(), scheduledFor: new Date(now + 2.5 * H).toISOString() });
+    const ancient = await insertAccepted('ancient', now - 72 * H);
     expect(await autoCompleteOldOrders(now)).toBe(1);
     expect((await repo.getOrder(stale))?.status).toBe('completed');
     expect((await repo.getOrder(scheduled))?.status).toBe('accepted');
     expect((await repo.getOrder(ancient))?.status).toBe('accepted');
+  });
+  it('preserves a provider cancellation after listing and finishes the other order', async () => {
+    const repo = getRepo();
+    const now = Date.now();
+    const cancelled = await insertAccepted('dd-cancel-during-sweep', now - 2 * H);
+    const unaffected = await insertAccepted('dd-complete-during-sweep', now - 2 * H);
+    const listOrders = repo.listOrders.bind(repo);
+    vi.spyOn(repo, 'listOrders').mockImplementationOnce(async (filter) => {
+      const orders = await listOrders(filter);
+      await applyExternalStatus('doordash', 'dd-cancel-during-sweep', 'cancelled', { event: 'order.cancel' });
+      return orders;
+    });
+    const settle = vi.spyOn(cloverSettlement, 'settleInClover');
+
+    expect(await autoCompleteOldOrders(now)).toBe(1);
+    expect(await repo.getOrder(cancelled)).toMatchObject({ status: 'cancelled', timeline: { cancelledAt: expect.any(String) } });
+    expect((await repo.listEvents(cancelled)).map((event) => event.type)).not.toContain('auto_completed');
+    expect(await repo.getOrder(unaffected)).toMatchObject({ status: 'completed' });
+    expect(settle.mock.calls.map(([o]) => [o?.id, o?.status])).toEqual([[cancelled, 'cancelled'], [unaffected, 'completed']]);
+  });
+  it('rechecks new holds and scheduled fire times from the current timeline', async () => {
+    const repo = getRepo();
+    const now = Date.now();
+    const held = await insertAccepted('dd-held-during-sweep', now - 2 * H);
+    const rescheduled = await insertAccepted('dd-rescheduled-during-sweep', now - 2 * H);
+    const listOrders = repo.listOrders.bind(repo);
+    const fireAt = new Date(now + H).toISOString();
+    vi.spyOn(repo, 'listOrders').mockImplementationOnce(async (filter) => {
+      const orders = await listOrders(filter);
+      await repo.patchOrder(held, { inactiveKitchenHold: true });
+      await repo.patchOrder(rescheduled, { fireAt });
+      return orders;
+    });
+
+    expect(await autoCompleteOldOrders(now)).toBe(0);
+    expect(await repo.getOrder(held)).toMatchObject({ status: 'accepted', timeline: { inactiveKitchenHold: true } });
+    expect(await repo.getOrder(rescheduled)).toMatchObject({ status: 'accepted', timeline: { fireAt } });
+    expect(await repo.listEvents(held)).toEqual([]);
+    expect(await repo.listEvents(rescheduled)).toEqual([]);
+  });
+  it('counts one completion and settles once when two passes see the same order', async () => {
+    const repo = getRepo();
+    const now = Date.now();
+    const id = await insertAccepted('dd-concurrent-sweeps', now - 2 * H);
+    const settle = vi.spyOn(cloverSettlement, 'settleInClover');
+
+    const counts = await Promise.all([autoCompleteOldOrders(now), autoCompleteOldOrders(now)]);
+
+    expect(counts.sort()).toEqual([0, 1]);
+    expect((await repo.listEvents(id)).filter((event) => event.type === 'auto_completed')).toHaveLength(1);
+    expect(settle).toHaveBeenCalledTimes(1);
+  });
+  it('passes no stale completion to Clover after a cancellation during event recording', async () => {
+    const repo = getRepo();
+    const now = Date.now();
+    const id = await insertAccepted('dd-cancel-before-settlement', now - 2 * H);
+    const addEvent = repo.addEvent.bind(repo);
+    vi.spyOn(repo, 'addEvent').mockImplementationOnce(async (...args) => {
+      await addEvent(...args);
+      await applyExternalStatus('doordash', 'dd-cancel-before-settlement', 'cancelled', { event: 'order.cancel' });
+    });
+    const settle = vi.spyOn(cloverSettlement, 'settleInClover');
+
+    expect(await autoCompleteOldOrders(now)).toBe(1);
+    expect(await repo.getOrder(id)).toMatchObject({ status: 'cancelled' });
+    expect(settle.mock.calls.map(([o]) => o?.status)).toEqual(['cancelled']);
   });
 });
 

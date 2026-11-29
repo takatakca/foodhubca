@@ -35,7 +35,7 @@ import { runOrderRecovery } from './recovery';
 import { getRepo } from './repo';
 import { startOfLocalDayMs } from './time';
 import { runWatch, type WatchReport } from './watch/engine';
-import type { ChannelKey, ChannelStore, PlatformState, PlatformStatus, StoredOrder } from './types';
+import type { ChannelKey, ChannelStore, OrderStatus, PlatformState, PlatformStatus, StoredOrder } from './types';
 
 export interface StoreSyncRow {
   storeId: string;
@@ -262,18 +262,30 @@ export async function autoCompleteOldOrders(now = Date.now()): Promise<number> {
   const minutes = Number(process.env.FOODHUB_AUTO_COMPLETE_MIN ?? 90);
   if (!(minutes > 0)) return 0;
   const repo = getRepo();
-  // Scheduled (advance) orders wait for their fire time: their age only starts counting from fireAt, never before.
-  const stale = (await repo.listOrders({ statuses: ['accepted', 'ready', 'dispatched'], limit: 1000 }))
-    .filter((o) => !o.timeline?.inactiveKitchenHold && !(o.timeline?.fireAt && Date.parse(o.timeline.fireAt) > now))
-    .filter((o) => now - autoCompleteBaseMs(o) > minutes * 60_000)
-    // Never sweep up ancient open orders (an upgrade, a long outage): only those expected done in the last 48 h.
-    .filter((o) => now - autoCompleteBaseMs(o) < 48 * 3600_000);
-  for (const o of stale) {
-    const done = await repo.patchOrder(o.id, { completedAt: o.timeline?.completedAt ?? new Date(now).toISOString() }, { status: 'completed' });
-    await repo.addEvent(o.id, 'auto_completed', { afterMinutes: minutes });
-    await settleInClover(done); // closes the Clover order as paid
+  const statuses: OrderStatus[] = ['accepted', 'ready', 'dispatched'];
+  const eligible = (order: StoredOrder) => {
+    const age = now - autoCompleteBaseMs(order);
+    // Scheduled orders age from their fire time. Leave ancient open orders for manual review.
+    return statuses.includes(order.status) && !order.timeline?.inactiveKitchenHold
+      && age > minutes * 60_000 && age < 48 * 3600_000;
+  };
+  const stale = (await repo.listOrders({ statuses, limit: 1000 })).filter(eligible);
+  let completed = 0;
+  for (const order of stale) {
+    const previousCompletion = order.timeline?.completedAt;
+    const completedAt = previousCompletion ?? new Date(now).toISOString();
+    const done = await repo.patchOrder(order.id, { completedAt }, { status: 'completed' },
+      (current) => eligible(current) && current.timeline?.completedAt === previousCompletion,
+      ['inactiveKitchenHold', 'fireAt', 'readyTarget', 'completedAt']);
+    if (!done) continue;
+    completed += 1;
+    await repo.addEvent(order.id, 'auto_completed', { afterMinutes: minutes });
+    const current = await repo.getOrder(order.id);
+    if (current?.status === 'completed' && current.timeline?.completedAt === completedAt && !current.timeline.inactiveKitchenHold) {
+      await settleInClover(current);
+    }
   }
-  return stale.length;
+  return completed;
 }
 
 export async function runSync(opts: { trigger?: string; force?: boolean } = {}): Promise<{ ran: boolean; reason?: string; report: SyncReport | null }> {

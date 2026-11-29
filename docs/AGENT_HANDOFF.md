@@ -1,3 +1,11 @@
+## 2026-11-28 — Clôture automatique des commandes de cuisine
+
+Le passage vérifie le statut, l’âge et la retenue à partir de la commande courante. L’écriture compare aussi les champs de planification et de retenue. Une annulation, une clôture manuelle ou une nouvelle retenue enregistrée pendant le passage conserve son effet. Seule la clôture enregistrée compte dans le rapport. Le passage relit ensuite la commande avant de transmettre la clôture à Clover.
+
+Les essais en mémoire reproduisent quatre régressions sur la version servie et sur l’assemblage `39ccb77`. Les commandes anciennes gardent la fenêtre de clôture existante. Le contrôle de l’affichage et du ticket en cuisine reste suivi dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Liaison Uber pendant le relevé des commandes manquées
 
 Le relevé automatique revérifie la liaison, la cuisine et la caisse après les lectures fournisseur et avant d’utiliser la commande. Un changement de routage empêche la création Clover ou la confirmation Uber encore à venir. Si Clover a déjà confirmé la création, le reçu reste lié à sa caisse d’origine et la commande passe à vérifier avant impression ou confirmation. Un passage ultérieur relit les magasins à partir de leur configuration courante. Les avis signés ordinaires et les annulations des commandes déjà reçues gardent leur parcours.

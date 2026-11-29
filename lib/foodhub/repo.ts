@@ -158,8 +158,9 @@ export interface FoodHubRepo {
    * (courier webhook + operator click, auto-complete + cancel) do not overwrite each other's timeline fields.
    * Supabase: optimistic concurrency on updated_at with one retry; memory: read-merge-write.
    * A guard applies to each fresh snapshot and disables the final unconditional write.
+   * Compare any supplied scalar timeline fields in the same write to catch same-millisecond edits.
    */
-  patchOrder(id: string, timeline: OrderTimeline, extra?: Partial<StoredOrder>, guard?: (order: StoredOrder) => boolean): Promise<StoredOrder | null>;
+  patchOrder(id: string, timeline: OrderTimeline, extra?: Partial<StoredOrder>, guard?: (order: StoredOrder) => boolean, compareTimeline?: readonly (keyof OrderTimeline)[]): Promise<StoredOrder | null>;
   listOrders(filter?: OrderFilter): Promise<StoredOrder[]>;
   addEvent(orderId: string, type: string, detail?: Record<string, unknown>): Promise<void>;
   listEvents(orderId: string): Promise<OrderEvent[]>;
@@ -1244,7 +1245,7 @@ function supabaseRepo(): FoodHubRepo {
       const data = must(res);
       return data ? rowToOrder(data) : null;
     },
-    async patchOrder(id, timeline, extra = {}, guard) {
+    async patchOrder(id, timeline, extra = {}, guard, compareTimeline = []) {
       // Optimistic concurrency: write only if nobody changed the row since we read it; re-read and retry once.
       for (let attempt = 0; attempt < 2; attempt++) {
         const cur = await repo.getOrder(id);
@@ -1252,7 +1253,15 @@ function supabaseRepo(): FoodHubRepo {
         const row: Row = { ...orderToRow({ ...extra, timeline: { ...(cur.timeline ?? {}), ...timeline } }), updated_at: nowIso() };
         const update = db.from('fh_orders').update(row).eq('id', id).eq('updated_at', cur.updatedAt);
         // Status may change within the same timestamp even though the revision check still matches.
-        if (guard) update.eq('status', cur.status);
+        if (guard) {
+          update.eq('status', cur.status);
+          for (const field of compareTimeline) {
+            const value = cur.timeline?.[field];
+            const column = `timeline->>${field}`;
+            if (value == null) update.is(column, null);
+            else update.eq(column, String(value));
+          }
+        }
         const res = await update.select('*').maybeSingle();
         const data = must(res);
         if (data) return rowToOrder(data);

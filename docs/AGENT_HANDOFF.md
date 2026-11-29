@@ -1,3 +1,11 @@
+## 2026-11-28 — Liaison de première réception DoorDash
+
+Une commande DoorDash directe issue d’un avis signé garde la cuisine et la caisse choisies par sa liaison initiale. Food Hub relit cette liaison avant la création Clover, après l’enregistrement du reçu et avant chaque envoi de confirmation. Une liaison changée ou invérifiable met la commande à vérifier, retire la reprise Clover planifiée et garde le reçu déjà obtenu dans sa cuisine d’origine. Un avis de confirmation dont le résultat est connu reste enregistré. La liste et le rejeu de l’avis retenu respectent la portée de la cuisine enregistrée.
+
+Sur `36b2587`, quatre essais reproduisent la création après déplacement, la confirmation ou l’impression après déplacement, la confirmation après désactivation et la répétition lors d’une réponse ambiguë. Les 249 essais ciblés sur le correctif utilisent des fournisseurs simulés. Le contrôle couvre cette première réception directe. La reprise héritée d’une interruption avant la mise à vérifier conserve son comportement. Le SHA servi précédent conserve la commande et le reçu. Son planificateur peut encore relancer l’impression d’un reçu planifié retenu après changement de caisse dans la même cuisine. La réception marchande reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Réception durable du relevé final Skip
 Le relevé final signé entre dans la boîte de réception avant la réponse HTTP 200 de Food Hub. Une écriture indisponible produit une réponse de reprise. L’identifiant du relevé conserve son premier enregistrement quand Skip le redélivre. Le rejeu exige la commande et le magasin exacts, conserve l’attribution à la cuisine d’origine et applique la correction financière avec sa trace. Une correction reçue plus tard demeure prioritaire après un rejeu. Les lignes préparées et l’état de la commande sont conservés.
 

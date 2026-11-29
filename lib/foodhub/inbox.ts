@@ -25,7 +25,7 @@ import { isViaClover } from './adapters/via-clover';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { deadlineFor, ORDER_DEADLINE_MIN } from './deadline';
 import { e2eHookMs } from './e2e-hooks';
-import { DoorDashCloverReceiptNeedsReview, DoorDashIntakePending } from './order-retry';
+import { DOORDASH_INTAKE_ROUTE_REVIEW, DoorDashCloverReceiptNeedsReview, DoorDashIntakePending, DoorDashIntakeRouteNeedsReview } from './order-retry';
 import { getRepo } from './repo';
 import type { ChannelKey, NormalizedOrder } from './types';
 import { UBER_SIGNED_IDENTITY_MISMATCH, UberSignedOrderIdentityMismatch } from './uber-review';
@@ -127,8 +127,10 @@ async function storeLocations(): Promise<Map<string, string>> {
   return new Map((await getRepo().listStores()).map((s) => [`${s.channel}:${s.channelStoreId}`, s.locationCode]));
 }
 
-/** A scoped manager sees a Skip status notice in the recorded kitchen, or an unprocessed backup via its mapped store. */
-async function visibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body'>, locations: string[], where: Map<string, string>): Promise<boolean> {
+type ScopedInboxEntry = Pick<InboxEntry, 'channel' | 'kind' | 'body' | 'orderId' | 'lastError'>;
+
+/** Notices tied to an existing order can be limited to its recorded kitchen rather than a later mapping. */
+async function visibleTo(e: ScopedInboxEntry, locations: string[], where: Map<string, string>): Promise<boolean> {
   if (e.kind === 'relay_cancel') {
     const notice = parseRelayStatus(e.body);
     const order = notice?.channel === e.channel && await getRepo().findOrder(e.channel, notice.externalOrderId);
@@ -146,6 +148,11 @@ async function visibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body'>, locat
     return Boolean(order?.channelStoreId === String(final.posLocationId) && order.locationCode && locations.includes(order.locationCode));
   }
   const store = inboxStoreRef(e);
+  if (e.kind === 'doordash' && e.lastError === DOORDASH_INTAKE_ROUTE_REVIEW) {
+    const order = e.orderId ? await getRepo().getOrder(e.orderId) : null;
+    return Boolean(order?.channel === 'doordash' && !order.viaHub && !order.viaPos && order.channelStoreId === store
+      && order.locationCode && locations.includes(order.locationCode));
+  }
   if (e.kind === 'skip_backup') {
     const body = e.body as { order?: { orderId?: unknown } } | null;
     const ref = body?.order?.orderId;
@@ -288,6 +295,8 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
   if (!entry) return null;
   const terminal = entry.status === 'done' || entry.status === 'refused';
   if (terminal && !opts.replayBy) return entry;
+  if (!opts.replayBy && entry.kind === 'doordash' && entry.status === 'failed' && !entry.nextAt
+    && entry.lastError === DOORDASH_INTAKE_ROUTE_REVIEW) return entry;
   if (!opts.replayBy && entry.kind === 'uber' && entry.status === 'failed' && !entry.nextAt
     && entry.lastError === UBER_SIGNED_IDENTITY_MISMATCH) return entry;
   if (uberOrderIntakeUsesClover(entry)) {
@@ -321,7 +330,9 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
     }
     return done;
   } catch (error) {
-    if (error instanceof DoorDashCloverReceiptNeedsReview) return handToPerson({ ...started, orderId: error.orderId }, error.message);
+    if (error instanceof DoorDashCloverReceiptNeedsReview || error instanceof DoorDashIntakeRouteNeedsReview) {
+      return handToPerson({ ...started, orderId: error.orderId }, error.message);
+    }
     if (error instanceof UberSignedOrderIdentityMismatch) return handToPerson(started, error.message);
     const reason = error instanceof Error ? error.message : String(error);
     const nextS = retryDelaysS()[started.attempts - 1];
@@ -407,7 +418,7 @@ export async function inboxSummary(opts: { now?: number; withBodies?: boolean; l
 }
 
 /** Can a viewer limited to `locations` (empty = all) see / replay this entry or payload? */
-export async function inboxVisibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body'>, locations: string[] | undefined): Promise<boolean> {
+export async function inboxVisibleTo(e: ScopedInboxEntry, locations: string[] | undefined): Promise<boolean> {
   return !locations?.length || visibleTo(e, locations, await storeLocations());
 }
 

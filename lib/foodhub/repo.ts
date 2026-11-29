@@ -20,7 +20,15 @@ export interface OrderFilter {
 export interface ActivityFilter { limit?: number; since?: string; until?: string; kinds?: ActivityKind[]; locationCodes?: string[] }
 /** Generic document store (payout lines, statement imports, reconciliation cases, ledger approvals…). */
 export interface Doc<T = Record<string, unknown>> { id: string; key?: string | null; at?: string | null; data: T }
-export interface DocFilter { since?: string; until?: string; keys?: string[]; ids?: string[]; kinds?: string[]; statuses?: string[]; locationCode?: string; limit?: number }
+export interface DocFilter {
+  since?: string; until?: string; keys?: string[]; ids?: string[]; kinds?: string[]; statuses?: string[];
+  /** Inclusive lower bound for a document's UTC ISO resolution timestamp. */
+  resolvedSince?: string;
+  locationCode?: string;
+  /** Any of these locations or a document without a location. */
+  locationCodes?: string[];
+  limit?: number;
+}
 type InboxDueFilter = { interruptedAt: string; retryAt: string; limit: number };
 
 const INBOX_INTERRUPTED = ['received', 'processing'];
@@ -1016,8 +1024,15 @@ const memoryRepo: FoodHubRepo = {
     }) : [...col.values()]) as Doc<T>[] : [];
     if (filter.since) list = list.filter((d) => (d.at ?? '') >= filter.since!);
     if (filter.until) list = list.filter((d) => (d.at ?? '') < filter.until!);
+    const resolvedSince = filter.resolvedSince;
+    if (resolvedSince) list = list.filter(({ data }) => ((data as { resolvedAt?: string } | null)?.resolvedAt ?? '') >= resolvedSince);
     if (filter.keys?.length) list = list.filter((d) => d.key && filter.keys!.includes(d.key));
     if (filter.locationCode !== undefined) list = list.filter((d) => (d.data as { locationCode?: string } | null)?.locationCode === filter.locationCode);
+    const locationCodes = filter.locationCodes;
+    if (locationCodes?.length) list = list.filter(({ data }) => {
+      const code = (data as { locationCode?: string | null } | null)?.locationCode;
+      return !code || locationCodes.includes(code);
+    });
     if (filter.kinds?.length) list = list.filter((d) => filter.kinds!.includes((d.data as { kind: string }).kind));
     if (filter.statuses?.length) list = list.filter((d) => filter.statuses!.includes((d.data as { status: string }).status));
     list.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? '') || ((filter.keys?.length || filter.kinds?.length) ? a.id.localeCompare(b.id) : 0));
@@ -1137,11 +1152,12 @@ function rowToUser(r: Row): FoodHubUser {
 }
 
 // PostgREST's logical filters need quoted values for punctuation in document IDs and timestamps.
+const quotePostgrest = (value: string) => `"${value.replace(/[\\"]/g, '\\$&')}"`;
+
 function rowsAfter(column: 'created_at' | 'at', row: { at: string | null; id: string }, includeUndated = false): string {
-  const quote = (value: string) => `"${value.replace(/[\\"]/g, '\\$&')}"`;
-  const id = quote(row.id);
+  const id = quotePostgrest(row.id);
   if (row.at === null) return `and(${column}.is.null,id.gt.${id})`;
-  const at = quote(row.at);
+  const at = quotePostgrest(row.at);
   return `${column}.lt.${at},and(${column}.eq.${at},id.gt.${id})${includeUndated ? `,${column}.is.null` : ''}`;
 }
 
@@ -1538,10 +1554,15 @@ function supabaseRepo(): FoodHubRepo {
         if (after) q = q.or(rowsAfter('at', after, !filter.since && !filter.until));
         if (filter.since) q = q.gte('at', filter.since);
         if (filter.until) q = q.lt('at', filter.until);
+        if (filter.resolvedSince) q = q.gte('data->>resolvedAt', filter.resolvedSince);
         if (keys) q = q.in('key', keys.slice(0, 500));
         if (filter.kinds?.length) q = q.in('data->>kind', filter.kinds);
         if (filter.statuses?.length) q = q.in('data->>status', filter.statuses);
         if (filter.locationCode !== undefined) q = q.eq('data->>locationCode', filter.locationCode);
+        if (filter.locationCodes?.length) {
+          const codes = ['', ...filter.locationCodes].map(quotePostgrest).join(',');
+          q = q.or(`data->>locationCode.is.null,data->>locationCode.in.(${codes})`);
+        }
         if (filter.ids) q = q.in('id', filter.ids);
         const rows = (must(await q) ?? []) as Row[];
         out.push(...rows.map((r) => ({ id: r.id, key: r.key, at: r.at, data: r.data as T })));

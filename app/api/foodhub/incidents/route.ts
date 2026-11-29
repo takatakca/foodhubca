@@ -24,6 +24,7 @@ export const GET = withPerm('view', async (req, _ctx, actor) => {
     status,
     since: new Date(Date.now() - days * 86400_000).toISOString(),
     locationCodes: scopeFilter(actor, list(q.get('locations'))),
+    includeOlderScreenIncidents: true,
   });
   return ok({ incidents });
 });

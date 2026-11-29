@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AlertsView } from '../app/(console)/alerts/alerts-view';
 import { GET } from '../app/api/foodhub/incidents/route';
 import { hashPassword } from '../lib/foodhub/auth';
+import { buildPulse } from '../lib/foodhub/pulse';
 import { getRepo } from '../lib/foodhub/repo';
 import { INCIDENTS } from '../lib/foodhub/watch/engine';
 import type { Incident } from '../lib/foodhub/watch/types';
@@ -41,12 +42,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function doc(id: string, { age = 1, locationCode = 'TEST_A', status = 'open', title = 'Unrelated open alert' }: {
-  age?: number; locationCode?: string; status?: Incident['status']; title?: string;
+function doc(id: string, { age = 1, locationCode = 'TEST_A', status = 'open', kind = 'device_offline', title = 'Unrelated open alert' }: {
+  age?: number; locationCode?: string; status?: Incident['status']; kind?: Incident['kind']; title?: string;
 } = {}) {
   const at = new Date(START - age).toISOString();
   const data: Incident = {
-    id, key: `device_offline:${id}`, kind: 'device_offline', severity: 'critical', status,
+    id, key: `${kind}:${id}`, kind, severity: 'critical', status,
     title, titleEn: title, locationCode, openedAt: at, updatedAt: at, lastSeenAt: at, level: 1, steps: [], count: 1,
   };
   return { id, key: data.key, at, data };
@@ -89,6 +90,54 @@ it('preserves exact lookup authorization, location, status, age and private rese
   ]) {
     expect(await (await get(query, 'manager')).json()).toMatchObject({ incidents: [] });
   }
+});
+
+it('lists older active screen incidents in the permitted kitchen and keeps closed history bounded', async () => {
+  const repo = getRepo();
+  const age = 33 * DAY;
+  const tablet = doc(TARGET, { age });
+  const otherKitchen = doc('other-kitchen', { age, locationCode: 'TEST_B' });
+  const snoozed = doc('snoozed-screen', { age, kind: 'screen_waiting', status: 'snoozed' });
+  const recent = doc('recent-screen', { kind: 'screen_down' });
+  const closed = doc('closed-screen', { age, status: 'resolved' });
+  closed.data.resolvedAt = new Date(START - 32 * DAY).toISOString();
+  const recentlyClosed = doc('recently-closed-screen', { age, status: 'resolved' });
+  recentlyClosed.data.resolvedAt = new Date(START - DAY).toISOString();
+  const otherKind = doc('old-clover', { age, kind: 'pos_failed' });
+  const closedOtherKind = doc('old-closed-clover', { age, kind: 'pos_failed', status: 'resolved' });
+  closedOtherKind.data.resolvedAt = recentlyClosed.data.resolvedAt;
+  const foreign = Array.from({ length: 500 }, (_, n) => doc(`foreign-${n}`, { age: 32 * DAY, locationCode: 'TEST_B' }));
+  await repo.putDocs(INCIDENTS, [tablet, otherKitchen, snoozed, recent, closed, recentlyClosed, otherKind, closedOtherKind, ...foreign]);
+  await repo.saveUser({ username: 'manager', name: 'Synthetic manager', role: 'manager', locations: ['TEST_A'], active: true, passwordHash: hashPassword(PASSWORD) });
+
+  const oldTabletLink = await (await get(`days=30&id=${tablet.id}`, 'manager')).json();
+  expect.soft(oldTabletLink.incidents).toMatchObject([{ id: tablet.id, status: 'open' }]);
+  expect.soft((await (await get('days=3', 'manager')).json()).incidents.map((incident: Incident) => incident.id).sort())
+    .toEqual([recent.id, snoozed.id, tablet.id, recentlyClosed.id].sort());
+  for (const query of ['days=3&status=resolved', `days=30&id=${recentlyClosed.id}`]) {
+    expect.soft(await (await get(query, 'manager')).json()).toMatchObject({ incidents: [{ id: recentlyClosed.id, status: 'resolved' }] });
+  }
+  for (const query of [`days=30&id=${closed.id}`, `days=30&id=${otherKitchen.id}`, `days=30&status=resolved&id=${tablet.id}`]) {
+    expect(await (await get(query, 'manager')).json()).toMatchObject({ incidents: [] });
+  }
+  expect((await get(`days=30&id=${tablet.id}`, null)).status).toBe(401);
+});
+
+it('counts an older active tablet in the scoped bell alongside recent alerts', async () => {
+  const age = 33 * DAY;
+  const old = doc(TARGET, { age, status: 'acknowledged' });
+  const recent = doc('recent');
+  await getRepo().putDocs(INCIDENTS, [old, recent,
+    doc('foreign-kitchen', { age, locationCode: 'TEST_B' }),
+    doc('old-closed', { age, status: 'resolved' }),
+    doc('old-snoozed', { age, status: 'snoozed' }),
+  ]);
+
+  const { incidents } = await buildPulse({ locationCodes: ['TEST_A'], now: START });
+  expect(incidents).toMatchObject({
+    open: 2, critical: 2,
+    top: [{ id: recent.id, status: 'open' }, { id: old.id, status: 'acknowledged' }],
+  });
 });
 
 it('opens the closed tab and expands its timeline when arriving from the incident link', () => {

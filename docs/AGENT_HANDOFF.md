@@ -1,3 +1,11 @@
+## 2026-11-28 — Visibilité des alertes d’écran en cours
+
+Dans Alertes, les incidents actifs de tablette hors ligne, d’écran hors ligne ou de commande en attente sur un écran restent visibles avec leur lien direct après la fenêtre d’historique. La cloche conserve les mêmes états et la portée de cuisine. Un incident mis en sourdine reste accessible dans Alertes. Les alertes d’écran fermées récemment restent dans la fenêtre d’historique depuis leur résolution. Le lien direct permet au propriétaire de retrouver le reçu d’appel associé à l’incident pour la vérification [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+Les essais locaux couvrent une alerte de 33 jours, l’accès d’un gérant limité à sa cuisine devant 500 incidents d’une autre cuisine, une alerte active en sourdine, une résolution récente et le compteur de la cloche. Deux tests reproduisent la perte de visibilité sur `81feb1b`. Les 188 essais ciblés réussissent avec le correctif.
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Confirmation DoorDash interrompue après réception Clover
 
 Après une interruption, un rejeu conserve dans la boîte de réception la commande DoorDash directe déjà liée à sa caisse Clover lorsque la décision automatique reste en attente. Il associe le reçu à la commande et demande de vérifier son statut chez DoorDash et sur la caisse d’origine avant de confirmer ou de réimprimer. Le rejeu conserve la référence et ne crée ni commande Clover, ni ticket, ni confirmation DoorDash. L’intention automatique est enregistrée avec le reçu. Une erreur de transport ou une réponse HTTP 5xx laisse l’issue à vérifier. Les anciens reçus sans cette information gardent leur traitement habituel.

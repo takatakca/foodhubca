@@ -1,3 +1,11 @@
+## 2026-11-29 — Retrouver l’issue vérifiée d’un appel Watchtower
+
+Le contrôle explicite du reçu affiche immédiatement l’issue terminale enregistrée et son heure de vérification. Le journal Messages envoyés retrouve cette preuve liée au même reçu pour le propriétaire à périmètre global. L’historique relit la preuve enregistrée, avec le même périmètre que la consultation du reçu et sans lecture du fournisseur. Un statut transitoire permet de relancer la consultation. Le statut « Appel terminé » indique que la réponse humaine reste à confirmer.
+
+Le scénario de régression couvre l’état transitoire, la relecture du reçu, les sessions à portée limitée et le remplacement de la référence fournisseur. La preuve marchande suit la checklist. [#46](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé Codex @ cloud · 2026-11-29
+
 ## 2026-11-29 — Conserver les fiches historiques DoorDash à rapprocher
 
 Une liaison locale peut coexister avec plusieurs fiches historiques de la même marque et de la même cuisine. Le compteur les présente par provenance et le tableau de bord signale le nombre de fiches à rapprocher. Le total des magasins et la conduite opérationnelle continuent de s’appuyer sur la liaison enregistrée. Les fiches suivent les cuisines permises et la séparation des organisations.

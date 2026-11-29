@@ -25,6 +25,7 @@ export interface OutboxEntry {
   id: string; at: string; channel: MessageChannel; to: string; purpose: string; ok: boolean; skipped?: boolean; uncertain?: boolean;
   message: string; ref?: string; incidentId?: string; orderId?: string; by?: string; preview?: string;
 }
+export type OutboxHistoryEntry = OutboxEntry & { outcome?: WatchtowerCallOutcome };
 
 export const OUTBOX = 'messages';
 const CALL_OUTCOMES = 'watchtower_call_outcomes';
@@ -252,7 +253,7 @@ export async function listWatchtowerCallOutcomes(entries: Doc<OutboxEntry>[]): P
 }
 
 /** On owner request, verify one recorded call. Retain only provider-confirmed terminal outcomes. */
-export async function lookupWatchtowerCall(id: string): Promise<{ status: CallStatus } | { error: 'not_found' | 'not_configured' | 'unavailable' }> {
+export async function lookupWatchtowerCall(id: string): Promise<{ status: CallStatus; outcome?: WatchtowerCallOutcome } | { error: 'not_found' | 'not_configured' | 'unavailable' }> {
   const repo = getRepo();
   const binding = watchtowerCallBinding(await repo.getDoc<OutboxEntry>(OUTBOX, id));
   if (!binding) return { error: 'not_found' };
@@ -261,7 +262,7 @@ export async function lookupWatchtowerCall(id: string): Promise<{ status: CallSt
   try {
     const stored = async () => visibleOutcome((await repo.getDoc<WatchtowerCallOutcome>(CALL_OUTCOMES, proofId))?.data);
     const saved = await stored();
-    if (saved) return { status: saved.status };
+    if (saved) return { status: saved.status, outcome: saved };
     if (!process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_AUTH_TOKEN) return { error: 'not_configured' };
     const response = await timedFetch(twilioUrl(`Calls/${sid}.json`), {
       method: 'GET',
@@ -279,11 +280,16 @@ export async function lookupWatchtowerCall(id: string): Promise<{ status: CallSt
     const inserted = await repo.insertDocIfAbsent(CALL_OUTCOMES, proof).catch(() => false);
     // A concurrent check or a lost write response can leave the one authoritative proof already stored.
     const outcome = inserted ? proof.data : await stored();
-    if (outcome) return { status: outcome.status };
+    if (outcome) return { status: outcome.status, outcome };
   } catch { /* Timeout, network errors and malformed responses all have the same public result. */ }
   return { error: 'unavailable' };
 }
 
-export async function listOutbox(limit = 200): Promise<OutboxEntry[]> {
-  return (await getRepo().listDocs<OutboxEntry>(OUTBOX, { limit })).map((d) => d.data);
+export async function listOutbox(limit = 200, { includeCallOutcomes = false } = {}): Promise<OutboxHistoryEntry[]> {
+  const entries = await getRepo().listDocs<OutboxEntry>(OUTBOX, { limit });
+  const outcomes = includeCallOutcomes ? await listWatchtowerCallOutcomes(entries).catch(() => null) : null;
+  return entries.map(({ id, data }) => {
+    const outcome = outcomes?.get(id);
+    return outcome ? { ...data, outcome } : data;
+  });
 }

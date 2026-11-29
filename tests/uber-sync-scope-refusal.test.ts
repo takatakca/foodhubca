@@ -29,6 +29,7 @@ beforeEach(async () => {
   vi.stubEnv('FOODHUB_FORCE_MEMORY', 'true');
   vi.stubEnv('FOODHUB_RETRY_TIMER', 'off');
   vi.stubEnv('FOODHUB_MEV', 'off');
+  vi.stubEnv('FOODHUB_VIA_CLOVER', '');
   vi.stubEnv('LIVE_CONNECTORS_GLOBAL_ENABLED', 'false');
   vi.stubEnv('CLOVER_MERCHANT_ID', undefined);
   vi.stubEnv('CLOVER_MERCHANT_TOKENS', undefined);
@@ -110,6 +111,7 @@ describe('Uber OAuth scope refusal in status sync', () => {
   it('uses one app token attempt per sync, preserves the saved states and retries next run', async () => {
     const failed = await runSync({ force: true, trigger: 'test-scope-refusal' });
     expect(failed.ran).toBe(true);
+    expect(failed.report?.uberMissed).toEqual({ recovered: 0, coverage: { mode: 'disabled' } });
     expect(tokenScopes).toEqual([READ_SCOPE]);
     expect(uberReads).toEqual([]);
     expect(doordashReads).toEqual([DOORDASH_STORE]);
@@ -132,6 +134,36 @@ describe('Uber OAuth scope refusal in status sync', () => {
     expect(recovered.report?.platformErrors?.uber_eats).toBeUndefined();
     expect((await getRepo().getStore(storesBefore[0].id))).toMatchObject({ online: true, pausedUntil: null, meta: { platformStatus: { state: 'online' } } });
     expect(unexpected).toEqual([]);
+  });
+
+  it('persists the mapped and eligible counts when direct intake has no proof of Food Hub order management', async () => {
+    vi.stubEnv('LIVE_CONNECTORS_GLOBAL_ENABLED', 'true');
+
+    const result = await runSync({ force: true });
+    const uberMissed = {
+      recovered: 0,
+      coverage: { mode: 'direct', mappedStores: DIRECT_STORES + 1, locallyEligibleStores: 0, successfulCreatedOrdersReads: 0 },
+    };
+    expect(result.report?.uberMissed).toEqual(uberMissed);
+    expect((await lastSyncReport())?.uberMissed).toEqual(uberMissed);
+    expect(result.report?.platformErrors?.uber_eats).toMatch(/invalid_scope.*eats\.store/i);
+    expect(tokenScopes).toEqual([READ_SCOPE]);
+    expect(unexpected).toEqual([]);
+  });
+
+  it('keeps the recovery error without inventing counts when the local mapping read fails', async () => {
+    vi.stubEnv('LIVE_CONNECTORS_GLOBAL_ENABLED', 'true');
+    const repo = getRepo();
+    const listStores = repo.listStores.bind(repo);
+    const mappings = vi.spyOn(repo, 'listStores').mockImplementation((channel) => channel === 'uber_eats'
+      ? Promise.reject(new Error('Synthetic Uber mapping read failure')) : listStores(channel));
+    try {
+      const result = await runSync({ force: true });
+      expect(result.report?.uberMissed).toEqual({ recovered: 0, error: 'Synthetic Uber mapping read failure' });
+      expect(result.report?.platformErrors?.uber_eats).toMatch(/invalid_scope.*eats\.store/i);
+    } finally {
+      mappings.mockRestore();
+    }
   });
 
   it('keeps the default OAuth fallback for orders separate from status reads', async () => {

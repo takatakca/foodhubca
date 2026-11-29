@@ -67,7 +67,10 @@ describe('missed Uber order routing', () => {
   it.each([['list', 'disconnect'], ['detail', 'disconnect'], ['detail', 'remap']] as const)(
     'drops stale intake after the %s read and %s while still recovering the next store', async (changeAt, change) => {
       const { repo, calls } = await fixture(changeAt, change);
-      expect(await recoverMissedUberOrders(startedAt)).toEqual({ recovered: 1 });
+      expect(await recoverMissedUberOrders(startedAt)).toEqual({
+        recovered: 1,
+        coverage: { mode: 'direct', mappedStores: 2, locallyEligibleStores: 2, successfulCreatedOrdersReads: 2 },
+      });
       expect(await repo.findOrder('uber_eats', 'order-a')).toBeNull();
       expect(await repo.findOrder('uber_eats', 'order-b')).toMatchObject({ status: 'accepted', posOrderId: 'receipt-register-b' });
       expect(calls.filter((call) => call.startsWith('POST /v3/'))).toEqual(['POST /v3/merchants/register-b/atomic_order/orders']);
@@ -78,13 +81,13 @@ describe('missed Uber order routing', () => {
 
   it('keeps independent metadata changes eligible and uses the witnessed register', async () => {
     const { repo } = await fixture('detail', 'notes');
-    expect(await recoverMissedUberOrders(startedAt)).toEqual({ recovered: 2 });
+    expect(await recoverMissedUberOrders(startedAt)).toMatchObject({ recovered: 2 });
     expect(await repo.findOrder('uber_eats', 'order-a')).toMatchObject({ status: 'accepted', posOrderId: 'receipt-register-a' });
   });
 
   it('holds the local order when the mapping changes while preparing Clover', async () => {
     const { repo, calls } = await fixture('orderType', 'remap');
-    expect(await recoverMissedUberOrders(startedAt)).toEqual({ recovered: 2 });
+    expect(await recoverMissedUberOrders(startedAt)).toMatchObject({ recovered: 2 });
     const held = await repo.findOrder('uber_eats', 'order-a');
     expect(held).toMatchObject({ status: 'new', locationCode: 'NDG_MAIN', posError: expect.stringContaining('Verify the Uber link') });
     expect(held?.posOrderId).toBeUndefined();
@@ -95,7 +98,7 @@ describe('missed Uber order routing', () => {
 
   it('keeps a confirmed Clover receipt while withholding automatic acceptance after disconnect', async () => {
     const { repo, calls } = await fixture('receipt', 'disconnect');
-    expect(await recoverMissedUberOrders(startedAt)).toEqual({ recovered: 2 });
+    expect(await recoverMissedUberOrders(startedAt)).toMatchObject({ recovered: 2 });
     const held = await repo.findOrder('uber_eats', 'order-a');
     expect(held).toMatchObject({ status: 'new', posOrderId: 'receipt-register-a',
       timeline: { posMerchantId: 'register-a' }, channelError: expect.stringContaining('Verify the Uber link') });

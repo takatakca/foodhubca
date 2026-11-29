@@ -343,6 +343,25 @@ export async function runUberWebhook(id: string): Promise<boolean> {
   return (await runInboxEntry(id))?.status === 'done';
 }
 
+type UberMissedCoverage =
+  | { mode: 'disabled' | 'via_clover' }
+  | {
+    mode: 'direct';
+    mappedStores: number;
+    /** Mappings with local Food Hub order-manager evidence at selection time, before per-store revalidation. */
+    locallyEligibleStores: number;
+    /** Successful created-orders list reads, including empty lists, regardless of later order handling. */
+    successfulCreatedOrdersReads: number;
+  };
+
+export interface UberMissedReport {
+  recovered: number;
+  cancelled?: number;
+  error?: string;
+  /** Older reports and runs interrupted by an unexpected error may omit coverage. */
+  coverage?: UberMissedCoverage;
+}
+
 /**
  * Missed-order check (every sync): orders still waiting for an accept on Uber (created-orders) that never reached Food
  * Hub by webhook are fetched and run through the normal pipeline (Clover first, accept only after). Only for stores
@@ -350,12 +369,17 @@ export async function runUberWebhook(id: string): Promise<boolean> {
  * is live and direct — Clover and other integrations already take their own orders. The webhook gets a 60-second head
  * start, and orders past Uber's 11.5-minute window are left alone (Uber cancels them).
  */
-export async function recoverMissedUberOrders(now = Date.now()): Promise<{ recovered: number; cancelled?: number; error?: string }> {
-  if (!uberEatsAdapter.readiness().canSend) return { recovered: 0 };
+export async function recoverMissedUberOrders(now = Date.now()): Promise<UberMissedReport> {
+  if (!uberEatsAdapter.readiness().canSend) {
+    return { recovered: 0, coverage: { mode: isViaClover('uber_eats') ? 'via_clover' : 'disabled' } };
+  }
   const repo = getRepo();
-  const stores = (await repo.listStores('uber_eats')).filter((s) => uberPosForStore(s)?.orderManager === 'foodhub');
+  const mapped = await repo.listStores('uber_eats');
+  const stores = mapped.filter((s) => uberPosForStore(s)?.orderManager === 'foodhub');
   // No new intake via Uber in Clover mode; a previously imported direct order may still need cancellation reconciliation.
-  const intakeStores = isViaClover('uber_eats') ? [] : stores;
+  const viaClover = isViaClover('uber_eats');
+  const intakeStores = viaClover ? [] : stores;
+  let successfulCreatedOrdersReads = 0;
   let recovered = 0;
   let error: string | undefined;
   intake: for (const s of intakeStores) {
@@ -364,6 +388,7 @@ export async function recoverMissedUberOrders(now = Date.now()): Promise<{ recov
     try {
       if (!await currentStore()) continue;
       waiting = await listUberCreatedOrders(s.channelStoreId);
+      successfulCreatedOrdersReads++;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       if (/token refused/i.test(error)) break; // scope not granted: the same for every store
@@ -392,7 +417,17 @@ export async function recoverMissedUberOrders(now = Date.now()): Promise<{ recov
     }
   }
   const cancelled = await recoverMissedUberCancellations(now, stores).catch(() => 0);
-  return { recovered, ...(cancelled ? { cancelled } : {}), ...(error ? { error } : {}) };
+  return {
+    recovered,
+    ...(cancelled ? { cancelled } : {}),
+    ...(error ? { error } : {}),
+    coverage: viaClover ? { mode: 'via_clover' } : {
+      mode: 'direct',
+      mappedStores: mapped.length,
+      locallyEligibleStores: stores.length,
+      successfulCreatedOrdersReads,
+    },
+  };
 }
 
 /**

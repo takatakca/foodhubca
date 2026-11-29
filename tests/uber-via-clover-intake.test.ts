@@ -157,8 +157,16 @@ describe('Uber order intake in Clover mode', () => {
     switchToClover();
     const recovery = await recoverMissedUberOrders();
     expect(provider.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([]);
-    expect(recovery).toEqual({ recovered: 0 });
+    expect(recovery).toEqual({ recovered: 0, coverage: { mode: 'via_clover' } });
     expect(await getRepo().findOrder('uber_eats', ORDER)).toBeNull();
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it('reports configured Clover routing even when direct capability is disabled', async () => {
+    switchToClover();
+    vi.stubEnv('LIVE_CONNECTORS_GLOBAL_ENABLED', 'false');
+
+    expect(await recoverMissedUberOrders()).toEqual({ recovered: 0, coverage: { mode: 'via_clover' } });
     expect(provider).not.toHaveBeenCalled();
   });
 
@@ -173,7 +181,7 @@ describe('Uber order intake in Clover mode', () => {
     expect(await importCloverPlatformOrders(MERCHANT)).toMatchObject({ imported: 1 });
     provider.mockClear();
 
-    expect(await recoverMissedUberOrders()).toEqual({ recovered: 0, cancelled: 1 });
+    expect(await recoverMissedUberOrders()).toEqual({ recovered: 0, cancelled: 1, coverage: { mode: 'via_clover' } });
     expect(await repo.getOrder(order.id)).toMatchObject({ status: 'cancelled' });
     expect(await repo.findOrder('uber_eats', 'clover-fixture-native-order')).toMatchObject({ viaPos: 'clover', status: 'accepted' });
     const paths = provider.mock.calls.map(([url]) => new URL(String(url)).pathname);

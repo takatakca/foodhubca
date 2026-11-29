@@ -376,7 +376,7 @@ describe('missed-order check (created-orders)', () => {
     const summary = await recoverMissedUberOrders(now);
     expect(await repo.findOrder('uber_eats', listedId)).toBeNull();
     expect((await repo.findOrder('uber_eats', existingId))?.status).toBe('new');
-    expect(summary).toEqual({ recovered: 2 });
+    expect(summary).toEqual({ recovered: 2, coverage: { mode: 'direct', mappedStores: 2, locallyEligibleStores: 1, successfulCreatedOrdersReads: 1 } });
     for (const id of [goodId, omittedStoreId]) {
       expect(await repo.findOrder('uber_eats', id)).toMatchObject({ channelStoreId: managedStore, locationCode: 'NDG_MAIN' });
     }
@@ -410,7 +410,7 @@ describe('missed-order check (created-orders)', () => {
       job.kind === 'webhook_unparsed' && job.channel === 'uber_eats' && job.reference === orderId && job.result?.reason === reason
     ));
 
-    expect(await recoverMissedUberOrders(now)).toEqual({ recovered: 0 });
+    expect(await recoverMissedUberOrders(now)).toMatchObject({ recovered: 0 });
     const [retained] = await notices();
     expect(retained?.result?.reason).toBe(reason);
     vi.stubEnv('DASHBOARD_PASSWORD', 'fixture-replay-owner-password');
@@ -442,7 +442,7 @@ describe('missed-order check (created-orders)', () => {
       result: { reason: 'Uber customer order edit for an order Food Hub does not have' },
     });
 
-    expect(await recoverMissedUberOrders(now + 60_000)).toEqual({ recovered: 0 });
+    expect(await recoverMissedUberOrders(now + 60_000)).toMatchObject({ recovered: 0 });
     expect(await notices()).toEqual([retained]);
     expect(await repo.findJobByReference(orderId)).toEqual(current);
     expect(await repo.findOrder('uber_eats', orderId)).toBeNull();
@@ -450,7 +450,7 @@ describe('missed-order check (created-orders)', () => {
     await repo.upsertStore(store({
       channelStoreId: secondStoreId, locationCode: 'SAINT_LEONARD', autoAccept: false, meta: { uberPos: { orderManager: 'foodhub' } },
     }));
-    expect(await recoverMissedUberOrders(now + 120_000)).toEqual({ recovered: 0 });
+    expect(await recoverMissedUberOrders(now + 120_000)).toMatchObject({ recovered: 0 });
     const scopedNotices = await notices();
     expect(scopedNotices).toHaveLength(2);
     expect(scopedNotices).toContainEqual(retained);
@@ -459,7 +459,7 @@ describe('missed-order check (created-orders)', () => {
     });
 
     details = uberOrder(orderId);
-    expect(await recoverMissedUberOrders(now + 180_000)).toEqual({ recovered: 1 });
+    expect(await recoverMissedUberOrders(now + 180_000)).toMatchObject({ recovered: 1 });
     expect(await repo.findOrder('uber_eats', orderId)).toMatchObject({ channelStoreId: 'uber-ndg', locationCode: 'NDG_MAIN' });
     expect(await notices()).toEqual(scopedNotices);
   });
@@ -472,15 +472,33 @@ describe('missed-order check (created-orders)', () => {
     mockFetch((c) => appToken(c)
       ?? (c.url.includes('/uber-ndg/created-orders') ? { status: 200, body: { orders: [{ id: 'o-missed', placed_at: ago(3) }, { id: 'o-old', placed_at: ago(15) }, { id: 'o-new', placed_at: ago(0.2) }] } }
         : c.url.includes('/v2/eats/order/') ? { status: 200, body: uberOrder(c.url.split('/').pop()!) } : { status: 204 }));
-    expect(await recoverMissedUberOrders()).toEqual({ recovered: 1 });
+    expect(await recoverMissedUberOrders()).toMatchObject({ recovered: 1 });
     expect(await repo.findOrder('uber_eats', 'o-missed')).not.toBeNull();
     expect(await repo.findOrder('uber_eats', 'o-old')).toBeNull();
     expect(await repo.findOrder('uber_eats', 'o-new')).toBeNull();
     expect(calls.some((c) => c.url.includes('/uber-up/'))).toBe(false);
     process.env.LIVE_CONNECTORS_GLOBAL_ENABLED = 'false';
     calls.length = 0;
-    expect(await recoverMissedUberOrders()).toEqual({ recovered: 0 });
+    expect(await recoverMissedUberOrders()).toEqual({ recovered: 0, coverage: { mode: 'disabled' } });
     expect(calls).toHaveLength(0);
+  });
+
+  it('counts an empty created-orders read and excludes failed reads and stale manager evidence', async () => {
+    const repo = getRepo();
+    const managed = { uberPos: { orderManager: 'foodhub' } };
+    await repo.upsertStore(store({ meta: managed }));
+    await repo.upsertStore(store({ channelStoreId: 'fixture-failed-list', meta: managed }));
+    await repo.upsertStore(store({ channelStoreId: 'fixture-stale-proof', meta: { uberPos: { storeId: 'old-provider-id', orderManager: 'foodhub' } } }));
+    mockFetch((c) => appToken(c) ?? (c.url.includes('/uber-ndg/created-orders')
+      ? { status: 200, body: { orders: [] } }
+      : { status: 503 }));
+
+    expect(await recoverMissedUberOrders()).toEqual({
+      recovered: 0, error: 'Uber created-orders HTTP 503',
+      coverage: { mode: 'direct', mappedStores: 3, locallyEligibleStores: 2, successfulCreatedOrdersReads: 1 },
+    });
+    expect(calls.filter((c) => c.url.includes('/created-orders'))).toHaveLength(2);
+    expect(calls.some((c) => c.url.includes('/fixture-stale-proof/'))).toBe(false);
   });
 
   it('keeps earlier recoveries, skips an unreadable candidate, and still finds missed cancellations', async () => {
@@ -505,7 +523,10 @@ describe('missed-order check (created-orders)', () => {
       return { status: 200, body: uberOrder(path.split('/').pop()!) };
     });
 
-    expect(await recoverMissedUberOrders(now)).toEqual({ recovered: 2, cancelled: 1, error: 'Uber order fetch failed: HTTP 500' });
+    expect(await recoverMissedUberOrders(now)).toEqual({
+      recovered: 2, cancelled: 1, error: 'Uber order fetch failed: HTTP 500',
+      coverage: { mode: 'direct', mappedStores: 1, locallyEligibleStores: 1, successfulCreatedOrdersReads: 1 },
+    });
     const recovered = await Promise.all(ids.map((id) => repo.findOrder('uber_eats', id)));
     expect(recovered.map((order) => order?.externalOrderId ?? null)).toEqual([ids[0], null, null, ids[3]]);
     expect((await repo.findOrder('uber_eats', existing))?.status).toBe('cancelled');
@@ -541,6 +562,7 @@ describe('missed-order check (created-orders)', () => {
 
     expect(await recoverMissedUberOrders(now)).toEqual({
       recovered: 0, cancelled: 1, error: expect.stringContaining('Uber OAuth token refused: HTTP 403'),
+      coverage: { mode: 'direct', mappedStores: 2, locallyEligibleStores: 2, successfulCreatedOrdersReads: 1 },
     });
     expect(calls.filter((c) => c.url.includes('/created-orders?'))).toHaveLength(1);
     expect(calls.filter((c) => c.url.includes('/canceled-orders?'))).toHaveLength(1);

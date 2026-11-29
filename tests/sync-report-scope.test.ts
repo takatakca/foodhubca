@@ -52,7 +52,10 @@ function makeReport(...stores: StoreSyncRow[]): SyncReport {
     at, durationMs: 42, businessDayStart: '2026-11-28T05:00:00.000Z', trigger: 'private-run',
     reopened: 12, autoCompleted: 15, itemsReenabled: 4, holidayClosures: 6,
     scheduledPublishes: 3, reportsSent: 9, scheduledFired: 11,
-    uberMissed: { recovered: 8, error: privateError },
+    uberMissed: {
+      recovered: 8, error: privateError,
+      coverage: { mode: 'direct', mappedStores: 11, locallyEligibleStores: 9, successfulCreatedOrdersReads: 4 },
+    },
     cloverInventory: { turnedOff: 7, turnedOn: 2, priceChanges: 3, errors: [privateError] },
     recon: { opened: 5, closed: 2 }, cloverConfigured: true,
     clover: [{ merchantId: 'private-clover', locationCodes: [remote], ok: true, gross: 190, tips: 19, tax: 0, refunds: 20, net: 170, payments: 9 }],
@@ -122,9 +125,10 @@ describe('authenticated sync report location scope', () => {
     expect(runSync).toHaveBeenNthCalledWith(2, { trigger: 'dashboard', force: true });
   });
 
-  it('preserves the full legacy report for callers with all locations', async () => {
+  it.each([true, false])('preserves the full report for callers with all locations (has coverage: %s)', async (hasCoverage) => {
     const owner = (await sessionCookieFor(null, 'password')).split(';', 1)[0];
     const report = makeReport(status(await store('outside', remote)));
+    if (!hasCoverage) delete report.uberMissed?.coverage;
     await getRepo().setKv('sync:last', report);
     const lookup = vi.spyOn(getRepo(), 'listStores').mockRejectedValue(new Error('Simulated store read failure'));
     const get = await GET(req(owner), undefined);

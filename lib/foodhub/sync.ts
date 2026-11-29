@@ -13,7 +13,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { fetchDoorDashStoreStatus } from './adapters/doordash';
 import { isRelayStore } from './adapters/relay';
 import { fetchUberStoreStatus } from './adapters/uber-eats';
-import { recoverMissedUberOrders } from './adapters/uber-events';
+import { recoverMissedUberOrders, type UberMissedReport } from './adapters/uber-events';
 import { UBER_LINK_STATUS_FIELDS } from './adapters/uber-link';
 import { nowIso } from './config';
 import { logActivity } from './activity';
@@ -57,8 +57,8 @@ export interface SyncReport {
   trigger: string;
   businessDayStart: string;
   reopened: number;
-  /** Uber orders found waiting on Uber (created-orders) that no webhook brought, then processed. */
-  uberMissed?: { recovered: number; error?: string };
+  /** Account-wide results and created-orders read coverage for the Uber missed-order check. */
+  uberMissed?: UberMissedReport;
   /** Orders accepted/ready/dispatched for longer than FOODHUB_AUTO_COMPLETE_MIN (default 90) and closed automatically. */
   autoCompleted: number;
   /** Timed 86s that ended and were switched back on. */

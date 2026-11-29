@@ -219,7 +219,7 @@ describe('manual Uber store inspection', () => {
     await repo.updateStore(mapped.id, { meta: { uberPos: { storeId: 'synthetic-former-store', orderManager: 'foodhub' } } });
 
     expect(await pushPrepTimeToUber(mapped.locationCode, 20)).toEqual([]);
-    expect(await recoverMissedUberOrders()).toEqual({ recovered: 0 });
+    expect(await recoverMissedUberOrders()).toMatchObject({ recovered: 0 });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

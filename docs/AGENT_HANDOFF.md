@@ -1,3 +1,11 @@
+## 2026-11-28 — Preuve de réception des commandes importées de Clover
+
+Quand la commande native est déjà enregistrée mais que l’écriture de son événement `via_clover` a été interrompue, la reprise de la page vérifie la référence Clover, l’horodatage et le marchand conservé dans le reçu ou dans l’identifiant de magasin Clover. Un reçu historique dont le marchand est inconnu reste à rapprocher. L’événement existe une seule fois, y compris après une réponse d’écriture perdue ou deux passages simultanés. La reprise conserve les événements historiques et la cuisine enregistrée. La preuve récupérée atteste la lecture du reçu Clover. La remise ou l’impression en cuisine reste à vérifier dans [#46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7246842493).
+
+Le correctif utilise la clé de l’événement déjà présente en base. Il reprend les reçus dans la fenêtre d’import courante. Les pages déjà clôturées demandent un rapprochement distinct.
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Libellés Clover dans les pages suivantes
 
 Une page pleine de types de commande ou de moyens de paiement déclenche une lecture qui vérifie le dernier identifiant de la page précédente. Si cette borne a bougé, si un libellé manque ou si la lecture dépasse 15 secondes, l’import conserve les libellés déjà confirmés et reprend la page de commandes si un reçu dépend des données manquantes. Un identifiant sans libellé laisse la lecture des pages suivantes continuer. Les titres, notes et libellés utilisables permettent de traiter les autres reçus. Une liste vide reçue à la première page est complète.

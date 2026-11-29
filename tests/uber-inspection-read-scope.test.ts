@@ -26,8 +26,11 @@ let statusHttp: number;
 let allowOrderToken: boolean;
 let allowStoreToken: boolean;
 let refusedReads: number;
+let refusedPatches: number;
 let integrationEnabled: boolean;
 let duringPosRead: (() => Promise<void>) | undefined;
+let duringOrderTokenRefresh: (() => Promise<void>) | undefined;
+let onPosEnableAccepted: (() => Promise<void>) | undefined;
 
 function request(path: string, body: Record<string, unknown>, username: string | null = 'test-manager') {
   const headers = new Headers({ 'content-type': 'application/json' });
@@ -64,7 +67,10 @@ beforeEach(async () => {
   allowStoreToken = true;
   integrationEnabled = false;
   duringPosRead = undefined;
+  duringOrderTokenRefresh = undefined;
+  onPosEnableAccepted = undefined;
   refusedReads = 0;
+  refusedPatches = 0;
   fetchMock.mockReset().mockImplementation(async (input, init) => {
     const url = new URL(String(input));
     const method = init?.method ?? 'GET';
@@ -74,7 +80,11 @@ beforeEach(async () => {
       const scope = body.get('scope') ?? '';
       tokenScopes.push(scope);
       if (scope === READ_SCOPE && allowStoreToken) return Response.json({ access_token: `store-token-${tokenScopes.length}` });
-      if (scope === ORDER_SCOPES && allowOrderToken) return Response.json({ access_token: 'order-token' });
+      if (scope === ORDER_SCOPES && allowOrderToken) {
+        const issued = tokenScopes.filter((requested) => requested === ORDER_SCOPES).length;
+        if (issued > 1) await duringOrderTokenRefresh?.();
+        return Response.json({ access_token: issued === 1 ? 'order-token' : `order-token-${issued}` });
+      }
       return Response.json({ error: 'invalid_scope', error_description: 'Synthetic provider detail' }, { status: 400 });
     }
     if (url.origin === API && method === 'GET' && url.pathname === '/v1/eats/stores') {
@@ -100,7 +110,12 @@ beforeEach(async () => {
         return Response.json({ order_manager_client_id: CLIENT, integration_enabled: integrationEnabled });
       }
       if (method === 'PATCH') {
+        if (refusedPatches > 0) {
+          refusedPatches--;
+          return new Response(null, { status: 401 });
+        }
         integrationEnabled = JSON.parse(String(init?.body)).integration_enabled;
+        await onPosEnableAccepted?.();
         return new Response(null, { status: 204 });
       }
     }
@@ -319,6 +334,78 @@ describe('manual Uber store inspection', () => {
     expect(posRequests.map(({ method, bearer }) => [method, bearer])).toEqual([
       ['GET', 'Bearer order-token'], ['PATCH', 'Bearer order-token'], ['GET', 'Bearer order-token'],
     ]);
+  });
+
+  it.each(['remap', 'disconnect', 'register', 'new observation'] as const)(
+    'withholds the renewed PATCH after a concurrent %s', async (change) => {
+      vi.stubEnv('LIVE_CONNECTORS_GLOBAL_ENABLED', 'true');
+      allowOrderToken = true;
+      refusedPatches = 1;
+      const repo = getRepo();
+      const mapped = (await repo.findStore('uber_eats', STORE))!;
+      const updates = {
+        remap: { channelStoreId: 'synthetic-replacement-store', meta: { menuLocked: true } },
+        disconnect: { meta: { provisioned: false, uberDisconnectedAt: '2026-11-26T14:00:00Z' } },
+        register: { cloverMerchantId: 'TESTMERCH0002' },
+        'new observation': { meta: { uberPos: { storeId: STORE, orderManager: 'other', integrationEnabled: false, checkedAt: '2026-11-29T03:20:00Z' } } },
+      };
+      const concurrent = updates[change];
+      duringOrderTokenRefresh = async () => { await repo.updateStore(mapped.id, concurrent); };
+
+      const row = (await (await check({ enable: true, storeIds: [mapped.id] })).json()).rows[0];
+
+      expect(tokenScopes).toEqual([ORDER_SCOPES, ORDER_SCOPES]);
+      expect.soft(posRequests.map(({ method }) => method)).toEqual(['GET', 'PATCH']);
+      expect.soft(row).toMatchObject({ ok: false, orderManager: null, integrationEnabled: null, message: expect.stringMatching(/blocked.+mapping or connection/i) });
+      expect(await repo.getStore(mapped.id)).toMatchObject(concurrent);
+      expect((await repo.getStore(mapped.id))?.meta).toEqual('meta' in concurrent ? concurrent.meta : {});
+      expect(integrationEnabled).toBe(false);
+    },
+  );
+
+  it('retries a 401 on the same mapping and preserves unrelated protections', async () => {
+    vi.stubEnv('LIVE_CONNECTORS_GLOBAL_ENABLED', 'true');
+    allowOrderToken = true;
+    refusedPatches = 1;
+    const repo = getRepo();
+    const mapped = (await repo.findStore('uber_eats', STORE))!;
+    const protections = { doNotTouch: true, menuLocked: true };
+    duringOrderTokenRefresh = async () => { await repo.updateStore(mapped.id, { meta: protections }); };
+
+    const row = (await (await check({ enable: true })).json()).rows[0];
+
+    expect(row).toMatchObject({ ok: true, integrationEnabled: true, message: expect.stringContaining('Order webhooks are on.') });
+    expect((await repo.getStore(mapped.id))?.meta).toMatchObject({ ...protections, uberPos: { integrationEnabled: true } });
+    expect(posRequests.map(({ method, bearer }) => [method, bearer])).toEqual([
+      ['GET', 'Bearer order-token'], ['PATCH', 'Bearer order-token'], ['PATCH', 'Bearer order-token-2'], ['GET', 'Bearer order-token-2'],
+    ]);
+  });
+
+  it('reports the provider failure when an unchanged mapping receives two 401s', async () => {
+    vi.stubEnv('LIVE_CONNECTORS_GLOBAL_ENABLED', 'true');
+    allowOrderToken = true;
+    refusedPatches = 2;
+
+    const row = (await (await check({ enable: true })).json()).rows[0];
+
+    expect(row).toMatchObject({ ok: true, integrationEnabled: false, message: expect.stringContaining('The attempt to enable order webhooks failed') });
+    expect(posRequests.map(({ method }) => method)).toEqual(['GET', 'PATCH', 'PATCH']);
+  });
+
+  it('says when Uber already accepted the enable request before the mapping changed', async () => {
+    vi.stubEnv('LIVE_CONNECTORS_GLOBAL_ENABLED', 'true');
+    allowOrderToken = true;
+    const repo = getRepo();
+    const mapped = (await repo.findStore('uber_eats', STORE))!;
+    const replacement = { channelStoreId: 'synthetic-replacement-store', meta: { menuLocked: true } };
+    onPosEnableAccepted = async () => { await repo.updateStore(mapped.id, replacement); };
+
+    const row = (await (await check({ enable: true })).json()).rows[0];
+
+    expect.soft(row).toMatchObject({ ok: false, orderManager: null, integrationEnabled: null, message: expect.stringMatching(/Uber accepted.+mapping.+changed/i) });
+    expect.soft(posRequests.map(({ method }) => method)).toEqual(['GET', 'PATCH']);
+    expect(await repo.getStore(mapped.id)).toMatchObject(replacement);
+    expect((await repo.getStore(mapped.id))?.meta).toEqual(replacement.meta);
   });
 
   it.each([['TESTMERCH0002', 'eq.TESTMERCH0002'], [null, 'is.null'], [undefined, null]] as const)(

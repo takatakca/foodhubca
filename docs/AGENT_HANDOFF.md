@@ -1,3 +1,11 @@
+## 2026-11-28 — Relire la liaison avant activation des webhooks Uber
+
+La demande explicite « Check with Uber » relit le magasin, la cuisine, la caisse et l’état de liaison avant chaque envoi d’activation, y compris après le renouvellement du jeton. Si cette preuve a changé ou ne peut être relue, la demande restante est bloquée. Une demande déjà acceptée par Uber reste signalée si la liaison change avant la confirmation. Une réponse refusée par Uber conserve son état d’échec. Les protections locales sont conservées à l’écriture. L’inspection et le périmètre des commandes gardent leurs autorisations habituelles.
+
+Cinq essais reproduisent le problème sur `45e9ada`. Les 135 essais ciblés du correctif simulent l’expiration du jeton, le déplacement et le débranchement de la liaison, le changement de caisse, une nouvelle observation Uber et une activation confirmée. La réception marchande reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Liaison de première réception DoorDash
 
 Une commande DoorDash directe issue d’un avis signé garde la cuisine et la caisse choisies par sa liaison initiale. Food Hub relit cette liaison avant la création Clover, après l’enregistrement du reçu et avant chaque envoi de confirmation. Une liaison changée ou invérifiable met la commande à vérifier, retire la reprise Clover planifiée et garde le reçu déjà obtenu dans sa cuisine d’origine. Un avis de confirmation dont le résultat est connu reste enregistré. La liste et le rejeu de l’avis retenu respectent la portée de la cuisine enregistrée.

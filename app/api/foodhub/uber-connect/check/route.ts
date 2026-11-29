@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { enableUberIntegration, fetchUberPosData, uberEatsAdapter, type UberPosState } from '@/lib/foodhub/adapters/uber-eats';
 import { UBER_LINK_STATUS_FIELDS, uberPosForStore, uberRoutingConfirmed } from '@/lib/foodhub/adapters/uber-link';
 import { activationMessage } from '@/lib/foodhub/adapters/uber-provision';
@@ -11,16 +12,19 @@ import type { ChannelResult, ChannelStore } from '@/lib/foodhub/types';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
 
-async function currentMapping(repo: FoodHubRepo, checked: ChannelStore): Promise<ChannelStore | null> {
+async function currentMapping(repo: FoodHubRepo, checked: ChannelStore, requireOriginalLink = false): Promise<ChannelStore | null> {
   const current = await repo.getStore(checked.id);
   if (!current || current.channel !== checked.channel || current.channelStoreId !== checked.channelStoreId
     || current.locationCode !== checked.locationCode) return null;
+  if (requireOriginalLink && (current.brandName !== checked.brandName
+    || (current.cloverMerchantId || null) !== (checked.cloverMerchantId || null)
+    || !isDeepStrictEqual(current.meta.uberPos, checked.meta.uberPos))) return null;
   return UBER_LINK_STATUS_FIELDS.every((key) => current.meta[key] === checked.meta[key]) ? current : null;
 }
 
-async function saveCheckedState(repo: FoodHubRepo, checked: ChannelStore, state: UberPosState): Promise<UberPosState | null> {
+async function saveCheckedState(repo: FoodHubRepo, checked: ChannelStore, state: UberPosState, requireOriginalLink: boolean): Promise<UberPosState | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const current = await currentMapping(repo, checked);
+    const current = await currentMapping(repo, checked, requireOriginalLink);
     if (!current) return null;
     const saved = uberPosForStore(current);
     if (saved?.checkedAt && saved.checkedAt > state.checkedAt) return saved;
@@ -48,18 +52,23 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
     let read = await fetchUberPosData(s.channelStoreId, { inspection: !enableWebhooks });
     let enabled: ChannelResult | null = null;
     if (enableWebhooks && read.ok && read.state?.integrationEnabled === false) {
-      if (await currentMapping(repo, s)) {
-        enabled = await enableUberIntegration(s.channelStoreId);
-        if (enabled.ok) read = await fetchUberPosData(s.channelStoreId);
-      } else read = mappingChanged;
+      // The adapter checks this after acquiring the token for each PATCH, including a retry after HTTP 401.
+      const stillAllowed = async () => Boolean(await currentMapping(repo, s, true).catch(() => null));
+      enabled = await enableUberIntegration(s.channelStoreId, stillAllowed);
+      if (enabled.status === 'blocked') {
+        read = { ok: false, error: 'The request to enable Uber order webhooks was blocked. Check the Uber mapping or connection again.' };
+      } else if (enabled.ok) {
+        read = await stillAllowed() ? await fetchUberPosData(s.channelStoreId) : mappingChanged;
+      }
     }
     if (read.ok && read.state) {
-      const saved = await saveCheckedState(repo, s, read.state);
+      const saved = await saveCheckedState(repo, s, read.state, enabled !== null);
       read = saved ? { ...read, state: saved } : mappingChanged;
     }
     rows.push({
       storeId: s.id, channelStoreId: s.channelStoreId, ok: read.ok, orderManager: read.state?.orderManager ?? null, integrationEnabled: read.state?.integrationEnabled ?? null,
       message: read.ok ? activationMessage({ result: { channel: 'uber_eats', ok: true, status: 'done', message: 'OK' }, enabled, pos: read.state ?? null })
+        : enabled?.ok ? `Uber accepted the request to enable order webhooks. ${read.error ?? 'Check the current webhook status again.'}`
         : read.httpStatus === 404 || read.httpStatus === 403 ? `Uber does not show this store to Food Hub (HTTP ${read.httpStatus}) — it is not activated for this app yet: “Connect Uber Eats”.` : read.error ?? 'Could not read the store from Uber.',
     });
   }

@@ -3,14 +3,21 @@ import { UBER_LINK_STATUS_FIELDS } from '@/lib/foodhub/adapters/uber-link';
 import { logActivity } from '@/lib/foodhub/activity';
 import { inScope, withPerm, type AuthUser } from '@/lib/foodhub/auth';
 import { getCatalog } from '@/lib/foodhub/catalog';
+import { CHANNEL_LABELS } from '@/lib/foodhub/config';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
 import { menuLockOf } from '@/lib/foodhub/menu/lock';
 import { storeCloverMerchantIdProblem } from '@/lib/foodhub/pos/clover';
 import { getRepo } from '@/lib/foodhub/repo';
+import type { ChannelStore } from '@/lib/foodhub/types';
 
 /** A manager limited to some locations may only map stores at those locations. */
 function scopeError(actor: AuthUser, locationCode: string): string | null {
   return inScope(actor, locationCode) ? null : `You can only map stores at your locations (${actor.locations.join(', ')}).`;
+}
+
+function mappingConflict(actor: AuthUser, store: ChannelStore) {
+  const scoped = scopeError(actor, store.locationCode);
+  return scoped ? fail(scoped, 403) : fail(`This ${CHANNEL_LABELS[store.channel]} store already has a mapping. Open that mapping before moving it.`, 409);
 }
 
 /** brand + location must exist in Brands & Locations, so a typo cannot create an orphan mapping. */
@@ -45,17 +52,14 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
   if (unknown) return fail(unknown);
   const repo = getRepo();
   const byId = b.id ? await repo.getStore(String(b.id)) : null;
-  // A missing or stale row id does not make an already mapped Uber store a fresh mapping.
-  const mapped = !b.id || channel === 'uber_eats' ? await repo.findStore(channel, channelStoreId) : null;
+  const mapped = await repo.findStore(channel, channelStoreId);
   const existing = byId ?? mapped;
   // Re-mapping a store that belongs to another location is out of scope too.
   if (existing && !inScope(actor, existing.locationCode)) return fail(scopeError(actor, existing.locationCode)!, 403);
-  if (byId && mapped && byId.id !== mapped.id) {
-    if (!inScope(actor, mapped.locationCode)) return fail(scopeError(actor, mapped.locationCode)!, 403);
-    return fail('This Uber Eats store already has a mapping. Open that mapping before moving it.', 409);
-  }
+  if (byId && mapped && mapped.id !== byId.id) return mappingConflict(actor, mapped);
   const badMerchant = storeCloverMerchantIdProblem({ channel, locationCode, cloverMerchantId: b.cloverMerchantId }, existing);
   if (badMerchant) return fail(badMerchant.en);
+  if (b.id && !byId) return fail('This store mapping no longer exists. Reload the store list and try again.', 409);
   // "Never change this store's menu" + the platform's own store number (DoorDash store number ≠ merchant_supplied_id).
   const meta: Record<string, unknown> = { ...(existing?.meta ?? {}) };
   if (existing?.channel === 'uber_eats' && (channel !== 'uber_eats' || existing.channelStoreId !== channelStoreId)) {
@@ -99,10 +103,14 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
     lastStatusSource: existing?.lastStatusSource ?? null,
     meta,
   };
-  const store = existing
-    ? await repo.updateStore(existing.id, mapping, existing)
-    : await repo.upsertStore(mapping);
-  if (!store) return fail('This store mapping changed while saving. Reload it and review the destination register.', 409);
+  const store = existing ? await repo.updateStore(existing.id, mapping, existing) : await repo.insertStoreIfAbsent(mapping);
+  if (!store) {
+    const current = existing && await repo.getStore(existing.id);
+    if (current && !inScope(actor, current.locationCode)) return fail(scopeError(actor, current.locationCode)!, 403);
+    const conflicting = await repo.findStore(channel, channelStoreId);
+    if (conflicting && conflicting.id !== existing?.id) return mappingConflict(actor, conflicting);
+    return fail('This store mapping changed while saving. Reload it and review the destination register.', 409);
+  }
   const touchChanged = typeof b.doNotTouch === 'boolean' && b.doNotTouch !== (existing?.meta?.doNotTouch === true);
   await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: existing ? 'store_mapping_updated' : 'store_mapped', status: 'success', channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, storeId: store.id,
     summary: `${existing ? 'Updated' : 'Mapped'} ${store.channel} store ${store.channelStoreId} → ${store.brandName} · ${store.locationCode}${menuLockOf(store).locked ? ' (menu locked — never changed by Food Hub)' : ''}${touchChanged ? (b.doNotTouch ? ' — marked “Do not touch” (no menu or 86 sent)' : ' — “Do not touch” removed') : ''}` });

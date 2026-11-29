@@ -1,3 +1,11 @@
+## 2026-11-29 — Identifiant de magasin déjà lié
+
+Le formulaire vérifie l’identifiant exact dans chaque plateforme. Deux magasins peuvent partager une marque et une cuisine. Une liaison ne peut pas reprendre l’identifiant exact d’une autre liaison de la même plateforme. Le compte limité reçoit un refus sans le nom de l’autre cuisine ni l’identifiant de sa liaison. Un formulaire dont la liaison a été supprimée doit être rouvert avant l’enregistrement. La création ignore un identifiant réclamé entre la lecture et l’écriture. La modification compare la liaison relue et gère le conflit de la contrainte Postgres existante.
+
+Le commit `e729e7b` sur `cab173a` passe 43 essais ciblés. L’assemblage `6ff2f4b` sur `d9a9d50` passe 2 954 essais, avec 15 ignorés, ainsi que TypeScript et ESLint sur les fichiers modifiés. Les essais utilisent la mémoire locale et une réponse PostgREST simulée. Le rapprochement des 74 fiches historiques exige les relevés marchands autorisés.
+
+— signé Codex @ cloud · 2026-11-29
+
 ## 2026-11-28 — Couverture du relevé des commandes Uber manquées
 
 Le rapport de synchronisation du compte distingue la reprise Uber désactivée, l’acheminement par Clover et le relevé direct. En direct, il indique le nombre de liaisons Uber enregistrées, les liaisons avec preuve locale que Food Hub gère les commandes et les lectures de `created-orders` réussies. Une liste vide compte comme lecture réussie. Un échec ultérieur sur une commande reste visible dans le résultat de reprise. Les comptes limités à des cuisines et les tablettes reçoivent leur rapport filtré. Les anciens rapports et les échecs inattendus peuvent être dépourvus de couverture.

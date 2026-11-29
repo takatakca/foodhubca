@@ -1,3 +1,11 @@
+## 2026-11-28 — Identité des commandes dans les notifications Uber signées
+
+Les notifications de commande ordinaire ou planifiée restent dans la boîte de réception si l’identifiant de commande ou de magasin présent dans l’avis contredit les détails lus chez Uber. La boîte conserve l’avis d’origine pour examen. Une nouvelle notification cohérente peut être traitée et l’équipe autorisée peut relire les détails d’un avis retenu. Le lien Get Order peut être fourni seul pour identifier la commande et l’identifiant de magasin signé peut suppléer celui qui manque dans la réponse. [Contrat Uber Marketplace](https://developer.uber.com/docs/eats/guides/webhooks#test-the-webhook)
+
+Deux régressions sur `fa16071` reproduisent l’annulation d’une autre commande et l’import dans une autre cuisine avec des fournisseurs simulés. Le correctif laisse ces commandes intactes. La confirmation normale, le périmètre de cuisine et le rejeu de l’avis corrigé passent parmi 145 essais ciblés. Une version de repli antérieure laisse les avis retenus hors du balayage courant. La vérification d’identité dépend de la version qui traite une relivraison ou un rejeu manuel. La réception marchande reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Réception Uber interrompue après le premier enregistrement
 
 La première écriture d’une commande trouvée par le relevé Uber conserve une empreinte de la liaison qui l’a reçue. Si Uber la liste encore après 90 secondes et que la même liaison est admissible, un passage peut signaler dans la commande et le rapport propriétaire que la remise à Clover reste à vérifier. La commande d’origine garde sa cuisine, sa date et son historique. Le marqueur et un événement unique survivent aux rejeux. Un avis tardif pour la même commande signalée ne relance pas la remise automatiquement. L’état d’envoi incertain ne programme aucun essai et reste interprétable par la version de repli. Une reprise manuelle vérifie d’abord si le reçu existe sur la caisse.

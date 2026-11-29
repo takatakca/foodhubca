@@ -28,6 +28,7 @@ import { e2eHookMs } from './e2e-hooks';
 import { DoorDashCloverReceiptNeedsReview, DoorDashIntakePending } from './order-retry';
 import { getRepo } from './repo';
 import type { ChannelKey, NormalizedOrder } from './types';
+import { UBER_SIGNED_IDENTITY_MISMATCH, UberSignedOrderIdentityMismatch } from './uber-review';
 
 export const INBOX = 'webhook_inbox';
 export type InboxKind = 'uber' | 'doordash' | 'order' | 'skip_backup' | 'skip_cancel' | 'relay_cancel';
@@ -266,6 +267,8 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
   if (!entry) return null;
   const terminal = entry.status === 'done' || entry.status === 'refused';
   if (terminal && !opts.replayBy) return entry;
+  if (!opts.replayBy && entry.kind === 'uber' && entry.status === 'failed' && !entry.nextAt
+    && entry.lastError === UBER_SIGNED_IDENTITY_MISMATCH) return entry;
   if (uberOrderIntakeUsesClover(entry)) {
     const alreadyHeld = entry.status === 'failed' && !entry.nextAt && entry.lastError === UBER_CLOVER_INTAKE_HOLD;
     if (terminal || alreadyHeld) return entry;
@@ -298,6 +301,7 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
     return done;
   } catch (error) {
     if (error instanceof DoorDashCloverReceiptNeedsReview) return handToPerson({ ...started, orderId: error.orderId }, error.message);
+    if (error instanceof UberSignedOrderIdentityMismatch) return handToPerson(started, error.message);
     const reason = error instanceof Error ? error.message : String(error);
     const nextS = retryDelaysS()[started.attempts - 1];
     const nextAt = error instanceof DoorDashIntakePending && (!opts.replayBy || entry.nextAt)

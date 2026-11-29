@@ -47,7 +47,7 @@ function notification(event: string, eventId = 'evt-fixture-notice') {
   };
 }
 
-async function post(body: ReturnType<typeof notification>, beforeProcessing?: () => void) {
+async function post(body: unknown, beforeProcessing?: () => void) {
   const raw = JSON.stringify(body);
   const signature = createHmac('sha256', SIGNING_KEY).update(raw).digest('hex');
   const response = await signedUberWebhook(new NextRequest('http://hub.local/api/foodhub/webhooks/uber-eats', {
@@ -88,6 +88,89 @@ beforeEach(() => {
     throw new Error(`Unexpected synthetic provider request: ${url.origin}${url.pathname}`);
   });
   vi.stubGlobal('fetch', provider);
+});
+
+describe('signed Uber order identity', () => {
+  const otherStore = 'uber-other-fixture-store';
+  const otherOrder = 'uber-other-fixture-order';
+  const otherKitchen = 'FIXTURE_OTHER_KITCHEN';
+
+  function mockOrderDetails(details: () => object) {
+    const ordinary = provider.getMockImplementation()!;
+    const detailPaths = [`/v2/eats/order/${ORDER}`, `/v1/delivery/order/${ORDER}`];
+    provider.mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === UBER && detailPaths.includes(url.pathname)) return Response.json(details());
+      if (url.origin === UBER && url.pathname.endsWith('/accept_pos_order')) return new Response(null, { status: 204 });
+      if (url.origin === CLOVER && url.pathname.endsWith('/print_event')) return new Response(null, { status: 204 });
+      return ordinary(input, init);
+    });
+  }
+
+  it('keeps a cancelled response for a different order from changing either order', async () => {
+    await mappedStore();
+    const repo = getRepo();
+    const responseDetails = { ...uberOrder(otherOrder), current_state: 'CANCELED' };
+    const foreign = parseUberOrder(responseDetails);
+    if (!foreign) throw new Error('Synthetic order did not parse');
+    const { order } = await repo.insertOrderIfNew({ ...foreign, locationCode: KITCHEN });
+    await repo.updateOrder(order.id, { status: 'ready' });
+    mockOrderDetails(() => responseDetails);
+
+    const body = notification('orders.notification');
+    expect((await post(body)).status).toBe(200);
+    expect.soft(await getInboxEntry(body.event_id)).toMatchObject({
+      body, reference: ORDER, status: 'failed', nextAt: null, lastError: expect.stringContaining('signed order or store'),
+    });
+    expect(await repo.getOrder(order.id)).toMatchObject({ status: 'ready' });
+    expect(await repo.findOrder('uber_eats', ORDER)).toBeNull();
+    expect(provider.mock.calls.map(([url]) => String(url))).toEqual([body.resource_href]);
+    const failures = (await repo.listActivity({})).filter(({ action }) => action === 'webhook_failed');
+    expect(failures).toHaveLength(1);
+    expect(JSON.stringify(failures)).not.toContain(otherOrder);
+  });
+
+  it('keeps a scheduled notification scoped for review and processes a later matching receipt once', async () => {
+    const mapped = await mappedStore();
+    const repo = getRepo();
+    const { id: _id, ...template } = mapped;
+    await repo.upsertStore({ ...template, channelStoreId: otherStore, locationCode: otherKitchen });
+    let returnedStore = otherStore;
+    mockOrderDetails(() => ({ ...uberOrder(), store: { id: returnedStore } }));
+
+    const body = notification('orders.scheduled.notification');
+    expect((await post(body)).status).toBe(200);
+    const held = await getInboxEntry(body.event_id);
+    expect.soft(held).toMatchObject({ status: 'failed', nextAt: null, attempts: 1, body });
+    expect(await repo.findOrder('uber_eats', ORDER)).toBeNull();
+    expect(await replayInboxEntry(body.event_id, { ...OWNER, locations: [otherKitchen] })).toBeNull();
+    expect(await runInboxEntry(body.event_id, { now: Date.now() + 3 * 60_000 })).toEqual(held);
+    expect(provider.mock.calls.map(([url]) => String(url))).toEqual([body.resource_href]);
+    expect(await replayInboxEntry(body.event_id, OWNER)).toMatchObject({ status: 'failed', nextAt: null, attempts: 2 });
+    expect(await repo.findOrder('uber_eats', ORDER)).toBeNull();
+    expect(provider.mock.calls.map(([url]) => String(url))).toEqual([body.resource_href, body.resource_href]);
+
+    returnedStore = STORE;
+    const corrected = notification('orders.notification', 'evt-corrected-order');
+    expect((await post(corrected)).status).toBe(200);
+    expect(await getInboxEntry(corrected.event_id)).toMatchObject({ status: 'done' });
+    expect(await repo.findOrder('uber_eats', ORDER)).toMatchObject({ channelStoreId: STORE, locationCode: KITCHEN, posOrderId: 'fixture-pos-write', status: 'accepted' });
+    expect((await replayInboxEntry(body.event_id, OWNER))?.status).toBe('done');
+    expect(provider.mock.calls.filter(([url]) => String(url).endsWith('/atomic_order/orders'))).toHaveLength(1);
+    expect(provider.mock.calls.filter(([url]) => String(url).endsWith('/accept_pos_order'))).toHaveLength(1);
+  });
+
+  it('continues to route matching legacy notices with sparse identity fields', async () => {
+    await mappedStore();
+    mockOrderDetails(() => ({ ...uberOrder(), store: undefined }));
+    const base = notification('orders.notification');
+    const body = { ...base, meta: { user_id: STORE }, resource_href: `${UBER}/v1/delivery/order/${ORDER}` };
+
+    expect((await post(body)).status).toBe(200);
+    expect(await getInboxEntry(body.event_id)).toMatchObject({ status: 'done' });
+    expect(await getRepo().findOrder('uber_eats', ORDER)).toMatchObject({ channelStoreId: STORE, locationCode: KITCHEN, status: 'accepted' });
+    expect(String(provider.mock.calls[0]?.[0])).toBe(body.resource_href);
+  });
 });
 
 afterEach(() => {

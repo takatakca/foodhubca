@@ -12,7 +12,7 @@ import { applyExternalStatus, neverSentToClover, pipelineOutcomeText, processInc
 import { handleUberReportWebhook } from '../recon/automation';
 import { getRepo, type FoodHubRepo } from '../repo';
 import type { ChannelStore, OrderTimeline, PlatformStatus, StoredOrder } from '../types';
-import { UBER_POLL_MISMATCH_REASON } from '../uber-review';
+import { UBER_POLL_MISMATCH_REASON, UberSignedOrderIdentityMismatch } from '../uber-review';
 import { listUberCanceledOrders } from './uber-api';
 import { isRelayStore } from './relay';
 import { UBER_LINK_STATUS_FIELDS, uberPosForStore } from './uber-link';
@@ -201,6 +201,12 @@ export async function handleUberEvent(
         });
       }
       return { result: `kept: ${reason}` };
+    }
+    // Uber documents resource_id as the order ID and user_id as the store ID. Legacy notices may omit either.
+    const signedStoreId = body.meta?.user_id;
+    if (!polled && ((orderId && details?.id != null && String(details.id) !== orderId)
+      || (signedStoreId && detailStoreId != null && String(detailStoreId) !== String(signedStoreId)))) {
+      throw new UberSignedOrderIdentityMismatch();
     }
     const order = parseUberOrder(details, polled?.storeId ?? body.meta?.user_id);
     if (!order) return kept(details, 'Uber order details could not be parsed', orderId || null);

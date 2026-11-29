@@ -42,6 +42,14 @@ export const knownUberStores = new Set(['uber-store-uuid-1', 'uber-store-stl']);
 export const uberPosData = new Map();  // store id → this app's pos_data (after POST /pos_data)
 export const uberCreated = new Map();  // store id → orders waiting for an accept (GET created-orders)
 export const uberOrderStores = new Map(); // order id → store ID returned by GET order details
+function uberFixtureStore(orderId) {
+  const mapped = uberOrderStores.get(orderId);
+  if (mapped != null) return mapped;
+  if (orderId.includes('stl')) return 'uber-store-stl';
+  if (orderId.includes('mev')) return 'uber-store-mev';
+  return 'uber-store-uuid-1';
+}
+
 export const cloverPayments = [
   { id: 'p1', amount: 2500, tipAmount: 300, taxAmount: 326, result: 'SUCCESS', order: { id: 'INSTORE-1' } },
   { id: 'p2', amount: 1200, tipAmount: 0, taxAmount: 156, result: 'SUCCESS', order: { id: 'INSTORE-2' } },
@@ -158,8 +166,7 @@ export const mock = http.createServer(async (req, res) => {
     if (order && order[1].startsWith('uber-flaky') && mockState.uberFetchFails > 0) { mockState.uberFetchFails -= 1; return send(503, { message: 'temporarily unavailable' }); }
     if (order) {
       const id = order[1];
-      const store = uberOrderStores.get(id) ?? (id.includes('stl') ? 'uber-store-stl' : id.includes('mev') ? 'uber-store-mev' : 'uber-store-uuid-1');
-      return send(200, UBER_ORDER(id, store, id.includes('sched') ? 60.4 : 15));
+      return send(200, UBER_ORDER(id, uberFixtureStore(id), id.includes('sched') ? 60.4 : 15));
     }
     if (p === '/uber/v1/eats/report' && req.method === 'POST') return send(200, { workflow_id: 'wf-report-1' });
     if (p === '/uber/v1/eats/stores') return send(200, { stores: [{ store_id: 'uber-store-uuid-1', name: 'Po Poulet NDG' }] });
@@ -370,8 +377,8 @@ export function uberSigned(raw) {
   return call('POST', '/api/foodhub/webhooks/uber-eats', { auth: false, raw, headers: { 'x-uber-signature': crypto.createHmac('sha256', UBER_SECRET).update(raw).digest('hex') } });
 }
 export async function uberWebhook(orderId) {
-  const raw = JSON.stringify({ event_type: 'orders.notification', event_id: `evt-${orderId}`, meta: { resource_id: orderId, status: 'pos', user_id: 'uber-store-uuid-1' }, resource_href: `${MOCK}/uber/v2/eats/order/${orderId}` });
-  return call('POST', '/api/foodhub/webhooks/uber-eats', { auth: false, raw, headers: { 'x-uber-signature': crypto.createHmac('sha256', UBER_SECRET).update(raw).digest('hex') } });
+  const raw = JSON.stringify({ event_type: 'orders.notification', event_id: `evt-${orderId}`, meta: { resource_id: orderId, status: 'pos', user_id: uberFixtureStore(orderId) }, resource_href: `${MOCK}/uber/v2/eats/order/${orderId}` });
+  return uberSigned(raw);
 }
 // Food Hub Order Relay: the partner posts to ?token=<FOODHUB_RELAY_SECRET> (UrbanPiper-compatible "Order Relay" shapes).
 export const relayHook = (body, token = RELAY_SECRET) => call('POST', `/api/foodhub/webhooks/relay${token ? `?token=${encodeURIComponent(token)}` : ''}`, { auth: false, body });

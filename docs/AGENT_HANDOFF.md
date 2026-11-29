@@ -1,3 +1,11 @@
+## 2026-11-29 — Identifiant de magasin déjà lié
+
+Le formulaire vérifie l’identifiant exact dans chaque plateforme. Deux magasins peuvent partager une marque et une cuisine. Une liaison ne peut pas reprendre l’identifiant exact d’une autre liaison de la même plateforme. Le compte limité reçoit un refus sans le nom de l’autre cuisine ni l’identifiant de sa liaison. Un formulaire dont la liaison a été supprimée doit être rouvert avant l’enregistrement. La création ignore un identifiant réclamé entre la lecture et l’écriture. La modification compare la liaison relue et gère le conflit de la contrainte Postgres existante.
+
+Le commit `e729e7b` sur `cab173a` passe 43 essais ciblés. L’assemblage `6ff2f4b` sur `d9a9d50` passe 2 954 essais, avec 15 ignorés, ainsi que TypeScript et ESLint sur les fichiers modifiés. Les essais utilisent la mémoire locale et une réponse PostgREST simulée. Le rapprochement des 74 fiches historiques exige les relevés marchands autorisés.
+
+— signé Codex @ cloud · 2026-11-29
+
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 
 Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.

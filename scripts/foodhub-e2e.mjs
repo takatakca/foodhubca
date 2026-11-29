@@ -1108,9 +1108,11 @@ try {
   await ddPost({ id: 'dd-retry-41', delivery_short_code: 'R41', store: { merchant_supplied_id: 'dd-popoulet-ndg' }, consumer: { first_name: 'Ana' }, subtotal: 1499, tax: 225, categories: [{ name: 'Plats', items: [{ name: 'Poulet Grillé', quantity: 1, price: 1499, merchant_supplied_id: 'clv-item-1', extras: [] }] }] });
   const r41 = await waitFor(async () => {
     const order = await findOrder('dd-retry-41');
-    return order?.timeline?.posRetry?.nextAt ? order : null;
+    return order?.timeline?.posRetry?.doorDashNextAt ? order : null;
   });
-  check('Clover rate limit: the order waits and a retry is scheduled without confirming on DoorDash', r41?.status === 'new' && r41.posError && sent('PATCH', /^\/dd\/api\/v1\/orders\/dd-retry-41$/).length === 0, JSON.stringify(r41 && { s: r41.status, r: r41.timeline?.posRetry }));
+  check('Clover rate limit: the order waits for the guarded retry without a deadline visible to older workers',
+    r41?.status === 'new' && r41.posError && r41.timeline.posRetry.nextAt === null
+    && sent('PATCH', /^\/dd\/api\/v1\/orders\/dd-retry-41$/).length === 0, JSON.stringify(r41 && { s: r41.status, r: r41.timeline?.posRetry }));
   mockState.cloverAtomicMode = 'ok';
   // The server timer runs the retry when it is due; the cron (as on a server without the timer) would too.
   const r41b = await waitFor(async () => { await cronWatch(); const o = await findOrder('dd-retry-41'); return o?.status === 'accepted' ? o : null; }, 15000);
@@ -1129,7 +1131,7 @@ try {
   const held41 = await findOrder('dd-unknown-41');
   const unknownRetry = unknown41?.timeline?.posRetry;
   check('An ambiguous Clover 503 is held for review without another create or DoorDash confirmation',
-    unknown41?.status === 'new' && unknownRetry?.uncertain === true && unknownRetry.nextAt === null
+    unknown41?.status === 'new' && unknownRetry?.uncertain === true && unknownRetry.nextAt === null && unknownRetry.doorDashNextAt === null
     && held41?.status === 'new' && !held41.posOrderId && atomicFor('DoorDash #U41').length === 1
     && sent('PATCH', /^\/dd\/api\/v1\/orders\/dd-unknown-41$/).length === 0);
 

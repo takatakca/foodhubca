@@ -9,11 +9,12 @@
 //      answering the platform) or that failed is processed again.
 import crypto from 'node:crypto';
 import { logActivity } from './activity';
+import { cloverRetryDueAt, withCloverRetryDueAt } from './clover-retry-state';
 import { CHANNEL_LABELS } from './config';
 import { deadlineFor } from './deadline';
 import { armRetryTimer, CLOVER_RETRY_WINDOW_MS, cloverRetryDelaysS, cloverRetryOpen } from './order-retry';
 import { autoAcceptAfterClover, isSendingToClover, resendToClover } from './pipeline';
-import type { StoredOrder } from './types';
+import type { OrderTimeline, StoredOrder } from './types';
 import { getRepo, hasUnresolvedLegacySkipCloverReceipt } from './repo';
 import { holdUnresolvedLegacySkipCloverReceipt } from './clover-settle';
 import { recoverSkipCloverPayments, type SkipPaymentRecoveryReport } from './skip-payment-recovery';
@@ -36,22 +37,36 @@ export async function runCloverRetries(opts: { now?: number; trigger?: string } 
   const out: CloverRetryReport = { due: 0, recovered: 0, failed: 0, gaveUp: 0 };
   const delays = cloverRetryDelaysS();
   // Waiting, or accepted on the platform's side (the kitchen still needs it) — never one a person accepted here.
-  const waiting = (await repo.listOrders({ statuses: ['new', 'accepted'], limit: 500 })).filter((o) => !o.posOrderId && o.timeline?.posRetry?.nextAt && Date.parse(o.timeline.posRetry.nextAt) <= now);
+  const waiting = (await repo.listOrders({ statuses: ['new', 'accepted'], limit: 500 }))
+    .filter((o) => !o.posOrderId && Date.parse(cloverRetryDueAt(o) ?? '') <= now);
   for (const o of waiting) {
     if (await isSendingToClover(o.id)) continue; // a person's "Send to Clover" (or another run, on any server) is on it right now
     const fresh = await repo.getOrder(o.id);
     const pr = fresh?.timeline?.posRetry;
-    if (!fresh || !pr?.nextAt || Date.parse(pr.nextAt) > now) continue;
+    if (!fresh || !pr) continue;
+    const dueAt = cloverRetryDueAt(fresh);
+    if (!dueAt || !(Date.parse(dueAt) <= now)) continue;
+    const guardedDoorDash = fresh.timeline?.doorDashIntakeRoute;
+    const compareSchedule: (keyof OrderTimeline)[] = ['doorDashIntakeRoute', 'posRetry'];
+    const sameSchedule = (current: StoredOrder) => current.timeline?.doorDashIntakeRoute === guardedDoorDash
+      && cloverRetryDueAt(current) === dueAt && current.timeline?.posRetry?.claim === pr.claim;
     if (hasUnresolvedLegacySkipCloverReceipt(fresh)) {
       await holdUnresolvedLegacySkipCloverReceipt(fresh);
       continue;
     }
-    if (!cloverRetryOpen(fresh)) { await repo.patchOrder(fresh.id, { posRetry: { ...pr, nextAt: null } }); continue; }
+    if (!cloverRetryOpen(fresh)) {
+      const stopped = withCloverRetryDueAt(fresh, pr, null);
+      await repo.patchOrder(fresh.id, { posRetry: stopped }, {}, guardedDoorDash
+        ? (current) => sameSchedule(current) && !cloverRetryOpen(current) : undefined, compareSchedule);
+      continue;
+    }
     if (pr.claimedAt && now - Date.parse(pr.claimedAt) < CLAIM_TTL_MS) continue;
     const late = cloverRetryTooLate(fresh, now);
     if (late) {
+      const stopped = withCloverRetryDueAt(fresh, { ...pr, gaveUpAt: new Date(now).toISOString() }, null);
+      const retired = await repo.patchOrder(fresh.id, { posRetry: stopped }, {}, guardedDoorDash ? sameSchedule : undefined, compareSchedule);
+      if (guardedDoorDash && !retired) continue;
       out.gaveUp++;
-      await repo.patchOrder(fresh.id, { posRetry: { ...pr, nextAt: null, gaveUpAt: new Date(now).toISOString() } });
       const tag = `${CHANNEL_LABELS[fresh.channel]} #${fresh.displayId || fresh.externalOrderId.slice(0, 8)}`;
       await repo.addEvent(fresh.id, 'pos_retry_gave_up', { message: `No more automatic Clover tries: ${late}. Use "Send to Clover" if the order still stands, or enter it by hand and use "Accept without Clover".`, error: pr.lastError });
       await logActivity({ actor: 'Food Hub', source: 'automation', kind: 'order', action: 'clover_retry_gave_up', status: 'failed', channel: fresh.channel, brandName: fresh.brandName, locationCode: fresh.locationCode, orderId: fresh.id,
@@ -59,11 +74,10 @@ export async function runCloverRetries(opts: { now?: number; trigger?: string } 
       continue;
     }
     // Claim it (another server, timer or screen may run at the same moment) and check the claim stuck.
-    const guardedDoorDash = Boolean(fresh.timeline?.doorDashIntakeRoute);
     const claim = crypto.randomUUID();
-    const claimed = await repo.patchOrder(fresh.id, { posRetry: { ...pr, claim, claimedAt: new Date(now).toISOString() } }, {}, guardedDoorDash
-      ? (current) => cloverRetryOpen(current) && current.timeline?.posRetry?.nextAt === pr.nextAt && current.timeline?.posRetry?.claim === pr.claim
-      : undefined);
+    const reserved = withCloverRetryDueAt(fresh, { ...pr, claim, claimedAt: new Date(now).toISOString() }, dueAt);
+    const claimed = await repo.patchOrder(fresh.id, { posRetry: reserved }, {}, guardedDoorDash
+      ? (current) => cloverRetryOpen(current) && sameSchedule(current) : undefined, compareSchedule);
     if (guardedDoorDash && !claimed) continue;
     const mine = await repo.getOrder(fresh.id);
     if (!mine || mine.timeline?.posRetry?.claim !== claim) continue;
@@ -90,9 +104,11 @@ export async function runCloverRetries(opts: { now?: number; trigger?: string } 
     }
     const nextS = delays[attempt];
     const gaveUp = nextS === undefined;
-    const state = { attempts: attempt, nextAt: gaveUp ? null : new Date(now + nextS * 1000).toISOString(), lastError: sent.pos.error, uncertain: Boolean(sent.pos.uncertain || pr.uncertain), ...(gaveUp ? { gaveUpAt: new Date(now).toISOString() } : {}) };
+    const retry = { attempts: attempt, nextAt: null, lastError: sent.pos.error, uncertain: Boolean(sent.pos.uncertain || pr.uncertain),
+      ...(gaveUp ? { gaveUpAt: new Date(now).toISOString() } : {}) };
+    const state = withCloverRetryDueAt(mine, retry, gaveUp ? null : new Date(now + nextS * 1000).toISOString());
     const rescheduled = await repo.patchOrder(mine.id, { posRetry: state }, {}, guardedDoorDash
-      ? (current) => cloverRetryOpen(current) && current.timeline?.posRetry?.claim === claim : undefined);
+      ? (current) => cloverRetryOpen(current) && current.timeline?.posRetry?.claim === claim : undefined, compareSchedule);
     if (guardedDoorDash && !rescheduled) continue;
     if (gaveUp) {
       out.gaveUp++;

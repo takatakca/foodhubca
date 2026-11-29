@@ -19,6 +19,7 @@ import { orderNumber, plurals } from '@/components/live/words';
 import { api, ApiError, money, timeOf } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
 import type { T } from '@/lib/i18n';
+import { cloverRetryDueAt } from '@/lib/foodhub/clover-retry-state';
 import { orderSourceLabel, type OrderEvent, type StoredOrder } from '@/lib/foodhub/types';
 import { presentTabletPrintEvent } from '@/lib/foodhub/kitchen/tablet-print-events';
 import { cn } from '@/lib/ui/cn';
@@ -126,6 +127,7 @@ export function OrderDetail({ order, events, onChange, compact }: { order: FullO
   const [textOpen, setTextOpen] = useState(false);
   const [showRaw, setShowRaw] = useState(false);
   const tl = order.timeline ?? {};
+  const cloverRetryAt = tl.posRetry?.gaveUpAt ? null : cloverRetryDueAt(order);
   const actions = order.actions ?? [];
   const act = can('orders:act');
   const allergy = [order.notes, ...order.lines.map((l) => l.notes)].some((n) => n && ALLERGY.test(n));
@@ -148,9 +150,9 @@ export function OrderDetail({ order, events, onChange, compact }: { order: FullO
         <strong>{t('Réception Uber à vérifier.', 'Check this Uber order receipt.')}</strong>{' '}
         {t('Vérifiez le statut dans Uber Eats Manager et sur la caisse Clover d’origine avant de traiter la commande.', 'Check the status in Uber Eats Manager and on the original Clover register before handling the order.')}
       </Banner>}
-      {order.posError && !order.posOrderId && <Banner tone={tl.posRetry?.nextAt && !tl.posRetry.gaveUpAt ? 'warn' : 'stop'} action={act && actions.includes('retry_pos') ? <Button size="sm" variant="outline" loading={busy === 'retry_pos'} onClick={() => run(order.id, 'retry_pos')} icon={<RotateCcw className="size-4" />}>{t('Renvoyer', 'Retry')}</Button> : null}>
+      {order.posError && !order.posOrderId && <Banner tone={cloverRetryAt ? 'warn' : 'stop'} action={act && actions.includes('retry_pos') ? <Button size="sm" variant="outline" loading={busy === 'retry_pos'} onClick={() => run(order.id, 'retry_pos')} icon={<RotateCcw className="size-4" />}>{t('Renvoyer', 'Retry')}</Button> : null}>
         <strong>{t('Clover n’a pas reçu la commande.', 'Clover did not get the order.')}</strong> {order.posError}
-        {tl.posRetry?.nextAt && !tl.posRetry.gaveUpAt && <> {t(`Food Hub réessaie tout seul à ${timeOf(tl.posRetry.nextAt, loc)} — rien n’est accepté sur la plateforme avant que Clover l’ait.`, `Food Hub tries again by itself at ${timeOf(tl.posRetry.nextAt, loc)} — nothing is accepted on the platform until Clover has it.`)}</>}
+        {cloverRetryAt && <> {t(`Food Hub réessaie tout seul à ${timeOf(cloverRetryAt, loc)} — rien n’est accepté sur la plateforme avant que Clover l’ait.`, `Food Hub tries again by itself at ${timeOf(cloverRetryAt, loc)} — nothing is accepted on the platform until Clover has it.`)}</>}
         {tl.posRetry?.gaveUpAt && <> {t(`${tl.posRetry.attempts} essais automatiques sans succès : renvoyez-la, ou entrez-la à la main puis « Accepter sans Clover ».`, `${tl.posRetry.attempts} automatic tries failed: retry it, or enter it by hand then “Accept without Clover”.`)}</>}
       </Banner>}
       {(order.mappingWarnings?.length ?? 0) > 0 && (

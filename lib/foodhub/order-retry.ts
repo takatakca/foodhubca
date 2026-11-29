@@ -4,8 +4,9 @@
 //    wakes a manager. Nothing is accepted on the platform until Clover has the order.
 //  - the time of the last order per platform (silence alarm, /api/health, Overview).
 import { nowIso } from './config';
+import { cloverRetryDueAt, withCloverRetryDueAt } from './clover-retry-state';
 import { getRepo } from './repo';
-import type { ChannelKey, StoredOrder } from './types';
+import type { ChannelKey, OrderTimeline, StoredOrder } from './types';
 
 /** A direct DoorDash receipt is due again when its existing Clover intake can be resumed. */
 export class DoorDashIntakePending extends Error {
@@ -34,20 +35,7 @@ export function cloverRetryDelaysS(): number[] {
   return list.length ? list.slice(0, 5) : [30, 120];
 }
 
-export interface PosRetryState {
-  /** Automatic attempts already made after the first failure. */
-  attempts: number;
-  /** When the next automatic attempt is due (null = none left / done). */
-  nextAt: string | null;
-  lastError?: string;
-  /** The last failure may have created the order anyway (time-out, 5xx): look in Clover before sending again. */
-  uncertain?: boolean;
-  gaveUpAt?: string;
-  doneAt?: string;
-  /** Claim held by the runner working on it (several servers / timers never retry the same order twice at once). */
-  claim?: string;
-  claimedAt?: string;
-}
+export type PosRetryState = NonNullable<OrderTimeline['posRetry']>;
 
 /** Automatic Clover tries stop this long after the order arrived (a manager is alerted; "Send to Clover" still works). */
 export const CLOVER_RETRY_WINDOW_MS = 30 * 60_000;
@@ -70,8 +58,16 @@ export async function scheduleCloverRetry(order: StoredOrder, pos: { error: stri
   const delays = cloverRetryDelaysS();
   if (!delays.length || !cloverRetryOpen(order)) return false;
   const nextAt = new Date(Date.now() + delays[0] * 1000).toISOString();
-  const posRetry: PosRetryState = { attempts: 0, nextAt, lastError: pos.error, ...(pos.uncertain ? { uncertain: true } : {}) };
-  await getRepo().patchOrder(order.id, { posRetry });
+  const route = order.timeline?.doorDashIntakeRoute;
+  const retry: PosRetryState = { attempts: 0, nextAt: null, lastError: pos.error, ...(pos.uncertain ? { uncertain: true } : {}) };
+  const posRetry = withCloverRetryDueAt(order, retry, nextAt);
+  const saved = await getRepo().patchOrder(order.id, { posRetry }, {}, route
+    ? (current) => cloverRetryOpen(current) && !current.timeline?.inactiveKitchenHold
+      && current.timeline?.doorDashIntakeRoute === route && current.posError === order.posError
+      && cloverRetryDueAt(current) === cloverRetryDueAt(order)
+      && current.timeline?.posRetry?.claim === order.timeline?.posRetry?.claim
+    : undefined, ['doorDashIntakeRoute', 'posRetry']);
+  if (route && !saved) return false;
   await getRepo().addEvent(order.id, 'pos_retry_scheduled', { message: `Clover will be tried again at ${nextAt} (then ${delays.slice(1).map((s) => `+${s} s`).join(', ') || 'no more'}).`, nextAt });
   armRetryTimer(delays[0] * 1000);
   return true;

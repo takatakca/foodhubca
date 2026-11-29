@@ -325,6 +325,7 @@ function BrandPlatforms({ cc, brand }: { cc: CommandCenter | null; brand: string
                     <span className="min-w-0">
                       <span className="text-body block font-bold text-ink">{channelName(ch)}</span>
                       <span className="text-small block truncate text-ink-3" title={c?.detail}>{cellText(t, (c?.state ?? 'missing') as CellState)}{c?.source === 'screenshot' ? ` · ${t('pas encore vérifié', 'not verified yet')}` : ''}</span>
+                      {c?.historicalListings && <span className="text-small block text-ink-3">{t(`${c.historicalListings} fiches historiques à rapprocher`, `${c.historicalListings} historical listings to reconcile`)}</span>}
                     </span>
                   </div>
                 );

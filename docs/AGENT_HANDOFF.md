@@ -1,3 +1,11 @@
+## 2026-11-29 — Conserver les fiches historiques DoorDash à rapprocher
+
+Une liaison locale peut coexister avec plusieurs fiches historiques de la même marque et de la même cuisine. Le compteur les présente par provenance et le tableau de bord signale le nombre de fiches à rapprocher. Le total des magasins et la conduite opérationnelle continuent de s’appuyer sur la liaison enregistrée. Les fiches suivent les cuisines permises et la séparation des organisations.
+
+Deux régressions échouent sur `32f6794` et les 85 essais ciblés passent avec le correctif. La correspondance avec les fiches marchandes actuelles reste dans la checklist. [#46](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé Codex @ cloud · 2026-11-29
+
 ## 2026-11-29 — Reprendre un appel d’écran avant envoi
 
 Le Watchtower normalise le numéro commun et le numéro de cuisine avant de réserver le premier appel d’écran ou de tablette. Une ancienne valeur invalide garde l’appel en attente jusqu’à ce qu’un numéro valide soit disponible. Les réservations déjà enregistrées conservent leurs règles de déduplication.

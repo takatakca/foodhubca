@@ -2,7 +2,7 @@
 // narrows the live alarms to a brand, and never touches the Po Poulet NDG DoorDash lock.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  alarmLocations, ALL_RESTAURANTS, brandHue, brandInitials, brandOpenState, brandRows, buildScopeCatalog, channelCounts, channelName, channelsOf, countStores, filterByScope, inScope,
+  alarmLocations, ALL_RESTAURANTS, brandHue, brandInitials, brandOpenState, brandRows, buildScopeCatalog, channelCounts, channelName, channelsOf, countStoreSources, countStores, filterByScope, inScope,
   inScopeLoose, isAllRestaurants, isEverything, parseScope, readRemembered, resolveScope, sameScope, scopeBrands, scopeChannels, scopeHref, scopeLocations, scopedAlerts, storesOfLocation,
   validScope, withScopeQuery,
   type StorePoint,
@@ -11,6 +11,7 @@ import { averagePrepMinutes, buildCommandCenter, buildMatrix, requiredChannels }
 import { ownerSeedStores } from '../lib/foodhub/owner-seed';
 import { BUILT_IN_MENU_LOCKS, isMenuLocked, menuLockOf } from '../lib/foodhub/menu/lock';
 import type { ChannelStore, StoredOrder } from '../lib/foodhub/types';
+import { viewerCatalog, type Viewer } from '../lib/foodhub/viewer';
 
 const catalog = buildScopeCatalog(
   ['NDG_MAIN', 'SAINT_LEONARD', 'HOCHELAGA'],
@@ -467,5 +468,35 @@ describe('the dashboard for a platform scope', () => {
     // Po Poulet 24/7 at 5839 Jean-Talon: active, closed now.
     expect(cell('Po Poulet', 'SAINT_LEONARD')).toMatchObject({ state: 'closed', source: 'screenshot' });
     expect(cell('Dejeuner & Dinner', 'HOCHELAGA')).toMatchObject({ state: 'deactivated', stores: 3 });
+  });
+
+  const fixtureMapping = { ...store('ch-fixture-history', 'doordash', 'Pita Libanais', 'online'), channelStoreId: 'relay:fixture-history' };
+
+  it('retains ambiguous DoorDash capture counts alongside the saved operational mapping', () => {
+    const single = { ...store('ch-fixture-single', 'doordash', 'Nutrition Shake', 'online'), locationCode: 'SAINT_LEONARD' };
+    const rows = buildMatrix([fixtureMapping, single]);
+    const cell = rows.find((r) => r.brandName === fixtureMapping.brandName && r.locationCode === fixtureMapping.locationCode)?.cells.doordash;
+    expect(cell).toMatchObject({ state: 'online', source: 'live', stores: 1, storeIds: [fixtureMapping.id], historicalListings: 3 });
+    expect(rows.find((r) => r.brandName === single.brandName && r.locationCode === single.locationCode)?.cells.doordash).not.toHaveProperty('historicalListings');
+    expect(buildMatrix([fixtureMapping], undefined, ['SAINT_LEONARD']).every((r) => r.locationCode !== fixtureMapping.locationCode)).toBe(true);
+  });
+
+  it('keeps ambiguous captures separate in the scoped console inventory', async () => {
+    const viewer: Viewer = { username: 'fixture', name: 'Fixture', role: 'owner', locations: ['NDG_MAIN'], permissions: [], builtin: true, hasPin: false, email: null, phone: null, device: null, lang: null };
+    const scope = { kitchen: fixtureMapping.locationCode, brand: fixtureMapping.brandName, channel: 'doordash' };
+    const stores = mem()!.stores;
+    stores.set(fixtureMapping.id, fixtureMapping);
+    try {
+      const inventory = await viewerCatalog(viewer);
+      expect(countStoreSources(inventory, scope)).toEqual({ saved: 1, screenshot: 3, unknown: 0 });
+      expect(countStores(inventory, scope)).toBe(1);
+      expect((await viewerCatalog({ ...viewer, locations: ['SAINT_LEONARD'] })).stores.every((p) => p.locationCode !== scope.kitchen)).toBe(true);
+      process.env.FOODHUB_TENANT_ID = 'fixture-other';
+      expect(countStoreSources(await viewerCatalog(viewer), scope)).toEqual({ saved: 1, screenshot: 0, unknown: 0 });
+      expect(buildMatrix([fixtureMapping])[0].cells.doordash).not.toHaveProperty('historicalListings');
+    } finally {
+      delete process.env.FOODHUB_TENANT_ID;
+      stores.delete(fixtureMapping.id);
+    }
   });
 });

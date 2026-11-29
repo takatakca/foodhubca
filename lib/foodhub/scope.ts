@@ -40,6 +40,8 @@ export interface StorePoint {
   channel: string;
   /** Display provenance only. Existing points can omit it. */
   source?: 'saved' | 'screenshot';
+  /** Historical evidence may overlap a saved mapping and is excluded from the numeric store totals. */
+  comparisonOnly?: true;
 }
 
 /** What the person may pick: their kitchens, the brands each kitchen sells, and the platforms they have stores on. */
@@ -202,10 +204,10 @@ export function scopedAlerts<T extends ScopedRow & { id: string }>(rows: readonl
 
 /** How many platform stores the scope covers ("45 magasins"). */
 export function countStores(catalog: Pick<ScopeCatalog, 'stores'>, scope: Scope): number {
-  return (catalog.stores ?? []).filter((p) => inScope(p, scope)).length;
+  return (catalog.stores ?? []).filter((p) => !p.comparisonOnly && inScope(p, scope)).length;
 }
 
-/** Provenance of the same visible store points, without changing scope selection. */
+/** Provenance of visible points, including historical evidence still to reconcile. */
 export function countStoreSources(catalog: Pick<ScopeCatalog, 'stores'>, scope: Scope) {
   const totals = { saved: 0, screenshot: 0, unknown: 0 };
   for (const point of catalog.stores ?? []) {

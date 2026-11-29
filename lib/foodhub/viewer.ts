@@ -58,17 +58,23 @@ export async function viewerCatalog(v: Viewer) {
     ...seed.map((s) => ({ brandName: s.brand_name, locationCode: s.location_code })),
   ];
   const { brandsByKitchen } = buildScopeCatalog(locations.map((l) => l.code), pairs, brands);
-  // Store counts: the mapped platform stores of the person's locations (Too Good To Go included), plus — on the owner's
-  // instance — the DoorDash stores of his list that are not mapped yet.
+  // The historical register has no store IDs. Multiple listings of a mapped brand and kitchen still need review.
   const visible = new Set(locations.map((l) => l.code));
   const known = new Set(brands);
   const points: StorePoint[] = stores
     .filter((s) => visible.has(s.locationCode) && known.has(s.brandName))
     .map((s) => ({ brandName: s.brandName, locationCode: s.locationCode, channel: s.channel, source: 'saved' }));
   const ddMapped = new Set(points.filter((p) => p.channel === 'doordash').map((p) => `${p.brandName}|${p.locationCode}`));
+  const seedCounts = new Map<string, number>();
   for (const s of seed) {
-    if (!visible.has(s.location_code) || !known.has(s.brand_name) || ddMapped.has(`${s.brand_name}|${s.location_code}`)) continue;
-    points.push({ brandName: s.brand_name, locationCode: s.location_code, channel: 'doordash', source: 'screenshot' });
+    const key = `${s.brand_name}|${s.location_code}`;
+    seedCounts.set(key, (seedCounts.get(key) ?? 0) + 1);
+  }
+  for (const s of seed) {
+    const key = `${s.brand_name}|${s.location_code}`;
+    const hasMapping = ddMapped.has(key);
+    if (!visible.has(s.location_code) || !known.has(s.brand_name) || (hasMapping && seedCounts.get(key) === 1)) continue;
+    points.push({ brandName: s.brand_name, locationCode: s.location_code, channel: 'doordash', source: 'screenshot', ...(hasMapping ? { comparisonOnly: true } : {}) });
   }
   // Each brand's colour and logo (docs/BRAND_KIT.md), validated again on the way out; brands without one are left out.
   return { locations, brands, brandsByKitchen, channels: channelsOf(points), stores: points, brandKits: brandKitsOf(c.brands) };

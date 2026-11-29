@@ -54,7 +54,7 @@ export function useScopeLabel(): { title: string; sub: string; words: string } {
   const ch = site.channel ? channelName(site.channel) : null;
   const counted = stores.length > 0;
   const counts = countStoreSources({ stores }, site);
-  const summary = (!viewer.device && storeSourcesText(t, counts)) || storesText(t, counts.saved + counts.screenshot + counts.unknown);
+  const summary = (!viewer.device && storeSourcesText(t, counts)) || storesText(t, countStores({ stores }, site));
   let title: string;
   let sub: string;
   if (site.brand) {

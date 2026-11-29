@@ -41,6 +41,8 @@ export interface MatrixCell {
   source: 'live' | 'screenshot' | 'none';
   stores: number;
   storeIds: string[];
+  /** Historical DoorDash listings in a group that still needs store-by-store reconciliation. */
+  historicalListings?: number;
   detail?: string;
   until?: string | null;
   checkedAt?: string;
@@ -100,14 +102,15 @@ export function buildMatrix(stores: ChannelStore[], locOrder: string[] = LOCATIO
     let issues = 0;
     for (const ch of CHANNEL_KEYS) {
       const mapped = stores.filter((s) => s.channel === ch && s.brandName === brandName && s.locationCode === locationCode);
+      const seed = ch === 'doordash' ? SEED_DD.filter((s) => s.brand_name === brandName && s.location_code === locationCode) : [];
       if (mapped.length) {
         const best = mapped.map((s) => ({ s, ...storeState(s) })).sort((a, b) => STATE_RANK[b.state] - STATE_RANK[a.state])[0];
-        cells[ch] = { state: best.state, source: 'live', stores: mapped.length, storeIds: mapped.map((s) => s.id), detail: best.detail, until: best.until, checkedAt: best.checkedAt };
-      } else if (ch === 'doordash') {
-        const seed = SEED_DD.filter((s) => s.brand_name === brandName && s.location_code === locationCode);
-        cells[ch] = seed.length
-          ? { state: seedState(seed), source: 'screenshot', stores: seed.length, storeIds: [], detail: seed.map((s) => s.store_name).join(' · ') }
-          : { state: 'missing', source: 'none', stores: 0, storeIds: [] };
+        cells[ch] = {
+          state: best.state, source: 'live', stores: mapped.length, storeIds: mapped.map((s) => s.id), detail: best.detail, until: best.until, checkedAt: best.checkedAt,
+          ...(seed.length > 1 ? { historicalListings: seed.length } : {}),
+        };
+      } else if (seed.length) {
+        cells[ch] = { state: seedState(seed), source: 'screenshot', stores: seed.length, storeIds: [], detail: seed.map((s) => s.store_name).join(' · ') };
       } else {
         cells[ch] = { state: 'missing', source: 'none', stores: 0, storeIds: [] };
       }

@@ -38,6 +38,8 @@ export interface OrderTimeline {
   courier?: CourierInfo;
   /** Clover merchant that returned or already held this order when its POS order ID was linked. */
   posMerchantId?: string;
+  /** A direct DoorDash order reached Clover and is still awaiting its automatic confirmation outcome. */
+  doorDashAutoIntakePending?: true;
   /** Clover register and time recorded before a create request whose receipt is still pending. */
   posCreateAttempt?: { merchantId: string; at: string; id: string };
   /** Durable JET decision. Review an unresolved result before retrying either outbound path. */

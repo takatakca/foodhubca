@@ -1,3 +1,11 @@
+## 2026-11-28 — Confirmation DoorDash interrompue après réception Clover
+
+Après une interruption, un rejeu conserve dans la boîte de réception la commande DoorDash directe déjà liée à sa caisse Clover lorsque la décision automatique reste en attente. Il associe le reçu à la commande et demande de vérifier son statut chez DoorDash et sur la caisse d’origine avant de confirmer ou de réimprimer. Le rejeu conserve la référence et ne crée ni commande Clover, ni ticket, ni confirmation DoorDash. L’intention automatique est enregistrée avec le reçu. Une erreur de transport ou une réponse HTTP 5xx laisse l’issue à vérifier. Les anciens reçus sans cette information gardent leur traitement habituel.
+
+Les essais avec fournisseurs simulés couvrent une interruption avant l’impression et une réponse DoorDash reçue avant l’écriture du statut local. À l’heure de préparation, le passage d’impression Clover attend si la confirmation automatique reste en suspens. La preuve du ticket, de la tablette et du parcours réel en cuisine reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-29 — Identifiant de magasin déjà lié
 
 Le formulaire vérifie l’identifiant exact dans chaque plateforme. Deux magasins peuvent partager une marque et une cuisine. Une liaison ne peut pas reprendre l’identifiant exact d’une autre liaison de la même plateforme. Le compte limité reçoit un refus sans le nom de l’autre cuisine ni l’identifiant de sa liaison. Un formulaire dont la liaison a été supprimée doit être rouvert avant l’enregistrement. La création ignore un identifiant réclamé entre la lecture et l’écriture. La modification compare la liaison relue et gère le conflit de la contrainte Postgres existante.

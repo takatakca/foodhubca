@@ -516,9 +516,10 @@ async function detect(s: WatchSettings, now: number, injectedNow?: number) {
 }
 
 function nativeTabletResolution(i: Incident, observed: NativeTabletObservation | undefined, readAt: number): DeviceOfflineResolution {
-  if (!observed || observed.locationCode !== i.locationCode) return 'unconfirmed';
-  const heartbeatAge = readAt - observed.confirmedHeartbeatAt;
-  if (heartbeatAge >= 0 && heartbeatAge <= DEVICE_OFFLINE_AFTER_MS && observed.confirmedHeartbeatAt > Date.parse(i.lastSeenAt)) return 'heartbeat-restored';
+  if (!observed) return 'unconfirmed';
+  if (observed.locationCode !== i.locationCode) return 'reassigned';
+  // A signed signal after the outage proves the tablet came back even if the signal is stale by this tick.
+  if (observed.confirmedHeartbeatAt <= readAt && observed.confirmedHeartbeatAt > Date.parse(i.lastSeenAt)) return 'heartbeat-restored';
   return observed.outsideKnownHours ? 'monitoring-hours-ended' : 'unconfirmed';
 }
 
@@ -1056,7 +1057,9 @@ export interface WatchReport {
 }
 
 function canReopenIncident(i: Incident, now: number): boolean {
-  return i.status === 'resolved' && !i.successorReserved && i.resolvedBy === 'auto' && Boolean(i.resolvedAt) && now - Date.parse(i.resolvedAt!) < 10 * 60_000;
+  const recentlyResolved = now - Date.parse(i.resolvedAt ?? '') < 10 * 60_000;
+  if (i.status !== 'resolved' || i.successorReserved || i.resolvedBy !== 'auto' || !recentlyResolved) return false;
+  return i.kind !== 'device_offline' || !i.steps.some((step) => step.kind === 'resolved' && step.at === i.resolvedAt && step.deviceOfflineResolution === 'heartbeat-restored');
 }
 
 /** Concurrent readers of the same predecessor must try the same insert before any call. */
@@ -1116,6 +1119,13 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
         if (!cur && latest?.status === 'resolved') resolvedPredecessor = latest;
       }
       if (screenIncident && cur && cur.updatedAt > iso) continue;
+      if (cur && cur.status !== 'resolved' && d.kind === 'device_offline' && d.deviceId
+        && nativeTabletResolution(cur, nativeTablets.get(d.deviceId), nativeTabletsReadAt) === 'heartbeat-restored') {
+        // Let the closure pass record the intervening heartbeat. A later tick can open the new outage.
+        live.set(d.key, cur);
+        seen.delete(d.key);
+        continue;
+      }
       if (cur && d.deviceId && (cur.locationCode ?? null) !== (d.locationCode ?? null)) {
         // The device keeps its ID, but each occurrence and its calls belong to their original kitchen.
         const wasOpen = cur.status !== 'resolved';
@@ -1196,8 +1206,11 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
       const deviceOfflineResolution = !disabledKitchen && i.kind === 'device_offline'
         ? nativeTabletResolution(i, i.deviceId ? nativeTablets.get(i.deviceId) : undefined, nativeTabletsReadAt)
         : undefined;
+      // Keep the outage and its call reservations when the kitchen closes. The dispatch guard checks service hours.
+      if (deviceOfflineResolution === 'monitoring-hours-ended' && s.rules.device_offline.enabled) continue;
       // Retain the outage and its call reservations while the schedule is unavailable.
-      if (hoursUnavailable && i.kind === 'device_offline' && !disabledKitchen && deviceOfflineResolution !== 'heartbeat-restored') continue;
+      if (hoursUnavailable && i.kind === 'device_offline' && !disabledKitchen
+        && deviceOfflineResolution !== 'heartbeat-restored' && deviceOfflineResolution !== 'reassigned') continue;
       Object.assign(i, { status: 'resolved', resolvedAt: iso, resolvedBy: 'auto', updatedAt: iso });
       i.steps.push({
         at: iso, kind: 'resolved', by: 'auto',

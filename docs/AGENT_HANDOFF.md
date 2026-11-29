@@ -1,3 +1,11 @@
+## 2026-11-28 — Tablette hors ligne entre deux services
+
+Quand une cuisine ferme et que la même tablette reste hors ligne, Watchtower conserve l’incident, son palier et les réservations d’appel. La relève téléphonique attend la reprise du service. Une désactivation de la règle, la révocation d’une tablette ou sa réaffectation ferme l’incident d’origine quand son état peut être établi.
+
+Un nouveau signal signé de la tablette dans sa cuisine confirme le retour, même si le signal a déjà cessé lors du prochain passage. Une perte consécutive ouvre un nouvel incident et garde le reçu du précédent. Les 171 essais ciblés utilisent une téléphonie simulée. La réception des appels et le retour de la tablette physique restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Issue terminale d’un appel Watchtower
 
 Le bouton de vérification du propriétaire relit un appel accepté chez Twilio au moyen de son reçu. Un résultat terminal vérifié est conservé avec l’heure de vérification sur la liaison exacte du reçu et de l’incident. Le reçu masqué peut ensuite afficher cette preuve après un redémarrage sans consulter Twilio. Les réponses en cours continuent à être vérifiées sur demande. L’indication d’appel terminé garde la mention que la réponse humaine reste à vérifier. Le repli continue à lire les reçus d’origine.

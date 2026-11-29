@@ -3,15 +3,16 @@ import { POST as deviceHeartbeat } from '../app/api/foodhub/devices/heartbeat/ro
 import type { Actor } from '../lib/foodhub/activity';
 import { saveLocation } from '../lib/foodhub/catalog';
 import { emptyWeek, saveHours } from '../lib/foodhub/hours';
-import { DEVICES, enrollDevice, getDevice, updateDevice } from '../lib/foodhub/identity/devices';
+import { DEVICES, enrollDevice, getDevice, revokeDevice, updateDevice } from '../lib/foodhub/identity/devices';
 import { listOutbox } from '../lib/foodhub/notify';
 import { getRepo, type DocFilter } from '../lib/foodhub/repo';
-import { getIncident, listIncidents, runWatch, saveWatchSettings } from '../lib/foodhub/watch/engine';
+import { getIncident, getWatchSettings, listIncidents, runWatch, saveWatchSettings } from '../lib/foodhub/watch/engine';
 
 const OWNER: Actor = { username: 'owner', name: 'Fixture owner', source: 'dashboard' };
 const KITCHEN = 'TEST_OVERNIGHT';
 const OPEN_AT = Date.parse('2026-11-28T07:58:00Z');
 const CLOSED_AT = Date.parse('2026-11-28T08:01:00Z');
+const REOPENED_AT = Date.parse('2026-11-28T08:30:00Z');
 const FALLBACK_PHONE = '+15145550104';
 const CALL_SID = `CA${'a'.repeat(32)}`;
 const fetchMock = vi.fn<typeof fetch>();
@@ -67,16 +68,100 @@ function sendHeartbeat(cookie: string) {
   }));
 }
 
+async function setOvernightReopening(time = '03:30') {
+  await saveHours({
+    locations: { [KITCHEN]: { ...emptyWeek(), saturday: [{ open: '00:00', close: '03:00' }, { open: time, close: '05:00' }] } },
+    brands: {}, holidays: [],
+  });
+}
+
 describe('Native tablet automatic closure evidence', () => {
-  it('records the end of monitoring hours while the same tablet remains offline', async () => {
+  it('retains the incident without calling after monitoring hours end for the same offline tablet', async () => {
     const { device, incident } = await openOfflineAlert();
     vi.setSystemTime(CLOSED_AT);
+    expect.soft(await runWatch({ force: true })).toMatchObject({ opened: 0, resolved: 0, escalated: 0 });
+
+    expect.soft(await getIncident(incident.id)).toEqual(incident);
+    expect((await getDevice(device.id))?.lastSeenAt).toBe(device.lastSeenAt);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the same accepted call attached when service resumes without a heartbeat', async () => {
+    await setOvernightReopening();
+    await saveWatchSettings({ callAfterMin: 60, ownerAfterMin: 90 }, OWNER);
+    fetchMock.mockImplementation(async () => Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+    const { device, incident } = await openOfflineAlert();
+    vi.setSystemTime(OPEN_AT + 60_000);
+    await runWatch({ force: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(CLOSED_AT);
+    expect.soft(await runWatch({ force: true })).toMatchObject({ opened: 0, resolved: 0, escalated: 0 });
+    vi.setSystemTime(REOPENED_AT);
+    expect.soft(await runWatch({ force: true })).toMatchObject({ opened: 0, resolved: 0, escalated: 0 });
+    vi.setSystemTime(REOPENED_AT + 60_000);
     await runWatch({ force: true });
 
-    const closed = await getIncident(incident.id);
-    expect(closed).toMatchObject({ status: 'resolved', resolvedBy: 'auto' });
-    expect(closed?.steps.at(-1)).toMatchObject({ kind: 'resolved', deviceOfflineResolution: 'monitoring-hours-ended' });
-    expect((await getDevice(device.id))?.lastSeenAt).toBe(device.lastSeenAt);
+    expect.soft((await listIncidents()).filter(({ deviceId }) => deviceId === device.id)).toMatchObject([
+      { id: incident.id, status: 'open', level: 1, locationCode: KITCHEN },
+    ]);
+    expect.soft(await listOutbox()).toMatchObject([{ channel: 'call', ok: true, ref: CALL_SID, incidentId: incident.id, purpose: 'alert_kitchen' }]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])('resolves on a signed heartbeat while closed and treats a rapid loss as a new incident (observed immediately: %s)', async (immediate) => {
+    await setOvernightReopening('03:06');
+    await saveWatchSettings({ callAfterMin: 60, ownerAfterMin: 90 }, OWNER);
+    fetchMock.mockImplementation(async () => Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+    const { device, cookie, incident } = await openOfflineAlert();
+    vi.setSystemTime(OPEN_AT + 60_000);
+    await runWatch({ force: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(CLOSED_AT);
+    await runWatch({ force: true });
+    vi.setSystemTime(CLOSED_AT + 60_000);
+    expect((await sendHeartbeat(cookie)).status).toBe(200);
+    const returnsAt = Date.parse('2026-11-28T08:06:00Z');
+    if (!immediate) vi.setSystemTime(returnsAt);
+    expect.soft(await runWatch({ force: true })).toMatchObject({ opened: 0, resolved: 1, escalated: 0 });
+    expect.soft((await getIncident(incident.id))?.steps.at(-1)).toMatchObject({ kind: 'resolved', deviceOfflineResolution: 'heartbeat-restored' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const nextTick = returnsAt + 20_000;
+    vi.setSystemTime(nextTick);
+    expect.soft(await runWatch({ force: true })).toMatchObject({ opened: 1, resolved: 0 });
+    vi.setSystemTime(nextTick + 60_000);
+    await runWatch({ force: true });
+    const records = (await listIncidents()).filter(({ deviceId }) => deviceId === device.id);
+    expect.soft(records).toMatchObject([
+      { status: 'open', level: 1, locationCode: KITCHEN },
+      { id: incident.id, status: 'resolved', locationCode: KITCHEN },
+    ]);
+    expect.soft(records[0]?.id).not.toBe(incident.id);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await listOutbox()).toMatchObject([
+      { channel: 'call', ok: true, incidentId: records[0]?.id },
+      { channel: 'call', ok: true, incidentId: incident.id },
+    ]);
+  });
+
+  it.each(['inactive kitchen', 'disabled rule', 'reassignment', 'revocation'] as const)('closes without a call outside service after %s', async (change) => {
+    const { device, incident } = await openOfflineAlert();
+    vi.setSystemTime(CLOSED_AT);
+    if (change === 'inactive kitchen') await saveLocation({ code: KITCHEN, name: 'Kitchen fixture', address: '', active: false });
+    if (change === 'disabled rule') {
+      const rules = (await getWatchSettings()).rules;
+      await saveWatchSettings({ rules: { ...rules, device_offline: { ...rules.device_offline, enabled: false } } }, OWNER);
+    }
+    if (change === 'reassignment') await updateDevice(device.id, { locationCode: 'TEST_OTHER_KITCHEN' }, OWNER);
+    if (change === 'revocation') await revokeDevice(device.id, OWNER);
+
+    expect(await runWatch({ force: true })).toMatchObject({ opened: 0, resolved: 1, escalated: 0 });
+    expect(await getIncident(incident.id)).toMatchObject({ status: 'resolved', locationCode: KITCHEN });
+    if (change === 'reassignment') {
+      expect((await getIncident(incident.id))?.steps.at(-1)).toMatchObject({ kind: 'resolved', deviceOfflineResolution: 'reassigned' });
+    }
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

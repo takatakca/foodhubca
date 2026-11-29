@@ -1,8 +1,8 @@
 ## 2026-11-28 — Confirmation DoorDash interrompue après réception Clover
 
-Après une interruption, un rejeu conserve dans la boîte de réception la commande DoorDash directe déjà liée à sa caisse Clover lorsque la décision automatique reste en attente. L’avis renvoie vers la commande et demande de vérifier son statut chez DoorDash et sur la caisse d’origine avant de confirmer ou de réimprimer. Le rejeu conserve la référence et ne crée ni commande Clover, ni ticket, ni confirmation DoorDash. L’intention automatique est enregistrée avec le reçu. Les anciens reçus sans cette information gardent leur traitement habituel.
+Après une interruption, un rejeu conserve dans la boîte de réception la commande DoorDash directe déjà liée à sa caisse Clover lorsque la décision automatique reste en attente. Il associe le reçu à la commande et demande de vérifier son statut chez DoorDash et sur la caisse d’origine avant de confirmer ou de réimprimer. Le rejeu conserve la référence et ne crée ni commande Clover, ni ticket, ni confirmation DoorDash. L’intention automatique est enregistrée avec le reçu. Une erreur de transport ou une réponse HTTP 5xx laisse l’issue à vérifier. Les anciens reçus sans cette information gardent leur traitement habituel.
 
-Les essais avec fournisseurs simulés couvrent une interruption avant l’impression et une réponse DoorDash reçue avant l’écriture du statut local. À l’heure de préparation, le ticket d’une commande planifiée attend si la confirmation automatique reste en suspens. La préparation reprend après confirmation. La preuve du parcours réel en cuisine reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+Les essais avec fournisseurs simulés couvrent une interruption avant l’impression et une réponse DoorDash reçue avant l’écriture du statut local. À l’heure de préparation, le passage d’impression Clover attend si la confirmation automatique reste en suspens. La preuve du ticket, de la tablette et du parcours réel en cuisine reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé Codex @ cloud · 2026-11-28
 

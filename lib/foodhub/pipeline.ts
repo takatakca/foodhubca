@@ -827,7 +827,8 @@ export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: str
     current = recordedSkip ? (await repo.patchOrder(order.id, {}, { channelError: accept.message }, (fresh) => fresh.status === 'new')) ?? (await repo.getOrder(order.id)) ?? current
       : (await repo.updateOrder(order.id, { channelError: accept.message })) ?? current;
     await repo.addEvent(order.id, 'accept_failed', { auto: true, status: accept.status, message: accept.message });
-    if (current.timeline?.doorDashAutoIntakePending) current = await patchTimeline(current, { doorDashAutoIntakePending: undefined });
+    const confirmationUncertain = accept.status === 'error' && (accept.httpStatus === undefined || accept.httpStatus >= 500);
+    if (current.timeline?.doorDashAutoIntakePending && !confirmationUncertain) current = await patchTimeline(current, { doorDashAutoIntakePending: undefined });
   }
   return { order: current, accept };
 }

@@ -16,7 +16,7 @@ export class DoorDashIntakePending extends Error {
 
 export class DoorDashCloverReceiptNeedsReview extends Error {
   constructor(readonly orderId: string) {
-    super('DoorDash automatic confirmation was interrupted after Clover received the order. Verify the order in DoorDash and the original Clover register before confirming it or printing another ticket.');
+    super('DoorDash automatic confirmation was interrupted after Clover received the order. Verify the order in DoorDash and the original Clover register before confirming it or printing another ticket. / Confirmation DoorDash interrompue après réception Clover. Vérifiez la commande dans DoorDash et sur la caisse Clover d’origine avant de confirmer ou de réimprimer.');
   }
 }
 

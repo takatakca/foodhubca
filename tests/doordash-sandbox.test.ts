@@ -27,7 +27,7 @@ type Call = { host: string; method: string; path: string; body: any; headers: Re
 const calls: Call[] = [];
 const json = (j: unknown, status = 200) => new Response(JSON.stringify(j), { status, headers: { 'Content-Type': 'application/json' } });
 
-function mockFetch(doorDashConfirmationStatus = 200) {
+function mockFetch(doorDashConfirmationStatus: number | null = 200) {
   calls.length = 0;
   vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -42,6 +42,7 @@ function mockFetch(doorDashConfirmationStatus = 200) {
       return json({ elements: [] });
     }
     if (url.hostname === 'openapi.doordash.com' && method === 'PATCH' && body?.order_status === 'success') {
+      if (doorDashConfirmationStatus === null) throw new Error('Synthetic DoorDash transport failure');
       return json({}, doorDashConfirmationStatus);
     }
     if (url.pathname.includes('/store_details')) return json({ is_active: true });
@@ -682,6 +683,21 @@ describe('direct DoorDash order inbox recovery', () => {
 
     const before = [...calls];
     expect(await runInboxEntry(entry.id, { replayBy: 'Owner' })).toMatchObject({ status: 'done', result: 'duplicate (already received)' });
+    expect(calls).toEqual(before);
+  });
+
+  it.each([null, 503])('keeps automatic confirmation unresolved when DoorDash returns %s', async (responseStatus) => {
+    await realStore();
+    mockFetch(responseStatus);
+    expect((await postWebhook(ddOrder({ id: 'dd-confirmation-uncertain' }, 'dd-real'))).status).toBe(202);
+    await settle();
+    const [entry] = await inboxEntries();
+    const linked = await getRepo().findOrder('doordash', 'dd-confirmation-uncertain');
+    expect(linked).toMatchObject({ status: 'new', posOrderId: 'CLV1', channelError: expect.any(String), timeline: { doorDashAutoIntakePending: true } });
+    expect((await getRepo().listEvents(linked!.id)).some((e) => e.type === 'accept_failed')).toBe(true);
+
+    const before = [...calls];
+    expect(await runInboxEntry(entry.id, { replayBy: 'Owner' })).toMatchObject({ status: 'failed', nextAt: null, orderId: linked!.id });
     expect(calls).toEqual(before);
   });
 

@@ -1,3 +1,11 @@
+## 2026-11-28 — Issue terminale d’un appel Watchtower
+
+Le bouton de vérification du propriétaire relit un appel accepté chez Twilio au moyen de son reçu. Un résultat terminal vérifié est conservé avec l’heure de vérification sur la liaison exacte du reçu et de l’incident. Le reçu masqué peut ensuite afficher cette preuve après un redémarrage sans consulter Twilio. Les réponses en cours continuent à être vérifiées sur demande. L’indication d’appel terminé garde la mention que la réponse humaine reste à vérifier. Le repli continue à lire les reçus d’origine.
+
+Sur `fa16071`, trois assertions reproduisent la perte de preuve durable et le changement de reçu pendant la vérification. Le correctif passe 161 essais ciblés en simulation, dont la lecture sans clés Twilio, les vérifications concurrentes et la réponse perdue après l’écriture. Le résultat de l’appel marchand reste suivi dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Identité des commandes dans les notifications Uber signées
 
 Les notifications de commande ordinaire ou planifiée restent dans la boîte de réception si l’identifiant de commande ou de magasin présent dans l’avis contredit les détails lus chez Uber. La boîte conserve l’avis d’origine pour examen. Une nouvelle notification cohérente peut être traitée et l’équipe autorisée peut relire les détails d’un avis retenu. Le lien Get Order peut être fourni seul pour identifier la commande et l’identifiant de magasin signé peut suppléer celui qui manque dans la réponse. [Contrat Uber Marketplace](https://developer.uber.com/docs/eats/guides/webhooks#test-the-webhook)

@@ -1,8 +1,10 @@
 import type { OutboxEntry } from './index';
 
-export const CALL_STATUSES = ['queued', 'ringing', 'in-progress', 'completed', 'busy', 'failed', 'no-answer', 'canceled'] as const;
+const TERMINAL_CALL_STATUSES = ['completed', 'busy', 'failed', 'no-answer', 'canceled'] as const;
+export const CALL_STATUSES = ['queued', 'ringing', 'in-progress', ...TERMINAL_CALL_STATUSES] as const;
 export type CallStatus = typeof CALL_STATUSES[number];
-export type WatchtowerCallReceipt = Pick<OutboxEntry, 'id' | 'at' | 'to'>;
+export type WatchtowerCallOutcome = { status: typeof TERMINAL_CALL_STATUSES[number]; verifiedAt: string };
+export type WatchtowerCallReceipt = Pick<OutboxEntry, 'id' | 'at' | 'to'> & { outcome?: WatchtowerCallOutcome };
 
 const WATCHTOWER_CALL_PURPOSES = new Set(['alert', 'alert_kitchen', 'alert_shared_screen', 'alert_owner', 'alert_support']);
 
@@ -19,4 +21,8 @@ export function watchtowerCallSid(entry: OutboxEntry): string | null {
 
 export function isCallStatus(value: unknown): value is CallStatus {
   return CALL_STATUSES.some((status) => status === value);
+}
+
+export function isTerminalCallStatus(value: unknown): value is WatchtowerCallOutcome['status'] {
+  return TERMINAL_CALL_STATUSES.some((status) => status === value);
 }

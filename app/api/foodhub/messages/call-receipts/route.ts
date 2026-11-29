@@ -1,6 +1,6 @@
 import { withPerm } from '@/lib/foodhub/auth';
 import { fail, ok } from '@/lib/foodhub/http';
-import { maskPhone, normalizePhone, OUTBOX, type OutboxEntry } from '@/lib/foodhub/notify';
+import { listWatchtowerCallOutcomes, maskPhone, normalizePhone, OUTBOX, type OutboxEntry } from '@/lib/foodhub/notify';
 import { watchtowerCallSid, type WatchtowerCallReceipt } from '@/lib/foodhub/notify/call-status';
 import { getRepo } from '@/lib/foodhub/repo';
 
@@ -13,13 +13,14 @@ const history = withPerm('admin', async (req, _ctx, actor) => {
 
   // The outbox indexes messages by their incident before the history limit is applied.
   const rows = await getRepo().listDocs<OutboxEntry>(OUTBOX, { keys: [incidentId] });
-  const receipts: WatchtowerCallReceipt[] = [];
-  for (const { id, data } of rows) {
-    if (data?.incidentId !== incidentId || !watchtowerCallSid(data)) continue;
+  const accepted = rows.filter(({ data }) => data?.incidentId === incidentId && watchtowerCallSid(data));
+  const outcomes = await listWatchtowerCallOutcomes(accepted);
+  const receipts: WatchtowerCallReceipt[] = accepted.map(({ id, data }) => {
     const destination = typeof data.to === 'string' ? data.to : '';
     const phone = /^\+\d•{3,10}\d{4}$/.test(destination) ? destination : normalizePhone(destination);
-    receipts.push({ id, at: data.at, to: phone ? maskPhone(phone) : '?' });
-  }
+    const outcome = outcomes.get(id);
+    return { id, at: data.at, to: phone ? maskPhone(phone) : '?', ...(outcome ? { outcome } : {}) };
+  });
   return ok({ receipts });
 });
 

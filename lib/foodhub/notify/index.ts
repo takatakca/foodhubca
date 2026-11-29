@@ -2,10 +2,11 @@
 // Google Chat incoming webhook). Every attempt is written to the "messages" outbox (recipient masked),
 // so the owner can see what was sent, to whom and whether it worked. Nothing here ever throws.
 import crypto from 'node:crypto';
-import { getRepo } from '../repo';
+import { chunk } from '../adapters/common';
+import { getRepo, type Doc } from '../repo';
 import { dryRun, recordDry } from '../dry-run';
 import { neverSent, timedFetch } from '../env-utils';
-import { isCallStatus, isTwilioCallSid, watchtowerCallSid, type CallStatus } from './call-status';
+import { isCallStatus, isTerminalCallStatus, isTwilioCallSid, watchtowerCallSid, type CallStatus, type WatchtowerCallOutcome } from './call-status';
 import { emailConfigured, emailFrom, emailProvider, emailSetupMessage, sendMail } from './email';
 
 // The shared email helpers live in ./email; re-exported so existing imports from '../notify' keep working.
@@ -25,6 +26,7 @@ export interface OutboxEntry {
 }
 
 export const OUTBOX = 'messages';
+const CALL_OUTCOMES = 'watchtower_call_outcomes';
 const strip = (u: string) => u.replace(/\/+$/, '');
 
 export function smsConfigured(): boolean { return Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && (process.env.TWILIO_FROM || process.env.TWILIO_MESSAGING_SERVICE_SID)); }
@@ -223,23 +225,71 @@ export async function postToChat(input: { title: string; text?: string; severity
   return r;
 }
 
-/** Read the status of a call already recorded by Watchtower. Only the provider status leaves this module. */
+/** Bind the saved proof to the exact receipt and route. Never duplicate the provider reference or phone in storage. */
+function watchtowerCallBinding(entry: Doc<OutboxEntry> | null) {
+  if (!entry?.data) return null;
+  const { data } = entry;
+  const sid = watchtowerCallSid(data);
+  if (!sid) return null;
+  const id = crypto.createHash('sha256').update(JSON.stringify([
+    entry.id, entry.key ?? null, entry.at ?? null, data.id, data.at, data.incidentId, data.purpose, data.to, sid,
+  ])).digest('hex');
+  return { id, sid };
+}
+
+function visibleOutcome(data?: WatchtowerCallOutcome | null): WatchtowerCallOutcome | undefined {
+  return data && isTerminalCallStatus(data.status) && typeof data.verifiedAt === 'string' && Number.isFinite(Date.parse(data.verifiedAt))
+    ? { status: data.status, verifiedAt: data.verifiedAt } : undefined;
+}
+
+/** Read the saved outcomes for these accepted receipts without contacting Twilio. */
+export async function listWatchtowerCallOutcomes(entries: Doc<OutboxEntry>[]): Promise<Map<string, WatchtowerCallOutcome>> {
+  const lookup = new Map<string, string>();
+  for (const entry of entries) {
+    const binding = watchtowerCallBinding(entry);
+    if (binding) lookup.set(binding.id, entry.id);
+  }
+  const stored = (await Promise.all(chunk([...lookup.keys()], 100).map((ids) =>
+    getRepo().listDocs<WatchtowerCallOutcome>(CALL_OUTCOMES, { ids, limit: ids.length }),
+  ))).flat();
+  const outcomes = new Map<string, WatchtowerCallOutcome>();
+  for (const { id, data } of stored) {
+    const receiptId = lookup.get(id);
+    const outcome = visibleOutcome(data);
+    if (receiptId && outcome) outcomes.set(receiptId, outcome);
+  }
+  return outcomes;
+}
+
+/** On owner request, verify one recorded call. Retain only provider-confirmed terminal outcomes. */
 export async function lookupWatchtowerCall(id: string): Promise<{ status: CallStatus } | { error: 'not_found' | 'not_configured' | 'unavailable' }> {
-  const entry = await getRepo().getDoc<OutboxEntry>(OUTBOX, id);
-  const sid = entry ? watchtowerCallSid(entry.data) : null;
-  if (!sid) return { error: 'not_found' };
-  if (!process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_AUTH_TOKEN) return { error: 'not_configured' };
+  const repo = getRepo();
+  const binding = watchtowerCallBinding(await repo.getDoc<OutboxEntry>(OUTBOX, id));
+  if (!binding) return { error: 'not_found' };
+  const { id: proofId, sid } = binding;
 
   try {
+    const stored = async () => visibleOutcome((await repo.getDoc<WatchtowerCallOutcome>(CALL_OUTCOMES, proofId))?.data);
+    const saved = await stored();
+    if (saved) return { status: saved.status };
+    if (!process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_AUTH_TOKEN) return { error: 'not_configured' };
     const response = await timedFetch(twilioUrl(`Calls/${sid}.json`), {
       method: 'GET',
       headers: { Authorization: twilioAuth() },
       redirect: 'error',
     });
-    if (response.ok) {
-      const call = await response.json();
-      if (call?.sid === sid && isCallStatus(call.status)) return { status: call.status };
-    }
+    if (!response.ok) return { error: 'unavailable' };
+    const call = await response.json();
+    if (call?.sid !== sid || !isCallStatus(call.status)) return { error: 'unavailable' };
+    if (!isTerminalCallStatus(call.status)) return { status: call.status };
+    if (watchtowerCallBinding(await repo.getDoc<OutboxEntry>(OUTBOX, id))?.id !== proofId) return { error: 'unavailable' };
+
+    const verifiedAt = new Date().toISOString();
+    const proof = { id: proofId, at: verifiedAt, data: { status: call.status, verifiedAt } };
+    const inserted = await repo.insertDocIfAbsent(CALL_OUTCOMES, proof).catch(() => false);
+    // A concurrent check or a lost write response can leave the one authoritative proof already stored.
+    const outcome = inserted ? proof.data : await stored();
+    if (outcome) return { status: outcome.status };
   } catch { /* Timeout, network errors and malformed responses all have the same public result. */ }
   return { error: 'unavailable' };
 }

@@ -4,6 +4,7 @@ import type { Actor } from '../lib/foodhub/activity';
 import { saveLocation } from '../lib/foodhub/catalog';
 import { emptyWeek, saveHours } from '../lib/foodhub/hours';
 import { DEVICES, enrollDevice, getDevice, updateDevice } from '../lib/foodhub/identity/devices';
+import { listOutbox } from '../lib/foodhub/notify';
 import { getRepo, type DocFilter } from '../lib/foodhub/repo';
 import { getIncident, listIncidents, runWatch, saveWatchSettings } from '../lib/foodhub/watch/engine';
 
@@ -11,6 +12,8 @@ const OWNER: Actor = { username: 'owner', name: 'Fixture owner', source: 'dashbo
 const KITCHEN = 'TEST_OVERNIGHT';
 const OPEN_AT = Date.parse('2026-11-28T07:58:00Z');
 const CLOSED_AT = Date.parse('2026-11-28T08:01:00Z');
+const FALLBACK_PHONE = '+15145550104';
+const CALL_SID = `CA${'a'.repeat(32)}`;
 const fetchMock = vi.fn<typeof fetch>();
 
 beforeEach(async () => {
@@ -37,14 +40,23 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function openOfflineAlert() {
+async function openOfflineAlert(openAt = OPEN_AT) {
   const enrollment = await enrollDevice({ name: 'Native tablet fixture', locationCode: KITCHEN }, OWNER);
-  vi.setSystemTime(OPEN_AT);
+  vi.setSystemTime(openAt);
   await runWatch({ force: true });
   const incident = (await listIncidents()).find((record) => record.kind === 'device_offline');
   if (!incident) throw new Error('Fixture did not open a native tablet alert');
   expect(incident.status).toBe('open');
   return { ...enrollment, incident };
+}
+
+function failHoursRead() {
+  const repo = getRepo();
+  const read = repo.getKv.bind(repo);
+  return vi.spyOn(repo, 'getKv').mockImplementation(async (key) => {
+    if (key === 'hours') throw new Error('Synthetic opening-hours read failure');
+    return read(key);
+  });
 }
 
 function sendHeartbeat(cookie: string) {
@@ -83,20 +95,66 @@ describe('Native tablet automatic closure evidence', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('labels an automatic closure unconfirmed if the configured hours could not be read', async () => {
-    const { device, incident } = await openOfflineAlert();
-    const repo = getRepo();
-    const read = repo.getKv.bind(repo);
-    vi.spyOn(repo, 'getKv').mockImplementation(async (key) => {
-      if (key === 'hours') throw new Error('Synthetic opening-hours read failure');
-      return read(key);
+  it('preserves the overnight incident and its accepted fallback call across an hours read failure', async () => {
+    const openAt = OPEN_AT - 30 * 60_000;
+    vi.setSystemTime(openAt - 10 * 60_000);
+    await saveWatchSettings({ screenAlertPhone: FALLBACK_PHONE, callAfterMin: 60, ownerAfterMin: 90 }, OWNER);
+    fetchMock.mockImplementation(async (url, init) => {
+      expect(String(url)).toMatch(/\/Calls\.json$/);
+      expect(init?.method).toBe('POST');
+      expect(new URLSearchParams(String(init?.body)).get('To')).toBe(FALLBACK_PHONE);
+      return Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 });
     });
-    vi.setSystemTime(OPEN_AT + 65_000);
+    const { device, incident } = await openOfflineAlert(openAt);
+    vi.setSystemTime(openAt + 60_000);
     await runWatch({ force: true });
+    const before = await getIncident(incident.id);
+    expect(before).toMatchObject({ status: 'open', level: 1, locationCode: KITCHEN });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
+    const failure = failHoursRead();
+    vi.setSystemTime(openAt + 2 * 60_000);
+    try {
+      expect.soft(await runWatch({ force: true })).toMatchObject({ hoursUnavailable: true, opened: 0, resolved: 0, escalated: 0 });
+      expect.soft(await getIncident(incident.id)).toEqual(before);
+      expect.soft(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      failure.mockRestore();
+    }
+
+    // An outage longer than the same-incident reopen window must still retain its first call.
+    vi.setSystemTime(openAt + 13 * 60_000);
+    await runWatch({ force: true });
+    vi.setSystemTime(openAt + 14 * 60_000);
+    await runWatch({ force: true });
+    expect.soft((await listIncidents()).filter(({ deviceId }) => deviceId === device.id)).toMatchObject([
+      { id: incident.id, status: 'open', level: 1, locationCode: KITCHEN },
+    ]);
+    expect.soft(await listOutbox()).toMatchObject([{ channel: 'call', ok: true, ref: CALL_SID, incidentId: incident.id }]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not open a new offline incident using default hours during a failed read', async () => {
+    await enrollDevice({ name: 'Native tablet fixture', locationCode: KITCHEN }, OWNER);
+    failHoursRead();
+    vi.setSystemTime(Date.parse('2026-11-28T17:00:00Z'));
+    expect(await runWatch({ force: true })).toMatchObject({ hoursUnavailable: true, opened: 0, escalated: 0 });
+    expect((await listIncidents()).filter(({ kind }) => kind === 'device_offline')).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['heartbeat', 'inactive kitchen'] as const)('allows independent closure evidence during an hours failure: %s', async (source) => {
+    const { cookie, incident } = await openOfflineAlert();
+    vi.setSystemTime(OPEN_AT + 65_000);
+    if (source === 'heartbeat') expect((await sendHeartbeat(cookie)).status).toBe(200);
+    else await saveLocation({ code: KITCHEN, name: 'Kitchen fixture', address: '', active: false });
+    failHoursRead();
+
+    expect(await runWatch({ force: true })).toMatchObject({ hoursUnavailable: true, resolved: 1, escalated: 0 });
     const closed = await getIncident(incident.id);
-    expect(closed?.steps.at(-1)).toMatchObject({ kind: 'resolved', deviceOfflineResolution: 'unconfirmed' });
-    expect((await getDevice(device.id))?.lastSeenAt).toBe(device.lastSeenAt);
+    expect(closed).toMatchObject({ status: 'resolved', resolvedBy: 'auto' });
+    const evidence = source === 'heartbeat' ? { deviceOfflineResolution: 'heartbeat-restored' } : { resolutionReason: 'inactive-kitchen' };
+    expect(closed?.steps.at(-1)).toMatchObject({ kind: 'resolved', ...evidence });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

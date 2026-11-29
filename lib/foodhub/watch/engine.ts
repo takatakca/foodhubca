@@ -361,7 +361,7 @@ async function detect(s: WatchSettings, now: number, injectedNow?: number) {
     if (!open || inactiveLocations.has(d.locationCode)) continue;
     const { seenAgo, kind } = tabletSignal(d, now);
     const base = { locationCode: d.locationCode, deviceId: d.id };
-    if (on('device_offline') && kind === 'device_offline') {
+    if (on('device_offline') && kind === 'device_offline' && !hoursUnavailable) {
       const min = Number.isFinite(seenAgo) ? Math.round(seenAgo / 60000) : null;
       out.push({ ...base, key: `device_offline:${d.id}`, kind: 'device_offline', severity: seenAgo > 5 * 60_000 ? 'critical' : 'warning',
         title: `Tablette « ${d.name} » éteinte — ${loc(d.locationCode)}`, titleEn: `Tablet “${d.name}” is off — ${loc(d.locationCode)}`,
@@ -1141,10 +1141,12 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
       if (SHARED_PHONE_KINDS.includes(i.kind) && i.updatedAt > iso) continue;
       const disabledKitchen = i.locationCode && isScreenDeviceIncident(i.kind) && inactiveLocations.has(i.locationCode);
       if (!disabledKitchen && missingRelayEvidence(i)) continue;
-      Object.assign(i, { status: 'resolved', resolvedAt: iso, resolvedBy: 'auto', updatedAt: iso });
       const deviceOfflineResolution = !disabledKitchen && i.kind === 'device_offline'
         ? nativeTabletResolution(i, i.deviceId ? nativeTablets.get(i.deviceId) : undefined, nativeTabletsReadAt)
         : undefined;
+      // Retain the outage and its call reservations while the schedule is unavailable.
+      if (hoursUnavailable && i.kind === 'device_offline' && !disabledKitchen && deviceOfflineResolution !== 'heartbeat-restored') continue;
+      Object.assign(i, { status: 'resolved', resolvedAt: iso, resolvedBy: 'auto', updatedAt: iso });
       i.steps.push({
         at: iso, kind: 'resolved', by: 'auto',
         message: disabledKitchen ? INACTIVE_KITCHEN_CLOSURE : deviceOfflineResolution ? DEVICE_OFFLINE_RESOLUTIONS[deviceOfflineResolution].message.join(' / ') : 'Réglé / Fixed',

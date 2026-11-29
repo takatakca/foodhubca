@@ -1,3 +1,11 @@
+## 2026-11-28 — Lecture des horaires et relève d’une tablette hors ligne
+
+Quand la lecture des horaires échoue, Watchtower conserve l’incident de tablette hors ligne et ses réservations. Un signal récent de la même tablette dans la cuisine d’origine ou une désactivation explicite de la cuisine peut toujours fermer l’incident. Les horaires par défaut restent utilisables après une lecture réussie sans horaire configuré.
+
+Le rejeu avec téléphonie simulée maintient le même incident et son reçu d’appel après rétablissement des horaires en plein service de nuit. Une lecture échouée pendant les heures par défaut ne crée pas d’incident pour une cuisine dont l’horaire est inconnu. Le résultat de l’appel marchand reste suivi dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Clôture automatique des commandes de cuisine
 
 Le passage vérifie le statut, l’âge et la retenue à partir de la commande courante. L’écriture compare aussi les champs de planification et de retenue. Une annulation, une clôture manuelle ou une nouvelle retenue enregistrée pendant le passage conserve son effet. Seule la clôture enregistrée compte dans le rapport. Le passage relit ensuite la commande avant de transmettre la clôture à Clover.

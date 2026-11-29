@@ -1,3 +1,11 @@
+## 2026-11-28 — Relire la liaison avant activation des webhooks Uber
+
+La demande explicite « Check with Uber » relit le magasin, la cuisine, la caisse et l’état de liaison avant chaque envoi d’activation, y compris après le renouvellement du jeton. Si cette preuve a changé ou ne peut être relue, la demande restante est bloquée. Une demande déjà acceptée par Uber reste signalée si la liaison change avant la confirmation. Une réponse refusée par Uber conserve son état d’échec. Les protections locales sont conservées à l’écriture. Après HTTP 401, le cache partagé ne retire que le jeton refusé et conserve la version qu’une autre instance a déjà renouvelée. La demande suivante utilise le jeton renouvelé. L’inspection et le périmètre des commandes gardent leurs autorisations habituelles.
+
+Cinq essais reproduisent le problème sur `45e9ada`. Les 205 essais ciblés du correctif simulent l’expiration du jeton, le déplacement et le débranchement de la liaison, le changement de caisse, une nouvelle observation Uber et une activation confirmée. Le contrôle de persistance reproduit la contrainte PostgreSQL sur la valeur du jeton et vérifie le renouvellement après HTTP 401 ainsi que la conservation d’un jeton plus récent. La réception marchande reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Reprise de la première réception DoorDash
 
 Le premier enregistrement d’une commande directe DoorDash signée conserve une empreinte de sa liaison et de sa caisse. Une écriture conditionnelle précède la requête de création Clover. La reprise d’une commande interrompue exige la même empreinte et l’absence de tentative enregistrée. Une annulation reçue avant la commande reste prioritaire. Un changement de caisse dans la même cuisine, une tentative sans reçu local ou une ancienne commande sans empreinte reste à vérifier par le propriétaire. La reprise automatique écarte toute nouvelle création, impression ou confirmation dans ces cas.

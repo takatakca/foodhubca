@@ -39,17 +39,20 @@ const TOKEN_KV = (kind: TokenKind) => `uber:token:${kind}`;
 const tokenFp = (kind: TokenKind) => crypto.createHash('sha256').update(`${kind}|${process.env.UBER_CLIENT_ID}|${process.env.UBER_CLIENT_SECRET}|${uberTokenUrl()}`).digest('hex').slice(0, 24);
 const fresh = (c: TokenCache, kind: TokenKind): c is NonNullable<TokenCache> => Boolean(c && c.fp === tokenFp(kind) && c.expiresAt > Date.now() + 60_000);
 
-async function fetchClientToken(kind: TokenKind): Promise<string> {
+async function fetchClientToken(kind: TokenKind, rejectedToken?: string): Promise<string> {
   const orderScope = process.env.UBER_OAUTH_SCOPE;
   if (kind === 'store-inspection' && orderScope && !orderScope.split(/\s+/).includes(STORE_INSPECTION_SCOPE)) {
     throw new UberOAuthScopeRefusedError(`UBER_OAUTH_SCOPE does not include ${STORE_INSPECTION_SCOPE}, which Uber requires for store inspection.`);
   }
   const slot = tokens[kind];
-  if (fresh(slot.cached, kind)) return slot.cached.value;
-  if (slot.inflight) return slot.inflight;
+  if (fresh(slot.cached, kind) && slot.cached.value !== rejectedToken) return slot.cached.value;
+  if (slot.inflight) {
+    const pending = await slot.inflight;
+    return pending === rejectedToken ? fetchClientToken(kind, rejectedToken) : pending;
+  }
   slot.inflight = (async () => {
     const stored = await getRepo().getKv<NonNullable<TokenCache>>(TOKEN_KV(kind)).catch(() => null);
-    if (fresh(stored, kind)) { slot.cached = stored; return stored.value; }
+    if (fresh(stored, kind) && stored.value !== rejectedToken) { slot.cached = stored; return stored.value; }
     const request = (scope: string) => timedFetch(uberTokenUrl(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -96,15 +99,23 @@ async function fetchClientToken(kind: TokenKind): Promise<string> {
   return slot.inflight;
 }
 
-/** Drops the cached token (Uber answered 401: secret rotated or token revoked) so the next call fetches a fresh one. */
 /** Forgets the in-memory tokens only (what a cold start or another server instance sees); the stored ones stay. */
 export function forgetUberTokenMemory() {
   for (const k of Object.keys(tokens) as TokenKind[]) tokens[k].cached = null;
 }
 
-export async function invalidateUberToken(kind: TokenKind = 'orders'): Promise<void> {
-  tokens[kind].cached = null;
-  await getRepo().setKv(TOKEN_KV(kind), null).catch(() => undefined);
+/** A late 401 for an earlier token must leave a newer token intact. */
+export async function invalidateUberToken(kind: TokenKind = 'orders', rejectedToken?: string): Promise<void> {
+  const slot = tokens[kind];
+  const cached = slot.cached;
+  if (cached && rejectedToken !== undefined && cached.value !== rejectedToken) return;
+  slot.cached = null;
+  const repo = getRepo();
+  const key = TOKEN_KV(kind);
+  const expected = cached ?? await repo.getKv<NonNullable<TokenCache>>(key).catch(() => null);
+  if (expected && (rejectedToken === undefined || expected.value === rejectedToken)) {
+    await repo.releaseKvIf(key, expected).catch(() => undefined);
+  }
 }
 
 export async function uberAccessToken(): Promise<string> {
@@ -115,14 +126,15 @@ export async function uberAccessToken(): Promise<string> {
 /** fetch with the Uber token; on 401 the cached token is invalidated and the call retried once with a fresh one. */
 async function uberFetch(url: string, init: RequestInit = {}, kind: TokenKind = 'orders'): Promise<Response> {
   const staticToken = kind === 'orders' || kind === 'store-inspection' ? process.env.UBER_ACCESS_TOKEN : undefined;
-  const run = async () => timedFetch(url, {
+  const run = (token: string) => timedFetch(url, {
     ...init,
-    headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${staticToken || await fetchClientToken(kind)}` },
+    headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${token}` },
   });
-  const res = await run();
+  const token = staticToken || await fetchClientToken(kind);
+  const res = await run(token);
   if (res.status !== 401 || staticToken) return res;
-  await invalidateUberToken(kind);
-  return run();
+  await invalidateUberToken(kind, token);
+  return run(await fetchClientToken(kind, token));
 }
 
 /** The 9 report types of the Reporting API suite (https://developer.uber.com/docs/eats/references/api/reporting_suite). */
@@ -201,10 +213,6 @@ function readiness() {
   });
 }
 
-async function headers() {
-  return { Authorization: `Bearer ${await uberAccessToken()}`, 'Content-Type': 'application/json' };
-}
-
 /** Is Food Hub allowed to change things on Uber now (keys + live switch)? */
 export function uberCanSend(): boolean { return readiness().canSend; }
 /** The honest "nothing was sent" result while Uber Eats is not live (keys or live switch missing). */
@@ -234,16 +242,17 @@ async function send(
   if (!r.canSend) return blockedResult(KEY, r);
   try {
     const init = { method, body: body === undefined ? undefined : JSON.stringify(body) };
-    const request = async () => {
-      const authorizedHeaders = await headers();
+    const request = async (token: string) => {
       if (stillAllowed && !await stillAllowed()) return result(KEY, 'blocked', blockedMessage);
-      return callApi(KEY, `${base()}${path}`, { ...init, headers: authorizedHeaders }, okStatus);
+      const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+      return callApi(KEY, `${base()}${path}`, { ...init, headers }, okStatus);
     };
-    const first = await request();
+    const token = await uberAccessToken();
+    const first = await request(token);
     // 401 = the cached token died (secret rotated / revoked): refresh once and retry.
     if (first.httpStatus !== 401 || process.env.UBER_ACCESS_TOKEN) return first;
-    await invalidateUberToken();
-    return await request();
+    await invalidateUberToken('orders', token);
+    return await request(await fetchClientToken('orders', token));
   } catch (error) {
     return result(KEY, 'error', error instanceof Error ? error.message : String(error));
   }

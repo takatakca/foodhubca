@@ -11,8 +11,7 @@ import { isWaitingScheduled } from './scheduling';
 import { startOfLocalDayMs } from './time';
 import type { PlatformStatus, StoredOrder } from './types';
 import { customerContact } from './watch/customer';
-import { INCIDENTS } from './watch/engine';
-import type { Incident } from './watch/types';
+import { listIncidents } from './watch/engine';
 
 const OPEN: StoredOrder['status'][] = ['new', 'accepted', 'ready', 'dispatched'];
 
@@ -43,10 +42,13 @@ export async function buildPulse(opts: { locationCodes?: string[]; now?: number 
   const repo = getRepo();
   const dayStart = startOfLocalDayMs(now);
 
-  const [orders, stores, incidentsDocs, devices, sync, prep] = await Promise.all([
+  const [orders, stores, incidents, devices, sync, prep] = await Promise.all([
     repo.listOrders({ since: new Date(Math.min(dayStart, now - 6 * 3600_000)).toISOString(), limit: 1500, locationCodes: scope }),
     repo.listStores(),
-    repo.listDocs<Incident>(INCIDENTS, { since: new Date(now - 3 * 86400_000).toISOString(), limit: 1000 }),
+    listIncidents({
+      since: new Date(now - 3 * 86400_000).toISOString(), limit: 1000, locationCodes: scope,
+      status: ['open', 'acknowledged'], includeOlderScreenIncidents: true,
+    }),
     listDevices(),
     repo.getKv<{ at: string }>('sync:last').catch(() => null),
     getPrepSettings(),
@@ -74,9 +76,7 @@ export async function buildPulse(opts: { locationCodes?: string[]; now?: number 
 
   const myStores = stores.filter((s) => inScope(s.locationCode));
   const state = (s: (typeof stores)[number]) => (s.meta?.platformStatus as PlatformStatus | undefined)?.state ?? (s.online ? 'online' : 'paused');
-  const incidents = incidentsDocs.map((d) => d.data).filter((i) => (i.status === 'open' || i.status === 'acknowledged') && (!scope || !i.locationCode || scope.includes(i.locationCode)));
   const myDevices = devices.filter((d) => !d.revoked && inScope(d.locationCode));
-  const sev = { critical: 0, warning: 1, info: 2 } as const;
 
   return {
     at: new Date(now).toISOString(),
@@ -107,7 +107,7 @@ export async function buildPulse(opts: { locationCodes?: string[]; now?: number 
     incidents: {
       open: incidents.length,
       critical: incidents.filter((i) => i.severity === 'critical').length,
-      top: incidents.sort((a, b) => sev[a.severity] - sev[b.severity] || b.openedAt.localeCompare(a.openedAt)).slice(0, 5)
+      top: incidents.slice(0, 5)
         .map((i) => ({ id: i.id, kind: i.kind, severity: i.severity, status: i.status, title: i.title, titleEn: i.titleEn, orderId: i.orderId ?? null, openedAt: i.openedAt })),
     },
     devices: {

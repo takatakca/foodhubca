@@ -1,3 +1,11 @@
+## 2026-11-28 — Visibilité des alertes d’écran en cours
+
+Dans Alertes, les incidents actifs de tablette hors ligne, d’écran hors ligne ou de commande en attente sur un écran restent visibles avec leur lien direct après la fenêtre d’historique. La cloche conserve les mêmes états et la portée de cuisine. Un incident mis en sourdine reste accessible dans Alertes. Les alertes d’écran fermées récemment restent dans la fenêtre d’historique depuis leur résolution. Le lien direct permet au propriétaire de retrouver le reçu d’appel associé à l’incident pour la vérification [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+Les essais locaux couvrent une alerte de 33 jours, l’accès d’un gérant limité à sa cuisine devant 500 incidents d’une autre cuisine, une alerte active en sourdine, une résolution récente et le compteur de la cloche. Deux tests reproduisent la perte de visibilité sur `81feb1b`. Les 188 essais ciblés réussissent avec le correctif.
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Délais de relève des écrans avant envoi
 
 Watchtower relit le délai de chaque palier avant et après sa réservation, puis avant chaque envoi destiné à une alerte d’écran ou de tablette hors ligne. Si le propriétaire prolonge le délai pendant une réservation, Watchtower libère le palier dont aucun envoi n’a commencé. Une demande déjà partie conserve son reçu, sa destination réservée et l’attribution à la cuisine de l’incident.

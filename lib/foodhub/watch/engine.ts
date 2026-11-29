@@ -29,6 +29,9 @@ const SETTINGS_KEY = 'watch:settings';
 const LAST_KEY = 'watch:last';
 const SEV: Record<Severity, number> = { info: 0, warning: 1, critical: 2 };
 const OPEN_ORDER: StoredOrder['status'][] = ['new', 'accepted', 'ready', 'dispatched'];
+/** Screen incidents can call the shared destination and remain actionable until resolved. */
+const SHARED_PHONE_KINDS: IncidentKind[] = ['device_offline', 'screen_down', 'screen_waiting'];
+const ACTIVE_INCIDENT_STATUSES: IncidentStatus[] = ['open', 'acknowledged', 'snoozed'];
 
 // ---------- settings ----------
 
@@ -108,14 +111,40 @@ function visibleIncident({ successorDetection: _reserved, ...incident }: Inciden
   return incident;
 }
 
-export async function listIncidents(filter: { id?: string; status?: IncidentStatus[]; since?: string; limit?: number; locationCodes?: string[] } = {}): Promise<Incident[]> {
+export async function listIncidents(filter: {
+  id?: string; status?: IncidentStatus[]; since?: string; limit?: number; locationCodes?: string[]; includeOlderScreenIncidents?: boolean;
+} = {}): Promise<Incident[]> {
   const repo = getRepo();
   let list: Incident[];
   if (filter.id) {
     const doc = await repo.getDoc<Incident>(INCIDENTS, filter.id);
-    list = doc && doc.data.id === filter.id && (!filter.since || Date.parse(doc.at ?? '') >= Date.parse(filter.since)) ? [doc.data] : [];
+    if (!doc || doc.data.id !== filter.id) return [];
+    const withinWindow = (date?: string | null) => !filter.since || Date.parse(date ?? '') >= Date.parse(filter.since);
+    const olderScreen = filter.includeOlderScreenIncidents && SHARED_PHONE_KINDS.includes(doc.data.kind);
+    const retained = olderScreen && (ACTIVE_INCIDENT_STATUSES.includes(doc.data.status)
+      || (doc.data.status === 'resolved' && withinWindow(doc.data.resolvedAt)));
+    list = retained || withinWindow(doc.at) ? [doc.data] : [];
   } else {
-    list = (await repo.listDocs<Incident>(INCIDENTS, { since: filter.since, limit: filter.limit ?? 500 })).map((d) => d.data);
+    const limit = filter.limit ?? 500;
+    const statuses = ACTIVE_INCIDENT_STATUSES.filter((status) => !filter.status?.length || filter.status.includes(status));
+    const includeOlderScreens = filter.includeOlderScreenIncidents && filter.since;
+    const includeResolved = !filter.status?.length || filter.status.includes('resolved');
+    const olderScreenFilter = { until: filter.since, kinds: SHARED_PHONE_KINDS, limit, locationCodes: filter.locationCodes };
+    const [recent, olderActiveScreens, recentlyResolvedScreens] = await Promise.all([
+      repo.listDocs<Incident>(INCIDENTS, { since: filter.since, limit }),
+      includeOlderScreens && statuses.length
+        ? repo.listDocs<Incident>(INCIDENTS, { ...olderScreenFilter, statuses })
+        : [],
+      includeOlderScreens && includeResolved
+        ? repo.listDocs<Incident>(INCIDENTS, { ...olderScreenFilter, statuses: ['resolved'], resolvedSince: filter.since })
+        : [],
+    ]);
+    const byId = new Map<string, Incident>();
+    for (const { data } of [...recent, ...olderActiveScreens, ...recentlyResolvedScreens]) {
+      const previous = byId.get(data.id);
+      if (!previous || data.updatedAt >= previous.updatedAt) byId.set(data.id, data);
+    }
+    list = [...byId.values()];
   }
   if (filter.status?.length) list = list.filter((i) => filter.status!.includes(i.status));
   if (filter.locationCodes?.length) list = list.filter((i) => !i.locationCode || filter.locationCodes!.includes(i.locationCode));
@@ -519,8 +548,6 @@ function callText(i: Incident, lang: 'fr' | 'en') {
     : `TAKATAK alert. ${i.titleEn}. ${PLAYBOOK[i.kind].doEn[0] ?? ''}. Open the TAKATAK app to confirm.`;
 }
 
-/** Incidents the kitchen itself can fix: the kitchen phone rings first (like Uber calling the restaurant). */
-const SHARED_PHONE_KINDS: IncidentKind[] = ['device_offline', 'screen_down', 'screen_waiting'];
 const KITCHEN_KINDS: IncidentKind[] = ['order_unaccepted', 'order_unseen', 'device_offline', 'device_muted', 'screen_down', 'screen_waiting', 'courier_waiting', 'pos_failed'];
 const FIRST_SCREEN_CALL_NEEDS_VOICE = 'Premier appel en attente de la configuration de Twilio Voice. / First call pending until Twilio Voice is configured.';
 const FIRST_SCREEN_CALL_RESERVED = 'Premier appel déjà réservé. Vérifiez le journal des messages pour connaître le résultat. / First call already reserved. Check the message log for its outcome.';
@@ -1060,7 +1087,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     report.detections = detections.length;
     const [recentDocs, activeScreenDocs] = await Promise.all([
       repo.listDocs<Incident>(INCIDENTS, { since: new Date(now - 3 * 86400_000).toISOString(), limit: 2000 }),
-      repo.listDocs<Incident>(INCIDENTS, { kinds: SHARED_PHONE_KINDS, statuses: ['open', 'acknowledged', 'snoozed'], limit: 2000 }),
+      repo.listDocs<Incident>(INCIDENTS, { kinds: SHARED_PHONE_KINDS, statuses: ACTIVE_INCIDENT_STATUSES, limit: 2000 }),
     ]);
     const all = recentDocs.map((d) => d.data);
     const live = new Map(all.filter((i) => i.status !== 'resolved' && !SHARED_PHONE_KINDS.includes(i.kind)).map((i) => [i.key, i]));

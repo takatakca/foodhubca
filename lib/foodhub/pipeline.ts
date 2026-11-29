@@ -18,6 +18,7 @@ import { type parseRelayStatus, relayActions, relayStatusApplies, relayTargetSta
 import { reportSkipMissingItems } from './adapters/skip';
 import { isViaClover } from './adapters/via-clover';
 import { adjustDoorDashOrder, adjustmentFromMissing, doorDashAdjustEnabled } from './doordash/orders';
+import { doorDashRouteFingerprint, isDirectDoorDashOrder } from './doordash/route-binding';
 import { adjustUberOrderPrice, isUberMerchantDelivery, reportUberOutOfItems, setUberRestaurantDeliveryStatus, type UberAdjustReason } from './adapters/uber-api';
 import { acceptUberOrder } from './adapters/uber-eats';
 import { UBER_POLL_ROUTE_REVIEW } from './adapters/uber-link';
@@ -96,16 +97,10 @@ function isDirectSkipSource(order: Pick<NormalizedOrder, 'channel' | 'viaHub' | 
   return order.channel === 'skip' && !order.viaHub && !order.viaPos;
 }
 
-function isDirectDoorDashOrder(order: Pick<NormalizedOrder, 'channel' | 'viaHub' | 'viaPos'>): boolean {
-  return order.channel === 'doordash' && !order.viaHub && !order.viaPos;
-}
-
 async function captureDirectDoorDashRoute(store: ChannelStore): Promise<DirectDoorDashRoute> {
   const { id, channelStoreId, brandName, locationCode, cloverMerchantId } = store;
   const register = cloverMerchantId || await defaultCloverMerchant();
-  const fingerprint = crypto.createHash('sha256')
-    .update(JSON.stringify([id, channelStoreId, brandName, locationCode, cloverMerchantId || null, register || null]))
-    .digest('hex');
+  const fingerprint = doorDashRouteFingerprint(store, register);
   const verify: DirectDoorDashRoute['verify'] = async (merchantId, confirm) => {
     const current = await getRepo().findStore('doordash', channelStoreId).catch(() => null);
     if (!current || current.id !== id || current.brandName !== brandName || current.locationCode !== locationCode

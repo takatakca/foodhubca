@@ -4,12 +4,13 @@
 import { logActivity } from './activity';
 import { UBER_POLL_ROUTE_REVIEW } from './adapters/uber-link';
 import { CHANNEL_LABELS, nowIso } from './config';
-import { cloverAutoPrintEnabled } from './pos/clover';
+import { doorDashRouteFingerprint, isDirectDoorDashOrder } from './doordash/route-binding';
+import { cloverAutoPrintEnabled, defaultCloverMerchant } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, printKitchenTicket } from './pos/clover-order';
 import { getRepo, hasUnresolvedLegacySkipCloverReceipt } from './repo';
 import { holdUnresolvedLegacySkipCloverReceipt } from './clover-settle';
 import { localTimeLabel } from './time';
-import type { NormalizedOrder, StoredOrder } from './types';
+import type { ChannelStore, NormalizedOrder, StoredOrder } from './types';
 
 /** Fire-time print attempts before the order is released to the kitchen lane with a "Ticket not printed" flag. */
 export const MAX_FIRE_PRINT_ATTEMPTS = 3;
@@ -53,14 +54,30 @@ export function listRecentUnseenReleases(now: number, locationCodes?: string[]):
   });
 }
 
+const DOORDASH_SCHEDULED_PRINT_REVIEW = 'The original DoorDash kitchen or Clover register could not be verified. Compare the order and store mapping before reprinting.';
+
+function canFireScheduled(order: StoredOrder, now: number): boolean {
+  const { timeline, status } = order;
+  return (status === 'new' || status === 'accepted') && Boolean(timeline?.fireAt && Date.parse(timeline.fireAt) <= now)
+    && !timeline?.firedAt && !timeline?.inactiveKitchenHold && (status !== 'new' || !timeline?.doorDashAutoIntakePending)
+    && order.channelError !== UBER_POLL_ROUTE_REVIEW && order.posError !== UBER_POLL_ROUTE_REVIEW;
+}
+
+async function matchesScheduledDoorDashRegister(order: StoredOrder, store: ChannelStore | null): Promise<boolean> {
+  const receiptMerchant = order.timeline?.posMerchantId;
+  if (!store || !order.locationCode || store.locationCode !== order.locationCode || !receiptMerchant) return false;
+  const register = store.cloverMerchantId || await defaultCloverMerchant();
+  if (register !== receiptMerchant) return false;
+  const savedRoute = order.timeline?.doorDashIntakeRoute;
+  return !savedRoute || doorDashRouteFingerprint(store, register) === savedRoute;
+}
+
 /** Housekeeping: print the kitchen ticket of every scheduled order whose fire time has come. */
 export async function fireDueScheduled(now = Date.now()): Promise<number> {
   const repo = getRepo();
   // Open orders only, with no createdAt bound: advance orders can be placed days before their fire time.
   const open = await repo.listOrders({ limit: 5000, statuses: ['new', 'accepted'] });
-  const due = open.filter((o) => !o.timeline?.inactiveKitchenHold && o.timeline?.fireAt && !o.timeline.firedAt && Date.parse(o.timeline.fireAt) <= now
-    && (o.status !== 'new' || !o.timeline?.doorDashAutoIntakePending)
-    && o.channelError !== UBER_POLL_ROUTE_REVIEW && o.posError !== UBER_POLL_ROUTE_REVIEW);
+  const due = open.filter((o) => canFireScheduled(o, now));
   let fired = 0;
   for (const o of due) {
     if (hasUnresolvedLegacySkipCloverReceipt(o)) {
@@ -73,15 +90,37 @@ export async function fireDueScheduled(now = Date.now()): Promise<number> {
     let printedAt: string | undefined;
     let printError: string | undefined;
     const autoPrint = cloverAutoPrintEnabled();
-    const mappingChanged = Boolean(o.posOrderId) && autoPrint && cloverKitchenChanged(o, store);
+    const directDoorDashPrint = Boolean(o.posOrderId) && autoPrint && isDirectDoorDashOrder(o);
+    const routeError = directDoorDashPrint ? DOORDASH_SCHEDULED_PRINT_REVIEW : CLOVER_REPRINT_KITCHEN_CHANGED;
+    let mappingChanged = Boolean(o.posOrderId) && autoPrint && (directDoorDashPrint
+      ? !await matchesScheduledDoorDashRegister(o, store) : cloverKitchenChanged(o, store));
     const attempts = (o.timeline?.printAttempts ?? 0) + 1;
     if (mappingChanged) {
-      printError = CLOVER_REPRINT_KITCHEN_CHANGED;
+      printError = routeError;
       await repo.addEvent(o.id, 'print_failed', { message: printError });
     } else if (o.posOrderId && autoPrint) {
-      const p = await printKitchenTicket(o.posOrderId, o.timeline?.posMerchantId ?? store?.cloverMerchantId, o.locationCode);
-      await repo.addEvent(o.id, p.ok ? 'printed' : 'print_failed', { message: `${p.message} (scheduled order — fire time, attempt ${attempts})` });
-      if (p.ok) printedAt = nowIso(); else printError = p.message;
+      const blocked: { reason?: 'stale_order' | 'route_changed' } = {};
+      const p = await printKitchenTicket(o.posOrderId, o.timeline?.posMerchantId ?? store?.cloverMerchantId, o.locationCode,
+        directDoorDashPrint ? async (merchantId) => {
+          const fresh = await repo.getOrder(o.id).catch(() => null);
+          if (!fresh || !canFireScheduled(fresh, now) || !isDirectDoorDashOrder(fresh)
+            || fresh.posOrderId !== o.posOrderId || fresh.locationCode !== o.locationCode
+            || fresh.timeline?.fireAt !== o.timeline?.fireAt || fresh.channelStoreId !== o.channelStoreId
+            || fresh.timeline?.posMerchantId !== o.timeline?.posMerchantId
+            || fresh.timeline?.doorDashIntakeRoute !== o.timeline?.doorDashIntakeRoute) {
+            blocked.reason = 'stale_order';
+            throw new Error('The scheduled order changed before printing.');
+          }
+          const currentStore = await repo.findStore(fresh.channel, fresh.channelStoreId).catch(() => null);
+          if (merchantId !== fresh.timeline?.posMerchantId || !await matchesScheduledDoorDashRegister(fresh, currentStore)) {
+            blocked.reason = 'route_changed';
+            throw new Error(routeError);
+          }
+        } : undefined);
+      if (blocked.reason === 'stale_order') continue;
+      mappingChanged = blocked.reason === 'route_changed';
+      if (p.ok) printedAt = nowIso(); else printError = mappingChanged ? routeError : p.message;
+      await repo.addEvent(o.id, p.ok ? 'printed' : 'print_failed', { message: `${printError ?? p.message} (scheduled order — fire time, attempt ${attempts})` });
     } else if (!o.posOrderId) {
       printError = 'order is not in Clover — use "Send to Clover", then Reprint';
     }

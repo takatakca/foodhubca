@@ -1,3 +1,9 @@
+## 2026-11-28 — Vérifier la caisse avant l’impression DoorDash planifiée
+
+Le planificateur vérifie la cuisine du reçu DoorDash direct et compare sa caisse enregistrée à la caisse effective de la liaison actuelle. Les commandes portant une empreinte vérifient aussi l’identité et la configuration de la liaison d’origine. Le contrôle se répète juste avant chaque requête d’impression après le chargement des accès Clover. Un changement de liaison libère la commande dans sa cuisine d’origine avec une erreur d’impression et un message de revue. Les autres parcours d’impression gardent leurs règles.
+
+Les essais locaux utilisent Clover simulé. Un retour à la version servie `cab173a` rétablit le planificateur qui compare seulement la cuisine pour les reçus déjà liés. Cette protection de l’impression planifiée est distincte du format de repli des reprises de création dans #265.
+
 ## 2026-11-28 — Relire la liaison avant activation des webhooks Uber
 
 La demande explicite « Check with Uber » relit le magasin, la cuisine, la caisse et l’état de liaison avant chaque envoi d’activation, y compris après le renouvellement du jeton. Si cette preuve a changé ou ne peut être relue, la demande restante est bloquée. Une demande déjà acceptée par Uber reste signalée si la liaison change avant la confirmation. Une réponse refusée par Uber conserve son état d’échec. Les protections locales sont conservées à l’écriture. Après HTTP 401, le cache partagé ne retire que le jeton refusé et conserve la version qu’une autre instance a déjà renouvelée. La demande suivante utilise le jeton renouvelé. Le premier appel se termine même si un autre appel invalide le jeton pendant son enregistrement. L’inspection et le périmètre des commandes gardent leurs autorisations habituelles.

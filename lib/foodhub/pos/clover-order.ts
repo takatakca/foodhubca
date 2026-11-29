@@ -17,7 +17,7 @@
 // in the merchant's inventory"). Tax rates come from each inventory item and cannot be overridden on an atomic order.
 import { MARKETPLACE_LABELS, toCents } from '../config';
 import { screenEntryStoreRef } from '../screen-entry-id';
-import { cloverFetch } from './clover-http';
+import { cloverFetch, type CloverPrintGuard } from './clover-http';
 import type { ChannelKey, ChannelStore, MasterMenu, MenuItem, MenuModifier, OrderLine, OrderMappingWarning, OrderModifier, StoredOrder } from '../types';
 import { orderSourceLabel } from '../types';
 import { customerContact } from '../watch/customer';
@@ -326,14 +326,14 @@ export function cloverPrintDeviceForLocation(merchantId: string, locationCode?: 
 }
 
 /** print_event on one device (POST /v3/merchants/{mId}/print_event { orderRef, deviceRef }). */
-export async function printCloverOrderOn(posOrderId: string, merchantId: string, deviceId: string, auth: { token: string | null; base: string }): Promise<{ ok: boolean; message: string; printEventId?: string }> {
+export async function printCloverOrderOn(posOrderId: string, merchantId: string, deviceId: string, auth: { token: string | null; base: string }, beforePrint?: CloverPrintGuard): Promise<{ ok: boolean; message: string; printEventId?: string }> {
   if (!auth.token) return { ok: false, message: `No Clover API token for merchant ${merchantId}.` };
   try {
     const res = await cloverFetch(`${auth.base}/v3/merchants/${encodeURIComponent(merchantId)}/print_event`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ orderRef: { id: posOrderId }, deviceRef: { id: deviceId } }),
-    });
+    }, { beforeAttempt: beforePrint && (() => beforePrint(merchantId)) });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) return { ok: false, message: `Clover print HTTP ${res.status}` };
     return { ok: json?.state !== 'FAILED', message: json?.state === 'FAILED' ? 'Clover reported the print failed' : `Sent to the kitchen printer (${deviceId})`, printEventId: json?.id };
@@ -350,12 +350,12 @@ export function cloverKitchenChanged(order: Pick<StoredOrder, 'locationCode'>, s
 export const CLOVER_REPRINT_KITCHEN_CHANGED = 'This store is now mapped to a different kitchen. Review the order and store mapping before reprinting.';
 
 /** The kitchen ticket for an order: that kitchen's printer when one is set for its location, else the merchant's. */
-export async function printKitchenTicket(posOrderId: string, merchantId: string | null | undefined, locationCode?: string | null): Promise<{ ok: boolean; message: string; printEventId?: string }> {
+export async function printKitchenTicket(posOrderId: string, merchantId: string | null | undefined, locationCode?: string | null, beforePrint?: CloverPrintGuard): Promise<{ ok: boolean; message: string; printEventId?: string }> {
   const { cloverBaseUrl, cloverToken, defaultCloverMerchant, printCloverOrder } = await import('./clover');
   const mid = merchantId || (await defaultCloverMerchant());
   const device = mid ? cloverPrintDeviceForLocation(mid, locationCode) : null;
-  if (mid && device) return printCloverOrderOn(posOrderId, mid, device, { token: await cloverToken(mid), base: cloverBaseUrl() });
-  return printCloverOrder(posOrderId, mid);
+  if (mid && device) return printCloverOrderOn(posOrderId, mid, device, { token: await cloverToken(mid), base: cloverBaseUrl() }, beforePrint);
+  return printCloverOrder(posOrderId, mid, beforePrint);
 }
 
 // ---------------------------------------------------------------- order types

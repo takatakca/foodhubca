@@ -30,6 +30,8 @@ export interface CloverFetchOptions {
   beforeAttempt?: () => Promise<void>;
 }
 
+export type CloverPrintGuard = (merchantId: string) => Promise<void>;
+
 export async function cloverFetch(url: string, init: RequestInit = {}, opts: CloverFetchOptions = {}): Promise<Response> {
   const retries = typeof opts.retries === 'number' && opts.retries >= 0 ? opts.retries : MAX_RETRIES;
   for (let attempt = 0; ; attempt++) {

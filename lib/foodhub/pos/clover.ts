@@ -5,7 +5,7 @@
 //  - importMenu: builds a Food Hub master menu from Clover inventory, so menus are
 //    managed once and pushed to every channel.
 import { fromCents, missingEnv, stripSlash, toCents, MARKETPLACE_LABELS } from '../config';
-import { cloverFetch } from './clover-http';
+import { cloverFetch, type CloverPrintGuard } from './clover-http';
 import type { ChannelStore, Marketplace, MasterMenu, StoredOrder } from '../types';
 import { cloverAppConfigured, cloverOAuthToken, connectedCloverMerchantIds } from './clover-oauth';
 import { buildCloverOrderCart } from './clover-order';
@@ -213,7 +213,7 @@ export function cloverPrintDeviceFor(merchantId: string): string | null {
   return null;
 }
 
-export async function printCloverOrder(posOrderId: string, merchantId?: string | null): Promise<{ ok: boolean; message: string; printEventId?: string }> {
+export async function printCloverOrder(posOrderId: string, merchantId?: string | null, beforePrint?: CloverPrintGuard): Promise<{ ok: boolean; message: string; printEventId?: string }> {
   const mid = merchantId || process.env.CLOVER_MERCHANT_ID;
   if (!mid) return { ok: false, message: 'No Clover merchant configured.' };
   const token = await cloverToken(mid);
@@ -224,7 +224,7 @@ export async function printCloverOrder(posOrderId: string, merchantId?: string |
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ orderRef: { id: posOrderId }, ...(device ? { deviceRef: { id: device } } : {}) }),
-    });
+    }, { beforeAttempt: beforePrint && (() => beforePrint(mid)) });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) return { ok: false, message: `Clover print HTTP ${res.status}` };
     return { ok: json?.state !== 'FAILED', message: json?.state === 'FAILED' ? 'Clover reported the print failed' : 'Sent to the Clover kitchen printer', printEventId: json?.id };

@@ -1,3 +1,11 @@
+## 2026-11-28 — Rapprochement privé des cuisines Uber
+
+La vue de rapprochement garde la cuisine du registre historique à côté de la liaison enregistrée et de l’adresse actuelle d’Uber. Le même dossier conserve son écart historique quand Uber refuse la lecture, renvoie une adresse non rapprochée ou confirme la cuisine enregistrée. L’adresse rapprochée garde sa règle de suggestion. La portée des cuisines, les autorisations et les mutations de liaison suivent leurs règles existantes. Le contrôle du gestionnaire et des webhooks demande toujours une commande de test pour établir la réception en cuisine.
+
+Deux essais échouent sur `b1caea5`. Ils couvrent sept liaisons après un refus de lecture, une adresse Uber non rapprochée, un accord entre l’adresse Uber et la liaison courante et la portée d’un gestionnaire. Les 76 essais ciblés passent. Les données supplémentaires sont calculées à la lecture. Le parcours de production, les adresses marchandes et la réception restent ouverts dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Réunir la checklist #191 et les preuves de relève
 
 L’assemblage reprend la tête exacte `b78410731c63b8a8cd7934ff0655835e4af119b6` de #191 sur `b1caea5`. Les liaisons directes, le relais et l’import Clover gardent leurs vérifications distinctes. La disponibilité des tablettes et les numéros de relève suivent les cuisines actives autorisées. La checklist conserve les avertissements de lecture Clover et reste visible quand la lecture des réglages d’alerte répond HTTP 503. Le nouveau diagnostic des appels des tablettes signale aussi la configuration indisponible dans ce cas. La normalisation des numéros garde la lecture de l’issue terminale Watchtower.

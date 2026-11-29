@@ -18,6 +18,9 @@ export interface KnownStore {
   /** The current Uber address yielded the suggested kitchen. */
   confirmedByPlatform: boolean;
   mapped: { id: string; brandName: string; locationCode: string } | null;
+  /** Kitchen recorded in the historical register, independent of the current provider address. */
+  recordedLocation: string | null;
+  historicalLocationMismatch: boolean;
   /** The store's kitchen: Matching live address, or the active recorded kitchen when Uber supplied no address. */
   expectedLocation: string | null;
   /** Mapped to another location than its kitchen (e.g. the Saint-Léonard stores Uber names "(Hochelaga)" put on NDG). */
@@ -50,13 +53,14 @@ export async function knownStores(): Promise<KnownStore[]> {
     const address = details?.ok ? details.address?.trim() || null : null;
     const s = suggestMapping(name, address ?? '');
     const fromAddress = kitchenAtAddress(address ?? undefined, locations);
-    const recorded = KNOWN_UBER_KITCHENS.get(k.store_id);
-    const expectedLocation = address ? fromAddress ?? null : locations.find((place) => place.code === recorded)?.code ?? null;
+    const recordedLocation = KNOWN_UBER_KITCHENS.get(k.store_id) ?? null;
+    const expectedLocation = address ? fromAddress ?? null : locations.find((place) => place.code === recordedLocation)?.code ?? null;
     const m = mapped.get(k.store_id);
     return {
       channel: 'uber_eats' as const, storeId: k.store_id, name, address,
       suggestedBrand: s.suggestedBrand ?? null, suggestedLocation: expectedLocation, confirmedByPlatform: Boolean(fromAddress),
       mapped: m ? { id: m.id, brandName: m.brandName, locationCode: m.locationCode } : null,
+      recordedLocation, historicalLocationMismatch: Boolean(m && recordedLocation && m.locationCode !== recordedLocation),
       expectedLocation, locationMismatch: Boolean(m && expectedLocation && m.locationCode !== expectedLocation),
     };
   }));

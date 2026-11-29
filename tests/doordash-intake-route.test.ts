@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseDoorDashOrder } from '../lib/foodhub/adapters/doordash';
+import { saveLocation } from '../lib/foodhub/catalog';
 import { setDoorDashSleep } from '../lib/foodhub/doordash/retry';
 import { pendingKey } from '../lib/foodhub/courier';
 import { inboxSummary, receiveWebhook, replayInboxEntry, runInboxEntry } from '../lib/foodhub/inbox';
+import { processIncomingOrder } from '../lib/foodhub/pipeline';
 import { _resetOrderTypeCache } from '../lib/foodhub/pos/clover-order';
 import { runCloverRetries } from '../lib/foodhub/recovery';
 import { getRepo } from '../lib/foodhub/repo';
@@ -41,7 +44,7 @@ afterEach(() => {
   setDoorDashSleep();
 });
 
-async function fixture(phase: 'prepare' | 'receipt' | 'uncertainReceipt' | 'conflict' | 'retry' | 'retryConflict' | 'retryPrinter'
+async function fixture(phase: 'prepare' | 'receipt' | 'uncertainReceipt' | 'conflict' | 'retry' | 'retryConflict' | 'retryPrinter' | 'retryRateLimit'
   | 'printer' | 'confirmation' | 'backoff' | 'alreadyAccepted' | 'refused' | 'none') {
   const repo = getRepo();
   const mapping = await repo.upsertStore({ channel: 'doordash', channelStoreId: storeId, brandName: 'Synthetic Kitchen',
@@ -58,6 +61,7 @@ async function fixture(phase: 'prepare' | 'receipt' | 'uncertainReceipt' | 'conf
     }
     if (path.endsWith('/atomic_order/orders')) {
       creates++;
+      if (phase === 'retryRateLimit' && creates <= 2) return Response.json({ message: 'Mock Clover rate limit' }, { status: 429 });
       if (phase.startsWith('retry') && creates === 1) return Response.json({ message: 'Mock definite Clover refusal' }, { status: 422 });
       if (phase === 'retryConflict') return Response.json({ message: 'Mock unresolved retry conflict' }, { status: 409 });
       if (phase === 'receipt' || phase === 'uncertainReceipt') await move();
@@ -94,21 +98,90 @@ async function fixture(phase: 'prepare' | 'receipt' | 'uncertainReceipt' | 'conf
 }
 
 describe('mapped direct DoorDash intake', () => {
-  async function firstCloverRefusal(f: Awaited<ReturnType<typeof fixture>>) {
+  async function firstCloverRefusal(f: Awaited<ReturnType<typeof fixture>>, status = 422) {
     expect(await f.run()).toMatchObject({ status: 'done' });
     const order = (await f.order())!;
-    expect(order.posError).toMatch(/HTTP 422/);
+    expect(order.posError).toContain('HTTP ' + status);
+    const retry = order.timeline?.posRetry;
+    expect(retry).toMatchObject({ attempts: 0, nextAt: null, doorDashNextAt: expect.any(String) });
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(Date.parse(order.timeline!.posRetry!.nextAt!) + 1);
+    vi.setSystemTime(Date.parse(retry!.doorDashNextAt!) + 1);
   }
+
+  it('keeps both DoorDash rate-limit retries on the guarded schedule', async () => {
+    const f = await fixture('retryRateLimit');
+    await firstCloverRefusal(f, 429);
+    const firstAttemptAt = Date.now();
+    expect(await runCloverRetries()).toMatchObject({ due: 1, recovered: 0, failed: 1, gaveUp: 0 });
+    const nextAttemptAt = firstAttemptAt + 120_000;
+    expect((await f.order())?.timeline?.posRetry).toMatchObject({
+      attempts: 1, nextAt: null, doorDashNextAt: new Date(nextAttemptAt).toISOString(),
+    });
+    expect(await runCloverRetries()).toMatchObject({ due: 0 });
+
+    vi.setSystemTime(nextAttemptAt + 1);
+    expect(await runCloverRetries()).toMatchObject({ due: 1, recovered: 1 });
+    const saved = (await f.order())!;
+    expect(saved).toMatchObject({ status: 'accepted', posOrderId: receiptId, timeline: { posMerchantId: 'fixture-a' } });
+    expect(saved.timeline?.posRetry?.nextAt).toBeNull();
+    expect(saved.timeline?.posRetry?.doorDashNextAt ?? null).toBeNull();
+    expect((await f.repo.listEvents(saved.id)).filter(({ type }) => type === 'pos_injected')).toHaveLength(1);
+    expect(await runCloverRetries()).toMatchObject({ due: 0 });
+    expect(f.writes).toEqual([
+      '/v3/merchants/fixture-a/atomic_order/orders', '/v3/merchants/fixture-a/atomic_order/orders',
+      '/v3/merchants/fixture-a/atomic_order/orders', '/v3/merchants/fixture-a/print_event', '/marketplace/api/v1/orders/' + externalId,
+    ]);
+  });
+
+  it('continues to run an untagged order using its legacy Clover retry date', async () => {
+    const f = await fixture('retry');
+    const normalized = parseDoorDashOrder(newOrder);
+    expect(normalized).not.toBeNull();
+    const { order } = await processIncomingOrder(normalized!);
+    expect(order.timeline?.doorDashIntakeRoute).toBeUndefined();
+    const retry = order.timeline?.posRetry;
+    expect(retry).toMatchObject({ attempts: 0, nextAt: expect.any(String) });
+    expect(retry?.doorDashNextAt ?? null).toBeNull();
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse(retry!.nextAt!) + 1);
+    expect(await runCloverRetries()).toMatchObject({ due: 1, recovered: 1 });
+    expect(await f.order()).toMatchObject({ status: 'accepted', posOrderId: receiptId });
+    expect(f.writes).toEqual([
+      '/v3/merchants/fixture-a/atomic_order/orders', '/v3/merchants/fixture-a/atomic_order/orders',
+      '/v3/merchants/fixture-a/print_event', '/marketplace/api/v1/orders/' + externalId,
+    ]);
+  });
+
+  it('moves an existing tagged retry to the guarded schedule after another definitive refusal', async () => {
+    const f = await fixture('retryRateLimit');
+    expect(await f.run()).toMatchObject({ status: 'done' });
+    const order = (await f.order())!;
+    expect(order.timeline?.doorDashIntakeRoute).toBeTruthy();
+    const olderDueAt = Date.now() + 30_000;
+    await f.repo.patchOrder(order.id, {
+      posRetry: { attempts: 0, nextAt: new Date(olderDueAt).toISOString(), lastError: order.posError ?? undefined },
+    });
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(olderDueAt + 1);
+    expect(await runCloverRetries()).toMatchObject({ due: 1, recovered: 0, failed: 1 });
+    expect((await f.order())?.timeline?.posRetry).toMatchObject({
+      attempts: 1, nextAt: null, doorDashNextAt: new Date(Date.now() + 120_000).toISOString(),
+    });
+    expect(f.writes).toEqual(['/v3/merchants/fixture-a/atomic_order/orders', '/v3/merchants/fixture-a/atomic_order/orders']);
+  });
 
   it('stops a due Clover retry after its original register changes within the same kitchen', async () => {
     const f = await fixture('retry');
     await firstCloverRefusal(f);
     await f.repo.updateStore(f.mapping.id, { cloverMerchantId: 'fixture-b' });
     expect(await runCloverRetries()).toMatchObject({ due: 1, recovered: 0, gaveUp: 1 });
-    expect(await f.order()).toMatchObject({ status: 'new', posError: expect.stringMatching(review),
+    const held = await f.order();
+    expect(held).toMatchObject({ status: 'new', posError: expect.stringMatching(review),
       timeline: { posRetry: { nextAt: null } } });
+    expect(held?.timeline?.posRetry?.doorDashNextAt ?? null).toBeNull();
+    expect(await runCloverRetries()).toMatchObject({ due: 0 });
     expect(f.writes).toEqual(['/v3/merchants/fixture-a/atomic_order/orders']);
   });
 
@@ -126,10 +199,28 @@ describe('mapped direct DoorDash intake', () => {
     const f = await fixture('retryConflict');
     await firstCloverRefusal(f);
     expect(await runCloverRetries()).toMatchObject({ due: 1, recovered: 0, gaveUp: 1 });
-    expect(await f.order()).toMatchObject({ status: 'new', posError: expect.stringMatching(review),
+    const held = await f.order();
+    expect(held).toMatchObject({ status: 'new', posError: expect.stringMatching(review),
       timeline: { posRetry: { nextAt: null, uncertain: true } } });
+    expect(held?.timeline?.posRetry?.doorDashNextAt ?? null).toBeNull();
     expect(await runCloverRetries()).toMatchObject({ due: 0 });
     expect(f.writes).toEqual(['/v3/merchants/fixture-a/atomic_order/orders', '/v3/merchants/fixture-a/atomic_order/orders']);
+  });
+
+  it('removes both retry dates when the original kitchen is disabled before the due retry', async () => {
+    const f = await fixture('retry');
+    const kitchen = { code: originalKitchen, name: 'Synthetic Kitchen', address: '', active: true };
+    await saveLocation(kitchen);
+    await firstCloverRefusal(f);
+    await saveLocation({ ...kitchen, active: false });
+
+    expect(await runCloverRetries()).toMatchObject({ due: 1, recovered: 0, gaveUp: 1 });
+    expect(await f.order()).toMatchObject({
+      status: 'new', posError: expect.stringContaining('Kitchen disabled in the catalog'),
+      timeline: { inactiveKitchenHold: true, posRetry: { nextAt: null, doorDashNextAt: null } },
+    });
+    expect(await runCloverRetries()).toMatchObject({ due: 0 });
+    expect(f.writes).toEqual(['/v3/merchants/fixture-a/atomic_order/orders']);
   });
 
   it('rechecks the original route before confirming a receipt recovered by a due retry', async () => {

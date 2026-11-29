@@ -94,14 +94,20 @@ export interface OrderTimeline {
   inactiveKitchenReleasedAt?: string;
   /** Automatic Clover retries after a failed injection (order-retry.ts). */
   posRetry?: {
+    /** Automatic attempts already made after the first failure. */
     attempts: number;
+    /** Scheduled retry for orders using the legacy Clover retry path. */
     nextAt: string | null;
+    /** Scheduled with the original signed DoorDash route. Old Clover workers only read nextAt. */
+    doorDashNextAt?: string | null;
     lastError?: string;
+    /** The last failure may have created the Clover order. */
     uncertain?: boolean;
     /** This claim was persisted before an authorized Clover request started. */
     resumeOnly?: true;
     gaveUpAt?: string;
     doneAt?: string;
+    /** Claim held by the runner working on the scheduled retry. */
     claim?: string;
     claimedAt?: string;
   };

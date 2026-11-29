@@ -1293,9 +1293,9 @@ function supabaseRepo(): FoodHubRepo {
           update.eq('status', cur.status);
           for (const field of compareTimeline) {
             const value = cur.timeline?.[field];
-            const column = `timeline->>${field}`;
-            if (value == null) update.is(column, null);
-            else update.eq(column, String(value));
+            if (value == null) update.is(`timeline->>${field}`, null);
+            else if (typeof value === 'object') update.eq(`timeline->${field}`, JSON.stringify(value));
+            else update.eq(`timeline->>${field}`, String(value));
           }
         }
         const res = await update.select('*').maybeSingle();

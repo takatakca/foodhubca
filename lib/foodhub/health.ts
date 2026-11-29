@@ -15,6 +15,7 @@
 // share it, and every database read is time-bounded — a burst of requests never becomes a burst of reads.
 import { CHANNEL_KEYS, getAdapter } from './adapters';
 import { CHANNEL_LABELS } from './config';
+import { cloverRetryDueAt } from './clover-retry-state';
 import { screensRelayWanted, serviceHealth, tgtgMailWanted, type ServiceHealth } from './connections';
 import { liveConnectorsGloballyEnabled } from './env-utils';
 import { inboxSummary } from './inbox';
@@ -180,7 +181,7 @@ export async function buildHealth(opts: {
   const clover = cloverReadiness();
   const open = await read(() => repo.listOrders({ statuses: ['new', 'accepted'], limit: 500 }), []);
   const notInClover = open.filter((o) => o.posError && !o.posOrderId && !o.viaPos);
-  const gaveUp = notInClover.filter((o) => !o.timeline?.posRetry?.nextAt);
+  const gaveUp = notInClover.filter((o) => !cloverRetryDueAt(o));
   const merchantsDown = sync?.cloverDown ?? 0;
   checks.clover = !clover.configured
     ? { status: 'warn', detail: 'Clover is not connected: orders do not reach the kitchen register.', detailFr: 'Clover n’est pas branché : les commandes n’arrivent pas à la caisse.' }

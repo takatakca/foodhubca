@@ -6,6 +6,7 @@ import { logActivity, type Actor } from '../activity';
 import { getAdapter } from '../adapters';
 import { isRelayStore } from '../adapters/relay';
 import { CHANNEL_LABELS, publicBaseUrl } from '../config';
+import { cloverRetryDueAt } from '../clover-retry-state';
 import { lastOrderTimes } from '../order-retry';
 import { getCatalog } from '../catalog';
 import { deadlineFor } from '../deadline';
@@ -319,7 +320,7 @@ async function detect(s: WatchSettings, now: number, injectedNow?: number) {
     if (on('pos_failed') && o.posError && !o.posOrderId && OPEN_ORDER.includes(o.status)) {
       // While Food Hub is still retrying Clover by itself (30 s, 2 min) the incident shows on screen only (info never
       // escalates); once the retries are used up it turns critical and the escalation starts at once.
-      const retrying = Boolean(o.timeline?.posRetry?.nextAt) && !o.timeline?.posRetry?.gaveUpAt;
+      const retrying = Boolean(cloverRetryDueAt(o)) && !o.timeline?.posRetry?.gaveUpAt;
       out.push({ ...base, key: `pos_failed:${o.id}`, kind: 'pos_failed', severity: retrying ? 'info' : 'critical',
         title: retrying ? `Clover n’a pas encore reçu ${ord(o)} — nouvel essai automatique` : `Clover n’a pas reçu ${ord(o)}`,
         titleEn: retrying ? `Clover has not got ${ord(o)} yet — retrying automatically` : `Clover did not get ${ord(o)}`,

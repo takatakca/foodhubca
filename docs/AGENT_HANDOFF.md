@@ -1,3 +1,11 @@
+## 2026-11-29 — Reprendre un appel d’écran avant envoi
+
+Le Watchtower normalise le numéro commun et le numéro de cuisine avant de réserver le premier appel d’écran ou de tablette. Une ancienne valeur invalide garde l’appel en attente jusqu’à ce qu’un numéro valide soit disponible. Les réservations déjà enregistrées conservent leurs règles de déduplication.
+
+Au palier propriétaire, une lecture de profil indisponible garde les autres contacts et le soutien admissibles. Si aucun envoi du palier n’a commencé, le Watchtower restitue sa réservation et peut reprendre au passage suivant. Une demande qui a commencé conserve sa réservation et son reçu. Quatre régressions reproduisent les deux écarts sur `58cbce3` avec fournisseurs simulés. La réception physique et l’issue d’un appel relèvent toujours de la checklist. [#46](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé Codex @ cloud · 2026-11-29
+
 ## 2026-11-29 — Couverture du relevé des commandes Uber manquées
 
 Le relevé compte les listes `created-orders` entièrement lisibles, y compris une liste vide valide. Une réponse sans liste lisible ou avec des lignes sans identifiant exploitable entraîne un avertissement générique. Les commandes identifiables et les cuisines suivantes continuent d’être examinées. Un échec de lecture locale d’une commande est signalé sans redemander ses détails à Uber, puis le relevé reprend à la commande suivante. Le format du rapport, les règles d’autorisation et les conditions d’envoi restent les mêmes.

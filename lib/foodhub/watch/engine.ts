@@ -604,8 +604,10 @@ async function readDeviceDispatch(i: Incident, s: WatchSettings, readTime: () =>
 /** The first destination for an incident that can be handled by the kitchen. */
 export function firstAlertCallTarget(kind: IncidentKind, sharedPhone: string | null, kitchenPhone?: string): { to: string; purpose: 'alert_shared_screen' | 'alert_kitchen' } | null {
   if (!KITCHEN_KINDS.includes(kind)) return null;
-  const shared = SHARED_PHONE_KINDS.includes(kind) ? sharedPhone : null;
-  const to = shared ?? kitchenPhone;
+  const screen = SHARED_PHONE_KINDS.includes(kind);
+  const shared = screen ? normalizePhone(sharedPhone) : null;
+  // Legacy catalog values can be invalid. Wait for a valid line before reserving a screen's first call.
+  const to = shared ?? (screen ? normalizePhone(kitchenPhone) : kitchenPhone);
   return to ? { to, purpose: shared ? 'alert_shared_screen' : 'alert_kitchen' } : null;
 }
 
@@ -1029,6 +1031,7 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
       if (permission === 'defer') return changed;
       advance(3, permission);
       if (permission !== 'dispatch') return changed;
+      let recipientUnavailable = false;
       for (const u of recipients(users, i, ['owner'])) {
         const shouldCall = u.prefs?.alertCall !== false;
         const lang = u.prefs?.lang ?? 'fr';
@@ -1039,14 +1042,23 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
         }
         if (!shouldCall) continue;
         // A prior send may have waited while this owner changed their preferences.
-        const user = await currentCallRecipient(u).catch(() => null);
-        if (user && await call(user.phone!, user.name, user.prefs?.lang ?? 'fr', 'alert_owner', { recipient: user }) === 'stopped') return changed;
+        const user = await currentCallRecipient(u).catch(() => undefined);
+        if (user === undefined) {
+          recipientUnavailable = true;
+          continue;
+        }
+        if (!user) continue;
+        const outcome = await call(user.phone!, user.name, user.prefs?.lang ?? 'fr', 'alert_owner', { recipient: user });
+        if (outcome === 'stopped') return changed;
+        if (outcome === 'recipient-unavailable') recipientUnavailable = true;
       }
       const supportPhones = await readSupportPhones();
       if (!supportPhones) return changed;
       for (const p of supportPhones) {
         if (await call(p, 'support', 'fr', 'alert_support') === 'stopped') return changed;
       }
+      // Other contacts may still be reached. Only retry a persistent screen stage with no started request.
+      if (screenAlert && recipientUnavailable) await resetUnstartedStage();
     }
     return changed;
   } finally {

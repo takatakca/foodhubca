@@ -92,9 +92,10 @@ async function fetchClientToken(kind: TokenKind, rejectedToken?: string): Promis
     }
     const json = await res.json();
     if (!json.access_token) throw new Error('Uber OAuth response had no access_token.');
-    slot.cached = { value: json.access_token, expiresAt: Date.now() + (Number(json.expires_in) || 2592000) * 1000, fp: tokenFp(kind) };
-    await getRepo().setKv(TOKEN_KV(kind), slot.cached).catch(() => undefined);
-    return slot.cached.value;
+    const issued = { value: json.access_token, expiresAt: Date.now() + (Number(json.expires_in) || 2592000) * 1000, fp: tokenFp(kind) };
+    slot.cached = issued;
+    await getRepo().setKv(TOKEN_KV(kind), issued).catch(() => undefined);
+    return issued.value;
   })().finally(() => { slot.inflight = null; });
   return slot.inflight;
 }

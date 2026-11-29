@@ -1,3 +1,11 @@
+## 2026-11-28 — Reprise de la première réception DoorDash
+
+Le premier enregistrement d’une commande directe DoorDash signée conserve une empreinte de sa liaison et de sa caisse. Une écriture conditionnelle précède la requête de création Clover. La reprise d’une commande interrompue exige la même empreinte et l’absence de tentative enregistrée. Une annulation reçue avant la commande reste prioritaire. Un changement de caisse dans la même cuisine, une tentative sans reçu local ou une ancienne commande sans empreinte reste à vérifier par le propriétaire. La reprise automatique écarte toute nouvelle création, impression ou confirmation dans ces cas.
+
+Les essais locaux utilisent Clover et DoorDash simulés. Les champs additionnels utilisent le journal JSON existant. Le repli conserve ces champs, ainsi que l’état de reprise non planifiée que lisent déjà les versions précédentes. La reprise sûre d’une commande enregistrée sous ce correctif exige une version qui reconnaît l’empreinte. Les commandes inscrites par une ancienne version peuvent demander une vérification manuelle. Les reprises planifiées après un refus Clover explicite, les actions manuelles autorisées et le traitement des reçus déjà liés conservent leurs garde-fous existants. La preuve marchande suit le parcours autorisé de [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Retrait d’une liaison de magasin
 
 Le retrait d’une liaison compare dans la même écriture son identifiant de plateforme, sa cuisine, sa marque, son registre, ses métadonnées et sa révision. Si la liaison change, Food Hub conserve la ligne et applique la portée de cuisine et le verrou de menu sur la liaison actuelle. Un retrait répété réussit sans ajouter une deuxième entrée au journal.

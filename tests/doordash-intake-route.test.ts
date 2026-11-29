@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setDoorDashSleep } from '../lib/foodhub/doordash/retry';
+import { pendingKey } from '../lib/foodhub/courier';
 import { inboxSummary, receiveWebhook, replayInboxEntry, runInboxEntry } from '../lib/foodhub/inbox';
 import { _resetOrderTypeCache } from '../lib/foodhub/pos/clover-order';
 import { getRepo } from '../lib/foodhub/repo';
@@ -32,12 +33,13 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   setDoorDashSleep();
 });
 
-async function fixture(phase: 'prepare' | 'receipt' | 'uncertainReceipt' | 'printer' | 'confirmation' | 'backoff' | 'alreadyAccepted' | 'refused' | 'none') {
+async function fixture(phase: 'prepare' | 'receipt' | 'uncertainReceipt' | 'conflict' | 'printer' | 'confirmation' | 'backoff' | 'alreadyAccepted' | 'refused' | 'none') {
   const repo = getRepo();
   const mapping = await repo.upsertStore({ channel: 'doordash', channelStoreId: storeId, brandName: 'Synthetic Kitchen',
     locationCode: originalKitchen, cloverMerchantId: 'fixture-a', autoAccept: true, online: true, meta: {} });
@@ -52,6 +54,7 @@ async function fixture(phase: 'prepare' | 'receipt' | 'uncertainReceipt' | 'prin
     }
     if (path.endsWith('/atomic_order/orders')) {
       if (phase === 'receipt' || phase === 'uncertainReceipt') await move();
+      if (phase === 'conflict') return Response.json({ message: 'Mock unresolved Clover conflict' }, { status: 409 });
       if (phase === 'uncertainReceipt') {
         const stored = await repo.findOrder('doordash', externalId);
         if (stored) await repo.patchOrder(stored.id, { posRetry: { attempts: 1, nextAt: new Date(Date.now() + 60_000).toISOString() } });
@@ -83,6 +86,105 @@ async function fixture(phase: 'prepare' | 'receipt' | 'uncertainReceipt' | 'prin
 }
 
 describe('mapped direct DoorDash intake', () => {
+  async function interruptBeforeClover(f: Awaited<ReturnType<typeof fixture>>) {
+    const received = f.repo.addEvent.bind(f.repo);
+    const outage = vi.spyOn(f.repo, 'addEvent').mockImplementation(async (...args) => {
+      if (args[1] === 'received') throw new Error('Synthetic stop after storing the signed order');
+      return received(...args);
+    });
+    try {
+      expect(await f.run()).toMatchObject({ status: 'failed' });
+    } finally {
+      outage.mockRestore();
+    }
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 100_000);
+  }
+
+  it('does not look for or create a receipt on a new register in the same kitchen after a worker stopped', async () => {
+    const f = await fixture('none');
+    await interruptBeforeClover(f);
+    const [mapping] = await f.repo.listStores('doordash');
+    await f.repo.updateStore(mapping.id, { cloverMerchantId: 'fixture-b' });
+    const first = (await f.order())!;
+    expect(await f.run()).toMatchObject({ status: 'failed', nextAt: null, orderId: first.id, lastError: expect.stringMatching(review) });
+    expect(await f.order()).toMatchObject({ locationCode: originalKitchen, status: 'new', posError: expect.stringMatching(review) });
+    expect(f.writes).toEqual([]);
+  });
+
+  it('resumes a certainly unsent order on its original verified route only once', async () => {
+    const f = await fixture('none');
+    await interruptBeforeClover(f);
+    const first = await f.order();
+    expect(first?.timeline?.doorDashIntakeRoute).toMatch(/^[a-f0-9]{64}$/);
+    expect(first?.timeline?.doorDashCloverCreateStarted).toBeUndefined();
+    expect(await f.run()).toMatchObject({ status: 'done', orderId: first?.id });
+    expect(await f.order()).toMatchObject({ status: 'accepted', posOrderId: receiptId, timeline: { posMerchantId: 'fixture-a' } });
+    expect(await runInboxEntry(f.entry.id, { replayBy: 'Fixture owner' })).toMatchObject({ status: 'done' });
+    expect(f.writes).toEqual(['/v3/merchants/fixture-a/atomic_order/orders', '/v3/merchants/fixture-a/print_event', `/marketplace/api/v1/orders/${externalId}`]);
+  });
+
+  it('keeps the original route for review if a locally unlinked Clover create was already attempted', async () => {
+    const f = await fixture('none');
+    const patchOrder = f.repo.patchOrder.bind(f.repo);
+    const outage = vi.spyOn(f.repo, 'patchOrder').mockImplementation(async (...args) => {
+      if (args[2]?.posOrderId) throw new Error('Synthetic stop after one Clover create and before saving the receipt');
+      return patchOrder(...args);
+    });
+    try {
+      expect(await f.run()).toMatchObject({ status: 'failed' });
+    } finally {
+      outage.mockRestore();
+    }
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 100_000);
+    expect(await f.run()).toMatchObject({ status: 'failed', nextAt: null, lastError: expect.stringMatching(review) });
+    expect(await runInboxEntry(f.entry.id, { replayBy: 'Fixture owner' })).toMatchObject({ status: 'failed', nextAt: null });
+    expect(await f.order()).toMatchObject({ status: 'new', posError: expect.stringMatching(review),
+      timeline: { doorDashCloverCreateStarted: true, posRetry: { uncertain: true, nextAt: null } } });
+    expect(f.writes).toEqual(['/v3/merchants/fixture-a/atomic_order/orders']);
+  });
+
+  it('keeps an unresolved Clover conflict off the automatic retry schedule even when the route still matches', async () => {
+    const f = await fixture('conflict');
+    expect(await f.run()).toMatchObject({ status: 'failed', nextAt: null, lastError: expect.stringMatching(review) });
+    expect(await f.order()).toMatchObject({ status: 'new', posError: expect.stringMatching(review),
+      timeline: { doorDashCloverCreateStarted: true, posRetry: { uncertain: true, nextAt: null } } });
+    expect((await f.repo.listEvents((await f.order())!.id)).map((event) => event.type)).not.toContain('pos_retry_scheduled');
+    expect(f.writes).toEqual(['/v3/merchants/fixture-a/atomic_order/orders']);
+  });
+
+  it('applies a pending cancellation before resuming an interrupted unsent order', async () => {
+    const f = await fixture('none');
+    await f.repo.setKv(pendingKey('doordash', externalId), {
+      status: { platformState: 'cancelled', detail: { reason: 'Synthetic cancellation' }, at: new Date().toISOString() },
+    });
+    const insertOrder = f.repo.insertOrderIfNew.bind(f.repo);
+    const outage = vi.spyOn(f.repo, 'insertOrderIfNew').mockImplementation(async (...args) => {
+      await insertOrder(...args);
+      throw new Error('Synthetic stop just after storing the order, before consuming its pending cancellation');
+    });
+    try {
+      expect(await f.run()).toMatchObject({ status: 'failed' });
+    } finally {
+      outage.mockRestore();
+    }
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 100_000);
+    expect(await f.run()).toMatchObject({ status: 'done' });
+    expect(await f.order()).toMatchObject({ status: 'cancelled' });
+    expect(f.writes).toEqual([]);
+  });
+
+  it('parks an already mapped legacy order when its first register was never recorded', async () => {
+    const f = await fixture('none');
+    await interruptBeforeClover(f);
+    const first = (await f.order())!;
+    await f.repo.patchOrder(first.id, { doorDashIntakeRoute: undefined, posRetry: undefined });
+    expect(await f.run()).toMatchObject({ status: 'failed', nextAt: null, lastError: expect.stringMatching(review) });
+    expect(f.writes).toEqual([]);
+  });
+
   it('parks the original order when the mapping changes during Clover preparation', async () => {
     const { run, order, writes, entry, repo } = await fixture('prepare');
     expect.soft(await run()).toMatchObject({ status: 'failed', nextAt: null, lastError: expect.stringMatching(review) });

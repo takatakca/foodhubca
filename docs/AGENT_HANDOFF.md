@@ -1,3 +1,11 @@
+## 2026-11-29 — Confirmer le signal d’écran de la tablette dans sa cuisine
+
+Tablettes et Mise en service exigent un signal récent signé pour confirmer une tablette en ligne dans sa cuisine actuelle. Le jumelage et une réaffectation attendent le signal suivant. La révision d’affectation protège aussi le retour à la cuisine de départ, y compris lorsqu’un signal de l’ancienne affectation est déjà en cours. La date héritée reste visible comme observation enregistrée sur les tablettes hors ligne.
+
+La lecture ajoute uniquement l’horodatage confirmé à la réponse de consultation. Les données historiques, le seuil existant, les états d’alerte et l’impression suivent leurs règles actuelles. Les essais locaux utilisent des sessions signées et des tablettes de test. Le retour de la tablette physique reste suivi dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-29
+
 ## 2026-11-29 — Retrouver l’issue vérifiée d’un appel Watchtower
 
 Le contrôle explicite du reçu affiche immédiatement l’issue terminale enregistrée et son heure de vérification. Le journal Messages envoyés retrouve cette preuve liée au même reçu pour le propriétaire à périmètre global. L’historique relit la preuve enregistrée, avec le même périmètre que la consultation du reçu et sans lecture du fournisseur. Un statut transitoire permet de relancer la consultation. Le statut « Appel terminé » indique que la réponse humaine reste à confirmer.

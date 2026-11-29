@@ -17,8 +17,10 @@ export interface Device {
   enrolledBy: string;
   enrolledAt: string;
   lastSeenAt?: string | null;
+  /** Changes only when the device is moved. Older and initial assignments have no revision. */
+  assignmentRevision?: string;
   /** Provenance of the most recent signed heartbeat, separate from enrollment. */
-  lastHeartbeat?: { at: string; locationCode: string };
+  lastHeartbeat?: { at: string; locationCode: string; assignmentRevision?: string };
   /** Last heartbeat details */
   soundOn?: boolean | null;
   visible?: boolean | null;
@@ -33,7 +35,7 @@ export interface Device {
 }
 
 type StoredDevice = Device & { revision?: string };
-type DeviceBinding = Pick<Device, 'locationCode' | 'enrolledAt'>;
+type DeviceBinding = Pick<Device, 'locationCode' | 'enrolledAt' | 'assignmentRevision'>;
 
 export class DeviceHeartbeatConflict extends Error {
   constructor(readonly reason: 'revoked' | 'moved' | 'busy') { super(reason); }
@@ -45,6 +47,13 @@ export function deviceStatus(d: Device, now = Date.now()): DeviceStatus {
   if (d.revoked) return 'revoked';
   if (!d.lastSeenAt) return 'never';
   return now - Date.parse(d.lastSeenAt) <= DEVICE_OFFLINE_AFTER_MS ? 'online' : 'offline';
+}
+
+/** Signed screen evidence for the current kitchen assignment, separate from the legacy last-seen time. */
+export function confirmedScreenSignalAt(d: Device, now: number): string | null {
+  const signal = d.lastHeartbeat;
+  if (!signal || signal.locationCode !== d.locationCode || signal.assignmentRevision !== d.assignmentRevision) return null;
+  return signal.at === d.lastSeenAt && Date.parse(signal.at) <= now ? signal.at : null;
 }
 
 export async function listDevices(): Promise<Device[]> {
@@ -64,8 +73,9 @@ function deviceDoc(device: Device) {
   return { id: device.id, key: device.locationCode, at: device.enrolledAt, data: { ...device, revision: crypto.randomUUID() } };
 }
 
-function sameBinding(device: Device, expected: DeviceBinding) {
-  return device.locationCode === expected.locationCode && device.enrolledAt === expected.enrolledAt;
+export function sameDeviceBinding(device: Device, expected: DeviceBinding) {
+  return device.locationCode === expected.locationCode && device.enrolledAt === expected.enrolledAt
+    && device.assignmentRevision === expected.assignmentRevision;
 }
 
 async function changeDevice(id: string, change: (device: Device | null) => Device | null): Promise<Device | null> {
@@ -92,8 +102,9 @@ export async function enrollDevice(input: { name: string; locationCode: string }
 }
 
 export async function updateDevice(id: string, patch: Partial<Pick<Device, 'name' | 'locationCode'>>, actor: Actor, expected?: DeviceBinding): Promise<Device | null> {
-  const next = await changeDevice(id, (d) => d && (!expected || sameBinding(d, expected))
-    ? { ...d, ...(patch.name ? { name: patch.name.trim().slice(0, 60) } : {}), ...(patch.locationCode ? { locationCode: patch.locationCode } : {}) }
+  const next = await changeDevice(id, (d) => d && (!expected || sameDeviceBinding(d, expected))
+    ? { ...d, ...(patch.name ? { name: patch.name.trim().slice(0, 60) } : {}),
+      ...(patch.locationCode && patch.locationCode !== d.locationCode ? { locationCode: patch.locationCode, assignmentRevision: crypto.randomUUID() } : {}) }
     : null);
   if (!next) return null;
   await logActivity({ actor: actor.name, source: actor.source, kind: 'device', action: 'device_updated', status: 'success', locationCode: next.locationCode, summary: `Kitchen tablet "${next.name}" updated` });
@@ -101,7 +112,7 @@ export async function updateDevice(id: string, patch: Partial<Pick<Device, 'name
 }
 
 export async function revokeDevice(id: string, actor: Actor, expected?: DeviceBinding): Promise<boolean> {
-  const d = await changeDevice(id, (current) => current && (!expected || sameBinding(current, expected))
+  const d = await changeDevice(id, (current) => current && (!expected || sameDeviceBinding(current, expected))
     ? { ...current, revoked: true, revokedAt: new Date().toISOString(), signedIn: null }
     : null);
   if (!d) return false;
@@ -126,10 +137,11 @@ export async function heartbeat(d: Device, info: { soundOn?: unknown; visible?: 
   const bool = (v: unknown) => (typeof v === 'boolean' ? v : null);
   const next = await changeDevice(d.id, (current) => {
     if (!current || current.revoked) throw new DeviceHeartbeatConflict('revoked');
-    if (!sameBinding(current, d)) throw new DeviceHeartbeatConflict('moved');
+    if (!sameDeviceBinding(current, d)) throw new DeviceHeartbeatConflict('moved');
     const at = new Date().toISOString();
     return {
-      ...current, lastSeenAt: at, lastHeartbeat: { at, locationCode: current.locationCode },
+      ...current, lastSeenAt: at, lastHeartbeat: { at, locationCode: current.locationCode,
+        ...(current.assignmentRevision ? { assignmentRevision: current.assignmentRevision } : {}) },
       soundOn: bool(info.soundOn), visible: bool(info.visible), battery: num(info.battery), charging: bool(info.charging),
       screen: typeof info.screen === 'string' ? info.screen.slice(0, 40) : current.screen ?? null, signedIn: info.signedIn ?? null, userAgent: userAgent?.slice(0, 160) ?? current.userAgent ?? null,
     };

@@ -10,7 +10,7 @@ const foreign = { code: 'FOREIGN', name: 'Other kitchen', active: true };
 it('counts active kitchen coverage once even with a retired or redundant tablet offline', () => {
   const { activeLocations } = goLiveKitchenCoverage(null, [active, retired, foreign], [active, retired]);
   const row = nativeTabletGoLiveStep(activeLocations, [
-    { locationCode: active.code, status: 'online' },
+    { locationCode: active.code, status: 'online', confirmedScreenSignalAt: '2026-11-29T06:00:00.000Z' },
     { locationCode: active.code, status: 'offline' },
     { locationCode: retired.code, status: 'offline' },
     { locationCode: foreign.code, status: 'offline' },
@@ -31,7 +31,7 @@ it('keeps an active kitchen without an online tablet visible despite another kit
     { locationCode: active.code, status: 'never' },
     { locationCode: foreign.code, status: 'online' },
   ], en, locName);
-  expect(row).toMatchObject({ state: 'warn', body: 'No tablet online for ACTIVE.', href: '/settings/devices' });
+  expect(row).toMatchObject({ state: 'warn', body: 'No confirmed recent screen signal for ACTIVE.', href: '/settings/devices' });
 });
 
 it('still requires pairing for each active kitchen and ignores a revoked tablet', () => {

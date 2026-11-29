@@ -1,6 +1,6 @@
 import { getActor } from '@/lib/foodhub/auth';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
-import { DeviceHeartbeatConflict, deviceFromRequest, getDevice, heartbeat } from '@/lib/foodhub/identity/devices';
+import { DeviceHeartbeatConflict, deviceFromRequest, getDevice, heartbeat, sameDeviceBinding } from '@/lib/foodhub/identity/devices';
 import { getRepo } from '@/lib/foodhub/repo';
 import { isWaitingScheduled } from '@/lib/foodhub/scheduling';
 
@@ -32,7 +32,7 @@ export async function POST(req: Request) {
   // Confirm that the tablet is still authorized for the kitchen whose counters were loaded.
   const current = await getDevice(d.id);
   if (!current || current.revoked) return fail('Not an enrolled device', 403);
-  if (current.id !== d.id || current.locationCode !== d.locationCode || current.enrolledAt !== d.enrolledAt) {
+  if (current.id !== d.id || !sameDeviceBinding(current, d)) {
     return fail('Device location changed. Retry with the current location.', 409);
   }
   return ok({ device: { id: d.id, name: d.name, locationCode: d.locationCode }, waiting, cancelled, serverTime: new Date().toISOString() });

@@ -1,3 +1,11 @@
+## 2026-11-28 — Rapprochement privé des cuisines Uber
+
+La vue de rapprochement garde la cuisine du registre historique à côté de la liaison enregistrée et de l’adresse actuelle d’Uber. Le même dossier conserve son écart historique quand Uber refuse la lecture, renvoie une adresse non rapprochée ou confirme la cuisine enregistrée. L’adresse rapprochée garde sa règle de suggestion. La portée des cuisines, les autorisations et les mutations de liaison suivent leurs règles existantes. Le contrôle du gestionnaire et des webhooks demande toujours une commande de test pour établir la réception en cuisine.
+
+Deux essais échouent sur `b1caea5`. Ils couvrent sept liaisons après un refus de lecture, une adresse Uber non rapprochée, un accord entre l’adresse Uber et la liaison courante et la portée d’un gestionnaire. Les 76 essais ciblés passent. Les données supplémentaires sont calculées à la lecture. Le parcours de production, les adresses marchandes et la réception restent ouverts dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Vérifier la caisse avant l’impression DoorDash planifiée
 
 Pour une réception DoorDash directe qui conserve une empreinte, le planificateur vérifie la cuisine du reçu et compare sa caisse enregistrée à la caisse effective de la liaison actuelle. L’empreinte vérifie aussi l’identité et la configuration de la liaison d’origine. Le contrôle se répète juste avant chaque requête d’impression après le chargement des accès Clover. Un changement de liaison libère la commande dans sa cuisine d’origine avec une erreur d’impression et un message de revue. Une commande ancienne sans empreinte garde sa règle d’impression à la caisse attestée après un changement de caisse dans la même cuisine.

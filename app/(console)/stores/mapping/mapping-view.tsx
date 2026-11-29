@@ -193,9 +193,9 @@ export function MappingView() {
       setChecks(new Map(d.rows.map((row) => [row.channelStoreId, row])));
       setCheckError(null);
       const configured = d.rows.filter((r) => r.ok && uberRoutingConfirmed(r)).length;
-      const summary = t(`${configured}/${d.rows.length} · Routage Uber configuré`, `${configured}/${d.rows.length} · Uber routing configured`);
+      const summary = t(`${configured}/${d.rows.length} · Gestionnaire Food Hub et webhooks actifs confirmés par Uber`, `${configured}/${d.rows.length} · Uber confirms Food Hub manages orders and webhooks are on`);
       if (configured < d.rows.length) toast.warn(summary, t('Vérifiez l’état de chaque magasin.', 'Review each store’s status.'));
-      else toast.info(summary);
+      else toast.info(summary, t('Vérifiez la réception avec une commande de test.', 'Verify receipt with a test order.'));
       load();
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 499)) {
@@ -263,8 +263,8 @@ export function MappingView() {
     if (store) editStore(store, k.confirmedByPlatform && k.expectedLocation ? k.expectedLocation : store.locationCode);
   }
   const unlinked = known.filter((k) => !k.mapped);
-  const misplaced = known.filter((k) => k.locationMismatch);
-  const unresolved = known.filter((k) => k.mapped && k.address && !k.confirmedByPlatform);
+  const kitchenReviews = known.filter((k) => k.locationMismatch || k.historicalLocationMismatch);
+  const unresolved = known.filter((k) => k.mapped && k.address && !k.confirmedByPlatform && !k.historicalLocationMismatch);
   const shown = (stores ?? []).filter((s) => !leaving.includes(s.id));
   const isDirectUberStore = (s: StoreRow) => s.channel === 'uber_eats' && !s.channelStoreId.startsWith('relay:');
   const checkFor = (s: StoreRow) => {
@@ -331,15 +331,20 @@ export function MappingView() {
         </Banner>
       )}
 
-      {misplaced.length > 0 && (
+      {kitchenReviews.length > 0 && (
         <Banner tone="warn" className="mb-5">
-          <strong>{t(`Cuisine à vérifier pour ${countFr(misplaced.length, 'magasin Uber', 'magasins Uber')}`, `Check the kitchen for ${countEn(misplaced.length, 'Uber store')}`)}</strong>
-          <ul className="mt-2 space-y-1.5">{misplaced.map((k) => (
+          <strong>{t(`Cuisines à rapprocher pour ${countFr(kitchenReviews.length, 'magasin Uber', 'magasins Uber')}`, `Reconcile kitchen records for ${countEn(kitchenReviews.length, 'Uber store')}`)}</strong>
+          <ul className="mt-2 space-y-1.5">{kitchenReviews.map((k) => (
             <li key={k.storeId} className="flex flex-wrap items-center gap-2">
               <span className="font-semibold text-ink">{k.name}</span><span className="font-mono text-micro text-ink-3">{k.storeId}</span>
               <span>{t('Cuisine actuelle', 'Mapped kitchen')} · {shortLoc(locName(k.mapped?.locationCode))}</span>
-              <span>{k.confirmedByPlatform ? t('Selon l’adresse Uber', 'From the Uber address') : t('Selon le registre historique', 'From the historical register')} · <strong>{shortLoc(locName(k.expectedLocation))}</strong></span>
-              <Button size="sm" variant="outline" disabled={!stores?.some((s) => s.id === k.mapped?.id)} onClick={() => moveKnown(k)}>{k.confirmedByPlatform ? t('Déplacer', 'Move') : t('Vérifier la liaison', 'Review mapping')}</Button>
+              {k.recordedLocation && <span>{t('Selon le registre historique', 'From the historical register')} · <strong>{shortLoc(locName(k.recordedLocation))}</strong></span>}
+              {k.confirmedByPlatform && k.expectedLocation
+                ? <span>{t('Selon l’adresse Uber', 'From the Uber address')} · <strong>{shortLoc(locName(k.expectedLocation))}</strong></span>
+                : k.address
+                  ? <span>{t('Adresse Uber à rapprocher', 'Uber address to match')} · {k.address}</span>
+                  : <span>{t('Adresse Uber indisponible', 'Uber address unavailable')}</span>}
+              <Button size="sm" variant="outline" disabled={!stores?.some((s) => s.id === k.mapped?.id)} onClick={() => moveKnown(k)}>{k.confirmedByPlatform && k.locationMismatch ? t('Déplacer', 'Move') : t('Vérifier la liaison', 'Review mapping')}</Button>
             </li>
           ))}</ul>
         </Banner>

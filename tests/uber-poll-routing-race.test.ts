@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { forgetUberTokenMemory } from '../lib/foodhub/adapters/uber-eats';
 import { handleUberEvent, recoverMissedUberOrders } from '../lib/foodhub/adapters/uber-events';
-import { RESUME_AFTER_MS } from '../lib/foodhub/pipeline';
-import { _resetOrderTypeCache } from '../lib/foodhub/pos/clover-order';
+import { neverSentToClover, resendToClover, RESUME_AFTER_MS } from '../lib/foodhub/pipeline';
+import { _resetOrderTypeCache, cloverOrderTitle } from '../lib/foodhub/pos/clover-order';
 import { getRepo } from '../lib/foodhub/repo';
 import { fireDueScheduled } from '../lib/foodhub/scheduling';
 
@@ -93,8 +93,14 @@ describe('interrupted Uber polling intake', () => {
     expect(await recoverMissedUberOrders(reviewAt + 1)).toMatchObject({ recovered: 0, interruptedIntakes: 1 });
     const review = await repo.getOrder(firstOrder.id);
     expect(review).toMatchObject({ id: firstOrder.id, createdAt: firstOrder.createdAt, status: 'new', locationCode: 'NDG_MAIN',
-      timeline: { uberPollIntakeRoute: expect.any(String), uberPollIntakeReviewAt: new Date(reviewAt).toISOString() } });
+      timeline: { uberPollIntakeRoute: expect.any(String), uberPollIntakeReviewAt: new Date(reviewAt).toISOString(),
+        posRetry: { attempts: 0, nextAt: null, uncertain: true, lastError: expect.any(String) } } });
     expect(review?.posOrderId).toBeUndefined();
+    expect(review?.posError).toBeUndefined();
+    // The age and existing retry state are enough to keep earlier releases from resuming an uncertain create.
+    expect(neverSentToClover(firstOrder, reviewAt)).toBe(true);
+    const { uberPollIntakeReviewAt: _review, uberPollIntakeRoute: _route, ...legacyTimeline } = review!.timeline!;
+    expect(neverSentToClover({ ...review!, timeline: legacyTimeline }, reviewAt + 60_000)).toBe(false);
     expect(await repo.listEvents(firstOrder.id)).toEqual([
       ...firstEvents,
       expect.objectContaining({ type: 'needs_attention', detail: expect.objectContaining({ source: 'uber_poll_intake' }) }),
@@ -128,6 +134,25 @@ describe('interrupted Uber polling intake', () => {
     expect(current?.status).toBe('cancelled');
     expect(current?.timeline?.uberPollIntakeReviewAt).toBeUndefined();
     expect((await repo.listEvents(firstOrder.id)).map((event) => event.type)).toEqual(['received']);
+  });
+
+  it('lets a deliberate Clover retry link the original register receipt without creating another', async () => {
+    const { repo, calls, firstOrder, reviewAt } = await interruptFirstPoll();
+    expect(await recoverMissedUberOrders(reviewAt)).toMatchObject({ interruptedIntakes: 1 });
+    const lookup = 'GET /v3/merchants/register-a/orders';
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') + ' ' + new URL(input).pathname !== lookup) return originalFetch(input, init);
+      calls.push(lookup);
+      return json({ elements: [{ id: 'first-clover-receipt', title: cloverOrderTitle(firstOrder), total: 1000 }] });
+    });
+    const before = calls.length;
+    const reviewed = (await repo.getOrder(firstOrder.id))!;
+    const deliberateRetry = await resendToClover(reviewed, { manual: true });
+    expect(deliberateRetry.pos).toMatchObject({ ok: true, posOrderId: 'first-clover-receipt', adopted: true });
+    expect(deliberateRetry.order).toMatchObject({ id: firstOrder.id, status: 'new', posOrderId: 'first-clover-receipt' });
+    expect(calls.slice(before)).toEqual([lookup]);
+    expect(await recoverMissedUberOrders(reviewAt + 1)).not.toHaveProperty('interruptedIntakes');
   });
 
   it.each(['ordinary webhook', 'relinked register', 'pending retry claim', 'terminal', 'Clover receipt', 'relay source', 'hands off'] as const)(

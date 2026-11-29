@@ -11,7 +11,7 @@ import { publishMenu } from '../ops';
 import { applyExternalStatus, neverSentToClover, pipelineOutcomeText, processIncomingOrder, UberPollRouteChangedError } from '../pipeline';
 import { handleUberReportWebhook } from '../recon/automation';
 import { getRepo, type FoodHubRepo } from '../repo';
-import type { ChannelStore, PlatformStatus, StoredOrder } from '../types';
+import type { ChannelStore, OrderTimeline, PlatformStatus, StoredOrder } from '../types';
 import { UBER_POLL_MISMATCH_REASON } from '../uber-review';
 import { listUberCanceledOrders } from './uber-api';
 import { isRelayStore } from './relay';
@@ -22,6 +22,10 @@ import { isViaClover } from './via-clover';
 
 const RECOVERY_LINK_FIELDS = ['awaitingProvision', 'provisioned', 'provisionedAt', 'provisionChangedAt', 'uberDisconnectedAt'] as const;
 const POLL_INTAKE_REVIEW = 'Uber still lists this order without a confirmed Clover outcome. Verify the order in Uber Eats Manager and the original Clover register before taking action.';
+// Older releases already decline to recover an interrupted first send when a retry state exists.
+const POLL_REVIEW_RETRY: NonNullable<OrderTimeline['posRetry']> = {
+  attempts: 0, nextAt: null, uncertain: true, lastError: POLL_INTAKE_REVIEW,
+};
 
 function recoveryRoute(store: ChannelStore): string {
   const route = [store.id, store.channelStoreId, store.locationCode, store.brandName, store.cloverMerchantId,
@@ -33,20 +37,25 @@ function recoveryRoute(store: ChannelStore): string {
 async function reviewInterruptedIntake(
   repo: FoodHubRepo, order: StoredOrder, route: string, store: ChannelStore, currentStore: () => Promise<ChannelStore | null>, now: number,
 ): Promise<boolean> {
-  const awaitingClover = (fresh: StoredOrder) => fresh.channelStoreId === store.channelStoreId
-    && fresh.locationCode === store.locationCode && fresh.brandName === store.brandName
-    && fresh.timeline?.uberPollIntakeRoute === route && !fresh.viaHub && !fresh.channelError
-    && !fresh.timeline?.posMerchantId && !fresh.timeline?.posCreateAttempt && neverSentToClover(fresh, now);
+  const awaitingClover = (fresh: StoredOrder) => {
+    const timeline = fresh.timeline;
+    if (fresh.channelStoreId !== store.channelStoreId || fresh.locationCode !== store.locationCode || fresh.brandName !== store.brandName
+      || timeline?.uberPollIntakeRoute !== route || fresh.viaHub || fresh.viaPos || fresh.channelError
+      || timeline.posMerchantId || timeline.posCreateAttempt) return false;
+    if (!timeline.uberPollIntakeReviewAt) return neverSentToClover(fresh, now);
+    return fresh.status === 'new' && !fresh.posError && !fresh.posOrderId && !timeline.inactiveKitchenHold
+      && isDeepStrictEqual(timeline.posRetry, POLL_REVIEW_RETRY);
+  };
   if (!awaitingClover(order)) return false;
   const current = await currentStore();
   if (!current || isRelayStore(current) || menuChangesRefused(current)) return false;
 
-  const reviewed = order.timeline?.uberPollIntakeReviewAt ? order : await repo.patchOrder(
-    order.id, { uberPollIntakeReviewAt: new Date(now).toISOString() }, {},
+  const reviewed = order.timeline?.uberPollIntakeReviewAt ? await repo.getOrder(order.id) : await repo.patchOrder(
+    order.id, { uberPollIntakeReviewAt: new Date(now).toISOString(), posRetry: POLL_REVIEW_RETRY }, {},
     (fresh) => awaitingClover(fresh) && !fresh.timeline?.uberPollIntakeReviewAt,
-    ['uberPollIntakeRoute', 'uberPollIntakeReviewAt', 'posRetry', 'posMerchantId', 'posCreateAttempt', 'readyTarget'],
+    ['uberPollIntakeRoute', 'uberPollIntakeReviewAt', 'posRetry', 'posMerchantId', 'posCreateAttempt', 'readyTarget', 'inactiveKitchenHold'],
   );
-  if (!reviewed) return false;
+  if (!reviewed || !awaitingClover(reviewed)) return false;
 
   // The same event key also repairs an interruption after saving the review marker.
   const hash = createHash('sha256').update(`uber-poll-intake-review:${order.id}`).digest('hex');

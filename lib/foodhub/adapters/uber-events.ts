@@ -411,7 +411,7 @@ type UberMissedCoverage =
     mappedStores: number;
     /** Mappings with local Food Hub order-manager evidence at selection time, before per-store revalidation. */
     locallyEligibleStores: number;
-    /** Successful created-orders list reads, including empty lists, regardless of later order handling. */
+    /** Complete created-orders list reads, including empty lists, regardless of later order handling. */
     successfulCreatedOrdersReads: number;
   };
 
@@ -452,8 +452,10 @@ export async function recoverMissedUberOrders(now = Date.now()): Promise<UberMis
     let waiting: Array<{ id: string; placedAt: string | null }>;
     try {
       if (!await currentStore()) continue;
-      waiting = await listUberCreatedOrders(s.channelStoreId);
-      successfulCreatedOrdersReads++;
+      const listing = await listUberCreatedOrders(s.channelStoreId);
+      waiting = listing.orders;
+      if (listing.complete) successfulCreatedOrdersReads++;
+      else error = 'Uber created-orders response is incomplete';
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       if (/token refused/i.test(error)) break; // scope not granted: the same for every store
@@ -462,9 +464,11 @@ export async function recoverMissedUberOrders(now = Date.now()): Promise<UberMis
     for (const o of waiting) {
       const age = o.placedAt ? now - Date.parse(o.placedAt) : null;
       if (age !== null && (age < 60_000 || age > 11.5 * 60_000)) continue;
-      const existing = await repo.findOrder('uber_eats', o.id);
       let outcome: HandlerOutcome;
       try {
+        const existing = await repo.findOrder('uber_eats', o.id).catch(() => {
+          throw new Error('Could not read a saved Uber order during recovery');
+        });
         if (existing) {
           if (await reviewInterruptedIntake(repo, existing, route, s, currentStore, now)) interruptedIntakes.add(existing.id);
           continue;

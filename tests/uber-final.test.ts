@@ -501,6 +501,71 @@ describe('missed-order check (created-orders)', () => {
     expect(calls.some((c) => c.url.includes('/fixture-stale-proof/'))).toBe(false);
   });
 
+  it.each([undefined, { message: 'Fixture provider text' }, { orders: {} }])('does not count an unreadable created-orders response %j as a complete empty read', async (body) => {
+    const repo = getRepo();
+    const managed = { uberPos: { orderManager: 'foodhub' } };
+    await repo.upsertStore(store({ meta: managed }));
+    await repo.upsertStore(store({ channelStoreId: 'fixture-empty-list', meta: managed }));
+    mockFetch((c) => appToken(c) ?? (c.url.includes('/uber-ndg/created-orders')
+      ? { status: 200, body }
+      : { status: 200, body: { orders: [] } }));
+
+    expect(await recoverMissedUberOrders()).toEqual({
+      recovered: 0, error: 'Uber created-orders response is incomplete',
+      coverage: { mode: 'direct', mappedStores: 2, locallyEligibleStores: 2, successfulCreatedOrdersReads: 1 },
+    });
+    expect(calls.filter((c) => c.url.includes('/created-orders'))).toHaveLength(2);
+    expect(calls.some((c) => c.url.includes('/fixture-empty-list/created-orders'))).toBe(true);
+  });
+
+  it('recovers identifiable orders in a partial list without counting the store as completely read', async () => {
+    const repo = getRepo();
+    const valid = 'fixture-partial-list-good';
+    await repo.upsertStore(store({ autoAccept: false, meta: { uberPos: { orderManager: 'foodhub' } } }));
+    const now = Date.now();
+    const placedAt = new Date(now - 180_000).toISOString();
+    mockFetch((c) => {
+      const token = appToken(c);
+      if (token) return token;
+      const path = new URL(c.url).pathname;
+      if (path.endsWith('/created-orders')) return { status: 200, body: { orders: [null, { placed_at: placedAt }, { id: '   ' }, { id: valid, placed_at: placedAt }] } };
+      if (path.endsWith('/canceled-orders')) return { status: 200, body: { orders: [] } };
+      return { status: 200, body: uberOrder(valid) };
+    });
+
+    expect(await recoverMissedUberOrders(now)).toEqual({
+      recovered: 1, error: 'Uber created-orders response is incomplete',
+      coverage: { mode: 'direct', mappedStores: 1, locallyEligibleStores: 1, successfulCreatedOrdersReads: 0 },
+    });
+    expect(await repo.findOrder('uber_eats', valid)).toMatchObject({ channelStoreId: 'uber-ndg', locationCode: 'NDG_MAIN' });
+    expect(calls.filter((c) => c.url.includes('/v2/eats/order/'))).toHaveLength(1);
+  });
+
+  it('continues with the next listed order after a transient saved-order read failure', async () => {
+    const repo = getRepo();
+    const [unreadable, next] = ['fixture-local-read-failed', 'fixture-local-read-next'];
+    await repo.upsertStore(store({ autoAccept: false, meta: { uberPos: { orderManager: 'foodhub' } } }));
+    const now = Date.now();
+    const placedAt = new Date(now - 180_000).toISOString();
+    vi.spyOn(repo, 'findOrder').mockRejectedValueOnce(new Error('Internal fixture context'));
+    mockFetch((c) => {
+      const token = appToken(c);
+      if (token) return token;
+      const path = new URL(c.url).pathname;
+      if (path.endsWith('/created-orders')) return { status: 200, body: { orders: [unreadable, next].map((id) => ({ id, placed_at: placedAt })) } };
+      if (path.endsWith('/canceled-orders')) return { status: 200, body: { orders: [] } };
+      return { status: 200, body: uberOrder(path.split('/').pop()!) };
+    });
+
+    expect(await recoverMissedUberOrders(now)).toEqual({
+      recovered: 1, error: 'Could not read a saved Uber order during recovery',
+      coverage: { mode: 'direct', mappedStores: 1, locallyEligibleStores: 1, successfulCreatedOrdersReads: 1 },
+    });
+    expect(await repo.findOrder('uber_eats', unreadable)).toBeNull();
+    expect(await repo.findOrder('uber_eats', next)).toMatchObject({ channelStoreId: 'uber-ndg', locationCode: 'NDG_MAIN' });
+    expect(calls.some((c) => c.url.endsWith('/' + unreadable))).toBe(false);
+  });
+
   it('keeps earlier recoveries, skips an unreadable candidate, and still finds missed cancellations', async () => {
     const repo = getRepo();
     await repo.upsertStore(store({ autoAccept: false, meta: { uberPos: { orderManager: 'foodhub' } } }));

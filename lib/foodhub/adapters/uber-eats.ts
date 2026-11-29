@@ -509,13 +509,20 @@ export function enableUberIntegration(storeId: string, stillAllowed?: () => Prom
 
 /**
  * Orders still waiting for an accept on Uber (GET /v1/eats/stores/{id}/created-orders, scope eats.store.orders.read).
- * Read-only; used to catch an order whose webhook never reached Food Hub.
+ * Read-only; used to catch an order whose webhook never reached Food Hub. Keep identifiable orders from
+ * a partial response so a malformed row cannot prevent their recovery.
  */
-export async function listUberCreatedOrders(storeId: string): Promise<Array<{ id: string; placedAt: string | null }>> {
+export async function listUberCreatedOrders(storeId: string): Promise<{ orders: Array<{ id: string; placedAt: string | null }>; complete: boolean }> {
   const res = await uberFetch(`${base()}/v1/eats/stores/${encodeURIComponent(storeId)}/created-orders?limit=50`, {}, 'poll');
   if (!res.ok) throw new Error(`Uber created-orders HTTP ${res.status}`);
-  const json = await res.json();
-  return (Array.isArray(json?.orders) ? json.orders : []).filter((o: any) => o?.id).map((o: any) => ({ id: String(o.id), placedAt: o.placed_at ? String(o.placed_at) : null }));
+  const json = await res.json().catch(() => null) as { orders?: unknown } | null;
+  if (!Array.isArray(json?.orders)) return { orders: [], complete: false };
+  const orders = json.orders.flatMap((row) => {
+    const id: unknown = row?.id;
+    if ((typeof id !== 'string' && !Number.isFinite(id)) || !id || !String(id).trim()) return [];
+    return [{ id: String(id), placedAt: row.placed_at ? String(row.placed_at) : null }];
+  });
+  return { orders, complete: orders.length === json.orders.length };
 }
 
 const money = (m: any) => (m && typeof m === 'object' ? (typeof m.amount_e5 === 'number' ? m.amount_e5 / 100000 : fromCents(m.amount)) : 0);

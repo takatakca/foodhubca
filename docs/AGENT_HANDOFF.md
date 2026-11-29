@@ -1,3 +1,11 @@
+## 2026-11-29 — Couverture du relevé des commandes Uber manquées
+
+Le relevé compte les listes `created-orders` entièrement lisibles, y compris une liste vide valide. Une réponse sans liste lisible ou avec des lignes sans identifiant exploitable entraîne un avertissement générique. Les commandes identifiables et les cuisines suivantes continuent d’être examinées. Un échec de lecture locale d’une commande est signalé sans redemander ses détails à Uber, puis le relevé reprend à la commande suivante. Le format du rapport, les règles d’autorisation et les conditions d’envoi restent les mêmes.
+
+Cinq cas échouent sur `58cbce3`, puis les 91 essais ciblés passent avec le correctif. L’autorisation fournisseur et le parcours réel restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-29
+
 ## 2026-11-28 — Rapprochement privé des cuisines Uber
 
 La vue de rapprochement garde la cuisine du registre historique à côté de la liaison enregistrée et de l’adresse actuelle d’Uber. Le même dossier conserve son écart historique quand Uber refuse la lecture, renvoie une adresse non rapprochée ou confirme la cuisine enregistrée. L’adresse rapprochée garde sa règle de suggestion. La portée des cuisines, les autorisations et les mutations de liaison suivent leurs règles existantes. Le contrôle du gestionnaire et des webhooks demande toujours une commande de test pour établir la réception en cuisine.

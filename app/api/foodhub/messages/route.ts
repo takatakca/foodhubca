@@ -2,8 +2,9 @@ import { chunk } from '@/lib/foodhub/adapters/common';
 import { inScope, withPerm, type AuthUser } from '@/lib/foodhub/auth';
 import { fail, ok } from '@/lib/foodhub/http';
 import { getDevice } from '@/lib/foodhub/identity/devices';
-import { channelsStatus, listOutbox, type OutboxEntry } from '@/lib/foodhub/notify';
+import { channelsStatus, listOutbox, type OutboxHistoryEntry } from '@/lib/foodhub/notify';
 import { getRepo } from '@/lib/foodhub/repo';
+import { can } from '@/lib/foodhub/session';
 import { INCIDENTS } from '@/lib/foodhub/watch/engine';
 import type { Incident } from '@/lib/foodhub/watch/types';
 
@@ -19,7 +20,7 @@ async function messageScope(actor: AuthUser): Promise<Set<string> | null> {
   return new Set(device && !device.revoked && device.locationCode && inScope(actor, device.locationCode) ? [device.locationCode] : []);
 }
 
-async function historyForKitchens(rows: OutboxEntry[], locations: ReadonlySet<string>): Promise<OutboxEntry[]> {
+async function historyForKitchens(rows: OutboxHistoryEntry[], locations: ReadonlySet<string>): Promise<OutboxHistoryEntry[]> {
   const linkedIds = rows.map(({ incidentId }) => incidentId)
     .filter((id): id is string => typeof id === 'string' && INCIDENT_ID.test(id));
   const ids = [...new Set(linkedIds)];
@@ -33,9 +34,10 @@ async function historyForKitchens(rows: OutboxEntry[], locations: ReadonlySet<st
 }
 
 // Everything the system sent (SMS, calls, emails, chat), recipients masked. Sign-in codes are never stored.
-const history = withPerm('stores:map', async (_req, _ctx, actor) => {
+const history = withPerm('stores:map', async (req, _ctx, actor) => {
   const scope = await messageScope(actor);
-  const rows = scope?.size === 0 ? [] : await listOutbox(MESSAGE_LIMIT);
+  const includeCallOutcomes = scope === null && can(actor.role, 'admin') && new URL(req.url).searchParams.get('includeOutcome') === '1';
+  const rows = scope?.size === 0 ? [] : await listOutbox(MESSAGE_LIMIT, { includeCallOutcomes });
   const messages = scope ? await historyForKitchens(rows, scope).catch(() => null) : rows;
   if (!messages) return fail('Historique des messages temporairement indisponible. / Message history is temporarily unavailable.', 503);
   return ok({ messages, channels: channelsStatus() });

@@ -1,3 +1,11 @@
+## 2026-11-29 — Retrouver l’issue vérifiée d’un appel Watchtower
+
+Le contrôle explicite du reçu affiche immédiatement l’issue terminale enregistrée et son heure de vérification. Le journal Messages envoyés retrouve cette preuve liée au même reçu pour le propriétaire à périmètre global. L’historique relit la preuve enregistrée, avec le même périmètre que la consultation du reçu et sans lecture du fournisseur. Un statut transitoire permet de relancer la consultation. Le statut « Appel terminé » indique que la réponse humaine reste à confirmer.
+
+Le scénario de régression couvre l’état transitoire, la relecture du reçu, les sessions à portée limitée et le remplacement de la référence fournisseur. La preuve marchande suit la checklist. [#46](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé Codex @ cloud · 2026-11-29
+
 ## 2026-11-29 — Reprendre un appel d’écran avant envoi
 
 Le Watchtower normalise le numéro commun et le numéro de cuisine avant de réserver le premier appel d’écran ou de tablette. Une ancienne valeur invalide garde l’appel en attente jusqu’à ce qu’un numéro valide soit disponible. Les réservations déjà enregistrées conservent leurs règles de déduplication.

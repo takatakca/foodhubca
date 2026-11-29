@@ -22,7 +22,7 @@ import { api, ApiError, ago, timeOf } from '@/lib/ui/api';
 import { useI18n, useProduct } from '@/lib/i18n/client';
 import type { WatchReport } from '@/lib/foodhub/watch/engine';
 import { DEVICE_OFFLINE_RESOLUTIONS, INACTIVE_KITCHEN_CLOSURE, type DeviceOfflineResolution, type Incident, type IncidentStep } from '@/lib/foodhub/watch/types';
-import type { OutboxEntry } from '@/lib/foodhub/notify';
+import type { OutboxHistoryEntry } from '@/lib/foodhub/notify';
 import { watchtowerCallSid, type CallStatus, type WatchtowerCallReceipt } from '@/lib/foodhub/notify/call-status';
 import { cn } from '@/lib/ui/cn';
 
@@ -45,7 +45,7 @@ function AlertsViewContent({ focus }: { focus: string | null }) {
   const toast = useToast();
   const [selectedTab, setTab] = useState<AlertTab | null>(null);
   const [channels, setChannels] = useState<Channels | null>(null);
-  const [messages, setMessages] = useState<OutboxEntry[]>([]);
+  const [messages, setMessages] = useState<OutboxHistoryEntry[]>([]);
   const [busy, setBusy] = useState(false);
 
   // The alerts of the console's scope: location on the server, brand and platform here (an alert for the whole location
@@ -55,7 +55,7 @@ function AlertsViewContent({ focus }: { focus: string | null }) {
   const tab = selectedTab ?? (focused?.status === 'resolved' ? 'resolved' : 'open');
   const seeAll = () => setSite({ kitchen: null, brand: null, channel: undefined });
   useEffect(() => { api<{ channels: Channels }>('/api/foodhub/watch/settings').then((d) => setChannels(d.channels)).catch(() => undefined); }, []);
-  useEffect(() => { if (tab === 'messages') api<{ messages: OutboxEntry[] }>('/api/foodhub/messages').then((d) => setMessages(d.messages)).catch(() => undefined); }, [tab]);
+  useEffect(() => { if (tab === 'messages') api<{ messages: OutboxHistoryEntry[] }>('/api/foodhub/messages?includeOutcome=1').then((d) => setMessages(d.messages)).catch(() => undefined); }, [tab]);
 
   async function checkNow() {
     setBusy(true);
@@ -117,7 +117,7 @@ function AlertsViewContent({ focus }: { focus: string | null }) {
                   <span className="text-small text-ink-3">{m.purpose}</span>
                   <span className="min-w-0 flex-1 truncate text-ink-2">{m.preview ?? '—'}</span>
                   <Badge tone={status.tone} title={status.tone === 'wait' ? undefined : m.message}>{status.word}</Badge>
-                  {canCheckCalls && watchtowerCallSid(m) && <CallStatusCheck id={m.id} />}
+                  {canCheckCalls && watchtowerCallSid(m) && <CallStatusCheck key={m.ref} id={m.id} outcome={m.outcome} />}
                 </div>
               );
             })}
@@ -142,17 +142,18 @@ const CALL_STATUS_LABELS: Record<CallStatus, [fr: string, en: string]> = {
 
 function CallStatusCheck({ id, outcome }: { id: string; outcome?: WatchtowerCallReceipt['outcome'] }) {
   const { t, loc } = useI18n();
-  const [observedStatus, setStatus] = useState<CallStatus | 'unavailable' | null>(null);
-  const status = outcome?.status ?? observedStatus;
+  const [observation, setObservation] = useState<{ status: CallStatus | 'unavailable'; outcome?: WatchtowerCallReceipt['outcome'] } | null>(null);
+  const proof = outcome ?? observation?.outcome;
+  const status = proof?.status ?? observation?.status;
   const [busy, setBusy] = useState(false);
 
   async function check() {
     setBusy(true);
     try {
-      const result = await api<{ status: CallStatus }>(`/api/foodhub/messages/call-status?id=${encodeURIComponent(id)}`);
-      setStatus(result.status);
+      const result = await api<{ status: CallStatus; outcome?: WatchtowerCallReceipt['outcome'] }>(`/api/foodhub/messages/call-status?id=${encodeURIComponent(id)}&includeOutcome=1`);
+      setObservation(result);
     } catch {
-      setStatus('unavailable');
+      setObservation({ status: 'unavailable' });
     } finally {
       setBusy(false);
     }
@@ -160,12 +161,12 @@ function CallStatusCheck({ id, outcome }: { id: string; outcome?: WatchtowerCall
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {!outcome && <Button variant="outline" size="sm" loading={busy} onClick={check}>{t('Vérifier l’appel', 'Check call status')}</Button>}
+      {!proof && <Button variant="outline" size="sm" loading={busy} onClick={check}>{t('Vérifier l’appel', 'Check call status')}</Button>}
       <span role="status" className="text-small text-ink-3">
         {status === 'unavailable' ? t('État indisponible', 'Status unavailable') : status ? t(...CALL_STATUS_LABELS[status]) : null}
       </span>
-      {outcome && <time dateTime={outcome.verifiedAt} className="text-small text-ink-3">
-        {t('Vérifié le', 'Verified on')} {new Date(outcome.verifiedAt).toLocaleString(loc, { dateStyle: 'short', timeStyle: 'short' })}
+      {proof && <time dateTime={proof.verifiedAt} className="text-small text-ink-3">
+        {t('Vérifié le', 'Verified on')} {new Date(proof.verifiedAt).toLocaleString(loc, { dateStyle: 'short', timeStyle: 'short' })}
       </time>}
     </div>
   );

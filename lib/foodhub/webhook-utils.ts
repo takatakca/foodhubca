@@ -4,7 +4,7 @@ import { logActivity } from './activity';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { getRepo } from './repo';
 import { uberCourierState } from './courier';
-import { receiveWebhook, refuseInboxEntry, runInboxEntry, type InboxKind } from './inbox';
+import { receiveSkipFinal, receiveWebhook, refuseInboxEntry, runInboxEntry, type InboxKind } from './inbox';
 import type { ActivityKind, ChannelKey, CourierStatus, NormalizedOrder } from './types';
 
 export const SKIP_FINAL_PICKED_NOTICE = 'skip_final_picked';
@@ -73,6 +73,19 @@ export async function saveThenProcess(input: { channel: ChannelKey; kind: InboxK
     return false;
   }
   after(async () => { await runInboxEntry(entry.id); });
+  return true;
+}
+
+/** Preserve a previously saved reconciliation even if the response to its insert could not be read. */
+export async function saveSkipFinalThenProcess(body: unknown, reference: string, fingerprint: string): Promise<boolean> {
+  let id: string | null;
+  try {
+    id = await receiveSkipFinal(body, reference, fingerprint);
+  } catch (error) {
+    console.error('[foodhub] could not save the Skip final notice before answering:', error);
+    return false;
+  }
+  if (id) after(async () => { await runInboxEntry(id); });
   return true;
 }
 

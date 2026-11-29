@@ -1,3 +1,10 @@
+## 2026-11-28 — Réception durable du relevé final Skip
+Le relevé final signé entre dans la boîte de réception avant la réponse HTTP 200 de Food Hub. Une écriture indisponible produit une réponse de reprise. L’identifiant du relevé conserve son premier enregistrement quand Skip le redélivre. Le rejeu exige la commande et le magasin exacts, conserve l’attribution à la cuisine d’origine et applique la correction financière avec sa trace. Une correction reçue plus tard demeure prioritaire après un rejeu. Les lignes préparées et l’état de la commande sont conservés.
+
+Le traitement des relevés après un retour au SHA servi nécessite la révision capable de les réconcilier. Les essais ciblés couvrent une coupure avant traitement, un retour de l’écriture perdu, une perte de la trace après la correction et un rejeu après une correction plus récente. La preuve marchande reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Réception Uber interrompue après le premier enregistrement
 
 La première écriture d’une commande trouvée par le relevé Uber conserve une empreinte de la liaison qui l’a reçue. Si Uber la liste encore après 90 secondes et que la même liaison est admissible, un passage peut signaler dans la commande et le rapport propriétaire que la remise à Clover reste à vérifier. La commande d’origine garde sa cuisine, sa date et son historique. Le marqueur et un événement unique survivent aux rejeux. Un avis tardif pour la même commande signalée ne relance pas la remise automatiquement. L’état d’envoi incertain ne programme aucun essai et reste interprétable par la version de repli. Une reprise manuelle vérifie d’abord si le reçu existe sur la caisse.

@@ -48,6 +48,17 @@ export interface OrderTimeline {
   posCreateAttempt?: { merchantId: string; at: string; id: string };
   /** Durable JET decision. Review an unresolved result before retrying either outbound path. */
   skipJetAttempt?: { id: string; at: string; signal: 'accept' | 'fallback'; manual?: true; outcome?: 'accepted' | 'fallback' | 'uncertain' };
+  /** First arrival and stable id of the latest applied Skip final correction. */
+  skipFinalReceiptOrder?: string;
+  /** Audit evidence saved with the correction, so it can be emitted even after an interrupted write. */
+  skipFinalAudit?: {
+    id: string;
+    message: string;
+    previousTotal: number;
+    finalTotal: number;
+    moneyChanged: boolean;
+    changes: Array<{ name: string; ordered: number; final: number }>;
+  };
   /** Clover: payment recorded with the platform tender (when the order leaves the kitchen). */
   posPaymentId?: string;
   posPaymentError?: string;

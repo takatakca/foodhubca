@@ -4,6 +4,7 @@
 //  - order-time notification → expected preparation window kept on the store
 //  - onboarding notifications and the three onboarding calls → sessions kept, next step said in words
 //  - opening hours → JET service times for every mapped Skip store
+import { createHash } from 'node:crypto';
 import { AUTOMATION, logActivity, type Actor } from './activity';
 import { isRelayStore } from './adapters/relay';
 import {
@@ -16,7 +17,7 @@ import { isMenuLocked } from './menu/lock';
 import { mevOnOrderChange } from './mev/hooks';
 import { getRepo } from './repo';
 import { foodhubTimeZone } from './time';
-import type { ChannelResult, ChannelStore, NormalizedOrder } from './types';
+import type { ChannelResult, ChannelStore, NormalizedOrder, OrderTimeline, StoredOrder } from './types';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Final picked order
@@ -43,27 +44,80 @@ export function finalOrderDifference(before: Array<{ externalId?: string; name: 
   return out;
 }
 
+function finalAmounts(final: NormalizedOrder) {
+  return { subtotal: final.subtotal, tax: final.tax, deliveryFee: final.deliveryFee, tip: final.tip, discount: final.discount, total: final.total };
+}
+
+export function skipFinalFingerprint(final: NormalizedOrder): string {
+  const picked = [...quantities(final.lines)].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+    .map(([key, { quantity }]) => [key, quantity]);
+  return createHash('sha256').update(JSON.stringify([final.externalOrderId, final.channelStoreId, finalAmounts(final), picked])).digest('hex');
+}
+
+async function recordFinalAudit(order: StoredOrder, receiptOrder: string, audit: NonNullable<OrderTimeline['skipFinalAudit']>) {
+  const { id, moneyChanged, ...detail } = audit;
+  // The MEV outbox uses stable receipt keys. It can be planned again before restoring an interrupted audit write.
+  if (moneyChanged) await mevOnOrderChange(order);
+  await getRepo().addEvent(order.id, 'skip_final_picked', { ...detail, receiptOrder }, id);
+}
+
 /**
  * JET "Final Picked Order": the order in its last state, after items were marked out of stock. The money of the stored
  * order follows it (payouts are paid on what the customer finally got); the original lines stay as they were cooked.
  */
-export async function handleSkipFinalOrder(final: NormalizedOrder): Promise<{ applied: boolean; message: string; keep?: string }> {
+export async function handleSkipFinalOrder(
+  final: NormalizedOrder, receipt = { id: `skip-final:${skipFinalFingerprint(final)}`, receivedAt: nowIso() },
+): Promise<{ applied: boolean; message: string; keep?: string; orderId?: string }> {
   const repo = getRepo();
   const order = await repo.findOrder('skip', final.externalOrderId);
   if (!order) return { applied: false, message: 'No such order yet', keep: 'Skip final picked order for an order Food Hub does not have (yet)' };
+  if (!final.channelStoreId || order.channelStoreId !== final.channelStoreId) {
+    return { applied: false, message: 'No matching store', keep: 'Skip final picked order does not match the stored order’s store.' };
+  }
+
+  const fingerprint = createHash('sha256').update(JSON.stringify([order.id, receipt.id])).digest('hex');
+  const eventId = `${fingerprint.slice(0, 8)}-${fingerprint.slice(8, 12)}-8${fingerprint.slice(13, 16)}-a${fingerprint.slice(17, 20)}-${fingerprint.slice(20, 32)}`;
+  const events = await repo.listEvents(order.id);
+  const previousReceiptOrder = order.timeline?.skipFinalReceiptOrder;
+  const previousAudit = order.timeline?.skipFinalAudit;
+  if (previousReceiptOrder && previousAudit && !events.some(({ id }) => id === previousAudit.id)) {
+    await recordFinalAudit(order, previousReceiptOrder, previousAudit);
+  }
+  // The audit retains the original arrival after normal inbox cleanup.
+  const storedEvent = events.find(({ id }) => id === eventId);
+  const recordedOrder = storedEvent?.detail?.receiptOrder;
+  const receiptOrder = typeof recordedOrder === 'string' ? recordedOrder : `${receipt.receivedAt}|${receipt.id}`;
+  if (previousReceiptOrder && previousReceiptOrder >= receiptOrder) {
+    const message = previousReceiptOrder === receiptOrder ? 'Skip final picked order already reconciled.' : 'An older Skip final picked order was kept without changing the later total.';
+    if (!storedEvent && previousAudit?.id !== eventId) {
+      await repo.addEvent(order.id, 'skip_final_picked', { message, receiptOrder, ignored: true }, eventId);
+    }
+    return { applied: false, message, orderId: order.id };
+  }
+
+  const amounts = finalAmounts(final);
   const removed = finalOrderDifference(order.lines, final.lines);
-  const moneyChanged = [['total', order.total, final.total], ['subtotal', order.subtotal, final.subtotal], ['tax', order.tax, final.tax]].some(([, a, b]) => Math.abs(Number(a) - Number(b)) > 0.004);
+  const moneyChanged = (['total', 'subtotal', 'tax'] as const).some((key) => Math.abs(Number(order[key]) - amounts[key]) > 0.004);
   const summary = moneyChanged || removed.length
     ? `Final order from Skip: total ${order.total.toFixed(2)} → ${final.total.toFixed(2)}${removed.length ? `; ${removed.map((x) => `${x.name} ${x.ordered}→${x.final}`).join(', ')}` : ''}.`
     : 'Final order from Skip: nothing changed.';
-  await repo.addEvent(order.id, 'skip_final_picked', { message: summary, previousTotal: order.total, finalTotal: final.total, changes: removed });
+
+  const audit = { id: eventId, message: summary, previousTotal: order.total, finalTotal: final.total, changes: removed, moneyChanged };
+  // Commit the new amount and the evidence for its audit event together.
+  const updated = await repo.patchOrder(
+    order.id, { skipFinalReceiptOrder: receiptOrder, skipFinalAudit: audit }, moneyChanged ? amounts : {},
+    (fresh) => fresh.channel === 'skip' && fresh.channelStoreId === order.channelStoreId
+      && fresh.locationCode === order.locationCode && fresh.timeline?.skipFinalReceiptOrder === previousReceiptOrder,
+    ['skipFinalReceiptOrder'],
+  );
+  if (!updated) throw new Error('Stored Skip order changed during final reconciliation. Retry this receipt.');
+
+  await recordFinalAudit(updated, receiptOrder, audit);
   if (moneyChanged) {
-    await repo.updateOrder(order.id, { subtotal: final.subtotal, tax: final.tax, deliveryFee: final.deliveryFee, tip: final.tip, discount: final.discount, total: final.total });
-    await logActivity({ actor: 'SkipTheDishes', source: 'platform', kind: 'order', action: 'skip_final_picked', status: 'info', channel: 'skip', brandName: order.brandName, locationCode: order.locationCode, orderId: order.id,
-      summary: `Skip #${order.displayId || order.externalOrderId.slice(0, 8)}: ${summary}` });
-    await mevOnOrderChange(order);
+    await logActivity({ actor: 'SkipTheDishes', source: 'platform', kind: 'order', action: 'skip_final_picked', status: 'info', channel: 'skip', brandName: updated.brandName, locationCode: updated.locationCode, orderId: updated.id,
+      summary: `Skip #${updated.displayId || updated.externalOrderId.slice(0, 8)}: ${summary}` });
   }
-  return { applied: moneyChanged, message: summary };
+  return { applied: moneyChanged, message: summary, orderId: order.id };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -1,16 +1,17 @@
 // Uber Eats webhook events → Food Hub. Run from the webhook inbox (lib/foodhub/inbox.ts, kind "uber"): right after the
 // route answers 200, by the inbox's automatic retries / sweep, and by an owner's Replay — and by the missed-order check.
 // Every handler is idempotent and throws when the work failed, so the inbox keeps the event and tries again.
+import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { logActivity } from '../activity';
 import { nowIso } from '../config';
 import { applyCourierUpdate, readPending } from '../courier';
 import { menuChangesRefused } from '../menu/lock';
 import { publishMenu } from '../ops';
-import { applyExternalStatus, pipelineOutcomeText, processIncomingOrder, UberPollRouteChangedError } from '../pipeline';
+import { applyExternalStatus, neverSentToClover, pipelineOutcomeText, processIncomingOrder, UberPollRouteChangedError } from '../pipeline';
 import { handleUberReportWebhook } from '../recon/automation';
 import { getRepo, type FoodHubRepo } from '../repo';
-import type { ChannelStore, PlatformStatus } from '../types';
+import type { ChannelStore, OrderTimeline, PlatformStatus, StoredOrder } from '../types';
 import { UBER_POLL_MISMATCH_REASON } from '../uber-review';
 import { listUberCanceledOrders } from './uber-api';
 import { isRelayStore } from './relay';
@@ -20,6 +21,48 @@ import { enableUberIntegration, fetchUberOrder, fetchUberPosData, listUberCreate
 import { isViaClover } from './via-clover';
 
 const RECOVERY_LINK_FIELDS = ['awaitingProvision', 'provisioned', 'provisionedAt', 'provisionChangedAt', 'uberDisconnectedAt'] as const;
+const POLL_INTAKE_REVIEW = 'Uber still lists this order without a confirmed Clover outcome. Verify the order in Uber Eats Manager and the original Clover register before taking action.';
+// Older releases already decline to recover an interrupted first send when a retry state exists.
+const POLL_REVIEW_RETRY: NonNullable<OrderTimeline['posRetry']> = {
+  attempts: 0, nextAt: null, uncertain: true, lastError: POLL_INTAKE_REVIEW,
+};
+
+function recoveryRoute(store: ChannelStore): string {
+  const route = [store.id, store.channelStoreId, store.locationCode, store.brandName, store.cloverMerchantId,
+    ...RECOVERY_LINK_FIELDS.map((key) => store.meta[key])];
+  return createHash('sha256').update(JSON.stringify(route)).digest('hex');
+}
+
+/** The polled order row was saved, but handing it to Clover may already have started before the interruption. */
+async function reviewInterruptedIntake(
+  repo: FoodHubRepo, order: StoredOrder, route: string, store: ChannelStore, currentStore: () => Promise<ChannelStore | null>, now: number,
+): Promise<boolean> {
+  const awaitingClover = (fresh: StoredOrder) => {
+    const timeline = fresh.timeline;
+    if (fresh.channelStoreId !== store.channelStoreId || fresh.locationCode !== store.locationCode || fresh.brandName !== store.brandName
+      || timeline?.uberPollIntakeRoute !== route || fresh.viaHub || fresh.viaPos || fresh.channelError
+      || timeline.posMerchantId || timeline.posCreateAttempt) return false;
+    if (!timeline.uberPollIntakeReviewAt) return neverSentToClover(fresh, now);
+    return fresh.status === 'new' && !fresh.posError && !fresh.posOrderId && !timeline.inactiveKitchenHold
+      && isDeepStrictEqual(timeline.posRetry, POLL_REVIEW_RETRY);
+  };
+  if (!awaitingClover(order)) return false;
+  const current = await currentStore();
+  if (!current || isRelayStore(current) || menuChangesRefused(current)) return false;
+
+  const reviewed = order.timeline?.uberPollIntakeReviewAt ? await repo.getOrder(order.id) : await repo.patchOrder(
+    order.id, { uberPollIntakeReviewAt: new Date(now).toISOString(), posRetry: POLL_REVIEW_RETRY }, {},
+    (fresh) => awaitingClover(fresh) && !fresh.timeline?.uberPollIntakeReviewAt,
+    ['uberPollIntakeRoute', 'uberPollIntakeReviewAt', 'posRetry', 'posMerchantId', 'posCreateAttempt', 'readyTarget', 'inactiveKitchenHold'],
+  );
+  if (!reviewed || !awaitingClover(reviewed)) return false;
+
+  // The same event key also repairs an interruption after saving the review marker.
+  const hash = createHash('sha256').update(`uber-poll-intake-review:${order.id}`).digest('hex');
+  const eventId = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  await repo.addEvent(order.id, 'needs_attention', { reason: POLL_INTAKE_REVIEW, source: 'uber_poll_intake' }, eventId);
+  return true;
+}
 
 /** Recheck the same connection and kitchen, without invalidating unrelated store settings or fresh status observations. */
 async function currentRecoveryStore(repo: FoodHubRepo, before: ChannelStore): Promise<ChannelStore | null> {
@@ -122,7 +165,7 @@ async function provisionReview(store: ChannelStore | null, reason: string, provi
 /** Processes one Uber webhook body. Throws when the work failed (the inbox then retries it). */
 export async function handleUberEvent(
   body: any,
-  polled?: { orderId: string; storeId: string; currentStore: () => Promise<ChannelStore | null> },
+  polled?: { orderId: string; storeId: string; route: string; currentStore: () => Promise<ChannelStore | null> },
 ): Promise<HandlerOutcome> {
   const event = String(body?.event_type || '');
   // Order events carry the order id in meta.resource_id; delivery.state_changed in meta.order_id.
@@ -164,7 +207,7 @@ export async function handleUberEvent(
     // Already cancelled / denied on Uber by the time Food Hub read it (a late replay): recorded as cancelled — never sent
     // to Clover, never accepted (the pipeline applies a cancel that arrived first).
     if (ENDED.test(String(details?.current_state ?? ''))) await applyExternalStatus('uber_eats', order.externalOrderId, 'cancelled', { event: `current_state ${details.current_state}`, reason: `Already ${String(details.current_state).toLowerCase()} on Uber when Food Hub read it` });
-    const out = await processIncomingOrder(order, { currentUberPollStore: polled?.currentStore });
+    const out = await processIncomingOrder(order, { currentUberPollStore: polled?.currentStore, uberPollIntakeRoute: polled?.route });
     return { result: pipelineOutcomeText(out), orderId: out.order.id };
   }
   if (event === 'orders.cancel' || event === 'orders.failure') {
@@ -356,6 +399,8 @@ type UberMissedCoverage =
 
 export interface UberMissedReport {
   recovered: number;
+  /** Existing interrupted poll receipts found again with no confirmed Clover outcome. */
+  interruptedIntakes?: number;
   cancelled?: number;
   error?: string;
   /** Older reports and runs interrupted by an unexpected error may omit coverage. */
@@ -381,8 +426,10 @@ export async function recoverMissedUberOrders(now = Date.now()): Promise<UberMis
   const intakeStores = viaClover ? [] : stores;
   let successfulCreatedOrdersReads = 0;
   let recovered = 0;
+  const interruptedIntakes = new Set<string>();
   let error: string | undefined;
   intake: for (const s of intakeStores) {
+    const route = recoveryRoute(s);
     const currentStore = () => currentRecoveryStore(repo, s);
     let waiting: Array<{ id: string; placedAt: string | null }>;
     try {
@@ -397,12 +444,16 @@ export async function recoverMissedUberOrders(now = Date.now()): Promise<UberMis
     for (const o of waiting) {
       const age = o.placedAt ? now - Date.parse(o.placedAt) : null;
       if (age !== null && (age < 60_000 || age > 11.5 * 60_000)) continue;
-      if (await repo.findOrder('uber_eats', o.id)) continue;
+      const existing = await repo.findOrder('uber_eats', o.id);
       let outcome: HandlerOutcome;
       try {
+        if (existing) {
+          if (await reviewInterruptedIntake(repo, existing, route, s, currentStore, now)) interruptedIntakes.add(existing.id);
+          continue;
+        }
         outcome = await handleUberEvent(
           { event_type: 'orders.notification', meta: { resource_id: o.id, user_id: s.channelStoreId, status: 'pos' }, resource_href: `${uberApiBase()}/v2/eats/order/${encodeURIComponent(o.id)}` },
-          { orderId: o.id, storeId: s.channelStoreId, currentStore },
+          { orderId: o.id, storeId: s.channelStoreId, route, currentStore },
         );
       } catch (e) {
         if (e instanceof UberPollRouteChangedError) continue intake;
@@ -419,6 +470,7 @@ export async function recoverMissedUberOrders(now = Date.now()): Promise<UberMis
   const cancelled = await recoverMissedUberCancellations(now, stores).catch(() => 0);
   return {
     recovered,
+    ...(interruptedIntakes.size ? { interruptedIntakes: interruptedIntakes.size } : {}),
     ...(cancelled ? { cancelled } : {}),
     ...(error ? { error } : {}),
     coverage: viaClover ? { mode: 'via_clover' } : {

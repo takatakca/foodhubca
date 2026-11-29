@@ -144,6 +144,10 @@ export function OrderDetail({ order, events, onChange, compact }: { order: FullO
       </dl>
 
       {allergy && <Banner tone="stop"><strong>{t('ALLERGIE / note importante', 'ALLERGY / important note')}</strong> — {t('lisez les notes avant de préparer.', 'read the notes before cooking.')}</Banner>}
+      {tl.uberPollIntakeReviewAt && order.status === 'new' && !order.posOrderId && <Banner tone="warn">
+        <strong>{t('Réception Uber à vérifier.', 'Check this Uber order receipt.')}</strong>{' '}
+        {t('Vérifiez le statut dans Uber Eats Manager et sur la caisse Clover d’origine avant de traiter la commande.', 'Check the status in Uber Eats Manager and on the original Clover register before handling the order.')}
+      </Banner>}
       {order.posError && !order.posOrderId && <Banner tone={tl.posRetry?.nextAt && !tl.posRetry.gaveUpAt ? 'warn' : 'stop'} action={act && actions.includes('retry_pos') ? <Button size="sm" variant="outline" loading={busy === 'retry_pos'} onClick={() => run(order.id, 'retry_pos')} icon={<RotateCcw className="size-4" />}>{t('Renvoyer', 'Retry')}</Button> : null}>
         <strong>{t('Clover n’a pas reçu la commande.', 'Clover did not get the order.')}</strong> {order.posError}
         {tl.posRetry?.nextAt && !tl.posRetry.gaveUpAt && <> {t(`Food Hub réessaie tout seul à ${timeOf(tl.posRetry.nextAt, loc)} — rien n’est accepté sur la plateforme avant que Clover l’ait.`, `Food Hub tries again by itself at ${timeOf(tl.posRetry.nextAt, loc)} — nothing is accepted on the platform until Clover has it.`)}</>}

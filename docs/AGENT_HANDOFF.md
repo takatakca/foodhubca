@@ -1,3 +1,11 @@
+## 2026-11-28 — Réception Uber interrompue après le premier enregistrement
+
+La première écriture d’une commande trouvée par le relevé Uber conserve une empreinte de la liaison qui l’a reçue. Si Uber la liste encore après 90 secondes et que la même liaison est admissible, un passage peut signaler dans la commande et le rapport propriétaire que la remise à Clover reste à vérifier. La commande d’origine garde sa cuisine, sa date et son historique. Le marqueur et un événement unique survivent aux rejeux. Un avis tardif pour la même commande signalée ne relance pas la remise automatiquement. L’état d’envoi incertain ne programme aucun essai et reste interprétable par la version de repli. Une reprise manuelle vérifie d’abord si le reçu existe sur la caisse.
+
+La vérification laisse de côté les commandes déjà traitées, les reprises en cours et les liaisons modifiées ou protégées. Les anciennes commandes sans cette preuve de relevé conservent leur traitement. Les essais utilisent des fournisseurs simulés. La remise physique et la caisse marchande restent suivies dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Visibilité des alertes d’écran en cours
 
 Dans Alertes, les incidents actifs de tablette hors ligne, d’écran hors ligne ou de commande en attente sur un écran restent visibles avec leur lien direct après la fenêtre d’historique. La cloche conserve les mêmes états et la portée de cuisine. Un incident mis en sourdine reste accessible dans Alertes. Les alertes d’écran fermées récemment restent dans la fenêtre d’historique depuis leur résolution. Le lien direct permet au propriétaire de retrouver le reçu d’appel associé à l’incident pour la vérification [#46](https://github.com/takatakca/foodhubca/issues/46).

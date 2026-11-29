@@ -53,7 +53,7 @@ function makeReport(...stores: StoreSyncRow[]): SyncReport {
     reopened: 12, autoCompleted: 15, itemsReenabled: 4, holidayClosures: 6,
     scheduledPublishes: 3, reportsSent: 9, scheduledFired: 11,
     uberMissed: {
-      recovered: 8, error: privateError,
+      recovered: 8, interruptedIntakes: 2, error: privateError,
       coverage: { mode: 'direct', mappedStores: 11, locallyEligibleStores: 9, successfulCreatedOrdersReads: 4 },
     },
     cloverInventory: { turnedOff: 7, turnedOn: 2, priceChanges: 3, errors: [privateError] },

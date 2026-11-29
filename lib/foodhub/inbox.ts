@@ -28,7 +28,7 @@ import { e2eHookMs } from './e2e-hooks';
 import { DoorDashCloverReceiptNeedsReview, DoorDashIntakePending } from './order-retry';
 import { getRepo } from './repo';
 import type { ChannelKey, NormalizedOrder } from './types';
-import { UBER_SIGNED_IDENTITY_MISMATCH, UberSignedOrderIdentityMismatch } from './uber-review';
+import { UBER_CUSTOMER_ORDER_EDIT, UBER_FULFILLMENT_ISSUE_RESOLVED, UBER_SIGNED_IDENTITY_MISMATCH, UberSignedOrderIdentityMismatch } from './uber-review';
 
 export const INBOX = 'webhook_inbox';
 export type InboxKind = 'uber' | 'doordash' | 'order' | 'skip_backup' | 'skip_cancel' | 'skip_final' | 'relay_cancel';
@@ -127,8 +127,17 @@ async function storeLocations(): Promise<Map<string, string>> {
   return new Map((await getRepo().listStores()).map((s) => [`${s.channel}:${s.channelStoreId}`, s.locationCode]));
 }
 
-/** A scoped manager sees a Skip status notice in the recorded kitchen, or an unprocessed backup via its mapped store. */
+/** Follow-ups for a recorded order are visible in its original kitchen. */
 async function visibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body'>, locations: string[], where: Map<string, string>): Promise<boolean> {
+  if (e.kind === 'uber' && e.channel === 'uber_eats') {
+    const notice = e.body as { event_type?: unknown; meta?: { resource_id?: unknown; order_id?: unknown } } | null;
+    const event = String(notice?.event_type ?? '');
+    if (event === UBER_CUSTOMER_ORDER_EDIT || UBER_FULFILLMENT_ISSUE_RESOLVED.test(event)) {
+      const reference = notice?.meta?.resource_id || notice?.meta?.order_id;
+      const order = reference ? await getRepo().findOrder('uber_eats', String(reference)) : null;
+      return Boolean(order?.locationCode && locations.includes(order.locationCode));
+    }
+  }
   if (e.kind === 'relay_cancel') {
     const notice = parseRelayStatus(e.body);
     const order = notice?.channel === e.channel && await getRepo().findOrder(e.channel, notice.externalOrderId);
@@ -384,7 +393,7 @@ export async function inboxSummary(opts: { now?: number; withBodies?: boolean; l
   if (locations?.length) {
     const where = await storeLocations();
     const allowed: InboxEntry[] = [];
-    // Skip status notices may need an order lookup. Keep those reads bounded on a large inbox.
+    // Follow-ups may need an order lookup. Keep those reads bounded on a large inbox.
     for (let offset = 0; offset < open.length; offset += 25) {
       const entries = open.slice(offset, offset + 25);
       const visibility = await Promise.all(entries.map((entry) => visibleTo(entry, locations, where)));

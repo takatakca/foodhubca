@@ -12,7 +12,7 @@ import { applyExternalStatus, neverSentToClover, pipelineOutcomeText, processInc
 import { handleUberReportWebhook } from '../recon/automation';
 import { getRepo, type FoodHubRepo } from '../repo';
 import type { ChannelStore, OrderTimeline, PlatformStatus, StoredOrder } from '../types';
-import { UBER_POLL_MISMATCH_REASON, UberSignedOrderIdentityMismatch } from '../uber-review';
+import { UBER_CUSTOMER_ORDER_EDIT, UBER_FULFILLMENT_ISSUE_RESOLVED, UBER_POLL_MISMATCH_REASON, UberSignedOrderIdentityMismatch } from '../uber-review';
 import { listUberCanceledOrders } from './uber-api';
 import { isRelayStore } from './relay';
 import { UBER_LINK_STATUS_FIELDS, uberPosForStore } from './uber-link';
@@ -76,8 +76,6 @@ async function currentRecoveryStore(repo: FoodHubRepo, before: ChannelStore): Pr
 
 /** Routine Uber events with nothing to do in Food Hub: noted in the activity log, never an alert. */
 const NOTED = /^orders\.release$|^orders\.scheduled\.reminder/;
-/** The customer answered an out-of-stock question (Resolve Fulfillment Issues); Uber spells it both ways in its docs. */
-const ISSUE_RESOLVED = /^orders?\.fulfillment_issues\.resolved$/;
 
 /** The order / store id an event is about (Uber puts it in meta.resource_id; older payloads use store_id). */
 export function uberEventResource(body: any): string {
@@ -89,6 +87,20 @@ const ENDED = /^(CANCELED|CANCELLED|DENIED)$/i;
 
 /** What the webhook inbox remembers about the outcome (Settings → Platforms → Webhook inbox). */
 export type HandlerOutcome = { result: string; orderId?: string | null };
+
+/** Follow-ups belong to the original order, independent of later moves to another kitchen. */
+async function readUberOrderChange(order: Pick<StoredOrder, 'externalOrderId' | 'channelStoreId'>, href: string, signedStoreId: unknown) {
+  const signedStore = signedStoreId == null ? '' : String(signedStoreId);
+  const expectedStore = order.channelStoreId || signedStore;
+  if (signedStore && signedStore !== expectedStore) throw new UberSignedOrderIdentityMismatch();
+  const details = await fetchUberOrder(href || order.externalOrderId);
+  const detailStoreId = details?.store?.id;
+  if (String(details?.id ?? '') !== order.externalOrderId
+    || (expectedStore && detailStoreId != null && String(detailStoreId) !== expectedStore)) {
+    throw new UberSignedOrderIdentityMismatch();
+  }
+  return details;
+}
 
 /** Kept under Channels → Unparsed payloads (never dropped), and said so on the inbox entry. */
 async function kept(body: unknown, reason: string, reference: string | null = null): Promise<HandlerOutcome> {
@@ -221,13 +233,13 @@ export async function handleUberEvent(
     const o = await applyExternalStatus('uber_eats', orderId, 'cancelled', { event, ...(body.meta?.reason ? { reason: String(body.meta.reason) } : {}) });
     return { result: o ? 'cancellation applied' : 'cancellation kept until the order arrives', orderId: o?.id ?? null };
   }
-  if (event === 'orders.customer_order_edit') {
+  if (event === UBER_CUSTOMER_ORDER_EDIT) {
     // The customer changed the order (Uber, 2026-07). Food Hub never edits a Clover ticket on its own: the new cart is
     // read, kept on the order and flagged so the kitchen checks it.
     const repo = getRepo();
     const stored = orderId ? await repo.findOrder('uber_eats', orderId) : null;
     if (!stored) return kept(body, 'Uber customer order edit for an order Food Hub does not have', orderId || null);
-    const details = await fetchUberOrder(body.resource_href || orderId);
+    const details = await readUberOrderChange(stored, body.resource_href, body.meta?.user_id);
     const edited = parseUberOrder(details, stored.channelStoreId);
     await repo.addEvent(stored.id, 'customer_order_edit', { lines: (edited?.lines ?? []).map((l) => `${l.quantity}× ${l.name}`), total: edited?.total ?? null, note: 'The customer changed this order on Uber Eats. The Clover ticket was NOT changed — check the items with the platform.' });
     await repo.updateOrder(stored.id, { channelError: 'The customer changed this order on Uber Eats — check the new items (the Clover ticket was not changed).' });
@@ -235,13 +247,13 @@ export async function handleUberEvent(
       summary: `The customer changed Uber Eats order #${stored.displayId || orderId.slice(0, 8)} — check the new items; the Clover ticket was not changed` });
     return { result: 'customer edit flagged for the kitchen', orderId: stored.id };
   }
-  if (ISSUE_RESOLVED.test(event)) {
+  if (UBER_FULFILLMENT_ISSUE_RESOLVED.test(event)) {
     // After "Out of stock" from the kitchen: the customer removed the item, took a change, or cancelled. Food Hub reads
     // the order again; a cancellation is applied, otherwise the new items are kept and the kitchen is told to check.
     const repo = getRepo();
     const stored = orderId ? await repo.findOrder('uber_eats', orderId) : null;
     if (!stored) return kept(body, 'Uber fulfillment issue answer for an order Food Hub does not have', orderId || null);
-    const details = await fetchUberOrder(body.resource_href || orderId);
+    const details = await readUberOrderChange(stored, body.resource_href, body.meta?.user_id);
     if (ENDED.test(String(details?.current_state ?? ''))) {
       await applyExternalStatus('uber_eats', orderId, 'cancelled', { event, reason: 'The customer cancelled after the out-of-stock question' });
       return { result: 'customer cancelled after the out-of-stock question', orderId: stored.id };

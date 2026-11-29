@@ -1,3 +1,11 @@
+## 2026-11-28 — Identité des suivis de commande Uber
+
+Une modification client ou une réponse Uber à une rupture de stock reste à vérifier lorsque les détails contredisent la commande ou le magasin d’origine. Le reçu signé garde le motif de vérification et attend un rejeu. La consultation et le rejeu par une équipe limitée suivent la cuisine de la commande enregistrée, même après un déplacement du magasin. Un avis historique sans identifiant de magasin redondant reste recevable si la commande correspond.
+
+Six cas reproduisent le problème sur `36b2587`. Les 102 essais ciblés utilisent des fournisseurs simulés et couvrent aussi le rejeu corrigé et l’absence de mutation lors d’une réponse contradictoire. Le repli garde les reçus conservés et retrouve l’ancienne vérification des suivis lors d’un rejeu manuel. La preuve de réception marchande demeure dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Réception durable du relevé final Skip
 Le relevé final signé entre dans la boîte de réception avant la réponse HTTP 200 de Food Hub. Une écriture indisponible produit une réponse de reprise. L’identifiant du relevé conserve son premier enregistrement quand Skip le redélivre. Le rejeu exige la commande et le magasin exacts, conserve l’attribution à la cuisine d’origine et applique la correction financière avec sa trace. Une correction reçue plus tard demeure prioritaire après un rejeu. Les lignes préparées et l’état de la commande sont conservés.
 

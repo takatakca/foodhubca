@@ -1,3 +1,13 @@
+## 2026-11-28 — Couverture du relevé des commandes Uber manquées
+
+Le rapport de synchronisation du compte distingue la reprise Uber désactivée, l’acheminement par Clover et le relevé direct. En direct, il indique le nombre de liaisons Uber enregistrées, les liaisons avec preuve locale que Food Hub gère les commandes et les lectures de `created-orders` réussies. Une liste vide compte comme lecture réussie. Un échec ultérieur sur une commande reste visible dans le résultat de reprise. Les comptes limités à des cuisines et les tablettes reçoivent leur rapport filtré. Les anciens rapports et les échecs inattendus peuvent être dépourvus de couverture.
+
+Le passage de 19 h 35 avait récupéré zéro commande avec zéro liaison admissible parmi les sept enregistrées. La lecture dans les portails marchands reste à faire avec une session autorisée. [Rapport d’exploitation #46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7248244093)
+
+Essais simulés sur l’assemblage `d9a9d50`, qui contient `c927a15` (#246). La version de référence échoue sur 14 assertions de couverture. Le correctif passe 274 essais ciblés, TypeScript et ESLint ciblé. La branche reste locale pour revue.
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Reçus téléphoniques par alerte
 
 Dans Alertes, un propriétaire sans restriction de cuisine peut ouvrir une alerte puis afficher ses reçus d’appel, même après leur sortie des 300 dernières entrées du journal général. La lecture utilise l’identifiant exact de l’alerte et affiche l’heure et la destination masquée. Le bouton de vérification lit le statut du reçu sélectionné auprès de Twilio, sans demander de nouvel appel. Le statut terminé laisse la réponse humaine à vérifier. Les essais locaux couvrent le masquage, les refus par rôle et par tablette, et le rapprochement du reçu avec un fournisseur simulé. Le résultat de l’appel réel de [#46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7247898649) attend la session propriétaire.

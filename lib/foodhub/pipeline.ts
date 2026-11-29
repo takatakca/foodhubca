@@ -8,7 +8,7 @@ import { getCatalog } from './catalog';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { allCloverMerchants, cloverAutoPrintEnabled, cloverBaseUrl, cloverExpected, cloverInjectionEnabled, cloverToken, defaultCloverMerchant, injectOrder, type InjectResult } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, cloverOrderTypeForOrder, cloverReceiptMarker, cloverTotalGap, describeMappingWarnings, findCloverOrderByTitle, mapOrderLines, platformFoodCents, printKitchenTicket } from './pos/clover-order';
-import { cloverRetryDelaysS, DOORDASH_INTAKE_ROUTE_REVIEW, DoorDashCloverReceiptNeedsReview, DoorDashIntakePending, DoorDashIntakeRouteNeedsReview, noteLastOrder, scheduleCloverRetry } from './order-retry';
+import { cloverRetryDelaysS, cloverRetryOpen, DOORDASH_INTAKE_ROUTE_REVIEW, DoorDashCloverReceiptNeedsReview, DoorDashIntakePending, DoorDashIntakeRouteNeedsReview, noteLastOrder, scheduleCloverRetry } from './order-retry';
 import { holdUnresolvedLegacySkipCloverReceipt, settleInClover, type VerifiedCloverStore } from './clover-settle';
 import { mevOnOrderChange } from './mev/hooks';
 import { closeCancelledCloverOrder } from './pos/clover-books';
@@ -46,6 +46,7 @@ type CurrentUberPollStore = () => Promise<ChannelStore | null>;
 type DirectDoorDashRoute = {
   fingerprint: string;
   verify: (merchantId?: string | null, confirm?: true) => Promise<boolean>;
+  retryAttempt?: number;
 };
 
 export class UberPollRouteChangedError extends Error {
@@ -124,7 +125,7 @@ async function holdDirectDoorDashIntake(order: StoredOrder, uncertain?: boolean)
   const repo = getRepo();
   for (let attempt = 0; attempt < 2; attempt++) {
     const current = (await repo.getOrder(order.id)) ?? order;
-    if (current.status !== 'new') return current;
+    if (current.status !== 'new' && (current.status !== 'accepted' || current.timeline?.acceptedBy || !current.timeline?.doorDashIntakeRoute)) return current;
     const retry = current.timeline?.posRetry;
     const alreadyHeld = heldDoorDashRoute(current);
     if (alreadyHeld && !retry?.nextAt) break;
@@ -136,7 +137,8 @@ async function holdDirectDoorDashIntake(order: StoredOrder, uncertain?: boolean)
     }
     const held = await repo.patchOrder(current.id, timeline,
       receipt ? { channelError: DOORDASH_INTAKE_ROUTE_REVIEW } : { posError: DOORDASH_INTAKE_ROUTE_REVIEW },
-      (fresh) => fresh.status === 'new' && fresh.posOrderId === current.posOrderId && heldDoorDashRoute(fresh) === alreadyHeld
+      (fresh) => fresh.status === current.status && fresh.timeline?.acceptedBy === current.timeline?.acceptedBy
+        && fresh.posOrderId === current.posOrderId && heldDoorDashRoute(fresh) === alreadyHeld
         && fresh.timeline?.posRetry?.nextAt === retry?.nextAt && fresh.timeline?.posRetry?.claim === retry?.claim);
     if (held) {
       if (!alreadyHeld) await repo.addEvent(order.id, 'needs_attention', { reason: DOORDASH_INTAKE_ROUTE_REVIEW });
@@ -338,7 +340,9 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
       // The original worker may already have sent a print request or a DoorDash PATCH.
       throw new DoorDashCloverReceiptNeedsReview(order.id);
     }
-    const unlinkedDoorDashAttempt = order.status === 'new' && !order.posOrderId && !order.posError && order.timeline?.doorDashCloverCreateStarted;
+    const retry = order.timeline?.posRetry;
+    const unlinkedDoorDashAttempt = order.status === 'new' && !order.posOrderId && order.timeline?.doorDashCloverCreateStarted
+      && (!order.posError || (retry?.uncertain && !retry.nextAt));
     if (signedDoorDash && matchesDoorDash && (retryingDoorDash || order.timeline?.doorDashIntakeRoute)
       && (waitingForFirstCloverSend(order) || unlinkedDoorDashAttempt)) {
       // A first run may stop before consuming an earlier cancellation. Recover it before trying Clover again.
@@ -757,12 +761,17 @@ export async function sendToClover(order: StoredOrder, store: ChannelStore | nul
         const blocked = await verifyRoute?.(merchantId);
         if (blocked) return blocked;
         const retry = order.timeline?.posRetry;
+        const retryAttempt = directDoorDashRoute.retryAttempt;
         const reserved = await getRepo().patchOrder(order.id, {
           doorDashCloverCreateStarted: true,
-          posRetry: { ...retry, attempts: 0, nextAt: null, uncertain: true, claimedAt: nowIso() },
-        }, {}, (fresh) => fresh.status === 'new' && !fresh.posOrderId && !fresh.posError && !fresh.timeline?.inactiveKitchenHold
+          posRetry: { ...retry, attempts: retry?.attempts ?? 0, nextAt: null, uncertain: true, claimedAt: nowIso() },
+        }, {}, (fresh) => !fresh.timeline?.inactiveKitchenHold && !heldDoorDashRoute(fresh)
           && fresh.timeline?.doorDashIntakeRoute === directDoorDashRoute.fingerprint
-          && !fresh.timeline.doorDashCloverCreateStarted && fresh.timeline.posRetry?.claim === retry?.claim,
+          && fresh.timeline.posRetry?.claim === retry?.claim
+          && (retryAttempt !== undefined
+            ? cloverRetryOpen(fresh) && Boolean(retry?.claim && fresh.timeline.posRetry?.nextAt && !fresh.timeline.posRetry.uncertain
+              && fresh.timeline.posRetry.attempts + 1 === retryAttempt)
+            : fresh.status === 'new' && !fresh.posOrderId && !fresh.posError && !fresh.timeline.doorDashCloverCreateStarted),
         ['doorDashIntakeRoute', 'doorDashCloverCreateStarted']);
         if (!reserved) return { ok: false, skipped: true, error: DOORDASH_INTAKE_ROUTE_REVIEW };
         return verifyRoute?.(merchantId);
@@ -996,7 +1005,17 @@ export async function resendToClover(order: StoredOrder, opts: CloverResendOptio
   if (!(await claimCloverSending(order.id))) return { order, pos: { ok: false, skipped: true, error: 'Food Hub is already sending this order to Clover — check again in a few seconds.' }, store: null };
   try {
     const current = (await getRepo().getOrder(order.id)) ?? order;
+    if (!opts.manual && opts.attempt !== undefined && order.timeline?.doorDashIntakeRoute
+      && current.timeline?.posRetry?.claim !== order.timeline.posRetry?.claim) {
+      return { order: current, pos: { ok: false, skipped: true, error: 'Another worker claimed this Clover retry.' }, store: null };
+    }
     return await resendNow(current, opts, opts.manual && order.status !== 'new' ? true : undefined);
+  } catch (error) {
+    if (!opts.manual && opts.attempt !== undefined && error instanceof DoorDashIntakeRouteNeedsReview) {
+      const current = (await getRepo().getOrder(order.id)) ?? order;
+      return { order: current, pos: { ok: false, skipped: true, error: DOORDASH_INTAKE_ROUTE_REVIEW }, store: null, mappingChanged: true };
+    }
+    throw error;
   } finally {
     await releaseCloverSending(order.id);
   }
@@ -1046,15 +1065,18 @@ export async function isSendingToClover(orderId: string): Promise<boolean> {
 
 async function resendNow(order: StoredOrder, opts: CloverResendOptions, allowAfterManualAcceptance?: true): Promise<CloverResendOutcome> {
   const repo = getRepo();
-  const { directDoorDashRoute } = opts;
   const store = await repo.findStore(order.channel, order.channelStoreId);
+  const savedDoorDashRoute = !opts.manual && opts.attempt !== undefined ? order.timeline?.doorDashIntakeRoute : undefined;
+  const retryRoute = savedDoorDashRoute && store?.locationCode ? await captureDirectDoorDashRoute(store) : undefined;
+  const directDoorDashRoute = retryRoute ? { ...retryRoute, retryAttempt: opts.attempt } : opts.directDoorDashRoute;
   const relayCancellation = await cancelFromRelayReceipt(order);
   if (relayCancellation) return { order: relayCancellation, pos: { ok: false, skipped: true, error: RELAY_CANCELLATION_HOLD }, store };
   const tag = { ...(opts.manual ? { manual: true } : {}), ...(opts.by ? { by: opts.by } : {}), ...(opts.attempt ? { attempt: opts.attempt } : {}) };
   const releaseRecordedSkip = Boolean(opts.manual && order.timeline?.inactiveKitchenHold && hasDirectSkipReceipt(order));
   if (!releaseRecordedSkip && order.posOrderId && (!isDirectSkipSource(order) || hasDirectSkipReceipt(order))) return { order, pos: { ok: true, posOrderId: order.posOrderId, adopted: true }, store };
-  if (directDoorDashRoute && (heldDoorDashRoute(order) || !await directDoorDashRoute.verify())) {
-    return { order: await holdDirectDoorDashIntake(order), pos: { ok: false, skipped: true, error: DOORDASH_INTAKE_ROUTE_REVIEW }, store };
+  if ((savedDoorDashRoute && (retryRoute?.fingerprint !== savedDoorDashRoute || maybeInClover(order)))
+    || (directDoorDashRoute && (heldDoorDashRoute(order) || !await directDoorDashRoute.verify()))) {
+    return { order: await holdDirectDoorDashIntake(order), pos: { ok: false, skipped: true, error: DOORDASH_INTAKE_ROUTE_REVIEW }, store, mappingChanged: true };
   }
 
   const mappingChanged = cloverKitchenChanged(order, store);
@@ -1170,7 +1192,10 @@ async function resendNow(order: StoredOrder, opts: CloverResendOptions, allowAft
       }
       return { order: latest, pos: { ok: true, posOrderId: latest.posOrderId, merchantId: latest.timeline?.posMerchantId, adopted: true }, store };
     }
-    return { order: await recordCloverSuccess(latest, store, pos, tag, undefined, directDoorDashRoute), pos, store };
+    const recorded = await recordCloverSuccess(latest, store, pos, tag, undefined, directDoorDashRoute);
+    const confirmed = savedDoorDashRoute && store?.autoAccept && order.locationCode && recorded.status === 'new'
+      ? (await autoAcceptAfterClover(recorded, pos.posOrderId, undefined, undefined, directDoorDashRoute)).order : recorded;
+    return { order: confirmed, pos, store };
   }
   if (directDoorDashRoute && (pos.error === DOORDASH_INTAKE_ROUTE_REVIEW || uncertainDoorDashCreate(pos) || !await directDoorDashRoute.verify())) {
     return { order: await holdDirectDoorDashIntake(current, uncertainDoorDashCreate(pos)), pos, store };

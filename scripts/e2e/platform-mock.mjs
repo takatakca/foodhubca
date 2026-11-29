@@ -63,7 +63,7 @@ export const cloverOrderTotals = new Map(); // Clover order id → total (cents)
 export const cloverAtomicTitles = new Map(); // Clover order id → title Food Hub gave it
 /** Values a check changes on purpose (an importer cannot reassign an imported binding, so they live on one object). */
 export const mockState = {
-  cloverAtomicMode: 'ok', // 'down' = Clover answers 503 to new orders (automatic retry checks)
+  cloverAtomicMode: 'ok', // 'rate-limited' returns 429 before creation; 'down' returns an ambiguous 503.
   uberFetchFails: 0, // Uber order fetches to refuse for "uber-flaky-…" orders
   uberReportCsv: '',
   beforeTwilioCall: null, // optionally hold a simulated call response while another worker runs
@@ -230,6 +230,7 @@ export const mock = http.createServer(async (req, res) => {
     if (p.endsWith('/categories') && req.method === 'GET') return send(200, { elements: [{ id: 'CAT-1', name: 'Poulet' }] });
     if (p.endsWith('/devices') && req.method === 'GET') return send(200, { elements: [{ id: 'DEV-1', model: 'Clover_C503' }] });
     if (p.endsWith('/atomic_order/orders')) {
+      if (mockState.cloverAtomicMode === 'rate-limited') return send(429, { message: 'Too Many Requests' });
       cloverSeq += 1;
       // Clover's total: line items with their modifications, plus order-level discounts (negative cents). Tax left out here.
       const total = (body?.orderCart?.lineItems || []).reduce((s, l) => s + (l.price || 0) + (l.modifications || []).reduce((m, x) => m + (x.amount || 0), 0), 0) + (body?.orderCart?.discounts || []).reduce((s, d) => s + (d.amount || 0), 0);

@@ -59,8 +59,12 @@ export async function runCloverRetries(opts: { now?: number; trigger?: string } 
       continue;
     }
     // Claim it (another server, timer or screen may run at the same moment) and check the claim stuck.
+    const guardedDoorDash = Boolean(fresh.timeline?.doorDashIntakeRoute);
     const claim = crypto.randomUUID();
-    await repo.patchOrder(fresh.id, { posRetry: { ...pr, claim, claimedAt: new Date(now).toISOString() } });
+    const claimed = await repo.patchOrder(fresh.id, { posRetry: { ...pr, claim, claimedAt: new Date(now).toISOString() } }, {}, guardedDoorDash
+      ? (current) => cloverRetryOpen(current) && current.timeline?.posRetry?.nextAt === pr.nextAt && current.timeline?.posRetry?.claim === pr.claim
+      : undefined);
+    if (guardedDoorDash && !claimed) continue;
     const mine = await repo.getOrder(fresh.id);
     if (!mine || mine.timeline?.posRetry?.claim !== claim) continue;
     out.due++;
@@ -73,7 +77,9 @@ export async function runCloverRetries(opts: { now?: number; trigger?: string } 
         summary: `${tag} reached Clover on automatic try ${attempt}${sent.pos.adopted ? ' (Clover already had it — linked, not sent twice)' : ''}` });
       // Clover has it now: the usual auto-accept, if the store wants it and the platform has not cancelled meanwhile.
       // An order that arrived from a store nobody had mapped (no location) keeps waiting for a person.
-      if (sent.store?.autoAccept && mine.locationCode && sent.order.status === 'new') await autoAcceptAfterClover(sent.order, sent.pos.posOrderId);
+      if (!guardedDoorDash && sent.store?.autoAccept && mine.locationCode && sent.order.status === 'new') {
+        await autoAcceptAfterClover(sent.order, sent.pos.posOrderId);
+      }
       continue;
     }
     if (hasUnresolvedLegacySkipCloverReceipt(sent.order)) continue;
@@ -85,7 +91,9 @@ export async function runCloverRetries(opts: { now?: number; trigger?: string } 
     const nextS = delays[attempt];
     const gaveUp = nextS === undefined;
     const state = { attempts: attempt, nextAt: gaveUp ? null : new Date(now + nextS * 1000).toISOString(), lastError: sent.pos.error, uncertain: Boolean(sent.pos.uncertain || pr.uncertain), ...(gaveUp ? { gaveUpAt: new Date(now).toISOString() } : {}) };
-    await repo.patchOrder(mine.id, { posRetry: state });
+    const rescheduled = await repo.patchOrder(mine.id, { posRetry: state }, {}, guardedDoorDash
+      ? (current) => cloverRetryOpen(current) && current.timeline?.posRetry?.claim === claim : undefined);
+    if (guardedDoorDash && !rescheduled) continue;
     if (gaveUp) {
       out.gaveUp++;
       await repo.addEvent(mine.id, 'pos_retry_gave_up', { message: `Clover still did not take the order after ${attempt} automatic tries — a manager is alerted. Use "Send to Clover" once Clover is back, or enter it by hand and use "Accept without Clover".`, error: sent.pos.error });

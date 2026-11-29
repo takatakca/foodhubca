@@ -3,6 +3,7 @@ import { setDoorDashSleep } from '../lib/foodhub/doordash/retry';
 import { pendingKey } from '../lib/foodhub/courier';
 import { inboxSummary, receiveWebhook, replayInboxEntry, runInboxEntry } from '../lib/foodhub/inbox';
 import { _resetOrderTypeCache } from '../lib/foodhub/pos/clover-order';
+import { runCloverRetries } from '../lib/foodhub/recovery';
 import { getRepo } from '../lib/foodhub/repo';
 
 const storeId = 'local-dd-intake';
@@ -26,6 +27,7 @@ beforeEach(() => {
   vi.stubEnv('FOODHUB_VIA_CLOVER', '');
   vi.stubEnv('CLOVER_MERCHANT_TOKENS', '{"fixture-a":"local-a","fixture-b":"local-b"}');
   vi.stubEnv('FOODHUB_CLOVER_AUTOPRINT', 'on');
+  vi.stubEnv('FOODHUB_CLOVER_RETRY_S', '30,120');
   vi.stubEnv('FOODHUB_RETRY_TIMER', 'off');
   (globalThis as typeof globalThis & { __foodhubMem?: unknown }).__foodhubMem = undefined;
   _resetOrderTypeCache();
@@ -39,11 +41,13 @@ afterEach(() => {
   setDoorDashSleep();
 });
 
-async function fixture(phase: 'prepare' | 'receipt' | 'uncertainReceipt' | 'conflict' | 'printer' | 'confirmation' | 'backoff' | 'alreadyAccepted' | 'refused' | 'none') {
+async function fixture(phase: 'prepare' | 'receipt' | 'uncertainReceipt' | 'conflict' | 'retry' | 'retryConflict' | 'retryPrinter'
+  | 'printer' | 'confirmation' | 'backoff' | 'alreadyAccepted' | 'refused' | 'none') {
   const repo = getRepo();
   const mapping = await repo.upsertStore({ channel: 'doordash', channelStoreId: storeId, brandName: 'Synthetic Kitchen',
     locationCode: originalKitchen, cloverMerchantId: 'fixture-a', autoAccept: true, online: true, meta: {} });
   const writes: string[] = [];
+  let creates = 0;
   const move = async () => repo.updateStore(mapping.id, { locationCode: 'FIXTURE_SOUTH', cloverMerchantId: 'fixture-b' });
   vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
     const path = new URL(input).pathname;
@@ -53,6 +57,9 @@ async function fixture(phase: 'prepare' | 'receipt' | 'uncertainReceipt' | 'conf
       return Response.json({ elements: [{ id: 'delivery', label: 'Delivery' }] });
     }
     if (path.endsWith('/atomic_order/orders')) {
+      creates++;
+      if (phase.startsWith('retry') && creates === 1) return Response.json({ message: 'Mock definite Clover refusal' }, { status: 422 });
+      if (phase === 'retryConflict') return Response.json({ message: 'Mock unresolved retry conflict' }, { status: 409 });
       if (phase === 'receipt' || phase === 'uncertainReceipt') await move();
       if (phase === 'conflict') return Response.json({ message: 'Mock unresolved Clover conflict' }, { status: 409 });
       if (phase === 'uncertainReceipt') {
@@ -64,6 +71,7 @@ async function fixture(phase: 'prepare' | 'receipt' | 'uncertainReceipt' | 'conf
     }
     if (path.endsWith('/print_event')) {
       if (phase === 'printer') await repo.updateStore(mapping.id, { autoAccept: false });
+      if (phase === 'retryPrinter') await repo.updateStore(mapping.id, { cloverMerchantId: 'fixture-b' });
       return Response.json({ id: 'local-print' });
     }
     if (path.endsWith(`/orders/${externalId}`) && init.method === 'PATCH') {
@@ -82,10 +90,58 @@ async function fixture(phase: 'prepare' | 'receipt' | 'uncertainReceipt' | 'conf
   const entry = await receiveWebhook({ channel: 'doordash', kind: 'doordash', body: { order: newOrder }, reference: externalId });
   const run = () => runInboxEntry(entry.id);
   const order = () => repo.findOrder('doordash', externalId);
-  return { repo, writes, entry, run, order };
+  return { repo, writes, entry, run, order, mapping };
 }
 
 describe('mapped direct DoorDash intake', () => {
+  async function firstCloverRefusal(f: Awaited<ReturnType<typeof fixture>>) {
+    expect(await f.run()).toMatchObject({ status: 'done' });
+    const order = (await f.order())!;
+    expect(order.posError).toMatch(/HTTP 422/);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse(order.timeline!.posRetry!.nextAt!) + 1);
+  }
+
+  it('stops a due Clover retry after its original register changes within the same kitchen', async () => {
+    const f = await fixture('retry');
+    await firstCloverRefusal(f);
+    await f.repo.updateStore(f.mapping.id, { cloverMerchantId: 'fixture-b' });
+    expect(await runCloverRetries()).toMatchObject({ due: 1, recovered: 0, gaveUp: 1 });
+    expect(await f.order()).toMatchObject({ status: 'new', posError: expect.stringMatching(review),
+      timeline: { posRetry: { nextAt: null } } });
+    expect(f.writes).toEqual(['/v3/merchants/fixture-a/atomic_order/orders']);
+  });
+
+  it('runs a due Clover retry on the original route and confirms the new receipt once', async () => {
+    const f = await fixture('retry');
+    await firstCloverRefusal(f);
+    expect(await runCloverRetries()).toMatchObject({ due: 1, recovered: 1 });
+    expect(await f.order()).toMatchObject({ status: 'accepted', posOrderId: receiptId, timeline: { posMerchantId: 'fixture-a' } });
+    expect(await runCloverRetries()).toMatchObject({ due: 0 });
+    expect(f.writes).toEqual(['/v3/merchants/fixture-a/atomic_order/orders', '/v3/merchants/fixture-a/atomic_order/orders',
+      '/v3/merchants/fixture-a/print_event', `/marketplace/api/v1/orders/${externalId}`]);
+  });
+
+  it('retires a due retry with an ambiguous Clover response', async () => {
+    const f = await fixture('retryConflict');
+    await firstCloverRefusal(f);
+    expect(await runCloverRetries()).toMatchObject({ due: 1, recovered: 0, gaveUp: 1 });
+    expect(await f.order()).toMatchObject({ status: 'new', posError: expect.stringMatching(review),
+      timeline: { posRetry: { nextAt: null, uncertain: true } } });
+    expect(await runCloverRetries()).toMatchObject({ due: 0 });
+    expect(f.writes).toEqual(['/v3/merchants/fixture-a/atomic_order/orders', '/v3/merchants/fixture-a/atomic_order/orders']);
+  });
+
+  it('rechecks the original route before confirming a receipt recovered by a due retry', async () => {
+    const f = await fixture('retryPrinter');
+    await firstCloverRefusal(f);
+    expect(await runCloverRetries()).toMatchObject({ due: 1 });
+    expect(await f.order()).toMatchObject({ status: 'new', posOrderId: receiptId, channelError: expect.stringMatching(review),
+      timeline: { posMerchantId: 'fixture-a', posRetry: { nextAt: null } } });
+    expect(f.writes).toEqual(['/v3/merchants/fixture-a/atomic_order/orders', '/v3/merchants/fixture-a/atomic_order/orders',
+      '/v3/merchants/fixture-a/print_event']);
+  });
+
   async function interruptBeforeClover(f: Awaited<ReturnType<typeof fixture>>) {
     const received = f.repo.addEvent.bind(f.repo);
     const outage = vi.spyOn(f.repo, 'addEvent').mockImplementation(async (...args) => {

@@ -8,7 +8,7 @@ import { getCatalog } from './catalog';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { allCloverMerchants, cloverAutoPrintEnabled, cloverBaseUrl, cloverExpected, cloverInjectionEnabled, cloverToken, defaultCloverMerchant, injectOrder, type InjectResult } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, cloverOrderTypeForOrder, cloverReceiptMarker, cloverTotalGap, describeMappingWarnings, findCloverOrderByTitle, mapOrderLines, platformFoodCents, printKitchenTicket } from './pos/clover-order';
-import { cloverRetryDelaysS, DoorDashIntakePending, noteLastOrder, scheduleCloverRetry } from './order-retry';
+import { cloverRetryDelaysS, DoorDashCloverReceiptNeedsReview, DoorDashIntakePending, noteLastOrder, scheduleCloverRetry } from './order-retry';
 import { holdUnresolvedLegacySkipCloverReceipt, settleInClover, type VerifiedCloverStore } from './clover-settle';
 import { mevOnOrderChange } from './mev/hooks';
 import { closeCancelledCloverOrder } from './pos/clover-books';
@@ -88,6 +88,10 @@ function actionsFor(order: { channel: ChannelKey; viaHub?: 'relay' | 'screen' })
 
 function isDirectSkipSource(order: Pick<NormalizedOrder, 'channel' | 'viaHub' | 'viaPos'>): boolean {
   return order.channel === 'skip' && !order.viaHub && !order.viaPos;
+}
+
+function isDirectDoorDashOrder(order: Pick<NormalizedOrder, 'channel' | 'viaHub' | 'viaPos'>): boolean {
+  return order.channel === 'doordash' && !order.viaHub && !order.viaPos;
 }
 
 function isDirectSkipOrder(order: Pick<NormalizedOrder, 'channel' | 'viaHub' | 'viaPos'>): boolean {
@@ -262,8 +266,12 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
     return { ...accepted, duplicate: false, resumed: true, pos: { ok: true, posOrderId: pos.posOrderId } };
   }
   if (!isNew && !cancelledAtIntake) {
-    const retryingDoorDash = opts.retryingDoorDash && n.channel === 'doordash' && !n.viaPos && !n.viaHub;
+    const retryingDoorDash = opts.retryingDoorDash && isDirectDoorDashOrder(n);
     const matchesDoorDash = !order.viaPos && !order.viaHub && order.channelStoreId === n.channelStoreId;
+    if (retryingDoorDash && matchesDoorDash && order.status === 'new' && order.posOrderId && order.timeline?.doorDashAutoIntakePending) {
+      // The original worker may already have sent a print request or a DoorDash PATCH.
+      throw new DoorDashCloverReceiptNeedsReview(order.id);
+    }
     if (retryingDoorDash && matchesDoorDash && waitingForFirstCloverSend(order)) {
       // A first run may stop before consuming an earlier cancellation. Recover it before trying Clover again.
       const pending = await repo.getKv<PendingPlatformEvents>(pendingKey(order.channel, order.externalOrderId));
@@ -689,11 +697,15 @@ async function recordSkipCloverReceipt(order: StoredOrder, pos: Extract<InjectRe
   return { order: receipt.order, recorded: receipt.recorded, released: receipt.released };
 }
 
-function linkCloverOrder(order: StoredOrder, pos: Extract<InjectResult, { ok: true }>): Promise<StoredOrder> {
+function linkCloverOrder(order: StoredOrder, pos: Extract<InjectResult, { ok: true }>, automaticDoorDash: boolean): Promise<StoredOrder> {
   const release = order.timeline?.inactiveKitchenHold
     ? { inactiveKitchenHold: undefined, inactiveKitchenReleasedAt: nowIso() }
     : {};
-  return patchTimeline(order, { posMerchantId: pos.merchantId, ...release }, { posOrderId: pos.posOrderId, posError: undefined });
+  return patchTimeline(order, {
+    posMerchantId: pos.merchantId,
+    ...(automaticDoorDash ? { doorDashAutoIntakePending: true } : {}),
+    ...release,
+  }, { posOrderId: pos.posOrderId, posError: undefined });
 }
 
 /**
@@ -717,7 +729,9 @@ export async function recordCloverSuccess(order: StoredOrder, store: ChannelStor
     if (current.status === 'cancelled' || current.status === 'failed') return (await settleInClover(current)) ?? current;
     if ((!receipt.recorded && !receipt.released) || current.timeline?.printedAt) return current;
   } else {
-    current = await linkCloverOrder(order, pos);
+    const automaticDoorDash = isDirectDoorDashOrder(order) && order.status === 'new' && extra.manual !== true
+      && store?.autoAccept === true && Boolean(order.locationCode && pos.merchantId) && store.locationCode === order.locationCode;
+    current = await linkCloverOrder(order, pos, automaticDoorDash);
     if (current.timeline?.posRetry) current = await patchTimeline(current, { posRetry: { ...current.timeline.posRetry, nextAt: null, doneAt: nowIso() } });
     const cancelled = current.status === 'cancelled';
     await repo.addEvent(order.id, pos.adopted ? 'pos_adopted' : 'pos_injected', {
@@ -788,7 +802,7 @@ export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: str
   }
   if (accept.ok) {
     const latest = recordedSkip ? await checkRecordedSkipReceipt(current) : ((await repo.getOrder(order.id)) ?? current);
-    const timeline = { acceptedAt: nowIso(), acceptedBy: 'auto' };
+    const timeline = { acceptedAt: nowIso(), acceptedBy: 'auto', ...(latest.timeline?.doorDashAutoIntakePending ? { doorDashAutoIntakePending: undefined } : {}) };
     const fields = { status: 'accepted' as const, channelError: undefined };
     const accepted = latest.status === 'cancelled' ? null : recordedSkip
       ? await repo.patchOrder(latest.id, timeline, fields, (fresh) => fresh.status === 'new' && fresh.posOrderId === latest.posOrderId && fresh.timeline?.posMerchantId === latest.timeline?.posMerchantId)
@@ -813,6 +827,7 @@ export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: str
     current = recordedSkip ? (await repo.patchOrder(order.id, {}, { channelError: accept.message }, (fresh) => fresh.status === 'new')) ?? (await repo.getOrder(order.id)) ?? current
       : (await repo.updateOrder(order.id, { channelError: accept.message })) ?? current;
     await repo.addEvent(order.id, 'accept_failed', { auto: true, status: accept.status, message: accept.message });
+    if (current.timeline?.doorDashAutoIntakePending) current = await patchTimeline(current, { doorDashAutoIntakePending: undefined });
   }
   return { order: current, accept };
 }

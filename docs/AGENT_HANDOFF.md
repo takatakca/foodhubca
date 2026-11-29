@@ -1,3 +1,11 @@
+## 2026-11-28 — Confirmation DoorDash interrompue après réception Clover
+
+Après une interruption, un rejeu conserve dans la boîte de réception la commande DoorDash directe déjà liée à sa caisse Clover lorsque la décision automatique reste en attente. L’avis renvoie vers la commande et demande de vérifier son statut chez DoorDash et sur la caisse d’origine avant de confirmer ou de réimprimer. Le rejeu conserve la référence et ne crée ni commande Clover, ni ticket, ni confirmation DoorDash. L’intention automatique est enregistrée avec le reçu. Les anciens reçus sans cette information gardent leur traitement habituel.
+
+Les essais avec fournisseurs simulés couvrent une interruption avant l’impression et une réponse DoorDash reçue avant l’écriture du statut local. À l’heure de préparation, le ticket d’une commande planifiée attend si la confirmation automatique reste en suspens. La préparation reprend après confirmation. La preuve du parcours réel en cuisine reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Reçus téléphoniques par alerte
 
 Dans Alertes, un propriétaire sans restriction de cuisine peut ouvrir une alerte puis afficher ses reçus d’appel, même après leur sortie des 300 dernières entrées du journal général. La lecture utilise l’identifiant exact de l’alerte et affiche l’heure et la destination masquée. Le bouton de vérification lit le statut du reçu sélectionné auprès de Twilio, sans demander de nouvel appel. Le statut terminé laisse la réponse humaine à vérifier. Les essais locaux couvrent le masquage, les refus par rôle et par tablette, et le rapprochement du reçu avec un fournisseur simulé. Le résultat de l’appel réel de [#46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7247898649) attend la session propriétaire.

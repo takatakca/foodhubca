@@ -14,6 +14,12 @@ export class DoorDashIntakePending extends Error {
   }
 }
 
+export class DoorDashCloverReceiptNeedsReview extends Error {
+  constructor(readonly orderId: string) {
+    super('DoorDash automatic confirmation was interrupted after Clover received the order. Verify the order in DoorDash and the original Clover register before confirming it or printing another ticket.');
+  }
+}
+
 /** Seconds between automatic Clover attempts after the first failure. */
 export function cloverRetryDelaysS(): number[] {
   const raw = String(process.env.FOODHUB_CLOVER_RETRY_S ?? '30,120').trim();

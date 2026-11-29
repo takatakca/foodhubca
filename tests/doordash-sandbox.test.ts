@@ -16,6 +16,7 @@ import {
 import { clearSandboxTests, pushSandboxMenu, runSandboxOrderAction, setSandboxItem, setSandboxStoreOnline } from '../lib/foodhub/doordash/sandbox-ops';
 import * as prep from '../lib/foodhub/prep';
 import { getRepo } from '../lib/foodhub/repo';
+import { fireDueScheduled } from '../lib/foodhub/scheduling';
 import { handleDoorDashWebhook } from '../lib/foodhub/webhooks/doordash';
 import { listIncidents, runWatch } from '../lib/foodhub/watch/engine';
 import type { ChannelStore, MasterMenu } from '../lib/foodhub/types';
@@ -26,7 +27,7 @@ type Call = { host: string; method: string; path: string; body: any; headers: Re
 const calls: Call[] = [];
 const json = (j: unknown, status = 200) => new Response(JSON.stringify(j), { status, headers: { 'Content-Type': 'application/json' } });
 
-function mockFetch() {
+function mockFetch(doorDashConfirmationStatus = 200) {
   calls.length = 0;
   vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -40,6 +41,9 @@ function mockFetch() {
       if (url.pathname.endsWith('/print_event')) return json({ id: 'PE1', state: 'CREATED' });
       return json({ elements: [] });
     }
+    if (url.hostname === 'openapi.doordash.com' && method === 'PATCH' && body?.order_status === 'success') {
+      return json({}, doorDashConfirmationStatus);
+    }
     if (url.pathname.includes('/store_details')) return json({ is_active: true });
     return json({});
   }));
@@ -50,7 +54,7 @@ const cloverCalls = () => calls.filter((c) => c.host === 'api.clover.test');
 const ENV = ['DOORDASH_DEVELOPER_ID', 'DOORDASH_KEY_ID', 'DOORDASH_SIGNING_SECRET', 'DOORDASH_PROVIDER_TYPE', 'DOORDASH_WEBHOOK_SECRET', 'DOORDASH_ENV', 'DOORDASH_SANDBOX_STORE_IDS',
   'DOORDASH_MERCHANT_CANCEL', 'LIVE_CONNECTORS_GLOBAL_ENABLED', 'FOODHUB_FORCE_MEMORY', 'FOODHUB_RETRY_TIMER', 'CLOVER_BASE_URL', 'CLOVER_MERCHANT_ID', 'CLOVER_ACCESS_TOKEN',
   'FOODHUB_MENU_LOCKED_STORES', 'FOODHUB_VIA_CLOVER', 'CLOVER_MERCHANT_TOKENS', 'FOODHUB_POS_INJECTION', 'CLOVER_CLIENT_ID', 'DOORDASH_SANDBOX_WEBHOOK_SECRET', 'DASHBOARD_PASSWORD',
-  'DOORDASH_BASE_URL', 'DOORDASH_REPORTS_DEVELOPER_ID', 'DOORDASH_REPORTS_KEY_ID', 'DOORDASH_REPORTS_SIGNING_SECRET'];
+  'DOORDASH_BASE_URL', 'DOORDASH_REPORTS_DEVELOPER_ID', 'DOORDASH_REPORTS_KEY_ID', 'DOORDASH_REPORTS_SIGNING_SECRET', 'FOODHUB_CLOVER_AUTOPRINT'];
 const saved: Record<string, string | undefined> = {};
 
 beforeEach(() => {
@@ -491,6 +495,27 @@ const settle = async () => {
 };
 
 describe('direct DoorDash order inbox recovery', () => {
+  const cloverCreates = () => cloverCalls().filter((call) => call.method === 'POST' && call.path.endsWith('/atomic_order/orders'));
+  const cloverPrints = () => cloverCalls().filter((call) => call.path.endsWith('/print_event'));
+
+  async function interruptLinkedReceipt(id: string, options: Record<string, unknown> = {}) {
+    const repo = getRepo();
+    const addEvent = repo.addEvent.bind(repo);
+    const outage = vi.spyOn(repo, 'addEvent').mockImplementation(async (orderId, type, detail, eventId) => {
+      if (type === 'pos_injected') throw new Error('Synthetic local write outage after linking the Clover order');
+      return addEvent(orderId, type, detail, eventId);
+    });
+    try {
+      expect((await postWebhook(ddOrder({ id, ...options }, 'dd-real'))).status).toBe(202);
+      await settle();
+      const [entry] = await inboxEntries();
+      expect(entry).toMatchObject({ status: 'failed', nextAt: expect.any(String) });
+      return entry;
+    } finally {
+      outage.mockRestore();
+    }
+  }
+
   async function interruptIntake() {
     const repo = getRepo();
     const addEvent = repo.addEvent.bind(repo);
@@ -546,6 +571,131 @@ describe('direct DoorDash order inbox recovery', () => {
     expect(await getInboxEntry(entry.id)).toMatchObject({ status: 'done', result: 'order cancelled' });
     expect(await getRepo().findOrder('doordash', 'dd-interrupted-intake')).toMatchObject({ status: 'cancelled' });
     expect(calls).toEqual([]);
+  });
+
+  it('keeps a receipt for review when recording the linked Clover order was interrupted', async () => {
+    const store = await realStore();
+    const repo = getRepo();
+    const entry = await interruptLinkedReceipt('dd-linked-interruption');
+    const linked = await repo.findOrder('doordash', 'dd-linked-interruption');
+    expect(linked).toMatchObject({ status: 'new', posOrderId: 'CLV1', locationCode: store.locationCode, timeline: { posMerchantId: 'TESTMERCH0001', doorDashAutoIntakePending: true } });
+    expect(cloverCreates()).toHaveLength(1);
+    expect(cloverPrints()).toEqual([]);
+    expect(doordashCalls()).toEqual([]);
+
+    const before = [...calls];
+    expect(await sweepInbox({ now: Date.parse(entry.nextAt!) + 1 })).toMatchObject({ processed: 0, failed: 1 });
+    expect(await getInboxEntry(entry.id)).toMatchObject({ status: 'failed', nextAt: null, orderId: linked!.id, lastError: expect.stringMatching(/verify.*DoorDash.*Clover/i) });
+    expect(await runInboxEntry(entry.id, { replayBy: 'Owner' })).toMatchObject({ status: 'failed', nextAt: null, orderId: linked!.id });
+    expect(await repo.getOrder(linked!.id)).toEqual(linked);
+    expect(calls).toEqual(before);
+  });
+
+  it('does not resend a ticket or confirmation when DoorDash responded before the local status write failed', async () => {
+    await realStore();
+    const repo = getRepo();
+    const patchOrder = repo.patchOrder.bind(repo);
+    const outage = vi.spyOn(repo, 'patchOrder').mockImplementation(async (...args) => {
+      if (args[2]?.status === 'accepted') throw new Error('Synthetic local write outage after DoorDash confirmation');
+      return patchOrder(...args);
+    });
+    expect((await postWebhook(ddOrder({ id: 'dd-confirmation-interruption' }, 'dd-real'))).status).toBe(202);
+    await settle();
+    outage.mockRestore();
+    const [entry] = await inboxEntries();
+    expect(entry).toMatchObject({ status: 'failed', nextAt: expect.any(String) });
+    const linked = await repo.findOrder('doordash', 'dd-confirmation-interruption');
+    expect(linked).toMatchObject({ status: 'new', posOrderId: 'CLV1', timeline: { printedAt: expect.any(String), doorDashAutoIntakePending: true } });
+    expect(cloverCreates()).toHaveLength(1);
+    expect(cloverPrints()).toHaveLength(1);
+    expect(doordashCalls()).toMatchObject([{ method: 'PATCH', body: { order_status: 'success', merchant_supplied_id: 'CLV1' } }]);
+
+    const before = [...calls];
+    expect(await sweepInbox({ now: Date.parse(entry.nextAt!) + 1 })).toMatchObject({ processed: 0, failed: 1 });
+    expect(await getInboxEntry(entry.id)).toMatchObject({ status: 'failed', nextAt: null, orderId: linked!.id });
+    expect(await repo.getOrder(linked!.id)).toEqual(linked);
+    expect(calls).toEqual(before);
+  });
+
+  it.each(['manual', 'legacy'] as const)('does not infer automatic confirmation intent from a %s Clover link', async (source) => {
+    const repo = getRepo();
+    const store = await realStore();
+    if (source === 'manual') await repo.updateStore(store.id, { autoAccept: false });
+    const entry = await interruptLinkedReceipt('dd-no-automatic-intent');
+    const linked = (await repo.findOrder('doordash', 'dd-no-automatic-intent'))!;
+    if (source === 'legacy') await repo.patchOrder(linked.id, { doorDashAutoIntakePending: undefined });
+    else await repo.updateStore(store.id, { autoAccept: true });
+    expect((await repo.getOrder(linked.id))?.timeline?.doorDashAutoIntakePending).toBeUndefined();
+
+    const before = [...calls];
+    expect(await sweepInbox({ now: Date.parse(entry.nextAt!) + 1 })).toMatchObject({ processed: 1, failed: 0 });
+    expect(await getInboxEntry(entry.id)).toMatchObject({ status: 'done', result: 'duplicate (already received)' });
+    expect(calls).toEqual(before);
+  });
+
+  it('accepts ahead of a scheduled ticket and leaves a later replay inert', async () => {
+    await realStore();
+    const pickup = new Date(Date.now() + 3 * 3600_000).toISOString();
+    expect((await postWebhook(ddOrder({ id: 'dd-scheduled-confirmed', estimated_pickup_time: pickup }, 'dd-real'))).status).toBe(202);
+    await settle();
+    const [entry] = await inboxEntries();
+    expect(entry.status).toBe('done');
+    const linked = await getRepo().findOrder('doordash', 'dd-scheduled-confirmed');
+    expect(linked).toMatchObject({ status: 'accepted', posOrderId: 'CLV1', timeline: { scheduledFor: pickup } });
+    expect(linked?.timeline?.doorDashAutoIntakePending).toBeUndefined();
+    expect(cloverPrints()).toEqual([]);
+    expect(doordashCalls()).toHaveLength(1);
+
+    const before = [...calls];
+    expect(await runInboxEntry(entry.id, { replayBy: 'Owner' })).toMatchObject({ status: 'done', result: 'duplicate (already received)' });
+    expect(calls).toEqual(before);
+    expect(await fireDueScheduled(Date.parse(linked!.timeline!.fireAt!) + 1)).toBe(1);
+    expect(cloverPrints()).toHaveLength(1);
+  });
+
+  it('waits to fire a scheduled ticket while automatic confirmation has no recorded result', async () => {
+    await realStore();
+    await interruptLinkedReceipt('dd-scheduled-interruption', { estimated_pickup_time: new Date(Date.now() + 3 * 3600_000).toISOString() });
+    const repo = getRepo();
+    const linked = (await repo.findOrder('doordash', 'dd-scheduled-interruption'))!;
+    const fireTime = Date.parse(linked.timeline!.fireAt!) + 1;
+    const before = [...calls];
+    expect(await fireDueScheduled(fireTime)).toBe(0);
+    expect(calls).toEqual(before);
+    expect((await repo.getOrder(linked.id))?.timeline?.firedAt).toBeUndefined();
+
+    await repo.patchOrder(linked.id, { acceptedBy: 'owner', acceptedAt: new Date().toISOString() }, { status: 'accepted' });
+    expect(await fireDueScheduled(fireTime)).toBe(1);
+    expect(cloverPrints()).toHaveLength(1);
+  });
+
+  it('leaves a normal DoorDash refusal visible on the order without holding the inbox', async () => {
+    await realStore();
+    mockFetch(400);
+    expect((await postWebhook(ddOrder({ id: 'dd-confirmation-refused' }, 'dd-real'))).status).toBe(202);
+    await settle();
+    const [entry] = await inboxEntries();
+    expect(entry.status).toBe('done');
+    const linked = await getRepo().findOrder('doordash', 'dd-confirmation-refused');
+    expect(linked).toMatchObject({ status: 'new', posOrderId: 'CLV1', channelError: expect.stringContaining('HTTP 400') });
+    expect(linked?.timeline?.doorDashAutoIntakePending).toBeUndefined();
+
+    const before = [...calls];
+    expect(await runInboxEntry(entry.id, { replayBy: 'Owner' })).toMatchObject({ status: 'done', result: 'duplicate (already received)' });
+    expect(calls).toEqual(before);
+  });
+
+  it.each(['accepted', 'cancelled', 'completed'] as const)('preserves a concurrent %s state after an interrupted link', async (status) => {
+    const repo = getRepo();
+    await realStore();
+    const entry = await interruptLinkedReceipt('dd-resolved-elsewhere');
+    const linked = (await repo.findOrder('doordash', 'dd-resolved-elsewhere'))!;
+    await repo.updateOrder(linked.id, { status });
+    const before = [...calls];
+    expect(await sweepInbox({ now: Date.parse(entry.nextAt!) + 1 })).toMatchObject({ processed: 1, failed: 0 });
+    expect(await getInboxEntry(entry.id)).toMatchObject({ status: 'done', result: 'duplicate (already received)' });
+    expect(await repo.getOrder(linked.id)).toMatchObject({ status, posOrderId: 'CLV1' });
+    expect(calls).toEqual(before);
   });
 });
 

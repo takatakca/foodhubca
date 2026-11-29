@@ -25,7 +25,7 @@ import { isViaClover } from './adapters/via-clover';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { deadlineFor, ORDER_DEADLINE_MIN } from './deadline';
 import { e2eHookMs } from './e2e-hooks';
-import { DoorDashIntakePending } from './order-retry';
+import { DoorDashCloverReceiptNeedsReview, DoorDashIntakePending } from './order-retry';
 import { getRepo } from './repo';
 import type { ChannelKey, NormalizedOrder } from './types';
 
@@ -297,6 +297,7 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
     }
     return done;
   } catch (error) {
+    if (error instanceof DoorDashCloverReceiptNeedsReview) return handToPerson({ ...started, orderId: error.orderId }, error.message);
     const reason = error instanceof Error ? error.message : String(error);
     const nextS = retryDelaysS()[started.attempts - 1];
     const nextAt = error instanceof DoorDashIntakePending && (!opts.replayBy || entry.nextAt)

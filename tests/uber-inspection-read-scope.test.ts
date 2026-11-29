@@ -3,7 +3,7 @@ import { POST as discover } from '../app/api/foodhub/stores/discover/route';
 import { POST as saveMapping } from '../app/api/foodhub/stores/route';
 import { POST } from '../app/api/foodhub/uber-connect/check/route';
 import { pushPrepTimeToUber } from '../lib/foodhub/adapters/uber-api';
-import { fetchUberPosData, fetchUberStoreDetails, fetchUberStoreStatus, forgetUberTokenMemory, uberAccessToken, uberEatsAdapter } from '../lib/foodhub/adapters/uber-eats';
+import { fetchUberPosData, fetchUberStoreDetails, fetchUberStoreStatus, forgetUberTokenMemory, invalidateUberToken, uberAccessToken, uberEatsAdapter } from '../lib/foodhub/adapters/uber-eats';
 import { recoverMissedUberOrders } from '../lib/foodhub/adapters/uber-events';
 import { hashPassword } from '../lib/foodhub/auth';
 import { saveBrand, saveLocation } from '../lib/foodhub/catalog';
@@ -379,6 +379,54 @@ describe('manual Uber store inspection', () => {
     expect(posRequests.map(({ method, bearer }) => [method, bearer])).toEqual([
       ['GET', 'Bearer order-token'], ['PATCH', 'Bearer order-token'], ['PATCH', 'Bearer order-token-2'], ['GET', 'Bearer order-token-2'],
     ]);
+  });
+
+  it('renews the rejected persisted token when storage forbids null values', async () => {
+    vi.stubEnv('LIVE_CONNECTORS_GLOBAL_ENABLED', 'true');
+    allowOrderToken = true;
+    refusedPatches = 1;
+    const repo = getRepo();
+    const setKv = repo.setKv.bind(repo);
+    const storage = vi.spyOn(repo, 'setKv').mockImplementation(async (key, value) => {
+      if (value === null) throw new Error('SQLSTATE 23502: persisted values must be non-null');
+      await setKv(key, value);
+    });
+    try {
+      expect((await (await check({ enable: true })).json()).rows[0]).toMatchObject({ ok: true, integrationEnabled: true });
+      expect(tokenScopes).toEqual([ORDER_SCOPES, ORDER_SCOPES]);
+      expect(posRequests.map(({ bearer }) => bearer)).toEqual([
+        'Bearer order-token', 'Bearer order-token', 'Bearer order-token-2', 'Bearer order-token-2',
+      ]);
+    } finally {
+      storage.mockRestore();
+    }
+  });
+
+  it('does not delete a newer saved token while invalidating an earlier provider rejection', async () => {
+    allowOrderToken = true;
+    const rejected = await uberAccessToken();
+    const key = 'uber:token:orders';
+    const repo = getRepo();
+    const original = await repo.getKv<{ value: string; expiresAt: number; fp: string }>(key);
+    const replacement = { ...original, value: 'token-renewed-by-another-instance' };
+    await repo.setKv(key, replacement);
+
+    await invalidateUberToken('orders', rejected);
+
+    expect(await repo.getKv(key)).toEqual(replacement);
+    expect(await uberAccessToken()).toBe(replacement.value);
+    expect(tokenScopes).toEqual([ORDER_SCOPES]);
+  });
+
+  it('can invalidate the saved token without an in-memory snapshot', async () => {
+    allowOrderToken = true;
+    expect(await uberAccessToken()).toBe('order-token');
+    forgetUberTokenMemory();
+
+    await invalidateUberToken();
+
+    expect(await getRepo().getKv('uber:token:orders')).toBeNull();
+    expect(await uberAccessToken()).toBe('order-token-2');
   });
 
   it('reports the provider failure when an unchanged mapping receives two 401s', async () => {

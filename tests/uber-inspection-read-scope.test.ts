@@ -429,6 +429,24 @@ describe('manual Uber store inspection', () => {
     expect(await uberAccessToken()).toBe('order-token-2');
   });
 
+  it('settles the token grant when the issued token is invalidated before its save returns', async () => {
+    allowOrderToken = true;
+    const repo = getRepo();
+    const setKv = repo.setKv.bind(repo);
+    const storage = vi.spyOn(repo, 'setKv').mockImplementationOnce(async (key, value) => {
+      await setKv(key, value);
+      await invalidateUberToken('orders', 'order-token');
+    });
+
+    try {
+      await expect(uberAccessToken()).resolves.toBe('order-token');
+      expect(await repo.getKv('uber:token:orders')).toBeNull();
+      expect(await uberAccessToken()).toBe('order-token-2');
+    } finally {
+      storage.mockRestore();
+    }
+  });
+
   it('reports the provider failure when an unchanged mapping receives two 401s', async () => {
     vi.stubEnv('LIVE_CONNECTORS_GLOBAL_ENABLED', 'true');
     allowOrderToken = true;

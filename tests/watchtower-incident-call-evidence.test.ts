@@ -1,0 +1,109 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { GET as getCallReceipts } from '../app/api/foodhub/messages/call-receipts/route';
+import { GET as getCallStatus } from '../app/api/foodhub/messages/call-status/route';
+import { GET as getMessageHistory } from '../app/api/foodhub/messages/route';
+import { hashPassword, sessionCookieFor } from '../lib/foodhub/auth';
+import { enrollDevice } from '../lib/foodhub/identity/devices';
+import { OUTBOX, type OutboxEntry } from '../lib/foodhub/notify';
+import { getRepo } from '../lib/foodhub/repo';
+
+const incidentId = '405d7552-025b-8417-915f-2cea49cec634';
+const otherIncidentId = 'ba7bc1b3-9021-835a-b02a-f686ab991a89';
+const oldReceiptId = '00000000-0000-4000-8000-000000000001';
+const oldTime = '2026-11-28T21:02:14.000Z';
+const password = 'fixture-watchtower-receipt-password';
+const account = `AC${'1'.repeat(32)}`;
+const sid = `CA${'a'.repeat(32)}`;
+const otherSid = `CA${'b'.repeat(32)}`;
+const twilio = 'https://twilio.example.test';
+const fetchMock = vi.fn<typeof fetch>();
+
+const basic = (username: string) => ({ authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}` });
+const request = (path: string, headers: HeadersInit = basic('owner')) => new Request(`https://hub.example.test/api/foodhub/messages${path}`, { headers });
+const receiptsRequest = (headers?: HeadersInit, query = `?incidentId=${incidentId}`) => getCallReceipts(request(`/call-receipts${query}`, headers), undefined);
+
+function callReceipt(id: string, key: string, patch: Partial<OutboxEntry> = {}) {
+  const data: OutboxEntry = {
+    id, at: oldTime, channel: 'call', to: '+15145550124', purpose: 'alert_kitchen', ok: true,
+    message: 'Private provider message', preview: 'Private voice script', ref: sid, incidentId, ...patch,
+  };
+  return { id, key, at: data.at, data };
+}
+
+beforeEach(() => {
+  vi.stubEnv('FOODHUB_FORCE_MEMORY', 'true');
+  vi.stubEnv('DASHBOARD_PASSWORD', password);
+  vi.stubEnv('SESSION_SECRET', 'fixture-watchtower-receipt-session-secret');
+  vi.stubEnv('TWILIO_ACCOUNT_SID', account);
+  vi.stubEnv('TWILIO_AUTH_TOKEN', 'fixture-twilio-token');
+  vi.stubEnv('TWILIO_BASE_URL', twilio);
+  vi.stubGlobal('__foodhubMem', undefined);
+  fetchMock.mockReset();
+  vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+it('finds the exact incident receipt beyond the global history and only reads its provider result on demand', async () => {
+  const repo = getRepo();
+  await repo.putDocs(OUTBOX, [
+    callReceipt(oldReceiptId, incidentId),
+    ...Array.from({ length: 301 }, () => callReceipt(crypto.randomUUID(), otherIncidentId, {
+      at: '2026-11-28T22:00:00.000Z', ref: otherSid, incidentId: otherIncidentId,
+    })),
+    callReceipt(crypto.randomUUID(), incidentId, { incidentId: otherIncidentId }),
+    callReceipt(crypto.randomUUID(), otherIncidentId),
+    callReceipt(crypto.randomUUID(), incidentId, { channel: 'sms' }),
+    callReceipt(crypto.randomUUID(), incidentId, { purpose: 'test' }),
+    callReceipt(crypto.randomUUID(), incidentId, { ref: 'simulated' }),
+    callReceipt(crypto.randomUUID(), incidentId, { uncertain: true }),
+    callReceipt(crypto.randomUUID(), incidentId, { ok: false }),
+  ]);
+
+  const globalHistory = await (await getMessageHistory(request(''), undefined)).json();
+  expect(globalHistory.messages).toHaveLength(300);
+  expect(globalHistory.messages.every((row: OutboxEntry) => row.id !== oldReceiptId)).toBe(true);
+
+  const response = await receiptsRequest();
+  expect(response.status).toBe(200);
+  expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+  expect(await response.json()).toEqual({ ok: true, receipts: [{ id: oldReceiptId, at: oldTime, to: '+1••••••0124' }] });
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  fetchMock.mockResolvedValueOnce(Response.json({ sid, status: 'no-answer', to: '+15145550124' }));
+  const status = await getCallStatus(request(`/call-status?id=${oldReceiptId}`), undefined);
+  expect(await status.json()).toEqual({ ok: true, status: 'no-answer' });
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${twilio}/2010-04-01/Accounts/${account}/Calls/${sid}.json`, expect.objectContaining({ method: 'GET' }));
+});
+
+it('denies anonymous, manager, scoped owner and tablet sessions before reading receipts', async () => {
+  const repo = getRepo();
+  await repo.putDocs(OUTBOX, [callReceipt(oldReceiptId, incidentId)]);
+  const passwordHash = hashPassword(password);
+  await repo.saveUser({ username: 'manager', name: 'Manager', role: 'manager', locations: [], active: true, passwordHash });
+  await repo.saveUser({ username: 'scoped-owner', name: 'Scoped owner', role: 'owner', locations: ['FIXTURE'], active: true, passwordHash });
+  const owner = await repo.saveUser({ username: 'tablet-owner', name: 'Tablet owner', role: 'owner', locations: [], active: true, passwordHash });
+  const { device } = await enrollDevice({ name: 'Fixture tablet', locationCode: 'FIXTURE' }, { username: 'owner', name: 'Owner', source: 'dashboard' });
+  const cookie = (await sessionCookieFor(owner, 'pin', device.id)).split(';')[0];
+  const listDocs = vi.spyOn(repo, 'listDocs');
+
+  for (const [headers, expected] of [[{}, 401], [basic('manager'), 403], [basic('scoped-owner'), 403], [{ cookie }, 403]] as const) {
+    const response = await receiptsRequest(headers);
+    expect(response.status).toBe(expected);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(await response.json()).not.toHaveProperty('receipts');
+  }
+  expect(listDocs).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('rejects invalid incident identifiers and returns an empty list when no call receipt matches', async () => {
+  expect((await receiptsRequest(undefined, `?sid=${sid}`)).status).toBe(400);
+  expect((await receiptsRequest(undefined, '?incidentId=invalid')).status).toBe(400);
+  expect(await (await receiptsRequest()).json()).toEqual({ ok: true, receipts: [] });
+  expect(fetchMock).not.toHaveBeenCalled();
+});

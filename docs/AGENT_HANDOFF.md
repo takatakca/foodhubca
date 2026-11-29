@@ -1,3 +1,9 @@
+## 2026-11-28 — Reçus téléphoniques par alerte
+
+Dans Alertes, un propriétaire sans restriction de cuisine peut ouvrir une alerte puis afficher ses reçus d’appel, même après leur sortie des 300 dernières entrées du journal général. La lecture utilise l’identifiant exact de l’alerte et affiche l’heure et la destination masquée. Le bouton de vérification lit le statut du reçu sélectionné auprès de Twilio, sans demander de nouvel appel. Le statut terminé laisse la réponse humaine à vérifier. Les essais locaux couvrent le masquage, les refus par rôle et par tablette, et le rapprochement du reçu avec un fournisseur simulé. Le résultat de l’appel réel de [#46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7247898649) attend la session propriétaire.
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Preuve de réception des commandes importées de Clover
 
 Quand la commande native est déjà enregistrée mais que l’écriture de son événement `via_clover` a été interrompue, la reprise de la page vérifie la référence Clover, l’horodatage et le marchand conservé dans le reçu ou dans l’identifiant de magasin Clover. Un reçu historique dont le marchand est inconnu reste à rapprocher. L’événement existe une seule fois, y compris après une réponse d’écriture perdue ou deux passages simultanés. La reprise conserve les événements historiques et la cuisine enregistrée. La preuve récupérée atteste la lecture du reçu Clover. La remise ou l’impression en cuisine reste à vérifier dans [#46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7246842493).

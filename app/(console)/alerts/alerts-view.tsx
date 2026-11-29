@@ -23,7 +23,7 @@ import { useI18n, useProduct } from '@/lib/i18n/client';
 import type { WatchReport } from '@/lib/foodhub/watch/engine';
 import { DEVICE_OFFLINE_RESOLUTIONS, INACTIVE_KITCHEN_CLOSURE, type DeviceOfflineResolution, type Incident, type IncidentStep } from '@/lib/foodhub/watch/types';
 import type { OutboxEntry } from '@/lib/foodhub/notify';
-import { watchtowerCallSid, type CallStatus } from '@/lib/foodhub/notify/call-status';
+import { watchtowerCallSid, type CallStatus, type WatchtowerCallReceipt } from '@/lib/foodhub/notify/call-status';
 import { cn } from '@/lib/ui/cn';
 
 type Channels = AlertChannels;
@@ -201,7 +201,8 @@ export function IncidentResolutionBadge({ incident }: { incident: Incident }) {
 
 function IncidentCard({ i, focus, defaultOpen, onChanged }: { i: Incident; focus: boolean; defaultOpen: boolean; onChanged: () => void }) {
   const { t, lang, loc } = useI18n();
-  const { can, locName } = useViewer();
+  const { can, locName, allLocations, viewer } = useViewer();
+  const canCheckCalls = allLocations && can('admin') && !viewer.device;
   const toast = useToast();
   // Only the first alert (or the one a link points to) opens by itself: the others show their title and open on a tap.
   const [open, setOpen] = useState(defaultOpen);
@@ -259,6 +260,7 @@ function IncidentCard({ i, focus, defaultOpen, onChanged }: { i: Incident; focus
                     </div>
                   )}
                   {i.status === 'resolved' && can('orders:act') && <Button variant="ghost" className="mt-3" onClick={() => act('reopen')}>{t('Rouvrir', 'Reopen')}</Button>}
+                  {canCheckCalls && <IncidentCallReceipts incidentId={i.id} />}
                 </div>
                 <ol className="text-small space-y-2 border-l border-line pl-4">
                   {i.steps.slice(-10).map((s, k) => {
@@ -283,6 +285,50 @@ function IncidentCard({ i, focus, defaultOpen, onChanged }: { i: Incident; focus
       </div>
       {texting && <TextDialog i={i} onClose={() => setTexting(false)} onSent={() => { setTexting(false); onChanged(); }} />}
     </Card>
+  );
+}
+
+function IncidentCallReceipts({ incidentId }: { incidentId: string }) {
+  const { t, loc } = useI18n();
+  const [receipts, setReceipts] = useState<WatchtowerCallReceipt[] | 'unavailable' | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function loadReceipts() {
+    setBusy(true);
+    try {
+      const result = await api<{ receipts: WatchtowerCallReceipt[] }>(`/api/foodhub/messages/call-receipts?incidentId=${encodeURIComponent(incidentId)}`);
+      setReceipts(result.receipts);
+    } catch {
+      setReceipts('unavailable');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-4 space-y-2">
+      <Button variant="outline" size="sm" loading={busy} onClick={loadReceipts}>
+        {receipts === null ? t('Voir les reçus d’appel', 'Show call receipts') : t('Actualiser les reçus d’appel', 'Refresh call receipts')}
+      </Button>
+      <div aria-live="polite" className="text-small text-ink-3">
+        {receipts === 'unavailable' ? t('Reçus d’appel indisponibles.', 'Call receipts unavailable.')
+          : receipts?.length === 0 ? t('Aucun reçu d’appel enregistré pour cette alerte.', 'No call receipts are recorded for this alert.') : null}
+      </div>
+      {Array.isArray(receipts) && receipts.length > 0 && (
+        <>
+          <p className="text-small font-semibold">{t('Demandes d’appel acceptées', 'Accepted call requests')}</p>
+          <ul className="space-y-2">
+            {receipts.map((receipt) => (
+              <li key={receipt.id} className="text-small flex flex-wrap items-center gap-2">
+                <time dateTime={receipt.at} className="num text-ink-3">{new Date(receipt.at).toLocaleString(loc, { dateStyle: 'short', timeStyle: 'medium' })}</time>
+                <span className="font-mono">{receipt.to}</span>
+                <CallStatusCheck id={receipt.id} />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
   );
 }
 

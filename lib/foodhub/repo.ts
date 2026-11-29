@@ -1091,6 +1091,12 @@ export { orderToRow as orderToSupabaseRow };
 
 const DATA_FIELDS = ['lines', 'subtotal', 'tax', 'total', 'discount', 'deliveryFee', 'tip', 'notes', 'customerName', 'courier', 'readyBy', 'fulfillment', 'mappingWarnings'] as const;
 
+function mergeOrderData(current: Row | null, patch: Partial<StoredOrder>): Row {
+  const merged = { ...current };
+  for (const field of DATA_FIELDS) if (field in patch) merged[field] = patch[field];
+  return merged;
+}
+
 function rowToOrder(r: Row): StoredOrder {
   return {
     ...(r.data as NormalizedOrder),
@@ -1260,11 +1266,7 @@ function supabaseRepo(): FoodHubRepo {
       // Order details (lines, amounts…) live in the data column: merge them when they change.
       if (DATA_FIELDS.some((f) => f in patch)) {
         const cur = must(await db.from('fh_orders').select('data').eq('id', id).maybeSingle());
-        if (cur) {
-          const merged = { ...(cur.data ?? {}) } as Row;
-          for (const f of DATA_FIELDS) if (f in patch) merged[f] = (patch as Row)[f];
-          row.data = merged;
-        }
+        if (cur) row.data = mergeOrderData(cur.data, patch);
       }
       const res = await db.from('fh_orders').update(row).eq('id', id).select('*').maybeSingle();
       const data = must(res);
@@ -1273,9 +1275,12 @@ function supabaseRepo(): FoodHubRepo {
     async patchOrder(id, timeline, extra = {}, guard, compareTimeline = []) {
       // Optimistic concurrency: write only if nobody changed the row since we read it; re-read and retry once.
       for (let attempt = 0; attempt < 2; attempt++) {
-        const cur = await repo.getOrder(id);
-        if (!cur || (guard && !guard(cur))) return null;
+        const stored = must(await db.from('fh_orders').select('*').eq('id', id).maybeSingle());
+        if (!stored) return null;
+        const cur = rowToOrder(stored);
+        if (guard && !guard(cur)) return null;
         const row: Row = { ...orderToRow({ ...extra, timeline: { ...(cur.timeline ?? {}), ...timeline } }), updated_at: nowIso() };
+        if (DATA_FIELDS.some((f) => f in extra)) row.data = mergeOrderData(stored.data, extra);
         const update = db.from('fh_orders').update(row).eq('id', id).eq('updated_at', cur.updatedAt);
         // Status may change within the same timestamp even though the revision check still matches.
         if (guard) {

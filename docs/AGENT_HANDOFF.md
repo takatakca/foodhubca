@@ -1,3 +1,10 @@
+## 2026-11-28 — Réception durable du relevé final Skip
+Le relevé final signé entre dans la boîte de réception avant la réponse HTTP 200 de Food Hub. Une écriture indisponible produit une réponse de reprise. L’identifiant du relevé conserve son premier enregistrement quand Skip le redélivre. Le rejeu exige la commande et le magasin exacts, conserve l’attribution à la cuisine d’origine et applique la correction financière avec sa trace. Une correction reçue plus tard demeure prioritaire après un rejeu. Les lignes préparées et l’état de la commande sont conservés.
+
+Le traitement des relevés après un retour au SHA servi nécessite la révision capable de les réconcilier. Les essais ciblés couvrent une coupure avant traitement, un retour de l’écriture perdu, une perte de la trace après la correction et un rejeu après une correction plus récente. La preuve marchande reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Tablette hors ligne entre deux services
 
 Quand une cuisine ferme et que la même tablette reste hors ligne, Watchtower conserve l’incident, son palier et les réservations d’appel. La relève téléphonique attend la reprise du service. Une désactivation de la règle, la révocation d’une tablette ou sa réaffectation ferme l’incident d’origine quand son état peut être établi.

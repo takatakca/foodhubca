@@ -31,7 +31,7 @@ import type { ChannelKey, NormalizedOrder } from './types';
 import { UBER_SIGNED_IDENTITY_MISMATCH, UberSignedOrderIdentityMismatch } from './uber-review';
 
 export const INBOX = 'webhook_inbox';
-export type InboxKind = 'uber' | 'doordash' | 'order' | 'skip_backup' | 'skip_cancel' | 'relay_cancel';
+export type InboxKind = 'uber' | 'doordash' | 'order' | 'skip_backup' | 'skip_cancel' | 'skip_final' | 'relay_cancel';
 export type InboxStatus = 'received' | 'processing' | 'done' | 'failed' | 'refused';
 
 export interface InboxEntry {
@@ -86,7 +86,7 @@ async function carriesOrder(e: InboxEntry): Promise<{ placedAt?: string | null; 
   const body = (e.body ?? {}) as Record<string, any>;
   if (e.kind === 'order') return { placedAt: body.placedAt ?? null, viaHub: body.viaHub };
   if (e.kind === 'uber') return UBER_ORDER_NOTIFICATION.test(String(body.event_type ?? '')) ? {} : null;
-  // Skip backup and cancellation notices describe an existing platform decision and cannot begin kitchen intake.
+  // Skip status and reconciliation notices describe existing orders and cannot begin kitchen intake.
   if (e.kind !== 'doordash') return null;
   // A DoorDash sandbox test has no kitchen deadline (the sandbox handler never cooks and never throws): never cut off.
   if (e.sandbox) return null;
@@ -139,6 +139,12 @@ async function visibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body'>, locat
     const order = cancellation && await getRepo().findOrder('skip', cancellation.externalOrderId);
     return Boolean(order?.locationCode && locations.includes(order.locationCode));
   }
+  if (e.kind === 'skip_final') {
+    const final = (e.body as { finalPicked?: { id?: unknown; posLocationId?: unknown } } | null)?.finalPicked;
+    if (!final?.id || !final.posLocationId) return false;
+    const order = await getRepo().findOrder('skip', String(final.id));
+    return Boolean(order?.channelStoreId === String(final.posLocationId) && order.locationCode && locations.includes(order.locationCode));
+  }
   const store = inboxStoreRef(e);
   if (e.kind === 'skip_backup') {
     const body = e.body as { order?: { orderId?: unknown } } | null;
@@ -150,7 +156,7 @@ async function visibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body'>, locat
   return Boolean(loc && locations.includes(loc));
 }
 
-type Handler = (body: any, retrying: boolean) => Promise<{ result: string; orderId?: string | null }>;
+type Handler = (body: any, retrying: boolean, receipt: Pick<InboxEntry, 'id' | 'receivedAt'>) => Promise<{ result: string; orderId?: string | null }>;
 
 async function handlerFor(kind: InboxKind, sandbox?: string | null): Promise<Handler> {
   // Tagged as a DoorDash sandbox test when it arrived: the test list only, never processIncomingOrder.
@@ -162,6 +168,10 @@ async function handlerFor(kind: InboxKind, sandbox?: string | null): Promise<Han
   if (kind === 'doordash') return (await import('./webhooks/doordash')).handleDoorDashWebhook;
   if (kind === 'skip_backup') return (await import('./webhooks/skip')).handleSkipBackupWebhook;
   if (kind === 'skip_cancel') return (await import('./webhooks/skip')).handleSkipCancelWebhook;
+  if (kind === 'skip_final') {
+    const { handleSkipFinalWebhook } = await import('./webhooks/skip');
+    return (body, _retrying, receipt) => handleSkipFinalWebhook(body, receipt);
+  }
   if (kind === 'relay_cancel') {
     const { applyRelayCancellation } = await import('./pipeline');
     return async (body) => {
@@ -184,6 +194,17 @@ async function save(e: InboxEntry) {
 
 export async function getInboxEntry(id: string): Promise<InboxEntry | null> {
   return (await getRepo().getDoc<InboxEntry>(INBOX, id))?.data ?? null;
+}
+
+/** Keep the first durable arrival time and a payload that older inbox runners cannot confuse with an initial order. */
+export async function receiveSkipFinal(body: unknown, reference: string, fingerprint: string): Promise<string | null> {
+  const id = `skip-final:${fingerprint}`;
+  const at = nowIso();
+  const entry: InboxEntry = {
+    id, channel: 'skip', kind: 'skip_final', reference: reference.slice(0, 200),
+    status: 'received', receivedAt: at, updatedAt: at, attempts: 0, body: { finalPicked: body },
+  };
+  return await getRepo().insertDocIfAbsent(INBOX, { id, key: entry.status, at, data: entry }) ? id : null;
 }
 
 function relayCancellationInboxId(channel: ChannelKey, externalOrderId: string): string {
@@ -291,7 +312,7 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
   const holdMs = e2eHookMs('FOODHUB_E2E_PROCESS_DELAY_MS', { max: 120_000 });
   if (holdMs) await new Promise((resolve) => setTimeout(resolve, holdMs));
   try {
-    const out = await (await handlerFor(entry.kind, entry.sandbox))(entry.body, entry.attempts > 0);
+    const out = await (await handlerFor(entry.kind, entry.sandbox))(entry.body, entry.attempts > 0, entry);
     const done: InboxEntry = { ...started, status: 'done', nextAt: null, lastError: null, result: out.result, orderId: out.orderId ?? entry.orderId ?? null, updatedAt: nowIso() };
     await save(done);
     if (opts.replayBy) {

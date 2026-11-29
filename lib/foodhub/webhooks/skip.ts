@@ -1,7 +1,16 @@
 import { logActivity } from '../activity';
-import { parseSkipCancelNotice, parseSkipFailedOrder } from '../adapters/skip';
+import { parseSkipCancelNotice, parseSkipFailedOrder, parseSkipOrder } from '../adapters/skip';
 import { settleTerminalSkipOrder } from '../pipeline';
 import { getRepo } from '../repo';
+import { handleSkipFinalOrder } from '../skip-ops';
+
+export async function handleSkipFinalWebhook(body: { finalPicked?: unknown } | null, receipt: { id: string; receivedAt: string }) {
+  const final = parseSkipOrder(body?.finalPicked);
+  if (!final) throw new Error('Skip final picked notice has no readable reconciliation.');
+  const outcome = await handleSkipFinalOrder(final, receipt);
+  if (outcome.keep) throw new Error(outcome.keep);
+  return { result: outcome.message, orderId: outcome.orderId };
+}
 
 export async function handleSkipCancelWebhook(body: unknown) {
   const notice = parseSkipCancelNotice(body);

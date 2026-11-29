@@ -117,15 +117,28 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
   return ok({ store: { ...store, menuLock: menuLockOf(store) } });
 });
 
+function removalError(actor: AuthUser, store: ChannelStore) {
+  const scoped = scopeError(actor, store.locationCode);
+  if (scoped) return fail(scoped, 403);
+  // Removing the mapping and adding it again without its store number would lift the owner's standing lock.
+  const lock = menuLockOf(store);
+  if (lock.locked && lock.source !== 'store') return fail(`This store's menu stays locked, so its mapping cannot be removed here: ${lock.reason}`, 409);
+  return null;
+}
+
 export const DELETE = withPerm('stores:map', async (req, _ctx, actor) => {
   const id = new URL(req.url).searchParams.get('id');
   if (!id) return fail('id is required');
-  const store = await getRepo().getStore(id);
-  if (store && !inScope(actor, store.locationCode)) return fail(scopeError(actor, store.locationCode)!, 403);
-  // Removing the mapping and adding it again without its store number would lift the owner's standing lock.
-  const lock = store ? menuLockOf(store) : null;
-  if (lock?.locked && lock.source !== 'store') return fail(`This store's menu stays locked, so its mapping cannot be removed here: ${lock.reason}`, 409);
-  await getRepo().deleteStore(id);
-  if (store) await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: 'store_unmapped', status: 'success', channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, summary: `Removed ${store.channel} store ${store.channelStoreId} (${store.brandName} · ${store.locationCode})` });
+  const repo = getRepo();
+  const store = await repo.getStore(id);
+  if (!store) return ok();
+  const blocked = removalError(actor, store);
+  if (blocked) return blocked;
+  if (!await repo.deleteStoreIfUnchanged(store)) {
+    const current = await repo.getStore(id);
+    if (!current) return ok();
+    return removalError(actor, current) ?? fail('This store mapping changed while removing it. Reload the store list and try again.', 409);
+  }
+  await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: 'store_unmapped', status: 'success', channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, summary: `Removed ${store.channel} store ${store.channelStoreId} (${store.brandName} · ${store.locationCode})` });
   return ok();
 });

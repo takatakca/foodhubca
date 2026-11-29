@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { POST as saveMapping } from '../app/api/foodhub/stores/route';
+import { DELETE as removeMapping, POST as saveMapping } from '../app/api/foodhub/stores/route';
 import { CHANNEL_KEYS } from '../lib/foodhub/adapters';
 import { hashPassword } from '../lib/foodhub/auth';
 import { getRepo } from '../lib/foodhub/repo';
@@ -24,6 +24,14 @@ function save(body: Record<string, unknown>, username = 'owner') {
       'content-type': 'application/json',
     },
     body: JSON.stringify(body),
+  }), undefined);
+}
+
+function remove(id: string, username = 'owner') {
+  const password = username === 'owner' ? ownerPassword : managerPassword;
+  return removeMapping(new Request('http://hub.local/api/foodhub/stores?id=' + id, {
+    method: 'DELETE',
+    headers: { authorization: 'Basic ' + Buffer.from(`${username}:${password}`).toString('base64') },
   }), undefined);
 }
 
@@ -158,5 +166,84 @@ describe('exact platform store identity in the mapping editor', () => {
     expect(repo.mode).toBe('supabase');
     expect(await repo.updateStore('00000000-0000-4000-8000-000000000001', { channelStoreId: 'occupied' })).toBeNull();
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('concurrent store mapping removal', () => {
+  it('keeps a mapping moved to another kitchen after the scoped manager reads it', async () => {
+    await scopedManager();
+    const repo = getRepo();
+    const original = await repo.upsertStore(mapping('doordash', 'move-store-fixture'));
+    vi.spyOn(repo, 'getStore').mockImplementationOnce(async (id) => {
+      await repo.updateStore(id, { locationCode: otherKitchen });
+      return original;
+    });
+
+    const response = await remove(original.id, 'manager');
+
+    expect(response.status).toBe(403);
+    expect(await response.text()).not.toContain(otherKitchen);
+    expect(await repo.getStore(original.id)).toMatchObject({ locationCode: otherKitchen });
+    expect(await repo.listActivity()).toHaveLength(0);
+  });
+
+  it('keeps a mapping that gains a standing menu lock without a distinct updated time', async () => {
+    vi.stubEnv('FOODHUB_MENU_LOCKED_STORES', 'doordash:protected-store-fixture');
+    const repo = getRepo();
+    const original = await repo.upsertStore(mapping('doordash', 'protect-store-fixture'));
+    vi.spyOn(Date.prototype, 'toISOString').mockReturnValue(original.updatedAt!);
+    const meta = { platformStoreId: 'protected-store-fixture' };
+    vi.spyOn(repo, 'getStore').mockImplementationOnce(async (id) => {
+      expect(await repo.updateStore(id, { meta })).toMatchObject({ updatedAt: original.updatedAt });
+      return original;
+    });
+
+    const response = await remove(original.id);
+
+    expect(response.status).toBe(409);
+    expect(await response.text()).toContain('menu stays locked');
+    expect(await repo.getStore(original.id)).toMatchObject({ meta });
+    expect(await repo.listActivity()).toHaveLength(0);
+  });
+
+  it('keeps a concurrent change to the register in the same kitchen', async () => {
+    const repo = getRepo();
+    const original = await repo.upsertStore({ ...mapping('skip', 'register-store-fixture'), cloverMerchantId: 'old-register-fixture' });
+    vi.spyOn(Date.prototype, 'toISOString').mockReturnValue(original.updatedAt!);
+    vi.spyOn(repo, 'getStore').mockImplementationOnce(async (id) => {
+      await repo.updateStore(id, { cloverMerchantId: 'new-register-fixture' });
+      return original;
+    });
+
+    const response = await remove(original.id);
+
+    expect(response.status).toBe(409);
+    expect(await response.text()).toContain('mapping changed');
+    expect(await repo.getStore(original.id)).toMatchObject({ cloverMerchantId: 'new-register-fixture' });
+    expect(await repo.listActivity()).toHaveLength(0);
+  });
+
+  it('removes an unchanged mapping once and leaves a repeated removal idempotent', async () => {
+    await scopedManager();
+    const repo = getRepo();
+    const original = await repo.upsertStore(mapping('doordash', 'remove-store-fixture'));
+
+    expect((await remove(original.id, 'manager')).status).toBe(200);
+    expect((await remove(original.id, 'manager')).status).toBe(200);
+    expect(await repo.getStore(original.id)).toBeNull();
+    expect(await repo.listActivity()).toEqual([expect.objectContaining({ action: 'store_unmapped', locationCode: kitchen })]);
+  });
+
+  it('does not log a second removal when the mapping disappears after its first read', async () => {
+    const repo = getRepo();
+    const original = await repo.upsertStore(mapping('skip', 'already-removed-fixture'));
+    vi.spyOn(repo, 'getStore').mockImplementationOnce(async (id) => {
+      await repo.deleteStore(id);
+      return original;
+    });
+
+    expect((await remove(original.id)).status).toBe(200);
+    expect(await repo.getStore(original.id)).toBeNull();
+    expect(await repo.listActivity()).toHaveLength(0);
   });
 });

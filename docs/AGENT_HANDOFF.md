@@ -1,3 +1,11 @@
+## 2026-11-28 — Retrait d’une liaison de magasin
+
+Le retrait d’une liaison compare dans la même écriture son identifiant de plateforme, sa cuisine, sa marque, son registre, ses métadonnées et sa révision. Si la liaison change, Food Hub conserve la ligne et applique la portée de cuisine et le verrou de menu sur la liaison actuelle. Un retrait répété réussit sans ajouter une deuxième entrée au journal.
+
+Quatre essais reproduisent sur `45e9ada` le déplacement de cuisine, l’ajout d’un verrou permanent, le changement de registre et la double journalisation. Les 92 essais ciblés du correctif ont réussi avec des données d’essai. Le rejeu PostgreSQL isolé et la revue du propriétaire restent à consigner.
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Liaison de première réception DoorDash
 
 Une commande DoorDash directe issue d’un avis signé garde la cuisine et la caisse choisies par sa liaison initiale. Food Hub relit cette liaison avant la création Clover, après l’enregistrement du reçu et avant chaque envoi de confirmation. Une liaison changée ou invérifiable met la commande à vérifier, retire la reprise Clover planifiée et garde le reçu déjà obtenu dans sa cuisine d’origine. Un avis de confirmation dont le résultat est connu reste enregistré. La liste et le rejeu de l’avis retenu respectent la portée de la cuisine enregistrée.

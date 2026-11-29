@@ -182,6 +182,8 @@ export interface FoodHubRepo {
   /** With a snapshot, update only if the stored identity, location and metadata still match. A conflicting store identity also returns null. */
   updateStore(id: string, patch: Partial<ChannelStore>, expected?: StoreSnapshot): Promise<ChannelStore | null>;
   deleteStore(id: string): Promise<void>;
+  /** Removes the authorized mapping only while its binding, metadata and revision still match. */
+  deleteStoreIfUnchanged(expected: ChannelStore): Promise<boolean>;
   getMenu(brandName: string): Promise<MasterMenu | null>;
   saveMenu(menu: MasterMenu): Promise<MasterMenu>;
   listMenus(): Promise<MasterMenu[]>;
@@ -904,6 +906,16 @@ const memoryRepo: FoodHubRepo = {
     return next;
   },
   async deleteStore(id) { memState().stores.delete(id); },
+  async deleteStoreIfUnchanged(expected) {
+    const stores = memState().stores;
+    const current = stores.get(expected.id);
+    if (!current || !expected.updatedAt || current.updatedAt !== expected.updatedAt
+      || current.channel !== expected.channel || current.channelStoreId !== expected.channelStoreId
+      || current.locationCode !== expected.locationCode || current.brandName !== expected.brandName
+      || (current.cloverMerchantId ?? null) !== (expected.cloverMerchantId ?? null)
+      || !isDeepStrictEqual(current.meta, expected.meta)) return false;
+    return stores.delete(expected.id);
+  },
   async getMenu(brandName) { return memState().menus.get(brandName) ?? null; },
   async saveMenu(menu) {
     const next = { ...menu, updatedAt: nowIso() };
@@ -1397,6 +1409,17 @@ function supabaseRepo(): FoodHubRepo {
       return data ? rowToStore(data) : null;
     },
     async deleteStore(id) { must(await db.from('fh_channel_stores').delete().eq('id', id)); },
+    async deleteStoreIfUnchanged(expected) {
+      if (!expected.updatedAt) return false;
+      let query = db.from('fh_channel_stores').delete().eq('id', expected.id)
+        .eq('channel', expected.channel).eq('channel_store_id', expected.channelStoreId)
+        .eq('location_code', expected.locationCode).eq('brand_name', expected.brandName)
+        .eq('updated_at', expected.updatedAt).eq('meta', JSON.stringify(expected.meta));
+      const merchantId = expected.cloverMerchantId ?? null;
+      query = merchantId === null ? query.is('clover_merchant_id', null) : query.eq('clover_merchant_id', merchantId);
+      const deleted = must(await query.select('id'));
+      return deleted?.length === 1;
+    },
     async getMenu(brandName) {
       const data = must(await db.from('fh_menus').select('*').eq('brand_name', brandName).maybeSingle());
       return data ? (data.menu as MasterMenu) : null;

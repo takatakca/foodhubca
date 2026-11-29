@@ -1,3 +1,11 @@
+## 2026-11-28 — Signal en cuisine des commandes planifiées
+
+Le signal de cuisine et le délai de l’alerte « commande non vue » repartent de l’heure de mise en préparation enregistrée. Une lecture bornée retrouve les commandes planifiées acceptées et mises en préparation dans les trois dernières heures, même si elles datent de plusieurs jours. Chaque cuisine retrouve sa propre file. L’heure de création reste dans le dossier. Les achats du jour et les autres alertes conservent leur fenêtre habituelle.
+
+Deux essais reproduisent sur `36b2587` la disparition d’une commande libérée de la file d’arrivée et de Watchtower. Le correctif conserve les retenues et la confirmation de lecture. Les 120 essais ciblés utilisent des commandes et des cuisines d’essai. La réception marchande et le son de l’écran physique restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Réception durable du relevé final Skip
 Le relevé final signé entre dans la boîte de réception avant la réponse HTTP 200 de Food Hub. Une écriture indisponible produit une réponse de reprise. L’identifiant du relevé conserve son premier enregistrement quand Skip le redélivre. Le rejeu exige la commande et le magasin exacts, conserve l’attribution à la cuisine d’origine et applique la correction financière avec sa trace. Une correction reçue plus tard demeure prioritaire après un rejeu. Les lignes préparées et l’état de la commande sont conservés.
 

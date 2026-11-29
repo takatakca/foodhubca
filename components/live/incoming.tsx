@@ -123,7 +123,8 @@ export function IncomingOrders() {
   const allergy = [order.notes, ...order.lines.map((l) => l.notes)].some((n) => n && ALLERGY.test(n));
   const items = order.lines.reduce((s, l) => s + l.quantity, 0);
   const minutes = prep ?? kitchenMin;
-  const waited = (now - Date.parse(order.createdAt)) / 1000;
+  const attentionAt = order.kitchenAttentionAt ?? order.createdAt;
+  const waited = (now - Date.parse(attentionAt)) / 1000;
   // Brand kit (docs/BRAND_KIT.md): a stripe in the brand's colour beside its name, and its mark (logo or letters on its
   // colour). The platform keeps the header colour. No colour and no logo: exactly as before.
   const kit = brandKit(order.brandName);
@@ -160,7 +161,7 @@ export function IncomingOrders() {
                   <span className="text-micro text-ink-3">{t('pour répondre', 'to answer')}</span>
                 </CountdownRing>
               ) : (
-                <div className="text-right"><div className="text-small text-ink-3">{t('Attend depuis', 'Waiting')}</div><Elapsed since={order.createdAt} warnAt={90} badAt={180} className="text-title" /></div>
+                <div className="text-right"><div className="text-small text-ink-3">{t('Attend depuis', 'Waiting')}</div><Elapsed since={attentionAt} warnAt={90} badAt={180} className="text-title" /></div>
               )}
             </div>
           </div>

@@ -17,7 +17,7 @@ import { aiConfigured, callConfigured, maskContact, normalizePhone, placeCall, p
 import { listCases, RECOVERABLE } from '../recon/engine';
 import { releaseSha, validatedReleaseSha } from '../release';
 import { getRepo, KvReadError } from '../repo';
-import { isWaitingScheduled } from '../scheduling';
+import { isWaitingScheduled, listRecentUnseenReleases, unseenKitchenAgeMs } from '../scheduling';
 import { foodhubTimeZone, localParts } from '../time';
 import type { ChannelKey, ChannelStore, FoodHubUser, HoursConfig, PlatformStatus, StoredOrder } from '../types';
 import { explainIncident, PLAYBOOK } from './ai';
@@ -254,8 +254,9 @@ interface NativeTabletObservation {
 async function detect(s: WatchSettings, now: number, injectedNow?: number) {
   const repo = getRepo();
   const tz = foodhubTimeZone();
-  const [catalog, savedHours, orders, stores, deviceSnapshot, jobs, sync, relaySnapshot] = await Promise.all([
+  const [catalog, savedHours, orders, releases, stores, deviceSnapshot, jobs, sync, relaySnapshot] = await Promise.all([
     getCatalog({ strict: true }), getHours({ strict: true }).catch(() => null), repo.listOrders({ since: new Date(now - 24 * 3600_000).toISOString(), limit: 3000 }),
+    s.rules.order_unseen?.enabled !== false ? listRecentUnseenReleases(now) : [],
     repo.listStores(), listDevices().then((devices) => ({ devices, readAt: injectedNow ?? Date.now() })),
     repo.listJobs(200), repo.getKv<{ at: string }>('sync:last').catch(() => null), listScreens().catch(() => null),
   ]);
@@ -273,7 +274,8 @@ async function detect(s: WatchSettings, now: number, injectedNow?: number) {
   /** Held for a person because nobody mapped its platform store (store_unmapped below covers it, deadline included). */
   const heldUnmapped = (o: StoredOrder) => on('store_unmapped') && o.status === 'new' && !o.viaPos && !o.locationCode && !mappedStores.has(`${o.channel}|${o.channelStoreId}`);
 
-  for (const o of orders) {
+  const recentOrders = new Set(orders.map(({ id }) => id));
+  for (const o of [...orders, ...releases.filter(({ id }) => !recentOrders.has(id))]) {
     const age = (now - Date.parse(o.createdAt)) / 1000;
     const where = `${o.brandName ?? 'Marque ?'} · ${loc(o.locationCode)}`;
     const base = { locationCode: o.locationCode ?? null, brandName: o.brandName ?? null, channel: o.channel, orderId: o.id };
@@ -286,10 +288,15 @@ async function detect(s: WatchSettings, now: number, injectedNow?: number) {
         detail: `${where}${left !== null ? (left > 0 ? ` · ${Math.ceil(left / 60)} min avant l’échéance` : ' · échéance dépassée') : ''}`,
         detailEn: `${where}${left !== null ? (left > 0 ? ` · ${Math.ceil(left / 60)} min to the deadline` : ' · deadline passed') : ''}` });
     }
-    if (on('order_unseen') && o.status === 'accepted' && !o.timeline?.seenAt && !isWaitingScheduled(o, now) && age >= s.unseenAfterSec && age < 3 * 3600) {
-      out.push({ ...base, key: `order_unseen:${o.id}`, kind: 'order_unseen', severity: age > 300 ? 'critical' : 'warning',
-        title: `${ord(o)} pas vue en cuisine`, titleEn: `${ord(o)} not seen in the kitchen`, detail: `${where} · acceptée automatiquement il y a ${Math.round(age / 60)} min`, detailEn: `${where} · auto-accepted ${Math.round(age / 60)} min ago` });
+    const unseenAge = unseenKitchenAgeMs(o, now);
+    if (on('order_unseen') && unseenAge !== null && unseenAge >= s.unseenAfterSec * 1000) {
+      const minutes = Math.round(unseenAge / 60_000);
+      out.push({ ...base, key: `order_unseen:${o.id}`, kind: 'order_unseen', severity: unseenAge > 300_000 ? 'critical' : 'warning',
+        title: `${ord(o)} pas vue en cuisine`, titleEn: `${ord(o)} not seen in the kitchen`,
+        detail: `${where} · ${o.timeline?.firedAt ? 'mise en préparation' : 'acceptée automatiquement'} il y a ${minutes} min`,
+        detailEn: `${where} · ${o.timeline?.firedAt ? 'released to the kitchen' : 'auto-accepted'} ${minutes} min ago` });
     }
+    if (!recentOrders.has(o.id)) continue; // Older releases only contribute to the kitchen-acknowledgement rule.
     const target = o.timeline?.readyTarget;
     if (on('order_late') && o.status === 'accepted' && target && !isWaitingScheduled(o, now)) {
       const late = minutesSince(target, now);

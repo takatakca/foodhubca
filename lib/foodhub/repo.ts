@@ -12,6 +12,7 @@ export interface OrderFilter {
   statuses?: OrderStatus[];
   since?: string;
   until?: string;
+  unseenFiredWithin?: { since: string; through: string };
   locationCodes?: string[];
   channel?: ChannelKey;
   channelStoreIds?: string[];
@@ -848,6 +849,11 @@ const memoryRepo: FoodHubRepo = {
     if (filter.statuses?.length) list = list.filter((o) => filter.statuses!.includes(o.status));
     if (filter.since) list = list.filter((o) => o.createdAt >= filter.since!);
     if (filter.until) list = list.filter((o) => o.createdAt < filter.until!);
+    const firedRange = filter.unseenFiredWithin;
+    if (firedRange) list = list.filter((o) => {
+      const firedAt = o.timeline?.firedAt;
+      return firedAt && !o.timeline?.seenAt && firedAt >= firedRange.since && firedAt <= firedRange.through;
+    });
     if (filter.locationCodes?.length) list = list.filter((o) => o.locationCode && filter.locationCodes!.includes(o.locationCode));
     if (filter.channel) list = list.filter((o) => o.channel === filter.channel);
     if (filter.channelStoreIds?.length) list = list.filter((o) => filter.channelStoreIds!.includes(o.channelStoreId));
@@ -1315,6 +1321,11 @@ function supabaseRepo(): FoodHubRepo {
         if (filter.statuses?.length) q = q.in('status', filter.statuses);
         if (filter.since) q = q.gte('created_at', filter.since);
         if (filter.until) q = q.lt('created_at', filter.until);
+        if (filter.unseenFiredWithin) {
+          q = q.is('timeline->>seenAt', null)
+            .gte('timeline->>firedAt', filter.unseenFiredWithin.since)
+            .lte('timeline->>firedAt', filter.unseenFiredWithin.through);
+        }
         if (filter.locationCodes?.length) q = q.in('location_code', filter.locationCodes);
         if (filter.channel) q = q.eq('channel', filter.channel);
         if (filter.channelStoreIds?.length) q = q.in('channel_store_id', filter.channelStoreIds);

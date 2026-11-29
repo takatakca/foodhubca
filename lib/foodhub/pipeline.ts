@@ -193,7 +193,7 @@ const RELAY_CANCELLATION_HOLD = 'Cancelled by the relay partner before Clover pr
  * accepted automatically — the reason is kept as its POS error until the store is mapped (or a person sends it).
  * opts.expectedStoreMapping: hand entry already authorized a store mapping. Refuse any change before saving the order.
  */
-export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string; retrying?: boolean; retryingDoorDash?: boolean; expectedStoreMapping?: StoreMapping; currentUberPollStore?: CurrentUberPollStore } = {}): Promise<PipelineOutcome> {
+export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string; retrying?: boolean; retryingDoorDash?: boolean; expectedStoreMapping?: StoreMapping; currentUberPollStore?: CurrentUberPollStore; uberPollIntakeRoute?: string } = {}): Promise<PipelineOutcome> {
   const repo = getRepo();
   const relayNotice = n.viaHub === 'relay' ? await readRelayCancellation(n.channel, n.externalOrderId) : null;
   const currentUberPollStore = opts.currentUberPollStore;
@@ -221,9 +221,13 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
 
   const directSkip = isDirectSkipSource(n);
   const inactiveAtIntake = await holdForInactiveKitchen(n, store?.locationCode);
+  const timeline: OrderTimeline = {};
+  if (opts.uberPollIntakeRoute) timeline.uberPollIntakeRoute = opts.uberPollIntakeRoute;
+  if (inactiveAtIntake) timeline.inactiveKitchenHold = true;
   const mappedOrder = {
     ...n, brandName, locationCode: store?.locationCode,
-    ...(inactiveAtIntake ? { timeline: { inactiveKitchenHold: true as const }, posError: INACTIVE_KITCHEN_HOLD } : {}),
+    ...(Object.keys(timeline).length ? { timeline } : {}),
+    ...(inactiveAtIntake ? { posError: INACTIVE_KITCHEN_HOLD } : {}),
   };
   // The signed cancellation may be in the durable inbox even while its own worker is stopped.
   if (currentUberPollStore && !await currentUberPollStore()) throw new UberPollRouteChangedError();
@@ -284,7 +288,8 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
       if (Date.now() < resumeAt) throw new DoorDashIntakePending(new Date(resumeAt).toISOString());
     }
     // A later delivery can finish an interrupted send for this direct store or for the original non-Skip path.
-    if (!expected && !currentUberPollStore && sameSource && (!retryingDoorDash || matchesDoorDash) && neverSentToClover(order)) return resumeUnsentOrder(order);
+    if (!expected && !currentUberPollStore && sameSource && (!retryingDoorDash || matchesDoorDash)
+      && !order.timeline?.uberPollIntakeReviewAt && neverSentToClover(order)) return resumeUnsentOrder(order);
     if (directSkip && sameSource && opts.retrying && hasDirectSkipReceipt(order)) {
       // A receipt already exists. Never create or print it again when a later confirmation check needs a retry.
       if (order.status === 'cancelled' || order.status === 'failed') {
@@ -479,7 +484,8 @@ export function neverSentToClover(order: StoredOrder, now = Date.now()): boolean
 async function resumeUnsentOrder(order: StoredOrder): Promise<PipelineOutcome> {
   const repo = getRepo();
   const claim = crypto.randomUUID();
-  await repo.patchOrder(order.id, { posRetry: { attempts: 0, nextAt: null, uncertain: true, claim, claimedAt: nowIso(), ...(isDirectSkipSource(order) || order.viaHub === 'relay' ? { resumeOnly: true } : {}) } }, {}, (fresh) => neverSentToClover(fresh));
+  await repo.patchOrder(order.id, { posRetry: { attempts: 0, nextAt: null, uncertain: true, claim, claimedAt: nowIso(), ...(isDirectSkipSource(order) || order.viaHub === 'relay' ? { resumeOnly: true } : {}) } }, {},
+    (fresh) => !fresh.timeline?.uberPollIntakeReviewAt && neverSentToClover(fresh), ['uberPollIntakeReviewAt']);
   let current = await repo.getOrder(order.id);
   if (!current || current.timeline?.posRetry?.claim !== claim || current.status !== 'new' || current.posOrderId) {
     await repo.addEvent(order.id, 'duplicate_delivery', { note: 'Webhook delivered again while the order was being finished; ignored.' });

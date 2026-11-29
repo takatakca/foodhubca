@@ -40,6 +40,10 @@ export interface OrderTimeline {
   posMerchantId?: string;
   /** A direct DoorDash order reached Clover and is still awaiting its automatic confirmation outcome. */
   doorDashAutoIntakePending?: true;
+  /** Route fingerprint recorded only when direct Uber polling first saved this order. */
+  uberPollIntakeRoute?: string;
+  /** A later poll found no confirmed Clover outcome for that same intake. */
+  uberPollIntakeReviewAt?: string;
   /** Clover register and time recorded before a create request whose receipt is still pending. */
   posCreateAttempt?: { merchantId: string; at: string; id: string };
   /** Durable JET decision. Review an unresolved result before retrying either outbound path. */

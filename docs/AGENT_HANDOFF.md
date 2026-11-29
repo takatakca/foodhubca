@@ -1,3 +1,11 @@
+## 2026-11-28 — Réception Uber interrompue après le premier enregistrement
+
+La première écriture d’une commande trouvée par le relevé Uber conserve une empreinte de la liaison qui l’a reçue. Si Uber la liste encore après 90 secondes et que la même liaison est admissible, un passage peut signaler dans la commande et le rapport propriétaire que la remise à Clover reste à vérifier. La commande d’origine garde sa cuisine, sa date et son historique. Le marqueur et un événement unique survivent aux rejeux. Un avis tardif pour la même commande signalée ne relance pas la remise automatiquement.
+
+La vérification laisse de côté les commandes déjà traitées, les reprises en cours et les liaisons modifiées ou protégées. Les anciennes commandes sans cette preuve de relevé conservent leur traitement. Les essais utilisent des fournisseurs simulés. La remise physique et la caisse marchande restent suivies dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Confirmation DoorDash interrompue après réception Clover
 
 Après une interruption, un rejeu conserve dans la boîte de réception la commande DoorDash directe déjà liée à sa caisse Clover lorsque la décision automatique reste en attente. Il associe le reçu à la commande et demande de vérifier son statut chez DoorDash et sur la caisse d’origine avant de confirmer ou de réimprimer. Le rejeu conserve la référence et ne crée ni commande Clover, ni ticket, ni confirmation DoorDash. L’intention automatique est enregistrée avec le reçu. Une erreur de transport ou une réponse HTTP 5xx laisse l’issue à vérifier. Les anciens reçus sans cette information gardent leur traitement habituel.

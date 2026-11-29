@@ -32,7 +32,8 @@ export interface FoodHubRepo {
   findStore(channel: ChannelKey, channelStoreId: string): Promise<ChannelStore | null>;
   getStore(id: string): Promise<ChannelStore | null>;
   upsertStore(store: Omit<ChannelStore, 'id'> & { id?: string }): Promise<ChannelStore>;
-  /** With a snapshot, update only if the stored identity, location and metadata still match. */
+  insertStoreIfAbsent(store: Omit<ChannelStore, 'id'>): Promise<ChannelStore | null>;
+  /** With a snapshot, update only if the stored identity, location and metadata still match. A conflicting store identity also returns null. */
   updateStore(id: string, patch: Partial<ChannelStore>, expected?: StoreSnapshot): Promise<ChannelStore | null>;
   deleteStore(id: string): Promise<void>;
   getMenu(brandName: string): Promise<MasterMenu | null>;
@@ -89,6 +90,13 @@ function memState(): MemState {
   return g.__foodhubMem;
 }
 
+function findMemoryStore(channel: ChannelKey, channelStoreId: string) {
+  for (const store of memState().stores.values()) {
+    if (store.channel === channel && store.channelStoreId === channelStoreId) return store;
+  }
+  return null;
+}
+
 const memoryRepo: FoodHubRepo = {
   mode: 'memory',
   async insertOrderIfNew(order) {
@@ -135,16 +143,21 @@ const memoryRepo: FoodHubRepo = {
     return (channel ? list.filter((s) => s.channel === channel) : list).sort((a, b) => (a.brandName + a.locationCode).localeCompare(b.brandName + b.locationCode));
   },
   async findStore(channel, channelStoreId) {
-    for (const s of memState().stores.values()) if (s.channel === channel && s.channelStoreId === channelStoreId) return s;
-    return null;
+    return findMemoryStore(channel, channelStoreId);
   },
   async getStore(id) { return memState().stores.get(id) ?? null; },
   async upsertStore(store) {
     const s = memState();
-    const existing = store.id ? s.stores.get(store.id) : await memoryRepo.findStore(store.channel, store.channelStoreId);
+    const mapped = findMemoryStore(store.channel, store.channelStoreId);
+    if (store.id && mapped && mapped.id !== store.id) throw new Error('Platform store already has a mapping.');
+    const existing = store.id ? s.stores.get(store.id) : mapped;
     const next: ChannelStore = { ...(existing ?? {}), ...store, id: existing?.id ?? store.id ?? crypto.randomUUID(), updatedAt: nowIso(), createdAt: existing?.createdAt ?? nowIso() } as ChannelStore;
     s.stores.set(next.id, next);
     return next;
+  },
+  async insertStoreIfAbsent(store) {
+    if (findMemoryStore(store.channel, store.channelStoreId)) return null;
+    return memoryRepo.upsertStore(store);
   },
   async updateStore(id, patch, expected) {
     const s = memState();
@@ -155,6 +168,7 @@ const memoryRepo: FoodHubRepo = {
     if (expected && (cur.channel !== expected.channel || cur.channelStoreId !== expected.channelStoreId || cur.locationCode !== expected.locationCode
       || cur.updatedAt !== expected.updatedAt || !isDeepStrictEqual(cur.meta, expected.meta))) return null;
     const next = { ...cur, ...patch, updatedAt: nowIso() };
+    if ((next.channel !== cur.channel || next.channelStoreId !== cur.channelStoreId) && findMemoryStore(next.channel, next.channelStoreId)) return null;
     s.stores.set(id, next);
     return next;
   },
@@ -434,6 +448,12 @@ function supabaseRepo(): FoodHubRepo {
         : await db.from('fh_channel_stores').upsert(row, { onConflict: 'channel,channel_store_id' }).select('*').single();
       return rowToStore(must(res));
     },
+    async insertStoreIfAbsent(store) {
+      const data = must(await db.from('fh_channel_stores').upsert({ ...storeToRow(store), updated_at: nowIso() }, {
+        onConflict: 'channel,channel_store_id', ignoreDuplicates: true,
+      }).select('*').maybeSingle());
+      return data ? rowToStore(data) : null;
+    },
     async updateStore(id, patch, expected) {
       let query = db.from('fh_channel_stores').update({ ...storeToRow(patch), updated_at: nowIso() }).eq('id', id);
       if (expected) {
@@ -444,7 +464,9 @@ function supabaseRepo(): FoodHubRepo {
         else if (expected.cloverMerchantId !== undefined) query = query.eq('clover_merchant_id', expected.cloverMerchantId);
         if (expected.brandName !== undefined) query = query.eq('brand_name', expected.brandName);
       }
-      const data = must(await query.select('*').maybeSingle());
+      const res = await query.select('*').maybeSingle();
+      if (res.error?.code === '23505') return null; // A concurrent save claimed the platform store identity.
+      const data = must(res);
       return data ? rowToStore(data) : null;
     },
     async deleteStore(id) { must(await db.from('fh_channel_stores').delete().eq('id', id)); },

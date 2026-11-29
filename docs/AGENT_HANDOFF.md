@@ -1,3 +1,9 @@
+## 2026-11-28 — Reçus téléphoniques par alerte
+
+Dans Alertes, un propriétaire sans restriction de cuisine peut ouvrir une alerte puis afficher ses reçus d’appel, même après leur sortie des 300 dernières entrées du journal général. La lecture utilise l’identifiant exact de l’alerte et affiche l’heure et la destination masquée. Le bouton de vérification lit le statut du reçu sélectionné auprès de Twilio, sans demander de nouvel appel. Le statut terminé laisse la réponse humaine à vérifier. Les essais locaux couvrent le masquage, les refus par rôle et par tablette, et le rapprochement du reçu avec un fournisseur simulé. Le résultat de l’appel réel de [#46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7247898649) attend la session propriétaire.
+
+— signé : Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 
 Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.

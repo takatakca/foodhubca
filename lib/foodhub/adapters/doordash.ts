@@ -133,7 +133,7 @@ interface SandboxOrderSend {
   automatic?: boolean;
 }
 
-function send(method: string, path: string, body?: unknown, okStatus: 'done' | 'queued' = 'done', sandbox?: SandboxOrderSend & { merchantCancel?: boolean }, retryAmbiguous = true) {
+function send(method: string, path: string, body?: unknown, okStatus: 'done' | 'queued' = 'done', sandbox?: SandboxOrderSend & { merchantCancel?: boolean }, retryAmbiguous = true, beforeSend?: () => Promise<ChannelResult | undefined>) {
   const r = readiness();
   if (!r.canSend) return Promise.resolve(blockedResult(KEY, r));
   // DoorDash's documented retry rules (doordash/retry.ts): 400 never, 429 reported with "try again in 1 minute",
@@ -157,6 +157,12 @@ function send(method: string, path: string, body?: unknown, okStatus: 'done' | '
       if (!current.canSend) return blockedResult(KEY, current);
       if (sandbox.merchantCancel && !doorDashMerchantCancelEnabled()) return result(KEY, 'blocked', MERCHANT_CANCEL_REFUSAL);
     }
+    if (beforeSend) {
+      const blocked = await beforeSend();
+      if (blocked) return blocked;
+      const current = readiness();
+      if (!current.canSend) return blockedResult(KEY, current);
+    }
     return callApi(KEY, `${base()}${path}`, { method, headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) }, okStatus);
   };
   return retryAmbiguous ? withDoorDashRetry(call, { method }) : call();
@@ -168,7 +174,7 @@ export const doorDashHeaders = () => headers();
 export const doorDashReadiness = () => readiness();
 
 interface DoorDashAdapter extends ChannelAdapter {
-  acceptOrder(order: StoredOrder, posRef?: string, sandbox?: SandboxOrderSend): Promise<ChannelResult>;
+  acceptOrder(order: StoredOrder, posRef?: string, sandbox?: SandboxOrderSend, beforeSend?: () => Promise<ChannelResult | undefined>): Promise<ChannelResult>;
   denyOrder(order: StoredOrder, reason: string, sandbox?: SandboxOrderSend): Promise<ChannelResult>;
   markReady(order: StoredOrder, posRef?: string, sandbox?: SandboxOrderSend): Promise<ChannelResult>;
   cancelOrder(order: StoredOrder, reason: CancelReason, details?: string, sandbox?: SandboxOrderSend): Promise<ChannelResult>;
@@ -184,11 +190,11 @@ export const doorDashAdapter: DoorDashAdapter = {
     return checkSharedSecret(h, 'DOORDASH_WEBHOOK_SECRET', ['authorization', 'x-takatak-token']);
   },
   // prep_time = when the order will be ready (UTC), from the location's normal/busy prep time.
-  acceptOrder: (order, posRef, sandbox) => send('PATCH', `/api/v1/orders/${encodeURIComponent(order.externalOrderId)}`, {
+  acceptOrder: (order, posRef, sandbox, beforeSend) => send('PATCH', `/api/v1/orders/${encodeURIComponent(order.externalOrderId)}`, {
     merchant_supplied_id: posRef || order.id,
     order_status: 'success',
     ...(order.timeline?.readyTarget ? { prep_time: new Date(order.timeline.readyTarget).toISOString() } : {}),
-  }, 'done', sandbox),
+  }, 'done', sandbox, true, beforeSend),
   // Reject: DoorDash's documented failure_reason strings + item-level errors[] (codes from the order integration
   // guide), so fewer than 15% of failures land in DoorDash's "Other / vague" bucket (detailed error spec).
   async denyOrder(order, reason, sandbox) {

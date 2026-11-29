@@ -20,6 +20,12 @@ export class DoorDashCloverReceiptNeedsReview extends Error {
   }
 }
 
+export const DOORDASH_INTAKE_ROUTE_REVIEW = 'DoorDash store routing could not be verified during intake. Review the original kitchen and Clover register before sending, confirming or printing. / La liaison du magasin DoorDash doit être vérifiée. Confirmez la cuisine et la caisse Clover d’origine avant tout envoi, confirmation ou impression.';
+
+export class DoorDashIntakeRouteNeedsReview extends Error {
+  constructor(readonly orderId: string) { super(DOORDASH_INTAKE_ROUTE_REVIEW); }
+}
+
 /** Seconds between automatic Clover attempts after the first failure. */
 export function cloverRetryDelaysS(): number[] {
   const raw = String(process.env.FOODHUB_CLOVER_RETRY_S ?? '30,120').trim();

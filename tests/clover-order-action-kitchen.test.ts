@@ -133,8 +133,7 @@ describe('scheduled direct DoorDash ticket ownership', () => {
   beforeEach(() => vi.stubEnv('FOODHUB_CLOVER_AUTOPRINT', 'on'));
 
   it.each(['register changed', 'store missing', 'receipt merchant missing', 'mapping row replaced', 'configured register changed'] as const)('releases once for review when %s', async (change) => {
-    const tagged = change === 'mapping row replaced' || change === 'configured register changed';
-    const { repo, order, store, timeline } = await linkedSchedule('doordash', tagged);
+    const { repo, order, store, timeline } = await linkedSchedule('doordash', true);
     if (change === 'register changed') await repo.updateStore(store.id, { cloverMerchantId: OTHER_REGISTER });
     if (change === 'store missing' || change === 'mapping row replaced') await repo.deleteStore(store.id);
     if (change === 'receipt merchant missing') await repo.patchOrder(order.id, { ...timeline, posMerchantId: undefined });

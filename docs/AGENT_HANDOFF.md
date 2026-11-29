@@ -1,6 +1,6 @@
 ## 2026-11-28 — Vérifier la caisse avant l’impression DoorDash planifiée
 
-Le planificateur vérifie la cuisine du reçu DoorDash direct et compare sa caisse enregistrée à la caisse effective de la liaison actuelle. Les commandes portant une empreinte vérifient aussi l’identité et la configuration de la liaison d’origine. Le contrôle se répète juste avant chaque requête d’impression après le chargement des accès Clover. Un changement de liaison libère la commande dans sa cuisine d’origine avec une erreur d’impression et un message de revue. Les autres parcours d’impression gardent leurs règles.
+Pour une réception DoorDash directe qui conserve une empreinte, le planificateur vérifie la cuisine du reçu et compare sa caisse enregistrée à la caisse effective de la liaison actuelle. L’empreinte vérifie aussi l’identité et la configuration de la liaison d’origine. Le contrôle se répète juste avant chaque requête d’impression après le chargement des accès Clover. Un changement de liaison libère la commande dans sa cuisine d’origine avec une erreur d’impression et un message de revue. Une commande ancienne sans empreinte garde sa règle d’impression à la caisse attestée après un changement de caisse dans la même cuisine.
 
 Les essais locaux utilisent Clover simulé. Un retour à la version servie `cab173a` rétablit le planificateur qui compare seulement la cuisine pour les reçus déjà liés. Cette protection de l’impression planifiée est distincte du format de repli des reprises de création dans #265.
 

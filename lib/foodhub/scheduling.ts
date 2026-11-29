@@ -69,7 +69,7 @@ async function matchesScheduledDoorDashRegister(order: StoredOrder, store: Chann
   const register = store.cloverMerchantId || await defaultCloverMerchant();
   if (register !== receiptMerchant) return false;
   const savedRoute = order.timeline?.doorDashIntakeRoute;
-  return !savedRoute || doorDashRouteFingerprint(store, register) === savedRoute;
+  return Boolean(savedRoute && doorDashRouteFingerprint(store, register) === savedRoute);
 }
 
 /** Housekeeping: print the kitchen ticket of every scheduled order whose fire time has come. */
@@ -90,9 +90,9 @@ export async function fireDueScheduled(now = Date.now()): Promise<number> {
     let printedAt: string | undefined;
     let printError: string | undefined;
     const autoPrint = cloverAutoPrintEnabled();
-    const directDoorDashPrint = Boolean(o.posOrderId) && autoPrint && isDirectDoorDashOrder(o);
-    const routeError = directDoorDashPrint ? DOORDASH_SCHEDULED_PRINT_REVIEW : CLOVER_REPRINT_KITCHEN_CHANGED;
-    let mappingChanged = Boolean(o.posOrderId) && autoPrint && (directDoorDashPrint
+    const verifyDoorDashPrint = Boolean(o.posOrderId && o.timeline?.doorDashIntakeRoute) && autoPrint && isDirectDoorDashOrder(o);
+    const routeError = verifyDoorDashPrint ? DOORDASH_SCHEDULED_PRINT_REVIEW : CLOVER_REPRINT_KITCHEN_CHANGED;
+    let mappingChanged = Boolean(o.posOrderId) && autoPrint && (verifyDoorDashPrint
       ? !await matchesScheduledDoorDashRegister(o, store) : cloverKitchenChanged(o, store));
     const attempts = (o.timeline?.printAttempts ?? 0) + 1;
     if (mappingChanged) {
@@ -101,7 +101,7 @@ export async function fireDueScheduled(now = Date.now()): Promise<number> {
     } else if (o.posOrderId && autoPrint) {
       const blocked: { reason?: 'stale_order' | 'route_changed' } = {};
       const p = await printKitchenTicket(o.posOrderId, o.timeline?.posMerchantId ?? store?.cloverMerchantId, o.locationCode,
-        directDoorDashPrint ? async (merchantId) => {
+        verifyDoorDashPrint ? async (merchantId) => {
           const fresh = await repo.getOrder(o.id).catch(() => null);
           if (!fresh || !canFireScheduled(fresh, now) || !isDirectDoorDashOrder(fresh)
             || fresh.posOrderId !== o.posOrderId || fresh.locationCode !== o.locationCode

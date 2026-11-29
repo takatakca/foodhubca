@@ -2,6 +2,7 @@ import type { OutboxEntry } from './index';
 
 export const CALL_STATUSES = ['queued', 'ringing', 'in-progress', 'completed', 'busy', 'failed', 'no-answer', 'canceled'] as const;
 export type CallStatus = typeof CALL_STATUSES[number];
+export type WatchtowerCallReceipt = Pick<OutboxEntry, 'id' | 'at' | 'to'>;
 
 const WATCHTOWER_CALL_PURPOSES = new Set(['alert', 'alert_kitchen', 'alert_shared_screen', 'alert_owner', 'alert_support']);
 

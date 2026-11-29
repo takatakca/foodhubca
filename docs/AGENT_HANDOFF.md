@@ -1,3 +1,11 @@
+## 2026-11-28 — Lecture des horaires et relève d’une tablette hors ligne
+
+Quand la lecture des horaires échoue, Watchtower conserve l’incident de tablette hors ligne et ses réservations. Un signal récent de la même tablette dans la cuisine d’origine ou une désactivation explicite de la cuisine peut toujours fermer l’incident. Les horaires par défaut restent utilisables après une lecture réussie sans horaire configuré.
+
+Le rejeu avec téléphonie simulée maintient le même incident et son reçu d’appel après rétablissement des horaires en plein service de nuit. Une lecture échouée pendant les heures par défaut ne crée pas d’incident pour une cuisine dont l’horaire est inconnu. Le résultat de l’appel marchand reste suivi dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Mise en pause pendant la réservation d’un palier Watchtower
 
 Watchtower restitue une réservation dont la vérification finale constate que l’opérateur a mis en sourdine ou pris en charge l’incident avant toute demande téléphonique ou SMS. La prochaine détection admissible peut reprendre le même palier. La libération et la clôture comparent la réservation exacte, y compris après un retour incertain de la base. Les réservations anciennes restent lisibles et celles des demandes déjà parties conservent leurs reçus et leur déduplication.

@@ -140,9 +140,10 @@ const CALL_STATUS_LABELS: Record<CallStatus, [fr: string, en: string]> = {
   canceled: ['Appel annulé', 'Call canceled'],
 };
 
-function CallStatusCheck({ id }: { id: string }) {
-  const { t } = useI18n();
-  const [status, setStatus] = useState<CallStatus | 'unavailable' | null>(null);
+function CallStatusCheck({ id, outcome }: { id: string; outcome?: WatchtowerCallReceipt['outcome'] }) {
+  const { t, loc } = useI18n();
+  const [observedStatus, setStatus] = useState<CallStatus | 'unavailable' | null>(null);
+  const status = outcome?.status ?? observedStatus;
   const [busy, setBusy] = useState(false);
 
   async function check() {
@@ -159,10 +160,13 @@ function CallStatusCheck({ id }: { id: string }) {
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button variant="outline" size="sm" loading={busy} onClick={check}>{t('Vérifier l’appel', 'Check call status')}</Button>
+      {!outcome && <Button variant="outline" size="sm" loading={busy} onClick={check}>{t('Vérifier l’appel', 'Check call status')}</Button>}
       <span role="status" className="text-small text-ink-3">
         {status === 'unavailable' ? t('État indisponible', 'Status unavailable') : status ? t(...CALL_STATUS_LABELS[status]) : null}
       </span>
+      {outcome && <time dateTime={outcome.verifiedAt} className="text-small text-ink-3">
+        {t('Vérifié le', 'Verified on')} {new Date(outcome.verifiedAt).toLocaleString(loc, { dateStyle: 'short', timeStyle: 'short' })}
+      </time>}
     </div>
   );
 }
@@ -322,7 +326,7 @@ function IncidentCallReceipts({ incidentId }: { incidentId: string }) {
               <li key={receipt.id} className="text-small flex flex-wrap items-center gap-2">
                 <time dateTime={receipt.at} className="num text-ink-3">{new Date(receipt.at).toLocaleString(loc, { dateStyle: 'short', timeStyle: 'medium' })}</time>
                 <span className="font-mono">{receipt.to}</span>
-                <CallStatusCheck id={receipt.id} />
+                <CallStatusCheck id={receipt.id} outcome={receipt.outcome} />
               </li>
             ))}
           </ul>

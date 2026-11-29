@@ -1,3 +1,11 @@
+## 2026-11-28 — Issue terminale d’un appel Watchtower
+
+Le bouton de vérification du propriétaire relit un appel accepté chez Twilio au moyen de son reçu. Un résultat terminal vérifié est conservé avec l’heure de vérification sur la liaison exacte du reçu et de l’incident. Le reçu masqué peut ensuite afficher cette preuve après un redémarrage sans consulter Twilio. Les réponses en cours continuent à être vérifiées sur demande. L’indication d’appel terminé garde la mention que la réponse humaine reste à vérifier. Le repli continue à lire les reçus d’origine.
+
+Sur `fa16071`, trois assertions reproduisent la perte de preuve durable et le changement de reçu pendant la vérification. Le correctif passe 161 essais ciblés en simulation, dont la lecture sans clés Twilio, les vérifications concurrentes et la réponse perdue après l’écriture. Le résultat de l’appel marchand reste suivi dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Réception Uber interrompue après le premier enregistrement
 
 La première écriture d’une commande trouvée par le relevé Uber conserve une empreinte de la liaison qui l’a reçue. Si Uber la liste encore après 90 secondes et que la même liaison est admissible, un passage peut signaler dans la commande et le rapport propriétaire que la remise à Clover reste à vérifier. La commande d’origine garde sa cuisine, sa date et son historique. Le marqueur et un événement unique survivent aux rejeux. Un avis tardif pour la même commande signalée ne relance pas la remise automatiquement. L’état d’envoi incertain ne programme aucun essai et reste interprétable par la version de repli. Une reprise manuelle vérifie d’abord si le reçu existe sur la caisse.

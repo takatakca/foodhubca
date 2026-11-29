@@ -78,6 +78,74 @@ it('finds the exact incident receipt beyond the global history and only reads it
   const status = await getCallStatus(request(`/call-status?id=${oldReceiptId}`), undefined);
   expect(await status.json()).toEqual({ ok: true, status: 'no-answer' });
   expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${twilio}/2010-04-01/Accounts/${account}/Calls/${sid}.json`, expect.objectContaining({ method: 'GET' }));
+
+  vi.stubEnv('TWILIO_AUTH_TOKEN', undefined);
+  expect(await (await receiptsRequest()).json()).toEqual({ ok: true, receipts: [{
+    id: oldReceiptId, at: oldTime, to: '+1••••••0124',
+    outcome: { status: 'no-answer', verifiedAt: expect.any(String) },
+  }] });
+  expect(await (await getCallStatus(request(`/call-status?id=${oldReceiptId}`), undefined)).json()).toEqual({ ok: true, status: 'no-answer' });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it('keeps pending replies live and stores one terminal observation for concurrent checks', async () => {
+  const repo = getRepo();
+  await repo.putDocs(OUTBOX, [callReceipt(oldReceiptId, incidentId)]);
+  const check = () => getCallStatus(request(`/call-status?id=${oldReceiptId}`), undefined);
+  fetchMock.mockResolvedValueOnce(Response.json({ sid, status: 'ringing' }));
+  expect(await (await check()).json()).toEqual({ ok: true, status: 'ringing' });
+  expect(await (await receiptsRequest()).json()).toEqual({ ok: true, receipts: [{ id: oldReceiptId, at: oldTime, to: '+1••••••0124' }] });
+
+  fetchMock.mockImplementation(async () => Response.json({ sid, status: 'completed' }));
+  const checks = await Promise.all([check(), check()]);
+  for (const response of checks) expect(await response.json()).toEqual({ ok: true, status: 'completed' });
+  const history = await (await receiptsRequest()).json();
+  expect(history.receipts).toEqual([{ id: oldReceiptId, at: oldTime, to: '+1••••••0124', outcome: {
+    status: 'completed', verifiedAt: expect.any(String),
+  } }]);
+  const proofs = await repo.listDocs('watchtower_call_outcomes');
+  expect(proofs.map(({ data }) => data)).toEqual([history.receipts[0].outcome]);
+  const count = fetchMock.mock.calls.length;
+  expect(await (await check()).json()).toEqual({ ok: true, status: 'completed' });
+  expect(await (await receiptsRequest()).json()).toEqual(history);
+  expect(fetchMock).toHaveBeenCalledTimes(count);
+});
+
+it('does not attach a terminal reply to a receipt that changed during or after verification', async () => {
+  const repo = getRepo();
+  const original = callReceipt(oldReceiptId, incidentId);
+  const replacement = callReceipt(oldReceiptId, incidentId, { ref: otherSid, to: '+15145550125' });
+  await repo.putDocs(OUTBOX, [original]);
+  const check = () => getCallStatus(request(`/call-status?id=${oldReceiptId}`), undefined);
+  fetchMock.mockImplementationOnce(async () => {
+    await repo.putDocs(OUTBOX, [replacement]);
+    return Response.json({ sid, status: 'no-answer' });
+  });
+  expect((await check()).status).toBe(502);
+  expect((await (await receiptsRequest()).json()).receipts[0]).not.toHaveProperty('outcome');
+
+  fetchMock.mockResolvedValueOnce(Response.json({ sid: otherSid, status: 'busy' }));
+  expect(await (await check()).json()).toEqual({ ok: true, status: 'busy' });
+  expect((await (await receiptsRequest()).json()).receipts[0].outcome.status).toBe('busy');
+  await repo.putDocs(OUTBOX, [original]);
+  expect((await (await receiptsRequest()).json()).receipts[0]).not.toHaveProperty('outcome');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it('can reread terminal proof after a lost write response', async () => {
+  const repo = getRepo();
+  await repo.putDocs(OUTBOX, [callReceipt(oldReceiptId, incidentId)]);
+  const insert = repo.insertDocIfAbsent.bind(repo);
+  vi.spyOn(repo, 'insertDocIfAbsent').mockImplementationOnce(async (collection, proof) => {
+    await insert(collection, proof);
+    throw new Error('Fixture interrupted proof write response');
+  });
+  fetchMock.mockResolvedValueOnce(Response.json({ sid, status: 'failed' }));
+  const check = () => getCallStatus(request(`/call-status?id=${oldReceiptId}`), undefined);
+  expect(await (await check()).json()).toEqual({ ok: true, status: 'failed' });
+  expect(await (await check()).json()).toEqual({ ok: true, status: 'failed' });
+  expect((await (await receiptsRequest()).json()).receipts[0].outcome.status).toBe('failed');
+  expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
 it('denies anonymous, manager, scoped owner and tablet sessions before reading receipts', async () => {

@@ -9,6 +9,7 @@ import { getRepo } from '../lib/foodhub/repo';
 
 const MID = 'TESTMERCH0002'; // made-up merchant ID (public repository)
 const OTHER_MID = 'TESTMERCH0003';
+const FOREIGN_RECEIPT_MERCHANT = 'TESTMERCH0004';
 const BASE = 'https://clover.example.test';
 const realFetch = globalThis.fetch;
 let cloverOrders: any[] = [];
@@ -195,6 +196,52 @@ describe('platform orders received through Clover', () => {
       },
     });
     expect(rows[0].timeline?.completedAt).toEqual(status === 'completed' ? expect.any(String) : undefined);
+    expect((await repo.listEvents(rows[0].id)).filter((event) => event.type === 'via_clover')).toEqual([
+      expect.objectContaining({ detail: expect.objectContaining({ cloverOrderId: 'DDNATIVE-INTERRUPTED' }) }),
+    ]);
+  });
+
+  it.each([false, true])('recovers receipt evidence after an event error (already saved: %s)', async (alreadySaved) => {
+    const now = Date.now();
+    const repo = getRepo();
+    const addEvent = repo.addEvent.bind(repo);
+    const posOrderId = 'DDNATIVE-RECEIPT-EVENT';
+    cloverOrders = [cloverOrder(posOrderId, now - 10 * min)];
+    const interrupted = vi.spyOn(repo, 'addEvent').mockImplementationOnce(async (...args) => {
+      if (alreadySaved) await addEvent(...args);
+      throw new Error('Receipt event storage unavailable');
+    });
+    try {
+      const first = await importCloverPlatformOrders(MID, { now });
+      expect(first.error).toBe('Receipt event storage unavailable');
+      expect.soft(first.posOrderIds).toEqual([posOrderId]);
+    } finally {
+      interrupted.mockRestore();
+    }
+
+    const order = (await repo.findOrder('doordash', `clover-${posOrderId}`))!;
+    expect(order).toMatchObject({ posOrderId, viaPos: 'clover' });
+    expect(await repo.listEvents(order.id)).toHaveLength(Number(alreadySaved));
+    let attempts = 0;
+    let release!: () => void;
+    const bothWriting = new Promise<void>((resolve) => { release = resolve; });
+    // Both retries must pass the event read before either one inserts the previously missing event.
+    const concurrent = vi.spyOn(repo, 'addEvent').mockImplementation(async (...args) => {
+      if (++attempts === 2) release();
+      await bothWriting;
+      await addEvent(...args);
+    });
+    try {
+      const replays = await Promise.all(Array.from({ length: 2 }, () => importCloverPlatformOrders(MID, { now: now + min })));
+      expect(replays.every((replay) => !replay.error && replay.imported === 0)).toBe(true);
+      expect(attempts).toBe(alreadySaved ? 0 : 2);
+    } finally {
+      concurrent.mockRestore();
+    }
+    expect(await repo.listOrders()).toHaveLength(1);
+    expect((await repo.listEvents(order.id)).filter((event) => event.type === 'via_clover')).toEqual([
+      expect.objectContaining({ detail: expect.objectContaining({ cloverOrderId: posOrderId }) }),
+    ]);
   });
 
   it('excludes a Clover receipt recovered as a duplicate from the same sales report', async () => {
@@ -218,7 +265,38 @@ describe('platform orders received through Clover', () => {
 
     const order = await repo.findOrder('doordash', `clover-${posOrderId}`);
     expect(order).toMatchObject({ status: 'accepted', viaPos: 'clover', posOrderId });
-    expect(await repo.listEvents(order!.id)).toEqual([]);
+    expect(await repo.listEvents(order!.id)).toEqual([
+      expect.objectContaining({ type: 'via_clover', detail: expect.objectContaining({ cloverOrderId: posOrderId }) }),
+    ]);
+  });
+
+  it.each([
+    { name: 'a historical event', storeId: 'fixture-store', savedEvent: true, result: 1 },
+    { name: 'a historical receipt with no event', storeId: `clover:${MID}`, result: 1 },
+    { name: 'a historical receipt without a saved merchant', storeId: 'fixture-store', result: 0 },
+    { name: 'an earlier receipt with the same ID', storeId: `clover:${MID}`, placedOffset: min, result: 0 },
+    { name: 'another register in the stored receipt', storeId: 'fixture-store', merchant: FOREIGN_RECEIPT_MERCHANT, result: 0 },
+    { name: 'another register in the historical store ID', storeId: `clover:${FOREIGN_RECEIPT_MERCHANT}`, result: 0 },
+  ])('checks the saved receipt identity for $name', async ({ storeId, savedEvent, merchant, placedOffset = 0, result }) => {
+    const now = Date.now();
+    const createdTime = now - 10 * min;
+    const repo = getRepo();
+    const posOrderId = 'DDNATIVE-REPLAY-IDENTITY';
+    cloverOrders = [cloverOrder(posOrderId, createdTime)];
+    const { order } = await repo.insertOrderIfNew({
+      channel: 'doordash', marketplace: 'doordash', externalOrderId: `clover-${posOrderId}`, channelStoreId: storeId,
+      fulfillment: 'delivery', placedAt: new Date(createdTime - placedOffset).toISOString(), currency: 'CAD',
+      subtotal: 10, tax: 0, deliveryFee: 0, tip: 0, discount: 0, total: 10, lines: [], viaPos: 'clover',
+      raw: { cloverOrderId: posOrderId, cloverMerchantId: merchant },
+    }, { status: 'accepted', posOrderId });
+    if (savedEvent) await repo.addEvent(order.id, 'via_clover', { cloverOrderId: posOrderId });
+
+    const oldEvents = await repo.listEvents(order.id);
+    expect(await importCloverPlatformOrders(MID, { now })).toMatchObject({ imported: 0 });
+    const events = await repo.listEvents(order.id);
+    expect(events).toHaveLength(result);
+    if (savedEvent) expect(events).toEqual(oldEvents);
+    expect(await repo.getOrder(order.id)).toEqual(order);
   });
 
   it('resumes a bounded window across the page budget without losing orders sharing the same creation time', async () => {

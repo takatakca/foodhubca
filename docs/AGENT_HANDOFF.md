@@ -1,3 +1,11 @@
+## 2026-11-28 — Preuve de réception des commandes importées de Clover
+
+Quand la commande native est déjà enregistrée mais que l’écriture de son événement `via_clover` a été interrompue, la reprise de la page vérifie la référence Clover, l’horodatage et le marchand conservé dans le reçu ou dans l’identifiant de magasin Clover. Un reçu historique dont le marchand est inconnu reste à rapprocher. L’événement existe une seule fois, y compris après une réponse d’écriture perdue ou deux passages simultanés. La reprise conserve les événements historiques et la cuisine enregistrée. La preuve récupérée atteste la lecture du reçu Clover. La remise ou l’impression en cuisine reste à vérifier dans [#46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7246842493).
+
+Le correctif utilise la clé de l’événement déjà présente en base. Il reprend les reçus dans la fenêtre d’import courante. Les pages déjà clôturées demandent un rapprochement distinct.
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Lecture des horaires et relève d’une tablette hors ligne
 
 Quand la lecture des horaires échoue, Watchtower conserve l’incident de tablette hors ligne et ses réservations. Un signal récent de la même tablette dans la cuisine d’origine ou une désactivation explicite de la cuisine peut toujours fermer l’incident. Les horaires par défaut restent utilisables après une lecture réussie sans horaire configuré.

@@ -201,6 +201,26 @@ function confirmedOtherKitchen(order: StoredOrder, receivingStore: ChannelStore 
     && !menuChangesRefused(receivingStore));
 }
 
+function matchesNativeReceipt(order: StoredOrder, id: string, merchantId: string, created: number): boolean {
+  const raw = order.raw as { cloverOrderId?: string; cloverMerchantId?: string } | null;
+  if (order.viaPos !== 'clover' || order.posOrderId !== id || order.externalOrderId !== `clover-${id}`
+    || raw?.cloverOrderId !== id || Date.parse(order.placedAt) !== created) return false;
+  const savedMerchant = raw.cloverMerchantId ?? order.timeline?.posMerchantId;
+  // A historical mapped store may have moved. Only a saved receipt or merchant-scoped store ID proves its origin.
+  return savedMerchant === undefined ? order.channelStoreId === `clover:${merchantId}` : savedMerchant === merchantId;
+}
+
+async function recordNativeReceipt(order: StoredOrder, id: string, isNew: boolean, brandNote = order.brandName ? '' : ' Brand not known.') {
+  const repo = getRepo();
+  if (!isNew && (await repo.listEvents(order.id)).some((event) => event.type === 'via_clover' && event.detail?.cloverOrderId === id)) return;
+  const platform = CHANNEL_LABELS[order.channel];
+  // This event is unique to this order. Its stable primary key also covers overlapping imports.
+  await repo.addEvent(order.id, 'via_clover', {
+    message: `Received in Clover through Clover's own ${platform} integration — Food Hub only follows it (nothing is sent to ${platform} or Clover).${brandNote}`,
+    cloverOrderId: id,
+  }, order.id);
+}
+
 /**
  * Reads the Clover orders created since the last run, keeps the ones a delivery platform created through Clover's
  * own integration, and records them in Food Hub (read-only, "via Clover"). Returns their Clover order ids so the
@@ -228,6 +248,13 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
   // Match our full scoped screen title when the Clover ID was lost. Older orders still use platform and visible code.
   const recent = await repo.listOrders({ since: new Date(since - 3 * 24 * 3600_000).toISOString(), limit: 5000 });
   const known = opts.knownPosOrderIds ?? new Set(recent.map((o) => o.posOrderId).filter(Boolean) as string[]);
+  const nativeOrders = new Map<string, StoredOrder[]>();
+  for (const order of recent) {
+    if (order.viaPos !== 'clover' || !order.posOrderId) continue;
+    const matches = nativeOrders.get(order.posOrderId);
+    if (matches) matches.push(order);
+    else nativeOrders.set(order.posOrderId, [order]);
+  }
   const ownScreenTitles = new Set<string>();
   const ownOrderCodes = new Map<string, StoredOrder[]>();
   for (const order of recent) {
@@ -278,7 +305,12 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
       for (const co of overlap ? rows.slice(1) : rows) {
         const id = String(co?.id ?? '');
         const created = Number(co?.createdTime) || 0;
-        if (!id || created > until || known.has(id)) continue;
+        if (!id || created > until) continue;
+        if (known.has(id)) {
+          const matches = nativeOrders.get(id)?.filter((order) => matchesNativeReceipt(order, id, mid, created));
+          if (matches?.length === 1) await recordNativeReceipt(matches[0], id, false);
+          continue;
+        }
         const channel = detectPlatform(co, orderTypes.labels, tenders.labels);
         const payments: any[] = co?.payments?.elements ?? [];
         if (!channel) {
@@ -321,7 +353,7 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
           total: co?.total != null ? fromCents(Number(co.total)) : subtotal,
           notes: co?.note ? String(co.note).slice(0, 500) : undefined,
           lines,
-          raw: { cloverOrderId: id, title: co?.title ?? null, orderType: label || null, state: co?.state ?? null },
+          raw: { cloverOrderId: id, cloverMerchantId: mid, title: co?.title ?? null, orderType: label || null, state: co?.state ?? null },
           viaPos: 'clover',
           locationCode: location,
           createdAt: new Date(created || now).toISOString(),
@@ -335,18 +367,19 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
           timeline: { acceptedAt: n.placedAt, acceptedBy: 'clover', seenAt, seenBy: 'Clover', ...(fresh ? {} : { completedAt: seenAt }) },
         });
         known.add(id);
+        // Exclude a persisted import from in-store sales even if the evidence write needs a retry.
+        if (order.viaPos === 'clover' && order.posOrderId === id) out.posOrderIds.push(id);
         if (!isNew) {
           out.skipped++;
-          // The sales snapshot can predate an insert whose committed row was recovered.
-          if (order.viaPos === 'clover' && order.posOrderId === id) out.posOrderIds.push(id);
+          if (matchesNativeReceipt(order, id, mid, created)) await recordNativeReceipt(order, id, false);
           continue;
         }
-        await repo.addEvent(order.id, 'via_clover', { message: `Received in Clover through Clover's own ${CHANNEL_LABELS[channel]} integration — Food Hub only follows it (nothing is sent to ${CHANNEL_LABELS[channel]} or Clover).${store ? '' : ` Brand not known: ${candidates.length} ${CHANNEL_LABELS[channel]} stores use this Clover and the order does not name one.`}`, cloverOrderId: id });
+        const brandNote = store ? '' : ` Brand not known: ${candidates.length} ${CHANNEL_LABELS[channel]} stores use this Clover and the order does not name one.`;
+        await recordNativeReceipt(order, id, true, brandNote);
         await noteLastOrder(channel, n.placedAt);
         // Only for a kitchen whose invoices go through Takatak MEV (sevOfRecord qcmev); the Clover MEV app otherwise.
         await mevOnOrderChange(order);
         out.imported++;
-        out.posOrderIds.push(id);
       }
       if (retryPage) {
         out.error = 'Clover platform labels are unavailable. The current order page will be retried.';

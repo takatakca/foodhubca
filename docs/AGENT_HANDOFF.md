@@ -1,3 +1,11 @@
+## 2026-11-29 — Reprendre un appel d’écran avant envoi
+
+Le Watchtower normalise le numéro commun et le numéro de cuisine avant de réserver le premier appel d’écran ou de tablette. Une ancienne valeur invalide garde l’appel en attente jusqu’à ce qu’un numéro valide soit disponible. Les réservations déjà enregistrées conservent leurs règles de déduplication.
+
+Au palier propriétaire, une lecture de profil indisponible garde les autres contacts et le soutien admissibles. Si aucun envoi du palier n’a commencé, le Watchtower restitue sa réservation et peut reprendre au passage suivant. Une demande qui a commencé conserve sa réservation et son reçu. Quatre régressions reproduisent les deux écarts sur `58cbce3` avec fournisseurs simulés. La réception physique et l’issue d’un appel relèvent toujours de la checklist. [#46](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé Codex @ cloud · 2026-11-29
+
 ## 2026-11-28 — Rapprochement privé des cuisines Uber
 
 La vue de rapprochement garde la cuisine du registre historique à côté de la liaison enregistrée et de l’adresse actuelle d’Uber. Le même dossier conserve son écart historique quand Uber refuse la lecture, renvoie une adresse non rapprochée ou confirme la cuisine enregistrée. L’adresse rapprochée garde sa règle de suggestion. La portée des cuisines, les autorisations et les mutations de liaison suivent leurs règles existantes. Le contrôle du gestionnaire et des webhooks demande toujours une commande de test pour établir la réception en cuisine.

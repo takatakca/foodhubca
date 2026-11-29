@@ -1722,6 +1722,76 @@ describe('Screen relay alerts without a console open', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it.each(['before reserving the destination', 'after reserving the destination'])(
+    'retries the unstarted owner call stage when the profile is unavailable %s', async (when) => {
+      const { incident, tick } = await openScreenIncident(offlineScreen);
+      await saveWatchSettings({ callAfterMin: 2, ownerAfterMin: 3, supportPhones: [] }, OWNER);
+      await tick(1);
+      await tick(2);
+      expect(await getIncident(incident.id)).toMatchObject({ level: 2 });
+      const repo = getRepo();
+      const phone = '+15145550128';
+      const owner = await repo.saveUser({ username: 'stage-three-voice-owner', name: 'Voice-only owner', role: 'owner',
+        locations: [KITCHEN], active: true, phone, prefs: { onDuty: true, alertSms: false, alertCall: true } });
+      const stageKey = `watch:screen-stage:${incident.id}:3`;
+      const voiceKey = `watch:screen-voice:${incident.id}:${createHash('sha256').update(phone).digest('hex')}`;
+      const targetRead = when.startsWith('before') ? 1 : 2;
+      const getUser = repo.getUser.bind(repo);
+      let reads = 0;
+      const read = vi.spyOn(repo, 'getUser').mockImplementation(async (username) => {
+        if (username === owner.username && ++reads === targetRead) throw new Error('Temporary profile read failure');
+        return getUser(username);
+      });
+      fetchMock.mockResolvedValue(Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+      try {
+        await tick(3);
+        expect(reads).toBe(targetRead);
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(await getIncident(incident.id)).toMatchObject({ level: 2 });
+        expect(await repo.getKv(stageKey)).toBeNull();
+        expect(await repo.getKv(voiceKey)).toBeNull();
+      } finally {
+        read.mockRestore();
+      }
+      await tick(4);
+      await tick(5);
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${CALLS}.json`, expect.objectContaining({ method: 'POST' }));
+      expect(new URLSearchParams(String(fetchMock.mock.calls[0][1]?.body)).get('To')).toBe(phone);
+      expect(await getIncident(incident.id)).toMatchObject({ level: 3, locationCode: KITCHEN });
+      expect(await repo.getKv(stageKey)).toMatchObject({ settled: true });
+      expect(await readOutbox()).toMatchObject([{ incidentId: incident.id, purpose: 'alert_owner', ok: true, ref: CALL_SID }]);
+    },
+  );
+
+  it('keeps the owner stage settled when support is reached after an unreadable voice-only owner', async () => {
+    const { incident, tick } = await openScreenIncident(offlineScreen);
+    await saveWatchSettings({ callAfterMin: 2, ownerAfterMin: 3, supportPhones: [] }, OWNER);
+    await tick(1);
+    await tick(2);
+    const repo = getRepo();
+    const owner = await repo.saveUser({ username: 'unreadable-stage-three-owner', name: 'Voice-only owner', role: 'owner',
+      locations: [KITCHEN], active: true, phone: '+15145550128', prefs: { onDuty: true, alertSms: false, alertCall: true } });
+    await saveWatchSettings({ supportPhones: [KITCHEN_PHONE] }, OWNER);
+    const getUser = repo.getUser.bind(repo);
+    const read = vi.spyOn(repo, 'getUser').mockImplementation(async (username) => {
+      if (username === owner.username) throw new Error('Temporary profile read failure');
+      return getUser(username);
+    });
+    fetchMock.mockResolvedValueOnce(Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+    try {
+      await tick(3);
+      expect(read).toHaveBeenCalledWith(owner.username);
+    } finally {
+      read.mockRestore();
+    }
+    await tick(4);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${CALLS}.json`, expect.objectContaining({ method: 'POST' }));
+    expect(new URLSearchParams(String(fetchMock.mock.calls[0][1]?.body)).get('To')).toBe(KITCHEN_PHONE);
+    expect(await getIncident(incident.id)).toMatchObject({ level: 3, locationCode: KITCHEN });
+    expect(await repo.getKv(`watch:screen-stage:${incident.id}:3`)).toMatchObject({ settled: true });
+    expect(await readOutbox()).toMatchObject([{ incidentId: incident.id, purpose: 'alert_support', ok: true, ref: CALL_SID }]);
+  });
+
   async function prepareManagerVoice(secondRole: 'manager' | 'owner' = 'manager') {
     const { incident, tick } = await openScreenIncident(offlineScreen);
     await saveWatchSettings({ callAfterMin: 2, ownerAfterMin: 30 }, OWNER);
@@ -2199,6 +2269,32 @@ describe('Screen relay alerts without a console open', () => {
     expect(await tick(2)).toMatchObject({ opened: 0, escalated: 0 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(await readOutbox()).toMatchObject([{ incidentId: incident.id, purpose: 'alert_kitchen', ok: true, ref: CALL_SID }]);
+  });
+
+  it.each([
+    { scenario: offlineScreen, source: 'alert_shared_screen', phone: SHARED_PHONE },
+    { scenario: { platform: 'doordash', kind: 'screen_waiting', detectedAt: 2 } as const, source: 'alert_kitchen', phone: KITCHEN_PHONE },
+  ])('waits for a valid first-call destination after a legacy invalid fallback ($source)', async ({ scenario, source, phone }) => {
+    const { incident, tick } = await openScreenIncident(scenario);
+    const repo = getRepo();
+    const location = { code: KITCHEN, name: 'Test kitchen', address: '', active: true };
+    await repo.setKv('catalog', { locations: [{ ...location, phone: 'legacy extension entry' }] });
+
+    await tick(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await repo.getKv(`watch:first-screen-call:${incident.id}`)).toBeNull();
+    expect(await getIncident(incident.id)).toMatchObject({ level: 1, screenFirstCallPending: true });
+    expect(await readOutbox()).toEqual([]);
+
+    if (source === 'alert_shared_screen') await saveWatchSettings({ screenAlertPhone: phone }, OWNER);
+    else await saveLocation({ ...location, phone });
+    fetchMock.mockResolvedValueOnce(Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+    await tick(2);
+    await tick(3);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${CALLS}.json`, expect.objectContaining({ method: 'POST' }));
+    expect(new URLSearchParams(String(fetchMock.mock.calls[0][1]?.body)).get('To')).toBe(phone);
+    expect((await getIncident(incident.id))?.screenFirstCallPending).toBeUndefined();
+    expect(await readOutbox()).toMatchObject([{ incidentId: incident.id, purpose: source, ok: true, ref: CALL_SID }]);
   });
 
   it('uses the owner’s newly saved shared number for the next screen without losing the first call receipt', async () => {

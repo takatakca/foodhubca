@@ -40,6 +40,10 @@ export interface OrderTimeline {
   posMerchantId?: string;
   /** A direct DoorDash order reached Clover and is still awaiting its automatic confirmation outcome. */
   doorDashAutoIntakePending?: true;
+  /** Fingerprint of the route at the first durable signed DoorDash intake. */
+  doorDashIntakeRoute?: string;
+  /** A guarded first Clover create may have reached its original register. */
+  doorDashCloverCreateStarted?: true;
   /** Route fingerprint recorded only when direct Uber polling first saved this order. */
   uberPollIntakeRoute?: string;
   /** A later poll found no confirmed Clover outcome for that same intake. */

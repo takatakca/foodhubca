@@ -1,3 +1,11 @@
+## 2026-11-28 — Tablette hors ligne entre deux services
+
+Quand une cuisine ferme et que la même tablette reste hors ligne, Watchtower conserve l’incident, son palier et les réservations d’appel. La relève téléphonique attend la reprise du service. Une désactivation de la règle, la révocation d’une tablette ou sa réaffectation ferme l’incident d’origine quand son état peut être établi.
+
+Un nouveau signal signé de la tablette dans sa cuisine confirme le retour, même si le signal a déjà cessé lors du prochain passage. Une perte consécutive ouvre un nouvel incident et garde le reçu du précédent. Les 171 essais ciblés utilisent une téléphonie simulée. La réception des appels et le retour de la tablette physique restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-11-28
+
 ## 2026-11-28 — Réception Uber interrompue après le premier enregistrement
 
 La première écriture d’une commande trouvée par le relevé Uber conserve une empreinte de la liaison qui l’a reçue. Si Uber la liste encore après 90 secondes et que la même liaison est admissible, un passage peut signaler dans la commande et le rapport propriétaire que la remise à Clover reste à vérifier. La commande d’origine garde sa cuisine, sa date et son historique. Le marqueur et un événement unique survivent aux rejeux. Un avis tardif pour la même commande signalée ne relance pas la remise automatiquement. L’état d’envoi incertain ne programme aucun essai et reste interprétable par la version de repli. Une reprise manuelle vérifie d’abord si le reçu existe sur la caisse.

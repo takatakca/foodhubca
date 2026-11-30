@@ -1,0 +1,37 @@
+name: Android WebView HTTP fixture
+
+on:
+  push:
+    branches: [test/android-webview-http-retry-20261130]
+    paths:
+      - .github/workflows/android-webview-lab.yml
+      - scripts/qa/android-webview-lab/**
+
+permissions:
+  contents: read
+
+jobs:
+  webview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      BASELINE_SHA: 711b4339480d6df8f63918007ddefc43d1504c0b
+      CANDIDATE_SHA: e04b0198432257a82c8aea68f49b45526da8f757
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Assemble both temporary debug APKs with confined test trust
+        run: |
+          git merge-base --is-ancestor "$BASELINE_SHA" "$CANDIDATE_SHA"
+          git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD
+          bash scripts/qa/android-webview-lab/build.sh "$PWD" "$RUNNER_TEMP/foodhub-webview-fixture" "$BASELINE_SHA" "$CANDIDATE_SHA"
+      - name: Run stock WebView against the local HTTPS fixture
+        run: bash scripts/qa/android-webview-lab/run.sh "$RUNNER_TEMP/foodhub-webview-fixture"

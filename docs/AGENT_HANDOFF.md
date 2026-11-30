@@ -1,3 +1,9 @@
+## 2026-11-30 — Essai de reprise Android sur branche de test
+
+La branche de test compare le code de la tablette sur `711b433` et `e04b019`. L’émulateur utilise deux APK debug temporaires qui joignent uniquement une cuisine factice sur l’adresse de boucle de l’hôte. Chaque exécution crée une autorité temporaire pour ces APK. Les traces Actions indiquent les versions du WebView et des APK, les requêtes GET et l’état de l’écran.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Reprendre la page de cuisine Android après une erreur HTTP temporaire
 
 La tablette utilisait déjà un rappel de dix secondes lorsque le WebView signalait une erreur de transport. Une réponse HTTP 503 à l’ouverture de la page suivait un autre rappel Android et pouvait laisser la page de cuisine sans nouveau chargement après le rétablissement du serveur. Le service natif interroge séparément la file d’impression. Le signal d’écran de la tablette reprend lorsque la page de cuisine est à nouveau chargée.

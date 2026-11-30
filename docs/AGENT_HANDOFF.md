@@ -1,3 +1,11 @@
+## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
+
+Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)
+
+Les 114 essais ciblés couvrent le refus au niveau de l’application une fois par passage, la conservation des derniers statuts, le jeton statique, les portées explicitement omises et la continuité de DoorDash et des magasins relayés. Les essais utilisent des fournisseurs fictifs. Les permissions accordées au compte, l’identité des cuisines et la réception de commandes restent à vérifier dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-29
+
 ## 2026-11-29 — Dernier avis de statut Skip daté
 
 Sur `cab173a`, un essai signé avec un magasin fictif a montré qu’un avis d’ouverture retardé pouvait effacer une mise hors ligne plus récente. Un second essai a reçu HTTP 400 pour le format JET Connect publié avec `restaurantID`, `status`, `reason` et `happenedAt`. Le changement accepte ce format et les avis historiques par service. Il confirme les avis valides en renvoyant le contenu reçu. Les avis documentés incomplets et les formats mélangés sont refusés avant toute mise à jour. [Schéma JET Connect](https://uk.api.just-eat.io/docs/openapi.yaml)

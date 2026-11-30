@@ -7,8 +7,8 @@ import type { ChannelStore, PlatformStatus } from '../lib/foodhub/types';
 const UBER_AUTH = 'https://uber-auth.example.test';
 const UBER_API = 'https://uber-api.example.test';
 const DOORDASH_API = 'https://doordash-api.example.test';
+const STORE_READ_SCOPE = 'eats.store';
 const EXPLICIT_SCOPE = 'eats.order eats.store';
-const DEFAULT_SCOPE = 'eats.order eats.store eats.store.status.write';
 const DIRECT_STORES = 8;
 const BEFORE_CHECK = '2025-01-01T12:00:00.000Z';
 const DOORDASH_STORE = 'test-doordash-store';
@@ -101,7 +101,7 @@ describe('Uber OAuth scope refusal in status sync', () => {
   it('uses one app token attempt per sync, preserves the saved states and retries next run', async () => {
     const failed = await runSync({ force: true, trigger: 'test-scope-refusal' });
     expect(failed.ran).toBe(true);
-    expect(tokenScopes).toEqual([EXPLICIT_SCOPE]);
+    expect(tokenScopes).toEqual([STORE_READ_SCOPE]);
     expect(uberReads).toEqual([]);
     expect(doordashReads).toEqual([DOORDASH_STORE]);
     expect(failed.report?.platformErrors?.uber_eats).toMatch(/invalid_scope/i);
@@ -118,18 +118,42 @@ describe('Uber OAuth scope refusal in status sync', () => {
     oauthError = () => null;
     const recovered = await runSync({ force: true, trigger: 'test-scope-recovered' });
     expect(recovered.ran).toBe(true);
-    expect(tokenScopes).toEqual([EXPLICIT_SCOPE, EXPLICIT_SCOPE]);
+    expect(tokenScopes).toEqual([STORE_READ_SCOPE, STORE_READ_SCOPE]);
     expect([...uberReads].sort()).toEqual(storesBefore.map((s) => s.channelStoreId).sort());
     expect(recovered.report?.platformErrors?.uber_eats).toBeUndefined();
     expect((await getRepo().getStore(storesBefore[0].id))).toMatchObject({ online: true, pausedUntil: null, meta: { platformStatus: { state: 'online' } } });
     expect(unexpected).toEqual([]);
   });
 
-  it('continues store reads if the existing narrower default fallback succeeds', async () => {
+  it('polls current Uber status with only the store scope when broader grants are refused', async () => {
     vi.stubEnv('UBER_OAUTH_SCOPE', undefined);
-    oauthError = (scope) => scope === DEFAULT_SCOPE ? 'invalid_scope' : null;
+    oauthError = (scope) => scope === STORE_READ_SCOPE ? null : 'invalid_scope';
     const result = await runSync({ force: true });
-    expect(tokenScopes).toEqual([DEFAULT_SCOPE, EXPLICIT_SCOPE]);
+    expect(tokenScopes).toEqual([STORE_READ_SCOPE]);
+    expect([...uberReads].sort()).toEqual(storesBefore.map((store) => store.channelStoreId).sort());
+    expect(result.report?.stores.find((row) => row.channelStoreId === RELAY_STORE)).toMatchObject({ polled: false, ok: true });
+    expect(doordashReads).toEqual([DOORDASH_STORE]);
+    expect(result.report?.platformErrors?.uber_eats).toBeUndefined();
+    expect(unexpected).toEqual([]);
+  });
+
+  it('does not request an intentionally omitted scope and keeps other sync paths running', async () => {
+    vi.stubEnv('UBER_OAUTH_SCOPE', 'eats.order');
+    const result = await runSync({ force: true });
+    expect(tokenScopes).toEqual([]);
+    expect(uberReads).toEqual([]);
+    expect(doordashReads).toEqual([DOORDASH_STORE]);
+    expect(result.report?.platformErrors?.uber_eats).toMatch(/UBER_OAUTH_SCOPE.*eats\.store/);
+    expect(result.report?.stores.find((row) => row.storeId === storesBefore[0].id)).toMatchObject({ state: 'paused', ok: false, changed: false });
+    expect(result.report?.stores.find((row) => row.channelStoreId === RELAY_STORE)).toMatchObject({ polled: false, ok: true });
+    expect(unexpected).toEqual([]);
+  });
+
+  it('keeps using the configured static token without an OAuth request', async () => {
+    vi.stubEnv('UBER_ACCESS_TOKEN', 'synthetic-static-token');
+    vi.stubEnv('UBER_OAUTH_SCOPE', 'eats.order');
+    const result = await runSync({ force: true });
+    expect(tokenScopes).toEqual([]);
     expect(uberReads).toHaveLength(DIRECT_STORES);
     expect(result.report?.platformErrors?.uber_eats).toBeUndefined();
     expect(unexpected).toEqual([]);
@@ -139,7 +163,7 @@ describe('Uber OAuth scope refusal in status sync', () => {
     oauthError = () => null;
     uberReadStatus = 400;
     const result = await runSync({ force: true });
-    expect(tokenScopes).toEqual([EXPLICIT_SCOPE]);
+    expect(tokenScopes).toEqual([STORE_READ_SCOPE]);
     expect(uberReads).toHaveLength(DIRECT_STORES);
     expect(result.report?.platformErrors?.uber_eats).toBeUndefined();
     expect(result.report?.stores.find((row) => row.storeId === storesBefore[0].id)).toMatchObject({ state: 'paused', ok: false, error: 'Uber status HTTP 400' });

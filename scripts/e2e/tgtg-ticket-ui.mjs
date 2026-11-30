@@ -24,8 +24,10 @@ export async function checkTgtgTicketUi(context, origin) {
       } } });
     });
     await page.goto(`${origin}/money/tgtg`);
-    await page.getByLabel('Prix client / sac ($)', { exact: true }).fill('5.99');
-    const submit = page.getByRole('button', { name: 'Sac remis : imprimer la facture', exact: true });
+    // The daily totals form has another price field with the same label.
+    const pickup = page.getByRole('heading', { name: 'Sac remis — facture au client', exact: true }).locator('xpath=../..');
+    await pickup.getByLabel('Prix client / sac ($)', { exact: true }).fill('5.99');
+    const submit = pickup.getByRole('button', { name: 'Sac remis : imprimer la facture', exact: true });
     await submit.press('Enter');
     const outcome = page.getByRole('status').filter({ hasText: 'La vente est enregistrée.' });
     const ticket = outcome.getByRole('link', { name: 'Ouvrir le billet de cette vente', exact: true });

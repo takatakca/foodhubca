@@ -1,3 +1,11 @@
+## 2026-11-30 — Lectures incomplètes dans le miroir Clover web
+
+Le miroir conserve une commande ouverte quand un détail Clover retourne un corps illisible ou une référence différente. La vérification de référence s’applique également après le repli d’expansion. Un HTTP 404, un événement DELETE et un remboursement de la commande correspondante continuent de mettre à jour le miroir. Une page de liste sans tableau de commandes produit une erreur et garde le curseur pour la prochaine lecture.
+
+Les essais simulés couvrent les deux chemins, interrogation périodique et notification, ainsi que les annulations et remboursements explicitement confirmés. Une cinquième page complète peut toujours laisser des commandes anciennes hors de la zone de recouvrement. La reprise paginée demande une validation du tri fournisseur et de la progression durable. La preuve marchande reste suivie dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

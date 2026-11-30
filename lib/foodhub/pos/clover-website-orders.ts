@@ -225,17 +225,17 @@ export async function labelMaps(mid: string, token: string): Promise<{ orderType
   return { orderTypes, tenders };
 }
 
-/** One Clover order: the object, null when Clover says it does not exist (deleted), undefined on any other answer. */
+/** Return the requested Clover order, null for a 404, or undefined when the answer cannot confirm either. */
 async function cloverOrder(mid: string, token: string, id: string): Promise<any | null | undefined> {
-  const r = await cloverGet(mid, token, `orders/${encodeURIComponent(id)}`, { expand: `${EXPAND},refunds` }).catch(() => null);
+  const path = `orders/${encodeURIComponent(id)}`;
+  let r = await cloverGet(mid, token, path, { expand: `${EXPAND},refunds` }).catch(() => null);
+  if (r?.status === 400) {
+    // Clover refused the nested expansion. Read the essentials before interpreting the answer.
+    r = await cloverGet(mid, token, path, { expand: 'lineItems,payments,orderType,refunds' }).catch(() => null);
+  }
   if (!r) return undefined;
   if (r.status === 404) return null;
-  if (r.status === 400) {
-    // Clover refused the nested expansion: read it again with the essentials only.
-    const r2 = await cloverGet(mid, token, `orders/${encodeURIComponent(id)}`, { expand: 'lineItems,payments,orderType,refunds' }).catch(() => null);
-    return r2 && r2.status >= 200 && r2.status < 300 ? r2.json : r2?.status === 404 ? null : undefined;
-  }
-  return r.status >= 200 && r.status < 300 ? r.json : undefined;
+  return r.status >= 200 && r.status < 300 && r.json?.id === id ? r.json : undefined;
 }
 
 /** Clover ids of the orders Food Hub created itself (platform orders, our own phone / website orders). */
@@ -419,8 +419,9 @@ export async function importCloverWebsiteOrders(mid: string, opts: { now?: numbe
         let r = await cloverGet(mid, token, 'orders', qs(EXPAND));
         if (r.status === 400) r = await cloverGet(mid, token, 'orders', qs('lineItems,payments,orderType'));
         if (r.status < 200 || r.status >= 300) throw new Error(`Clover orders HTTP ${r.status}`);
+        if (!Array.isArray(r.json?.elements)) throw new Error('Clover orders response is missing an elements array.');
         listed = true;
-        const rows: any[] = Array.isArray(r.json?.elements) ? r.json.elements : [];
+        const rows: any[] = r.json.elements;
         for (const co of rows) {
           const created = Number(co?.createdTime) || 0;
           if (!co?.id || created > until) continue;

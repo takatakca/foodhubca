@@ -363,6 +363,23 @@ describe('poller: Clover → Food Hub kitchen screen', () => {
     expect(posts()).toEqual([]);
   });
 
+  it('refreshes a known order while the incomplete scan retains its cursor', async () => {
+    const now = Date.now();
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    const initial = now - 10 * min;
+    const order = webOrder('OPEN-DURING-SCAN-FAILURE', now - 4 * min);
+    const repo = getRepo();
+    await repo.setKv(cursorKey, initial);
+    await upsertCloverOnlineOrder(MID, order, { now });
+    cloverOrders = [{ ...order, paymentState: 'REFUNDED' }];
+    mockOrderRead = (url) => url.pathname.endsWith('/orders') ? new Response('{', { status: 200 }) : undefined;
+
+    expect(await importCloverWebsiteOrders(MID, { now })).toMatchObject({ updated: 1, error: expect.stringContaining('elements') });
+    expect(await repo.getKv(cursorKey)).toBe(initial);
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toMatchObject({ status: 'cancelled' });
+    expect(posts()).toEqual([]);
+  });
+
   it.each([999, 1000])('uses the documented maximum for %i orders at one millisecond', async (count) => {
     const now = Date.now();
     const at = now - 10_001;

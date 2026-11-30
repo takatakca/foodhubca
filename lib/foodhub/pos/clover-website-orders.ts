@@ -506,9 +506,13 @@ export async function importCloverWebsiteOrders(mid: string, opts: { now?: numbe
   const token = await cloverToken(mid);
   if (!token) return { ...out, error: `No Clover API token for merchant ${mid}` };
   const now = opts.now ?? Date.now();
+  let listed = false;
   try {
-    let listed = await scanWebsiteOrders(mid, token, now, out);
-
+    listed = await scanWebsiteOrders(mid, token, now, out);
+  } catch (error) {
+    out.error = error instanceof Error ? error.message : String(error);
+  }
+  try {
     // Mirror: re-read the open ones. A 404 counts as "deleted in Clover" only when Clover answered the token this run.
     const open = (await listDirectOrders({ since: new Date(now - OPEN_WINDOW_MS).toISOString(), limit: 1000 }))
       .filter((o) => o.source === 'clover_online' && o.posMerchantId === mid && o.sourceRef && OPEN.includes(o.status));
@@ -531,7 +535,8 @@ export async function importCloverWebsiteOrders(mid: string, opts: { now?: numbe
     }
     return out;
   } catch (error) {
-    return { ...out, error: error instanceof Error ? error.message : String(error) };
+    const refreshError = error instanceof Error ? error.message : String(error);
+    return { ...out, error: out.error ? `${out.error} Open order refresh failed: ${refreshError}` : refreshError };
   }
 }
 

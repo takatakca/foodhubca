@@ -37,6 +37,7 @@ const picked = (pages) => (ONLY.length ? pages.filter((pg) => ONLY.some((w) => p
 const SHOTS = process.env.FOODHUB_A11Y_SCREENSHOTS ? path.resolve(process.env.FOODHUB_A11Y_SCREENSHOTS) : null;
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 const FAIL_IMPACTS = new Set(['serious', 'critical']);
+const NARROW_PHONE = { name: 'narrow', width: 320, height: 812 };
 const VIEWPORTS = [
   { name: 'phone', width: 375, height: 812 },
   { name: 'desktop', width: 1280, height: 800 },
@@ -159,6 +160,7 @@ try {
     { name: 'Orders board', path: '/orders', who: 'owner' },
     { name: 'Kitchen (dark theme)', path: '/kitchen', who: 'owner', kitchen: true },
     { name: 'Go-live', path: '/settings/go-live', who: 'owner' },
+    { name: 'Platform screens', path: '/stores/screens', who: 'owner', checkReflow: true, readyText: 'Aucun écran' },
     { name: 'Settings → Autopilot', path: '/settings/autopilot', who: 'owner' },
   ];
 
@@ -193,6 +195,7 @@ try {
     const page = await ctx.newPage();
     const res = await page.goto(`${APP}${pg.path}`, { waitUntil: 'load', timeout: 30000 });
     await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+    if (pg.readyText) await page.getByText(pg.readyText, { exact: true }).waitFor();
     await page.evaluate(() => Promise.race([
       Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))),
       new Promise((r) => setTimeout(r, 3000)),
@@ -219,10 +222,19 @@ try {
   // ---------------- axe-core scans ----------------
   const results = []; // { page, viewport, counts, failing }
   async function scanAll(pages) {
-  for (const vp of VIEWPORTS) {
+  for (const vp of [...VIEWPORTS, NARROW_PHONE]) {
+    const atThisSize = vp === NARROW_PHONE ? pages.filter((pg) => pg.checkReflow) : pages;
+    if (!atThisSize.length) continue;
     const ctx = contexts({ viewport: { width: vp.width, height: vp.height } });
-    for (const pg of pages) {
+    for (const pg of atThisSize) {
       const page = await open(await ctx.for(pg.who), pg);
+      if (pg.checkReflow) {
+        const { scrollWidth, clientWidth } = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          clientWidth: document.documentElement.clientWidth,
+        }));
+        if (scrollWidth > clientWidth) problems.push(`${pg.name} at ${vp.width}px: page scrolls horizontally (${scrollWidth}px wide)`);
+      }
       if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${vp.name}-${pg.who}${pg.path.replace(/[^a-z0-9]+/gi, '_')}.png`), fullPage: true });
       const moving = (await runningAnimations(page)).length; // context for the reduced-motion pass below
       const scan = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
@@ -326,7 +338,7 @@ New DoorDash order on a test store: ${alertUp ? 'received' : `NOT received (stor
     exitCode = 1;
     console.log(`\nAccessibility check FAILED: ${failingScans.length} page scan(s) with serious/critical violations, ${motionFails.length} reduced-motion check(s) failing, ${problems.length} page problem(s).`);
   } else {
-    console.log(`\nAccessibility check passed: ${results.length} scans (${results.length / VIEWPORTS.length} page states × ${VIEWPORTS.length} sizes), 0 serious/critical violations; reduced motion respected on ${motion.length} page checks (${MOTION_MODES.length} settings × ${VIEWPORTS.length} sizes).`);
+    console.log(`\nAccessibility check passed: ${results.length} scans (${new Set(results.map((result) => result.page)).size} distinct page states), 0 serious/critical violations; reduced motion respected on ${motion.length} page checks (${MOTION_MODES.length} settings × ${VIEWPORTS.length} sizes).`);
   }
   console.log(`(${outside.length} calls answered by the local stand-in; nothing left the machine.)`);
 } catch (e) {

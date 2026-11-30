@@ -1,3 +1,9 @@
+## 2026-11-30 — Parcours des commandes sur téléphone
+
+Dans Écrans des plateformes, les états DoorDash, Uber Eats et Skip sont regroupés dans une liste qui se replie sur les petits écrans. Le nom de variable dans l’avertissement du serveur relais peut aussi passer à la ligne à 320 px. La vérification Chromium couvre la page à cette largeur et aux tailles téléphone et ordinateur habituelles. Les données de vérification sont fictives.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

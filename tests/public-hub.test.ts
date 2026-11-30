@@ -274,6 +274,16 @@ describe('page content', () => {
       expect(render('landing', lang)).toContain('id="integrations"');
     }
   });
+  it('offers a localized signup link on the landing and pricing pages alongside the approved App Market link', () => {
+    const marketplace = 'https://www.clover.com/appmarket/apps/ABC123';
+    for (const [lang, signup] of [['fr', '/hub/inscription'], ['en', '/en/hub/signup']] as const) {
+      expect(render('landing', lang)).toContain(`href="${signup}"`);
+      expect(render('pricing', lang)).toContain(`href="${signup}"`);
+      const live = render('landing', lang, ctx({ appMarketUrl: marketplace, marketStatus: 'live' }));
+      expect(live).toContain(`href="${signup}"`);
+      expect(live).toContain(`href="${marketplace}"`);
+    }
+  });
   it('the legal name comes from the context, not the words', () => {
     const fr = visibleText(render('landing', 'fr', ctx({ company: 'Société Test inc.' })));
     expect(fr).toContain('conçu à Montréal par Société Test inc.');
@@ -364,9 +374,29 @@ describe('page content', () => {
     expect(allLive).not.toContain('certification');
     expect(visibleText(render('doordash', 'fr', ctx({ livePlatforms: ALL_LIVE })))).not.toContain('certification');
   });
+  it('keeps store-level tablet and paper checks even when a platform is certified', () => {
+    expect(visibleText(render('landing', 'fr'))).toContain('Avant l’activation, vérifiez avec nous');
+    expect(visibleText(render('landing', 'en'))).toContain('Before activation, check with us');
+    for (const livePlatforms of [[], ['uber', 'doordash', 'skip']] as const) {
+      const context = ctx({ livePlatforms: [...livePlatforms] });
+      for (const page of ['uber', 'doordash', 'skip'] as const) {
+        expect(visibleText(render(page, 'fr', context))).toContain('Gardez la tablette de la plateforme en service.');
+        expect(visibleText(render(page, 'fr', context))).toContain('Vérifiez le billet sur l’imprimante prévue.');
+        expect(visibleText(render(page, 'en', context))).toContain('Keep the platform tablet in service.');
+        expect(visibleText(render(page, 'en', context))).toContain('Check the paper ticket at the intended printer.');
+      }
+      for (const lang of ['fr', 'en'] as const) {
+        const fallback = lang === 'fr'
+          ? 'Gardez la tablette disponible si une commande manque.'
+          : 'Keep the tablet available if an order is missing.';
+        expect(visibleText(render('doordash', lang, context))).toContain(fallback);
+        expect(JSON.stringify(hubJsonLd('doordash', lang, context))).toContain(fallback);
+      }
+    }
+  });
   it('kitchen copy claims red on screen only (a thermal ticket prints no red); French uses « application » and « heures de pointe »', () => {
-    expect(visibleText(render('kitchen', 'fr'))).toContain('ressortent en rouge à l’écran et sont imprimées sur le billet');
-    expect(visibleText(render('kitchen', 'en'))).toContain('stand out in red on screen and are printed on the ticket');
+    expect(visibleText(render('kitchen', 'fr'))).toContain('ressortent en rouge à l’écran et figurent dans le contenu du billet');
+    expect(visibleText(render('kitchen', 'en'))).toContain('stand out in red on screen and are included in the ticket');
     for (const key of HUB_PAGE_KEYS) {
       const fr = visibleText(render(key, 'fr')) + JSON.stringify(HUB_CONTENT[key].fr);
       expect(fr, key).not.toMatch(/\bpar app\b|une seule app\b|\brush\b|sur l’écran comme sur le billet/i);

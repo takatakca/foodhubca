@@ -214,6 +214,30 @@ describe('android.mjs end to end with a fake adb', () => {
     expect(b.body.version).toMatch(/^agent-android-/);
   }, 20_000);
 
+  it('keeps a merchant sign-in handoff in front across repeated polls and recovers two real blanks', async () => {
+    const { readFileSync } = await import('node:fs');
+    const relaunches = () => readFileSync(callsFile, 'utf8').split('\n').filter(line => line.startsWith('shell am start ')).length;
+    const observe = async (front: string, polls: number) => {
+      const after = hub.beats.length;
+      setState({ online: true, front, notifs: 0 });
+      return (await hub.waitFor((x) => hub.beats.indexOf(x) >= after + polls - 1, (polls + 1) * 10_000)).body.screens[0];
+    };
+    const launcher = 'com.android.launcher3/.Launcher';
+    const merchant = `${PKG}/.ui.MainActivity`;
+    const customTab = 'com.android.chrome/org.chromium.chrome.browser.customtabs.CustomTabActivity';
+    await hub.waitFor((x) => x.body.screens[0].state === 'ok');
+    const before = relaunches();
+    expect(await observe(`${PKG}/.auth.LoginActivity`, 1)).toMatchObject({ state: 'login', app: PKG });
+    expect(await observe(customTab, 1)).toMatchObject({ state: 'login', app: 'com.android.chrome' });
+    expect(await observe(customTab, 2)).toMatchObject({ state: 'login', app: 'com.android.chrome' });
+    expect(relaunches()).toBe(before);
+    expect(await observe(merchant, 1)).toMatchObject({ state: 'ok', app: PKG });
+    expect(await observe(customTab, 1)).toMatchObject({ state: 'blank', app: 'com.android.chrome' });
+    expect(await observe(launcher, 1)).toMatchObject({ state: 'blank', app: 'com.android.launcher3' });
+    expect(relaunches()).toBe(before + 1);
+    expect(await observe(merchant, 1)).toMatchObject({ state: 'ok', app: PKG });
+  }, 100_000);
+
   it('reports login when the sign-in activity is in front, blank when another app is', async () => {
     setState({ online: true, front: `${PKG}/.auth.LoginActivity`, notifs: 0 });
     const l = await hub.waitFor((x) => x.body.screens?.[0]?.state === 'login', 25_000);

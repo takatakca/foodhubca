@@ -1,12 +1,17 @@
 // Pure helpers of the Android screen agent (android.mjs): read adb output, decide the screen's state, build the
 // heartbeat v2 report. No I/O here, so tests run without a device. Contract: docs/ORDER_SCREENS_RESCUE.md.
 //   state  ok      = the order app is in front and the device answers
-//          login   = the order app's own sign-in activity is in front
+//          login   = the order app's sign-in activity or a recognized sign-in handoff is in front
 //          blank   = another app or the home screen is in front
 //          crashed = the device or adb is not answering
 //   waiting = COUNT of the order app's notifications. Their text is never read, kept or sent.
 
 export const SIGN_IN_ACTIVITY_RE = /(login|signin|sign_in|auth|onboarding|welcome|phoneverif|otp|password)/i;
+const CHROME_CUSTOM_TAB = 'org.chromium.chrome.browser.customtabs.CustomTabActivity';
+const CHROME_AUTH_TABS = new Set([
+  'org.chromium.chrome.browser.customtabs.AuthTabActivity',
+  'org.chromium.chrome.browser.customtabs.features.auth_tab.AuthTabActivity',
+]);
 
 /** "mResumedActivity: ActivityRecord{… com.doordash.merchant/.ui.MainActivity t12}" → { package, activity }. */
 export function parseFrontActivity(dumpsys) {
@@ -42,11 +47,16 @@ export function deviceOnline(getState) {
 
 /**
  * Decide the report for one heartbeat. `front` = parseFrontActivity(), `online` = deviceOnline(), `notifications` =
- * countNotifications(). Returns the v2 report (no title, no url: there is no page).
+ * countNotifications(). An explicit Chrome Auth Tab can follow the merchant app directly. A generic Custom Tab
+ * continues only a sign-in we already observed, since merchant apps can also open help or menus that way.
  */
-export function decideReport({ id, pkg, online, front, notifications, autoReloads = 0 }) {
+export function decideReport({ id, pkg, online, front, notifications, autoReloads = 0, merchantHandoff = null }) {
+  const chromeLogin = front?.package === 'com.android.chrome' && merchantHandoff !== null && (
+    CHROME_AUTH_TABS.has(front.activity) || (merchantHandoff === 'sign-in' && front.activity === CHROME_CUSTOM_TAB)
+  );
   let state;
   if (!online) state = 'crashed';
+  else if (chromeLogin) state = 'login';
   else if (!front || front.package !== pkg) state = 'blank';
   else if (SIGN_IN_ACTIVITY_RE.test(front.activity.replace(pkg, ''))) state = 'login';
   else state = 'ok';

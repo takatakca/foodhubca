@@ -25,6 +25,12 @@ The documented `C:\FoodHub\screens\` source directory is an example, not a verif
 
 The installer does not delete existing profile contents (`New-Item -Force` creates/reuses directories), but it rewrites `screen.json` and `kit.json`; changing the list also changes which IDs start. Therefore installation is not a read-only status check and should not be rerun before discovering existing state.
 
+## Retrouver le dossier sur le PC Windows
+
+Dans PowerShell, depuis `deploy/screens/windows`, lancez `.\Find-Screens.ps1` sur le compte Windows qui utilisait les écrans. Le script vérifie la tâche **FoodHub Screens**, son raccourci de démarrage, le dossier local par défaut et tout dossier indiqué par `FOODHUB_SCREENS_ROOT` ou `-Root`. Il affiche les dossiers avec un `kit.json` reconnu, les sources et le nombre d’écrans configurés. L’option `-AsJson` fournit le même résultat structuré.
+
+`found` confirme l’emplacement d’une configuration. `not_found` signifie qu’aucune configuration n’a été trouvée aux emplacements vérifiés. `inconclusive` indique qu’une source n’a pas pu être vérifiée, par exemple un ancien raccourci sans chemin explicite. Le localisateur ne lance aucun script trouvé et ne lit ni profils, ni journaux, ni fichiers de configuration confidentiels. Gardez les chemins complets dans les notes privées. Une installation trouvée peut ensuite être vérifiée avec la procédure ci-dessous.
+
 ## Read-only checks on the existing PC
 
 In PowerShell on that PC, determine the existing root and script location:

@@ -87,6 +87,26 @@ describe('decideReport (heartbeat v2)', () => {
     // the package name itself never triggers "login" (e.g. com.authapp.merchant)
     expect(decideReport({ ...base, pkg: 'com.authapp.merchant', front: { package: 'com.authapp.merchant', activity: 'com.authapp.merchant.ui.Main' } }).state).toBe('ok');
   });
+  it.each([
+    ['org.chromium.chrome.browser.customtabs.CustomTabActivity', 'blank'],
+    ['org.chromium.chrome.browser.customtabs.AuthTabActivity', 'login'],
+    ['org.chromium.chrome.browser.customtabs.features.auth_tab.AuthTabActivity', 'login'],
+  ])('treats %s as sign-in only during a merchant handoff', (activity, afterMain) => {
+    const front = { package: 'com.android.chrome', activity };
+    expect(decideReport({ ...base, front, merchantHandoff: 'sign-in' })).toEqual({
+      id: base.id, state: 'login', mode: 'android', autoReloads: 1, app: front.package, waiting: 2,
+    });
+    expect(decideReport({ ...base, front, merchantHandoff: 'merchant' }).state).toBe(afterMain);
+    expect(decideReport({ ...base, front }).state).toBe('blank');
+    expect(decideReport({ ...base, front: { ...front, package: 'fixture.browser' }, merchantHandoff: 'sign-in' }).state).toBe('blank');
+    expect(decideReport({ ...base, front, online: false, merchantHandoff: 'sign-in' }).state).toBe('crashed');
+  });
+  it('keeps ordinary Chrome and unrelated auth activities blank even following a merchant app', () => {
+    for (const front of [
+      { package: 'com.android.chrome', activity: 'org.chromium.chrome.browser.ChromeTabbedActivity' },
+      { package: 'fixture.other.app', activity: 'fixture.other.app.CustomTabActivity' },
+    ]) expect(decideReport({ ...base, front, merchantHandoff: 'sign-in' }).state).toBe('blank');
+  });
   it('blank: home screen or another app in front (app field says which)', () => {
     const r = decideReport({ ...base, front: { package: 'com.android.launcher3', activity: 'com.android.launcher3.Launcher' } });
     expect(r.state).toBe('blank');

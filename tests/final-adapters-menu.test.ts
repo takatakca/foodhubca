@@ -41,11 +41,11 @@ describe('channel keys', () => {
 });
 
 describe('Uber Eats adapter — OAuth token cache and store status', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     process.env.UBER_CLIENT_ID = 'id'; process.env.UBER_CLIENT_SECRET = 'secret';
     delete process.env.UBER_ACCESS_TOKEN; delete process.env.UBER_BASE_URL; delete process.env.UBER_AUTH_URL;
     process.env.LIVE_CONNECTORS_GLOBAL_ENABLED = 'true';
-    invalidateUberToken(); invalidateUberToken('report');
+    await Promise.all([invalidateUberToken(), invalidateUberToken('report'), invalidateUberToken('store-inspection')]);
   });
   afterEach(() => vi.unstubAllGlobals());
 

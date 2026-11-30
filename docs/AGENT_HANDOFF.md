@@ -1,3 +1,23 @@
+## 30 novembre 2026 — Identifier le magasin dans un relevé Uber
+
+Dans Argent → Relevés, importer le CSV ou le classeur original du Gestionnaire Uber Eats. Un même nom de magasin ou numéro court de commande peut apparaître dans deux cuisines. La colonne « Workflow ID » identifie la commande complète. « Store UUID », si elle est présente, identifie le magasin Uber. « Store ID » est une référence externe du commerçant. Le rapprochement présente les lignes à revoir dans la vue de tous les restaurants lorsque les références se contredisent.
+
+Une reprise d’import conserve les liens avec les relevés d’origine. Face à un chevauchement ambigu entre un ancien fichier sans identifiant complet et un nouveau fichier, conserver les originaux et comparer les relevés nommés dans le message avant de modifier la comptabilité. Le classeur Finance garde aussi les modifications de litige quand le mouvement est identifié sans ambiguïté.
+
+Dans les anciens exports, une date de commande à l’année zéro signifie que la date manque. Le rapport utilise alors le mois du versement. Si cette date manque aussi, la ligne reste sans date. Argent → Relevés indique combien de lignes sont sans date et les inclut dans le net du fichier. Un versement en juillet pour une commande datée du 30 juin reste associé à juin.
+
+Ces vérifications couvrent la lecture des relevés. La remise à la cuisine et le reçu de la tablette relèvent du [suivi de mise en service](https://github.com/takatakca/foodhubca/issues/46).
+
+## 2026-11-30 — Rapprocher un versement sur la référence et le magasin
+
+Le rapprochement attribue chaque ligne avec les commandes de toutes les cuisines avant d’appliquer les filtres du rapport. Une référence complète du fournisseur ou du flux de paiement garde la priorité. Les clés locales des miroirs Clover, du relais et de la saisie d’écran servent à l’examen, et leurs codes courts exigent un magasin reconnu. Un code court doit correspondre à une seule commande à un jour près. Quand la recherche globale atteint sa limite, les codes courts et les lignes qui ont deux références distinctes restent à vérifier.
+
+Une association ambiguë demeure visible au propriétaire dans les écritures à rapprocher. Les commandes concernées attendent un examen sans gonfler les sommes à réclamer. Une référence complète vérifiée du même canal et du même jour peut fermer un ancien dossier de relevé sans correspondance. Les filtres de cuisine gardent les écritures sans attribution hors de la réponse. Les essais utilisent des relevés et commandes fictifs. Le reçu marchand attendu reste à obtenir dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+L’import conserve des lignes distinctes pour deux magasins qui partagent une référence courte, un montant et une date. Un ancien relevé dont le magasin a été perdu nécessite le fichier source pour lever le doute. En cas de repli, suspendre les imports manuels et automatiques de relevés pendant la comparaison des totaux par magasin. Les essais et les limites du repli sont suivis dans la [PR #304](https://github.com/takatakca/foodhubca/pull/304).
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Retrouver le relais existant et préserver la connexion Android
 
 Point d’entrée en production : [Magasins → Tablettes virtuelles](https://foodhub.on2go.ca/stores/screens). Le propriétaire a signalé une installation existante. Les enregistrements disponibles situent un essai du kit sur son PC Windows. Le nom du poste actuellement actif et les comptes effectivement ouverts restent à constater sur ce poste. Le kit Windows conserve des profils Chrome. Le mode Android héberge les applications marchandes dans des appareils virtuels persistants sur Linux.

@@ -26,6 +26,9 @@ export interface PayoutLine {
   /** Second reference when the statement has two (Uber: Order ID + Workflow ID). */
   orderRef2: string | null;
   storeRef: string | null;
+  /** Provider storefront UUID, distinct from the merchant-entered Store ID and display name. */
+  uberStoreUuid?: string;
+  uberExternalStoreId?: string;
   orderDate: string | null;
   payoutDate: string | null;
   payoutRef: string | null;
@@ -162,9 +165,14 @@ export function parseAmount(v: string | undefined | null): number {
   return Number.isFinite(n) ? Math.round((neg ? -n : n) * 100) / 100 : 0;
 }
 
+/** Uber exports use a year-zero date for a payment movement with no order date. */
+export function withoutYearZero(date: string | null | undefined): string | null {
+  return date && !/^(?:0000[-/.]|\d{1,2}[-/.]\d{1,2}[-/.]0000(?:$|[ T]))/.test(date.trim()) ? date : null;
+}
+
 /** Dates as ISO (YYYY-MM-DD or full timestamp). Accepts ISO, M/D/YYYY, D/M/YYYY (when day > 12), Excel serials. */
 export function parseDate(v: string | undefined | null): string | null {
-  const s = String(v ?? '').trim();
+  const s = String(withoutYearZero(v) ?? '').trim();
   if (!s) return null;
   if (/^\d{5}(\.\d+)?$/.test(s)) { // Excel serial day number
     const ms = Math.round((Number(s) - 25569) * 86400_000);
@@ -210,7 +218,7 @@ export function detectFormat(headers: string[]): { format: FormatKey; channel: C
 export function knownMapping(format: FormatKey, headers: string[]): ColumnMapping {
   if (format === 'uber_payment_details') {
     return {
-      orderRef: find(headers, ['Workflow ID']), orderRef2: find(headers, ['Order ID']), storeRef: find(headers, ['Store ID', 'Store Name']),
+      orderRef: find(headers, ['Workflow ID']), orderRef2: find(headers, ['Order ID']), storeRef: find(headers, ['Store ID', 'External Store ID', 'Store Name']),
       orderDate: find(headers, ['Order Date']), payoutDate: find(headers, ['Payout Date']), payoutRef: find(headers, ['Payout reference ID']),
       kind: find(headers, ['Order Status']), description: find(headers, ['Other payments description']),
       sales: find(headers, ['Sales (excluding tax)', 'Sales (excl. tax)']),
@@ -308,6 +316,11 @@ export interface ParsedStatement {
 /** Applies a mapping to every row. Rows without any amount are skipped (blank/summary lines). */
 export function toLines(headers: string[], rows: string[][], mapping: ColumnMapping, format: FormatKey): ParsedStatement['lines'] {
   const out: ParsedStatement['lines'] = [];
+  const uber = format === 'uber_payment_details';
+  const uuidColumn = uber ? find(headers, ['Store UUID']) : undefined;
+  const merchantColumn = uber ? find(headers, ['Store ID']) : undefined;
+  const externalColumn = uber ? find(headers, ['External Store ID']) : undefined;
+  const nameColumn = uber ? find(headers, ['Store Name']) : undefined;
   rows.forEach((row, i) => {
     const orderRef = pick(row, mapping.orderRef) || null;
     const orderRef2 = pick(row, mapping.orderRef2) || null;
@@ -325,9 +338,13 @@ export function toLines(headers: string[], rows: string[][], mapping: ColumnMapp
     const kindText = pick(row, mapping.kind);
     const description = pick(row, mapping.description);
     if (format === 'generic' && /^(total|totals|sum|subtotal)$/i.test(String(orderRef ?? kindText).trim())) return;
+    const uberStoreUuid = pick(row, uuidColumn).toLowerCase();
+    const uberExternalStoreId = pick(row, merchantColumn) || pick(row, externalColumn);
     out.push({
       orderRef, orderRef2,
-      storeRef: pick(row, mapping.storeRef) || null,
+      storeRef: pick(row, mapping.storeRef) || uberExternalStoreId || pick(row, nameColumn) || null,
+      ...(uberStoreUuid && { uberStoreUuid }),
+      ...(uberExternalStoreId && { uberExternalStoreId }),
       orderDate: parseDate(pick(row, mapping.orderDate)),
       payoutDate: parseDate(pick(row, mapping.payoutDate)),
       payoutRef: pick(row, mapping.payoutRef) || null,
@@ -352,9 +369,19 @@ export function parseStatement(fileName: string, bytes: Uint8Array, opts: { mapp
   return { format: det.format, channel: opts.channel ?? det.channel, headers, mapping, lines, skipped: rows.length - lines.length, sample: rows.slice(0, 5) };
 }
 
-/** Stable id: the same statement row imported twice (or in two overlapping files) is stored once. */
-export function lineId(channel: ChannelKey, l: Pick<PayoutLine, 'orderRef' | 'orderRef2' | 'kind' | 'net' | 'orderDate' | 'payoutRef' | 'description'>, occurrence: number) {
-  const key = [channel, l.orderRef ?? '', l.orderRef2 ?? '', l.kind, l.net.toFixed(2), l.orderDate ?? '', l.payoutRef ?? '', l.orderRef || l.orderRef2 ? '' : l.description, occurrence].join('|');
+export function statementStoreRef(value: string | null | undefined): string {
+  return isPlaceholder(value) ? '' : (value ?? '').trim();
+}
+
+/** Stable id: repeated files share the same row, with each store's occurrences counted separately. */
+export function lineId(channel: ChannelKey, l: Pick<PayoutLine, 'orderRef' | 'orderRef2' | 'storeRef' | 'uberStoreUuid' | 'kind' | 'net' | 'orderDate' | 'payoutRef' | 'description'> & { payoutDate?: string | null }, occurrence: number) {
+  const fields = [channel, l.orderRef ?? '', l.orderRef2 ?? '', l.kind, l.net.toFixed(2), l.orderDate ?? '', l.payoutRef ?? '', l.orderRef || l.orderRef2 ? '' : l.description, occurrence];
+  // A fee without an order day can recur for the same amount on subsequent payouts.
+  if (channel === 'uber_eats' && !l.orderDate && !l.orderRef && !l.orderRef2 && l.payoutDate) fields.push('payout-date', l.payoutDate);
+  const store = statementStoreRef(l.storeRef);
+  // A merchant-entered reference and a provider UUID live in different namespaces.
+  const key = l.uberStoreUuid ? JSON.stringify([...fields, 'uber-store-uuid', l.uberStoreUuid.toLowerCase()])
+    : store ? JSON.stringify([...fields, store]) : fields.join('|');
   return crypto.createHash('sha1').update(key).digest('hex').slice(0, 24);
 }
 

@@ -1,3 +1,10 @@
+## 2026-11-30 — Rapprocher un versement sur la référence et le magasin
+Le rapprochement attribue chaque ligne avec les commandes de toutes les cuisines avant d’appliquer les filtres du rapport. Une référence complète du fournisseur ou du flux de paiement garde la priorité. Les clés locales des miroirs Clover, du relais et de la saisie d’écran servent à l’examen, et leurs codes courts exigent un magasin reconnu. Un code court doit correspondre à une seule commande à un jour près. Quand la recherche globale atteint sa limite, les codes courts et les lignes qui ont deux références distinctes restent à vérifier.
+
+Une association ambiguë demeure visible au propriétaire dans les écritures à rapprocher. Les commandes concernées attendent un examen sans gonfler les sommes à réclamer. Une référence complète vérifiée du même canal et du même jour peut fermer un ancien dossier de relevé sans correspondance. Les filtres de cuisine gardent les écritures sans attribution hors de la réponse. Les essais utilisent des relevés et commandes fictifs. Le reçu marchand attendu reste à obtenir dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 
 Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.

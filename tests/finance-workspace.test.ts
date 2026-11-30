@@ -1,12 +1,12 @@
 // Real authenticated finance reads: workspace filters change reported money, never authorization or the ledger boundary.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as reconGet } from '../app/api/foodhub/recon/route';
 import { GET as casesGet } from '../app/api/foodhub/recon/cases/route';
 import { GET as importsGet } from '../app/api/foodhub/recon/imports/route';
 import { GET as payoutsGet } from '../app/api/foodhub/recon/payouts/route';
 import { GET as ledgerGet } from '../app/api/foodhub/recon/ledger/route';
 import { sessionCookieFor } from '../lib/foodhub/auth';
-import { COL, importStatement, syncCases, reconcile } from '../lib/foodhub/recon/engine';
+import { COL, importStatement, syncCases, reconcile, type ReconCase } from '../lib/foodhub/recon/engine';
 import { getRepo } from '../lib/foodhub/repo';
 import type { ChannelKey, NormalizedOrder } from '../lib/foodhub/types';
 
@@ -17,14 +17,15 @@ const actor = { username: 'test', name: 'Test', source: 'dashboard' as const };
 const uberHeader = 'Order ID,Workflow ID,Order Status,Order Date,Payout Date,Sales (excluding tax),Tax on Sales,Marketplace fee,Tax on Marketplace fee,Other payments,Other payments description,Total payout,Payout reference ID';
 const ddHeader = 'Timestamp local date,Transaction type,DoorDash order ID,Merchant Store ID,Subtotal,Subtotal tax passed to merchant,Commission,Error charges,Net total,Payout date';
 
-async function addOrder(id: string, channel: ChannelKey, brandName: string, locationCode: string) {
+async function addOrder(id: string, channel: ChannelKey, brandName: string, locationCode: string, options: Partial<Pick<NormalizedOrder, 'displayId' | 'viaPos' | 'viaHub' | 'channelStoreId' | 'raw'>> & { createdAt?: string } = {}) {
   const order: NormalizedOrder & { locationCode: string; createdAt: string } = {
     channel, marketplace: channel, externalOrderId: id, displayId: id.toUpperCase(), channelStoreId: `${channel}-${brandName}-${locationCode}`,
     brandName, locationCode, fulfillment: 'delivery', placedAt: at, createdAt: at, currency: 'CAD', subtotal: 20, tax: 2.99, total: 22.99,
-    deliveryFee: 0, tip: 0, discount: 0, lines: [], raw: {},
+    deliveryFee: 0, tip: 0, discount: 0, lines: [], raw: {}, ...options,
   };
   const { order: saved } = await getRepo().insertOrderIfNew(order);
   await getRepo().updateOrder(saved.id, { status: 'completed' });
+  return saved.id;
 }
 
 async function seed() {
@@ -56,6 +57,7 @@ beforeEach(() => {
   process.env.DASHBOARD_PASSWORD = 'finance-workspace-owner-password';
   (globalThis as typeof globalThis & { __foodhubMem?: unknown }).__foodhubMem = undefined;
 });
+afterEach(() => vi.restoreAllMocks());
 
 describe('finance workspace API reads', () => {
   it('intersects platform, brand and kitchen, with only their order money and channel summaries', async () => {
@@ -118,5 +120,196 @@ describe('finance workspace API reads', () => {
     await getRepo().saveUser({ username: 'cook', name: 'Cook', role: 'operator', locations: [], active: true, passwordHash: null });
     const cookCookie = (await sessionCookieFor((await getRepo().getUser('cook'))!, 'otp')).split(';')[0];
     expect((await reconGet(await request(query, cookCookie), {})).status).toBe(403);
+  });
+});
+
+async function doorDashStatement(lines: string[]) {
+  await importStatement({ fileName: 'transactions.csv', bytes: enc([`${ddHeader},Merchant delivery ID`, ...lines].join('\n')), actor });
+}
+
+async function doorDashRecon(query = range) {
+  const cookie = (await sessionCookieFor(null, 'password')).split(';')[0];
+  const response = await reconGet(await request(`${query}&channels=doordash`, cookie), {});
+  expect(response.status).toBe(200);
+  return await response.json() as Awaited<ReturnType<typeof reconcile>>;
+}
+
+async function mappedDoorDashKitchens() {
+  for (const [locationCode, platformStoreId] of [['NDG', '10190001'], ['VERDUN', '10190002']]) {
+    await getRepo().upsertStore({ channel: 'doordash', channelStoreId: `doordash-Brand A-${locationCode}`, brandName: 'Brand A',
+      locationCode, cloverMerchantId: null, autoAccept: false, online: true, meta: { platformStoreId } });
+  }
+}
+
+describe('DoorDash payout identity across kitchen and date filters', () => {
+  it.each(['', 'Brand A', 'Brand A NDG'])('keeps a reused display reference unmatched with store value %j', async (storeRef) => {
+    await addOrder('provider-east', 'doordash', 'Brand A', 'NDG', { displayId: 'SHARED' });
+    await addOrder('provider-west', 'doordash', 'Brand A', 'VERDUN', { displayId: 'SHARED' });
+    await doorDashStatement([`2026-09-10,DELIVERY,SHARED,${storeRef},20,2.99,-5,0,8.24,2026-09-17,`]);
+
+    const unscoped = await doorDashRecon();
+    expect(unscoped.orders).toHaveLength(2);
+    expect(unscoped.orders.every(order => order.actual === null)).toBe(true);
+    expect(unscoped.orders.map(order => order.status)).toEqual(['review', 'review']);
+    expect(unscoped.totals).toMatchObject({ paid: 0, missingMoney: 0, unknownOrders: 1 });
+    expect(unscoped.unmatched).toEqual([expect.objectContaining({ ref: 'SHARED', storeRef: storeRef || null, net: 8.24 })]);
+    for (const location of ['NDG', 'VERDUN']) {
+      const scoped = await doorDashRecon(`${range}&locations=${location}`);
+      expect(scoped.orders).toEqual([expect.objectContaining({ locationCode: location, actual: null })]);
+      expect(scoped.totals.paid).toBe(0);
+      expect(scoped.unmatched).toEqual([]);
+    }
+  });
+
+  it('matches an exact provider store number, never its prefix', async () => {
+    await mappedDoorDashKitchens();
+    await addOrder('provider-east', 'doordash', 'Brand A', 'NDG', { displayId: 'SHARED' });
+    await addOrder('provider-west', 'doordash', 'Brand A', 'VERDUN', { displayId: 'SHARED' });
+    await doorDashStatement([
+      '2026-09-10,DELIVERY,SHARED,10190001,20,2.99,-5,0,8.24,2026-09-17,',
+      '2026-09-10,DELIVERY,SHARED,101900019,20,2.99,-5,0,11.24,2026-09-17,',
+    ]);
+
+    const result = await doorDashRecon();
+    expect(result.orders).toEqual(expect.arrayContaining([
+      expect.objectContaining({ locationCode: 'NDG', actual: 8.24 }), expect.objectContaining({ locationCode: 'VERDUN', actual: null }),
+    ]));
+    expect(result.unmatched).toEqual([expect.objectContaining({ net: 11.24 })]);
+  });
+
+  it('reserves a full provider ID before consulting local orders in the visible date range', async () => {
+    await addOrder('provider-east', 'doordash', 'Brand A', 'NDG', { displayId: 'SHARED' });
+    await addOrder('provider-west', 'doordash', 'Brand A', 'VERDUN', { createdAt: '2026-09-11T16:00:00.000Z' });
+    await doorDashStatement(['2026-09-10,DELIVERY,provider-west,,20,2.99,-5,0,8.24,2026-09-17,SHARED']);
+
+    const east = await doorDashRecon('from=2026-09-10&to=2026-09-10&locations=NDG');
+    expect(east.orders).toEqual([expect.objectContaining({ ref: 'provider-east', actual: null })]);
+    const west = await doorDashRecon(`${range}&locations=VERDUN`);
+    expect(west.orders).toEqual([expect.objectContaining({ ref: 'provider-west', actual: 8.24 })]);
+    const narrowAllStores = await doorDashRecon('from=2026-09-10&to=2026-09-10');
+    expect(narrowAllStores.unmatched).toEqual([]);
+  });
+
+  it('leaves opposing exact store and order evidence unmatched', async () => {
+    await mappedDoorDashKitchens();
+    await addOrder('provider-east', 'doordash', 'Brand A', 'NDG');
+    await doorDashStatement(['2026-09-10,DELIVERY,provider-east,10190002,20,2.99,-5,0,8.24,2026-09-17,other-reference']);
+
+    const result = await doorDashRecon();
+    expect(result.orders).toEqual([expect.objectContaining({ ref: 'provider-east', actual: null, status: 'review' })]);
+    expect(result.unmatched).toEqual([expect.objectContaining({ ref: 'provider-east', alternateRef: 'other-reference', storeRef: '10190002', net: 8.24 })]);
+  });
+
+  it('preserves a unique direct short reference within one day and keeps a Clover title clue unresolved', async () => {
+    await addOrder('provider-east', 'doordash', 'Brand A', 'NDG', { displayId: 'DIRECT' });
+    await addOrder('clover-mirror-only', 'doordash', 'Brand A', 'VERDUN', { displayId: 'CLOVER01', viaPos: 'clover' });
+    await doorDashStatement([
+      '2026-09-11,DELIVERY,DIRECT,,20,2.99,-5,0,8.24,2026-09-17,',
+      '2026-09-12,DELIVERY,DIRECT,,20,2.99,-5,0,9.24,2026-09-17,',
+      '2026-09-10,DELIVERY,CLOVER01,,20,2.99,-5,0,10.24,2026-09-17,',
+    ]);
+
+    const result = await doorDashRecon();
+    expect(result.orders).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ref: 'provider-east', actual: 8.24 }), expect.objectContaining({ ref: 'clover-mirror-only', actual: null }),
+    ]));
+    expect(result.unmatched).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ref: 'DIRECT', net: 9.24 }), expect.objectContaining({ ref: 'CLOVER01', net: 10.24 }),
+    ]));
+  });
+
+  it('keeps only genuinely missing mature orders eligible for a dispute', async () => {
+    await addOrder('provider-east', 'doordash', 'Brand A', 'NDG', { displayId: 'SHARED' });
+    await addOrder('provider-west', 'doordash', 'Brand A', 'VERDUN', { displayId: 'SHARED' });
+    await addOrder('provider-missing', 'doordash', 'Brand A', 'NDG', { displayId: 'ABSENT' });
+    await doorDashStatement(['2026-09-10,DELIVERY,SHARED,,20,2.99,-5,0,8.24,2026-09-17,']);
+    const result = await reconcile({ from: '2026-09-01T04:00:00Z', to: '2026-10-01T04:00:00Z', now: Date.parse('2026-10-20T16:00:00Z') });
+    expect(result.orders).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ref: 'provider-east', status: 'review' }),
+      expect.objectContaining({ ref: 'provider-west', status: 'review' }),
+      expect.objectContaining({ ref: 'provider-missing', status: 'missing' }),
+    ]));
+    const { opened, closed } = await syncCases(result, actor);
+    expect({ opened, closed }).toEqual({ opened: 2, closed: 0 });
+    const cases = await getRepo().listDocs<ReconCase>(COL.cases, {});
+    expect(cases.map(({ data }) => [data.type, data.ref]).sort()).toEqual([['missing', 'ABSENT'], ['unknown_order', 'SHARED']]);
+  });
+
+  it('keeps short and competing full references under review if the global candidate read hits its cap', async () => {
+    await addOrder('provider-east', 'doordash', 'Brand A', 'NDG', { displayId: 'SHORT' });
+    await addOrder('provider-full', 'doordash', 'Brand A', 'NDG');
+    await addOrder('provider-control', 'doordash', 'Brand A', 'NDG');
+    await doorDashStatement([
+      '2026-09-10,DELIVERY,SHORT,,20,2.99,-5,0,8.24,2026-09-17,',
+      '2026-09-10,DELIVERY,provider-full,,20,2.99,-5,0,9.24,2026-09-17,possibly-outside-limit',
+      '2026-09-10,DELIVERY,provider-control,,20,2.99,-5,0,10.24,2026-09-17,',
+    ]);
+    const repo = getRepo();
+    const listOrders = repo.listOrders.bind(repo);
+    const candidates = await listOrders();
+    vi.spyOn(repo, 'listOrders').mockImplementation((filter) => filter?.limit === 100_000
+      ? Promise.resolve([...candidates, ...Array<Awaited<ReturnType<typeof listOrders>>[number]>(100_000 - candidates.length).fill(candidates[0])]) : listOrders(filter));
+    const result = await doorDashRecon();
+    expect(result.orders).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ref: 'provider-east', actual: null, status: 'review' }),
+      expect.objectContaining({ ref: 'provider-full', actual: null, status: 'review' }),
+      expect.objectContaining({ ref: 'provider-control', actual: 10.24 }),
+    ]));
+    expect(result.unmatched.map((line) => line.ref).sort()).toEqual(['SHORT', 'provider-full']);
+    expect(result.totals).toMatchObject({ paid: 10.24, unknownOrders: 2 });
+  });
+
+  it('keeps local keys as clues and still accepts an independent full provider order ID', async () => {
+    await addOrder('screen-fixture', 'doordash', 'Brand A', 'NDG', { displayId: 'ENTRÉE', viaHub: 'screen' });
+    await addOrder('clover-old', 'doordash', 'Brand A', 'NDG', { raw: { cloverOrderId: 'old' } });
+    await addOrder('relay-fixture', 'doordash', 'Brand A', 'NDG', { displayId: 'RELAYSH', viaHub: 'relay', channelStoreId: 'relay:fixture' });
+    await addOrder('provider-west', 'doordash', 'Brand A', 'VERDUN');
+    await doorDashStatement([
+      '2026-09-10,DELIVERY,screen-fixture,,20,2.99,-5,0,8.24,2026-09-17,provider-west',
+      '2026-09-10,DELIVERY,clover-old,,20,2.99,-5,0,9.24,2026-09-17,',
+      '2026-09-10,DELIVERY,relay-fixture,,20,2.99,-5,0,10.24,2026-09-17,',
+      '2026-09-10,DELIVERY,RELAYSH,relay:fixture,20,2.99,-5,0,11.24,2026-09-17,',
+    ]);
+    const result = await doorDashRecon();
+    expect(result.orders).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ref: 'provider-west', actual: 8.24 }),
+      expect.objectContaining({ ref: 'clover-old', actual: null, status: 'review' }),
+      expect.objectContaining({ ref: 'relay-fixture', actual: null, status: 'review' }),
+    ]));
+    expect(result.totals.unknownOrders).toBe(3);
+  });
+
+  it('attaches a same-store adjustment to a full match and shows the unsupported adjustment separately', async () => {
+    await mappedDoorDashKitchens();
+    await addOrder('provider-east', 'doordash', 'Brand A', 'NDG', { displayId: 'SHORT' });
+    await doorDashStatement([
+      '2026-09-10,DELIVERY,provider-east,10190001,20,2.99,-5,0,20,2026-09-17,',
+      '2026-09-10,Refund,SHORT,10190001,20,2.99,-5,0,-2,2026-09-17,',
+      '2026-09-10,Refund,SHORT,,20,2.99,-5,0,-3,2026-09-17,',
+    ]);
+    const result = await doorDashRecon();
+    expect(result.orders).toEqual([expect.objectContaining({ actual: 18, refunds: -2, lines: 2 })]);
+    expect(result.unmatched).toEqual([expect.objectContaining({ kind: 'refund', net: -3 })]);
+  });
+
+  it('only closes a legacy unmatched case when the same channel and day have a full match', async () => {
+    await addOrder('provider-full', 'doordash', 'Brand A', 'NDG');
+    await addOrder('provider-short-only', 'doordash', 'Brand A', 'NDG', { displayId: 'SHORT' });
+    await doorDashStatement([
+      '2026-09-10,DELIVERY,provider-full,,20,2.99,-5,0,20,2026-09-17,',
+      '2026-09-10,DELIVERY,SHORT,,20,2.99,-5,0,20,2026-09-17,',
+    ]);
+    const pending: [string, ChannelKey, string, string][] = [
+      ['exact', 'doordash', 'provider-full', '2026-09-10'], ['wrong-day', 'doordash', 'provider-full', '2026-09-11'],
+      ['wrong-channel', 'uber_eats', 'provider-full', '2026-09-10'], ['short-only', 'doordash', 'provider-short-only', '2026-09-10'],
+    ];
+    await getRepo().putDocs<ReconCase>(COL.cases, pending.map(([id, channel, ref, orderDate]) => ({ id, at, key: channel,
+      data: { id, channel, ref, orderDate, type: 'unknown_order', orderId: null, brandName: null, locationCode: null, amount: 20,
+        status: 'open', notes: [], openedAt: at, updatedAt: at },
+    })));
+    const result = await reconcile({ from: '2026-09-01T04:00:00Z', to: '2026-10-01T04:00:00Z' });
+    expect((await syncCases(result, actor)).closed).toBe(1);
+    const cases = await getRepo().listDocs<ReconCase>(COL.cases, {});
+    expect(cases.filter(({ data }) => data.status === 'resolved').map(({ id }) => id)).toEqual(['exact']);
   });
 });

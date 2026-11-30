@@ -3,22 +3,25 @@
 //   × fee plans (what each platform should keep)
 //   × payout lines (what each platform actually paid, from statements)
 // → per order: matched / short-paid / over-paid / refunded / error charge / missing from payout / pending
-// → per statement line: lines for orders Food Hub never received (missed webhooks or unconnected stores)
+// → per statement line: lines without a verified match in Food Hub, including ambiguous store and order references
 // → per payout: statement total vs bank deposit
 // → dispute cases (open → disputed → recovered / written off), opened and closed automatically.
 import crypto from 'node:crypto';
 import { logActivity, type Actor } from '../activity';
+import { RELAY_ID_PREFIX, RELAY_STORE_PREFIX } from '../adapters/relay';
 import { CHANNEL_LABELS, nowIso } from '../config';
 import { localDate } from '../hours';
 import { getRepo, type Doc } from '../repo';
-import type { ChannelKey, StoredOrder } from '../types';
+import { SCREEN_ENTRY_PREFIX, screenEntryStoreRef } from '../screen-entry-id';
+import type { ChannelKey, ChannelStore, StoredOrder } from '../types';
 import { expectedPayout, getFees, planFor, type Expected, type FeeConfig } from './fees';
 import { headerSignature, isPlaceholder, lineId, parseStatement, type ColumnMapping, type FormatKey, type LineKind, type PayoutLine } from './statements';
 
 export const COL = { imports: 'payout_imports', lines: 'payout_lines', cases: 'recon_cases', deposits: 'payout_deposits', mappings: 'statement_mappings', approvals: 'ledger_approvals' } as const;
 const DAY = 86400_000;
 const r2 = (n: number) => Math.round(n * 100) / 100 || 0;
-const dayDiff = (a: string, b: string) => Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / DAY);
+const orderDay = (o: StoredOrder) => localDate(Date.parse(o.createdAt));
+const WIDE_ORDER_LIMIT = 100_000;
 
 export interface StatementImport {
   id: string;
@@ -181,11 +184,11 @@ function lineAt(l: Pick<PayoutLine, 'orderDate' | 'payoutDate'>) {
 
 // ---------------------------------------------------------------- reconcile
 
-export type ReconStatus = 'matched' | 'short_paid' | 'over_paid' | 'refunded' | 'error_charge' | 'missing' | 'pending' | 'cancelled' | 'not_covered';
+export type ReconStatus = 'matched' | 'short_paid' | 'over_paid' | 'refunded' | 'error_charge' | 'missing' | 'pending' | 'cancelled' | 'not_covered' | 'review';
 
 export const STATUS_LABEL: Record<ReconStatus, string> = {
   matched: 'Paid as expected', short_paid: 'Paid less than expected', over_paid: 'Paid more than expected', refunded: 'Refunded / charged back',
-  error_charge: 'Error charge', missing: 'Missing from payout', pending: 'Payout not due yet', cancelled: 'Cancelled — nothing due', not_covered: 'No statement imported yet',
+  error_charge: 'Error charge', missing: 'Missing from payout', pending: 'Payout not due yet', cancelled: 'Cancelled — nothing due', not_covered: 'No statement imported yet', review: 'Needs review',
 };
 
 export interface OrderRecon {
@@ -205,6 +208,7 @@ export interface OrderRecon {
   diff: number | null;
   status: ReconStatus;
   lines: number;
+  fullReferenceMatched?: boolean;
   payoutDate: string | null;
   refunds: number;
   errorCharges: number;
@@ -216,7 +220,7 @@ export interface OrderRecon {
   caseStatus: CaseStatus | null;
 }
 
-export interface UnmatchedLine { id: string; channel: ChannelKey; ref: string | null; kind: string; description: string; orderDate: string | null; payoutDate: string | null; net: number }
+export interface UnmatchedLine { id: string; channel: ChannelKey; ref: string | null; alternateRef?: string | null; storeRef?: string | null; kind: string; description: string; orderDate: string | null; payoutDate: string | null; net: number }
 
 export interface ChannelSummary {
   channel: ChannelKey;
@@ -280,6 +284,118 @@ async function coverage(): Promise<Record<string, Array<[string, string]>>> {
   return out;
 }
 
+function localOrderKey(order: StoredOrder): boolean {
+  if (order.viaPos === 'clover' || order.viaHub === 'screen' || order.viaHub === 'relay') return true;
+  const ref = order.externalOrderId;
+  const raw = order.raw as { source?: unknown; cloverOrderId?: unknown } | null;
+  const cloverId = raw?.cloverOrderId ?? order.posOrderId;
+  return Boolean(screenEntryStoreRef(ref) || (raw?.source === 'screen_entry' && ref.startsWith(SCREEN_ENTRY_PREFIX))
+    || (typeof cloverId === 'string' && cloverId && ref === `clover-${cloverId}`)
+    || (order.hubOrderId && ref === `${RELAY_ID_PREFIX}${order.hubOrderId}`));
+}
+
+/** Resolve each line before applying the report's kitchen, brand and date filters. */
+function matchPayoutLines(lines: PayoutLine[], orders: StoredOrder[], stores: ChannelStore[], complete: boolean) {
+  const key = (channel: ChannelKey, ref: string) => `${channel}|${ref}`;
+  const storeAliases = new Map<string, Set<string>>();
+  const recordAliases = (channel: ChannelKey, storeId: string, refs: (string | null | undefined)[]) => {
+    const canonical = refKey(storeId);
+    if (!canonical || canonical.startsWith('clover:')) return;
+    for (const ref of refs.map(refKey)) {
+      if (!ref) continue;
+      const alias = key(channel, ref);
+      const matches = storeAliases.get(alias) ?? new Set<string>();
+      matches.add(canonical);
+      storeAliases.set(alias, matches);
+    }
+  };
+  for (const store of stores) {
+    const number = store.channel === 'doordash' ? store.meta?.platformStoreId : undefined;
+    const direct = !store.channelStoreId.startsWith(RELAY_STORE_PREFIX);
+    recordAliases(store.channel, store.channelStoreId, [direct ? store.channelStoreId : null, direct ? store.id : null,
+      typeof number === 'string' || typeof number === 'number' ? String(number) : null]);
+  }
+
+  const references = lines.map((line) => {
+    const refs = new Set([refKey(line.orderRef), refKey(line.orderRef2)].filter((ref) => ref !== null));
+    return { line, keys: [...refs].map((ref) => key(line.channel, ref)), storeRef: refKey(line.storeRef) };
+  });
+  const wanted = new Set(references.flatMap(({ keys }) => keys));
+  const fullOrders = new Map<string, StoredOrder[]>();
+  const shortOrders = new Map<string, StoredOrder[]>();
+  const indexOrder = (index: Map<string, StoredOrder[]>, ref: string, order: StoredOrder) => {
+    const bucket = index.get(ref);
+    if (bucket) bucket.push(order); else index.set(ref, [order]);
+  };
+  for (const order of orders) {
+    if (order.status === 'new') continue;
+    if (!order.channelStoreId.startsWith(RELAY_STORE_PREFIX)) recordAliases(order.channel, order.channelStoreId, [order.channelStoreId]);
+    const full = refKey(order.externalOrderId);
+    if (full && wanted.has(key(order.channel, full))) indexOrder(fullOrders, key(order.channel, full), order);
+    const short = refKey(order.displayId);
+    if (short && short !== full && wanted.has(key(order.channel, short))) {
+      indexOrder(shortOrders, `${key(order.channel, short)}|${orderDay(order)}`, order);
+    }
+  }
+
+  const assigned = new Map<string, PayoutLine[]>();
+  const known = new Set<string>();
+  const held = new Set<string>();
+  const attach = (order: StoredOrder, line: PayoutLine) => {
+    const existing = assigned.get(order.id);
+    if (existing) existing.push(line); else assigned.set(order.id, [line]);
+  };
+  const hold = (candidates: Iterable<StoredOrder>) => {
+    for (const order of candidates) held.add(order.id);
+  };
+  const unresolved: typeof references = [];
+  for (const row of references) {
+    const { line, keys, storeRef } = row;
+    const full = new Set(keys.flatMap((ref) => fullOrders.get(ref) ?? []));
+    if (!full.size) { unresolved.push(row); continue; }
+    if (!complete && keys.length > 1) {
+      hold(full);
+      unresolved.push(row);
+      continue;
+    }
+    // Local keys carry register, relay or manually entered references. Only an independent full partner ID can take priority.
+    const platformOrders = [...full].filter((order) => !localOrderKey(order));
+    if (platformOrders.length !== 1) { hold(full); continue; }
+    const [order] = platformOrders;
+    const canonical = refKey(order.channelStoreId);
+    const aliases = storeRef ? storeAliases.get(key(line.channel, storeRef)) : undefined;
+    if (aliases && (!canonical || !aliases.has(canonical))) { hold(platformOrders); continue; }
+    attach(order, line);
+    known.add(line.id);
+  }
+
+  const paidByFull = new Set(assigned.keys());
+  for (const { line, keys, storeRef } of unresolved) {
+    const day = line.orderDate ? Date.parse(`${line.orderDate.slice(0, 10)}T00:00:00Z`) : NaN;
+    if (!Number.isFinite(day)) continue;
+    const days = [day - DAY, day, day + DAY].map((at) => new Date(at).toISOString().slice(0, 10));
+    const aliases = storeRef ? storeAliases.get(key(line.channel, storeRef)) : undefined;
+    const possible = new Set<StoredOrder>();
+    const candidates = new Set<StoredOrder>();
+    for (const ref of keys) for (const date of days) for (const order of shortOrders.get(`${ref}|${date}`) ?? []) {
+      const canonical = refKey(order.channelStoreId);
+      if (aliases && (!canonical || !aliases.has(canonical))) continue;
+      possible.add(order);
+      if (aliases || !storeRef || refKey(order.brandName) === storeRef) candidates.add(order);
+    }
+    if (!complete || candidates.size !== 1 || (aliases && aliases.size !== 1)) { hold(candidates.size ? candidates : possible); continue; }
+    const [order] = candidates;
+    // The title on a Clover mirror or screen entry needs a known storefront to support a short match.
+    if (!aliases && localOrderKey(order)) { hold(candidates); continue; }
+    // A short match may add a distinct adjustment to a paid order when its storefront is explicit.
+    const adjustment = line.kind === 'refund' || line.kind === 'adjustment' || line.kind === 'error_charge';
+    if (paidByFull.has(order.id) && !(aliases && adjustment)) { hold(candidates); continue; }
+    attach(order, line);
+    known.add(line.id);
+  }
+  return { assigned, known, held, paidByFull };
+}
+
 export async function reconcile(q: { from: string; to: string; channels?: ChannelKey[]; locationCodes?: string[]; brands?: string[]; now?: number }): Promise<ReconResult> {
   const repo = getRepo();
   const now = q.now ?? Date.now();
@@ -287,7 +403,7 @@ export async function reconcile(q: { from: string; to: string; channels?: Channe
   const [fees, orders, wide, lineDocs, cover, stores, caseDocs] = await Promise.all([
     getFees(),
     repo.listOrders({ since: q.from, until: q.to, limit: 50_000, locationCodes: q.locationCodes }),
-    repo.listOrders({ since: new Date(fromMs - 60 * DAY).toISOString(), until: new Date(toMs + 30 * DAY).toISOString(), limit: 100_000 }),
+    repo.listOrders({ since: new Date(fromMs - 60 * DAY).toISOString(), until: new Date(toMs + 30 * DAY).toISOString(), limit: WIDE_ORDER_LIMIT }),
     repo.listDocs<PayoutLine>(COL.lines, { since: new Date(fromMs - 60 * DAY).toISOString(), until: new Date(toMs + 120 * DAY).toISOString() }),
     coverage(),
     repo.listStores(),
@@ -298,38 +414,13 @@ export async function reconcile(q: { from: string; to: string; channels?: Channe
   const lines = lineDocs.map((d) => d.data).filter((l) => inScope(l.channel));
   const storeIdOf = new Map(stores.map((s) => [`${s.channel}|${s.channelStoreId}`, s.id]));
 
-  // index statement lines by every reference they carry
-  const byRef = new Map<string, PayoutLine[]>();
-  for (const l of lines) for (const k of [refKey(l.orderRef), refKey(l.orderRef2)]) if (k) {
-    const key = `${l.channel}|${k}`;
-    byRef.set(key, [...(byRef.get(key) ?? []), l]);
-  }
-  const used = new Set<string>();
-  const storeOf = new Map(stores.map((s) => [`${s.channel}|${s.channelStoreId}`, s]));
-  const orderDay = (o: StoredOrder) => localDate(Date.parse(o.createdAt));
-  // Short display codes (Uber 5 characters, DoorDash short code, Skip 4 digits) are reused across stores and weeks: they only
-  // match as a fallback, on the same day (±1) and the same store, and a statement line pays at most one order.
-  const lineFits = (l: PayoutLine, o: StoredOrder) => {
-    const dd = l.orderDate ? dayDiff(l.orderDate.slice(0, 10), orderDay(o)) : NaN;
-    if (!Number.isFinite(dd) || Math.abs(dd) > 1) return false;
-    const sref = refKey(l.storeRef);
-    if (!sref) return true;
-    const st = storeOf.get(`${o.channel}|${o.channelStoreId}`);
-    const mine = [o.channelStoreId, st?.id, st?.brandName, o.brandName].map(refKey).filter(Boolean) as string[];
-    return mine.some((m) => sref === m || sref.includes(m));
-  };
+  const eligible = new Map(wide.map((order) => [order.id, order]));
+  for (const order of orders) if (!eligible.has(order.id)) eligible.set(order.id, order);
+  // A capped read cannot establish uniqueness for short codes or a line carrying competing full references.
+  const { assigned, known, held, paidByFull } = matchPayoutLines(lines, [...eligible.values()], stores, wide.length < WIDE_ORDER_LIMIT);
   const scope = orders.filter((x) => inScope(x.channel) && x.status !== 'new' && (!q.brands?.length || !!x.brandName && q.brands.includes(x.brandName)));
   // Statement-only lines have no reliable brand/location assignment. Never count another restaurant's fees in a narrowed order view.
   const restaurantScoped = !!(q.brands?.length || q.locationCodes?.length);
-  const assigned = new Map<string, PayoutLine[]>();
-  // A line is indexed under both its refs (order id + workflow id); when they normalise to the same key it appears twice — count it once.
-  const take = (o: StoredOrder, ls: PayoutLine[]) => { const free = [...new Map(ls.filter((l) => !used.has(l.id)).map((l) => [l.id, l])).values()]; if (free.length) { assigned.set(o.id, free); free.forEach((l) => used.add(l.id)); } };
-  for (const o of scope) { const k = refKey(o.externalOrderId); if (k) take(o, byRef.get(`${o.channel}|${k}`) ?? []); }
-  for (const o of scope) {
-    const k = refKey(o.displayId);
-    if (assigned.has(o.id) || !k || k === refKey(o.externalOrderId)) continue;
-    take(o, (byRef.get(`${o.channel}|${k}`) ?? []).filter((l) => lineFits(l, o)));
-  }
   const covered = (ch: ChannelKey, date: string) => (cover[ch] ?? []).some(([a, b]) => date >= a && date <= b);
 
   const rows: OrderRecon[] = [];
@@ -348,7 +439,9 @@ export async function reconcile(q: { from: string; to: string; channels?: Channe
     const promotions = r2(ls.reduce((s, l) => s + Math.min(0, l.promotions), 0));
     const diff = actual === null ? null : r2(actual - (exp.net + promotionsBeyondOrder(promotions, o.discount)));
     let status: ReconStatus;
-    if (actual === null) {
+    const receiptUncertain = actual === null ? o.status !== 'cancelled' : diff! < -fees.tolerance;
+    if (held.has(o.id) && receiptUncertain) status = 'review';
+    else if (actual === null) {
       if (o.status === 'cancelled') status = 'cancelled';
       else if (now - Date.parse(o.createdAt) < plan.payoutLagDays * DAY) status = 'pending';
       else status = covered(o.channel, date) ? 'missing' : 'not_covered';
@@ -358,31 +451,25 @@ export async function reconcile(q: { from: string; to: string; channels?: Channe
     else status = diff! < 0 ? 'short_paid' : 'over_paid';
     rows.push({
       orderId: o.id, channel: o.channel, ref: o.externalOrderId, displayId: o.displayId || o.externalOrderId.slice(0, 8), brandName: o.brandName ?? null, locationCode: o.locationCode ?? null, storeId,
-      date: o.createdAt, fulfillment: o.fulfillment, orderStatus: o.status, total: o.total, expected: exp, actual, diff, status, lines: ls.length,
+      date: o.createdAt, fulfillment: o.fulfillment, orderStatus: o.status, total: o.total, expected: exp, actual, diff, status, lines: ls.length, fullReferenceMatched: paidByFull.has(o.id),
       payoutDate: ls.map((l) => l.payoutDate).filter(Boolean).sort().pop() ?? null, refunds, errorCharges, adjustments, promotions, planConfirmed: fees.confirmed[o.channel],
       caseStatus: caseStatus.get(`${o.channel}:${o.externalOrderId}`) ?? null,
     });
   }
 
-  // statement lines that belong to no order in range: known order outside range → ignore; unknown → flag
-  // (a short display code only counts as known on the same day ±1, like the matching above)
-  const wideExt = new Set(wide.map((o) => `${o.channel}|${refKey(o.externalOrderId)}`));
-  const wideDisp = new Map<string, string[]>();
-  for (const o of wide) { const k = refKey(o.displayId); if (k) { const key = `${o.channel}|${k}`; wideDisp.set(key, [...(wideDisp.get(key) ?? []), orderDay(o)]); } }
-  const known = (l: PayoutLine, keys: string[]) => {
-    if (keys.some((k) => wideExt.has(k))) return true;
-    const d = l.orderDate?.slice(0, 10);
-    return !!d && keys.some((k) => (wideDisp.get(k) ?? []).some((od) => Math.abs(dayDiff(d, od)) <= 1));
-  };
+  // A match outside the displayed range stays known. Conflicting or ambiguous evidence stays unmatched.
   const fromD = localDate(fromMs); const toD = localDate(toMs - 1);
   const inRange = (l: PayoutLine) => { const d = (l.orderDate ?? l.payoutDate)?.slice(0, 10); return !d || (d >= fromD && d <= toD); };
   const unmatched: UnmatchedLine[] = []; const other: UnmatchedLine[] = [];
   for (const l of lines) {
-    if (restaurantScoped || used.has(l.id) || !inRange(l)) continue;
-    const keys = [refKey(l.orderRef), refKey(l.orderRef2)].filter(Boolean).map((k) => `${l.channel}|${k}`);
-    const view = { id: l.id, channel: l.channel, ref: l.orderRef ?? l.orderRef2, kind: l.kind, description: l.description, orderDate: l.orderDate, payoutDate: l.payoutDate, net: l.net };
-    if (!keys.length) other.push(view);
-    else if (!known(l, keys) && (l.kind === 'order' || l.kind === 'refund' || l.kind === 'adjustment' || l.kind === 'error_charge')) unmatched.push(view);
+    if (restaurantScoped || known.has(l.id) || !inRange(l)) continue;
+    const primary = refKey(l.orderRef);
+    const alternate = refKey(l.orderRef2);
+    const view: UnmatchedLine = { id: l.id, channel: l.channel, ref: primary ? l.orderRef : alternate ? l.orderRef2 : null,
+      alternateRef: primary && alternate && primary !== alternate ? l.orderRef2 : null, storeRef: refKey(l.storeRef) ? l.storeRef : null,
+      kind: l.kind, description: l.description, orderDate: l.orderDate, payoutDate: l.payoutDate, net: l.net };
+    if (!view.ref) other.push(view);
+    else if (l.kind === 'order' || l.kind === 'refund' || l.kind === 'adjustment' || l.kind === 'error_charge') unmatched.push(view);
   }
 
   const channels: ChannelSummary[] = (Object.keys(CHANNEL_LABELS) as ChannelKey[]).filter(inScope).map((ch) => {
@@ -461,7 +548,7 @@ const OWNER_CLOSED: CaseStatus[] = ['recovered', 'written_off', 'ignored'];
 
 export const CASE_LABEL: Record<CaseType, string> = {
   short_paid: 'Paid less than expected', missing: 'Order missing from payout', error_charge: 'Error charge', refunded: 'Refund / chargeback',
-  unknown_order: 'Paid order not in Food Hub', deposit_gap: 'Bank deposit differs from statement',
+  unknown_order: 'Unmatched statement entry', deposit_gap: 'Bank deposit differs from statement',
 };
 
 const MIN_CASE = 1; // $ — smaller differences are rounding / small fees, not worth a dispute
@@ -503,13 +590,14 @@ export async function syncCases(result: ReconResult, actor: Actor = { username: 
   const rangeFrom = localDate(Date.parse(result.range.from)); const rangeTo = localDate(Date.parse(result.range.to) - 1);
   const orderRows = new Map(result.orders.map((r) => [`${r.channel}:${r.ref}`, r]));
   const paidNow = (cur: ReconCase) => {
-    if (cur.type === 'unknown_order') return result.orders.some((r) => r.lines > 0 && (refKey(r.ref) === refKey(cur.ref) || refKey(r.displayId) === refKey(cur.ref)));
+    if (cur.type === 'unknown_order') return result.orders.some((r) => r.channel === cur.channel && r.fullReferenceMatched && r.status !== 'review'
+      && refKey(r.ref) === refKey(cur.ref) && localDate(Date.parse(r.date)) === cur.orderDate);
     const r = orderRows.get(cur.id);
-    return !!r && (r.status === 'cancelled' || r.actual !== null);
+    return !!r && r.status !== 'review' && (r.status === 'cancelled' || r.actual !== null);
   };
   for (const [id, cur] of existing) {
     if (want.has(id) || !(cur.status === 'open' || cur.status === 'disputed') || cur.type === 'deposit_gap') continue;
-    // "Paid order not in Food Hub" opened for a placeholder reference ("doordash:unknown:NULL", a tablet fee or an equipment
+    // An unmatched entry opened for a placeholder reference ("doordash:unknown:NULL", a tablet fee or an equipment
     // rebate read as an order before placeholders were ignored): not an order, so it is closed whatever the range.
     if (cur.type === 'unknown_order' && refKey(cur.ref) === null) {
       closed++;

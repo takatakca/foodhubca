@@ -73,7 +73,8 @@ class Kitchen(BaseHTTPRequestHandler):
 
     def record(self, scenario, path, status):
         # Query strings can contain installation identifiers. Keep only paths and traffic semantics.
-        entry = dict(scenario=scenario, path=path, status=status, method=self.command, at=time.monotonic())
+        native = self.headers.get("User-Agent", "").startswith("FoodHubTablet/")
+        entry = dict(scenario=scenario, path=path, status=status, method=self.command, native=native, at=time.monotonic())
         with (runtime / "ledger.jsonl").open("a") as ledger:
             ledger.write(json.dumps(entry) + "\n")
 

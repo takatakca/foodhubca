@@ -17,6 +17,7 @@ jobs:
     env:
       BASELINE_SHA: 711b4339480d6df8f63918007ddefc43d1504c0b
       CANDIDATE_SHA: de2f9ddd3a4df23df7956fcb61b817c209605dd4
+      LAB_PROFILE: diagnostic
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,6 +34,6 @@ jobs:
           git merge-base --is-ancestor "$BASELINE_SHA" "$CANDIDATE_SHA"
           git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD
           git diff "$CANDIDATE_SHA" HEAD --exit-code -- apps/kitchen-tablet
-          bash scripts/qa/android-webview-lab/build.sh "$PWD" "$RUNNER_TEMP/foodhub-webview-fixture" "$BASELINE_SHA" "$CANDIDATE_SHA"
+          bash scripts/qa/android-webview-lab/build.sh "$PWD" "$RUNNER_TEMP/foodhub-webview-fixture" "$BASELINE_SHA" "$CANDIDATE_SHA" "$LAB_PROFILE"
       - name: Run stock WebView against the local HTTPS fixture
-        run: bash scripts/qa/android-webview-lab/run.sh "$RUNNER_TEMP/foodhub-webview-fixture"
+        run: bash scripts/qa/android-webview-lab/run.sh "$RUNNER_TEMP/foodhub-webview-fixture" "$LAB_PROFILE"

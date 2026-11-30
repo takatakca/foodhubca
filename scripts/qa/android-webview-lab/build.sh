@@ -5,6 +5,7 @@ root=$1
 runtime=$2
 before=$3
 after=$4
+profile=${5:-standalone}
 lab=$(cd "$(dirname "$0")" && pwd)
 
 mkdir -p "$runtime"
@@ -26,7 +27,9 @@ openssl x509 -req -in "$runtime/server.csr" -CA "$runtime/ca.crt" -CAkey "$runti
   -CAcreateserial -days 1 -sha256 -extfile "$runtime/server.ext" -out "$runtime/server.crt"
 openssl verify -purpose sslserver -verify_ip 10.0.2.2 -CAfile "$runtime/ca.crt" "$runtime/server.crt"
 
-for version in baseline fixed; do
+versions=(fixed)
+if [[ $profile == standalone ]]; then versions=(baseline fixed); fi
+for version in "${versions[@]}"; do
   case "$version" in
     baseline) revision=$before ;;
     fixed) revision=$after ;;
@@ -38,7 +41,9 @@ for version in baseline fixed; do
   test ! -e "$source_dir/app/src/debug"
   test ! -e "$source_dir/app/src/androidTest"
   MAIN_PATH=app/src/main/java/ca/takatak/foodhub/tablet/MainActivity.kt
-  printf 'app=%s source=%s MainActivity=%s\n' "$version" "$revision" "$(sha256sum "$source_dir/$MAIN_PATH" | cut -d' ' -f1)"
+  app_tree=$(git -C "$root" rev-parse "$revision:apps/kitchen-tablet")
+  printf 'app=%s source=%s tree=%s MainActivity=%s\n' "$version" "$revision" "$app_tree" \
+    "$(sha256sum "$source_dir/$MAIN_PATH" | cut -d' ' -f1)"
   mkdir -p "$source_dir/app/src/debug/res/raw" "$source_dir/app/src/debug/res/xml"
   cp "$runtime/ca.crt" "$source_dir/app/src/debug/res/raw/foodhub_lab_ca.pem"
   cat > "$source_dir/app/src/debug/AndroidManifest.xml" <<'EOF'
@@ -70,7 +75,7 @@ debug = '''        getByName("debug") {
 assert original.count(build_types) == 1
 path.write_text(original.replace(build_types, build_types + debug))
 PY
-  if [[ $version == fixed ]]; then
+  if [[ $version == fixed && $profile == standalone ]]; then
     test_root="$source_dir/app/src/androidTest/java/ca/takatak/foodhub/tablet"
     mkdir -p "$test_root"
     cp "$lab/FixtureInstrumentation.kt" "$test_root/"
@@ -81,10 +86,16 @@ PY
   fi
   source_hash="$(git -C "$root" show "$revision:apps/kitchen-tablet/$MAIN_PATH" | sha256sum | cut -d' ' -f1)"
   test "$(sha256sum "$source_dir/$MAIN_PATH" | cut -d' ' -f1)" = "$source_hash"
+  if [[ $profile == diagnostic ]]; then
+    python3 "$lab/diagnose.py" "$source_dir/$MAIN_PATH"
+    printf 'DIAGNOSTIC COPY ONLY, lifecycle logs inserted: %s\n' "$(sha256sum "$source_dir/$MAIN_PATH" | cut -d' ' -f1)"
+  fi
   # This version is installed temporarily on the emulator. No release APK/signing or upload is used.
-  version_label="lab-${version}-${revision:0:7}"
+  version_label="lab-${profile}-${version}-${revision:0:7}"
   (cd "$source_dir" && FOODHUB_TABLET_VERSION="$version_label" bash ./gradlew --no-daemon --stacktrace "${assemble[@]}")
-  test "$(sha256sum "$source_dir/$MAIN_PATH" | cut -d' ' -f1)" = "$source_hash"
+  if [[ $profile != diagnostic ]]; then
+    test "$(sha256sum "$source_dir/$MAIN_PATH" | cut -d' ' -f1)" = "$source_hash"
+  fi
   apk="$source_dir/app/build/outputs/apk/debug/app-debug.apk"
   sha256sum "$apk"
   printf 'debug version label: %s\n' "$version_label"

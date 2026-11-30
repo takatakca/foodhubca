@@ -2,6 +2,7 @@
 set -euo pipefail
 
 runtime=$1
+profile=${2:-standalone}
 lab=$(cd "$(dirname "$0")" && pwd)
 pkg=ca.takatak.foodhub.tablet.httpfixture
 activity="$pkg/ca.takatak.foodhub.tablet.MainActivity"
@@ -212,17 +213,57 @@ wait_for_ui() {
   return 1
 }
 
-install baseline
-launch before-503 retry
-ledger wait before-503 /kitchen 503
-sleep 14
-ledger exact before-503 /kitchen 503
+if [[ $profile == diagnostic ]]; then
+  install fixed
+  adb logcat -c
+  launch diagnose-503 retry
+  ledger wait diagnose-503 /kitchen 503
+  sleep 16
+  echo 'Diagnostic request timeline (no user data):'
+  python3 - "$runtime/ledger.jsonl" <<'PY'
+import json
+import sys
+from pathlib import Path
+for line in Path(sys.argv[1]).read_text().splitlines():
+    row = json.loads(line)
+    if row['scenario'] == 'diagnose-503':
+        print(row)
+PY
+  timeout 12 adb logcat -d -s 'FoodHubFixture:I' '*:S'
+  timeout 12 adb shell uiautomator dump /sdcard/foodhub-fixture.xml >/dev/null
+  timeout 8 adb exec-out cat /sdcard/foodhub-fixture.xml > "$runtime/ui.xml"
+  python3 - "$runtime/ui.xml" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1])
+print('Known UI text markers:')
+for node in root.iter('node'):
+    text = node.get('text', '')
+    if any(marker in text for marker in ('Synthetic', 'trying again in 10 seconds', 'Nouvel essai dans 10 secondes', 'HTTP 503')):
+        print(text)
+PY
+  timeout 8 adb shell dumpsys activity activities | awk '/mResumedActivity|topResumedActivity/ && /httpfixture/'
+  timeout 8 adb shell dumpsys activity services "$pkg" | awk '/OrderWatchService|isForeground=/'
+  ledger readonly
+  exit
+fi
+
+if [[ $profile == standalone ]]; then
+  install baseline
+  launch before-503 retry
+  ledger wait before-503 /kitchen 503
+  sleep 14
+  ledger exact before-503 /kitchen 503
+fi
 
 install fixed
 launch after-503 retry
 ledger wait after-503 /kitchen 503,200
 ledger exact after-503 /kitchen 503,200 --minimum-delay 8
 wait_for_ui 'Synthetic kitchen ready'
+if [[ $profile == combined ]]; then
+  ledger wait after-503 /api/foodhub/kitchen/print-queue 401,401 --native --timeout 45 --minimum-delay 13
+fi
 sleep 12
 ledger exact after-503 /kitchen 503,200
 
@@ -238,6 +279,10 @@ wait_for_ui 'Synthetic kitchen with image'
 sleep 13
 ledger exact after-image-503 /kitchen 200
 ledger exact after-image-503 /status.png 503
+if [[ $profile == combined ]]; then
+  ledger readonly
+  exit
+fi
 
 adb install "$runtime/fixed/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
 instrument() {

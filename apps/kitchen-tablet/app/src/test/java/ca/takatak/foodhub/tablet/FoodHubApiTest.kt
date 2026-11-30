@@ -1,14 +1,12 @@
 package ca.takatak.foodhub.tablet
 
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
-import java.net.InetSocketAddress
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
+import java.net.InetAddress
 
 class FoodHubApiTest {
     private val item = QueueItem("platform:fixture:order", "fixture", "platform", "order", "#fixture", null, false, "Test ticket")
@@ -82,16 +80,10 @@ class FoodHubApiTest {
 
     @Test(timeout = 25_000)
     fun timedOutResponseStillUsesTheRetryPath() {
-        val release = CountDownLatch(1)
-        withClient({ exchange ->
-            exchange.requestBody.use { it.readBytes() }
-            release.await(20, TimeUnit.SECONDS)
-        }) { client ->
-            try {
-                assertEquals(0, assertThrows(FoodHubApi.ApiError::class.java) { claim(client) }.status)
-            } finally {
-                release.countDown()
-            }
+        withClient { server, client ->
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            assertEquals(0, assertThrows(FoodHubApi.ApiError::class.java) { claim(client) }.status)
+            assertEquals(1, server.requestCount)
         }
     }
 
@@ -145,31 +137,19 @@ class FoodHubApiTest {
     private fun claim(client: FoodHubApi) = client.claim(item, "fixture123", "TEST_KITCHEN")
 
     private fun withReplies(vararg replies: Pair<Int, String>, test: (FoodHubApi) -> Unit) {
-        val remaining = ConcurrentLinkedQueue(replies.toList())
-        withClient({ exchange ->
-            exchange.requestBody.use { it.readBytes() }
-            val (status, body) = remaining.poll() ?: (500 to "")
-            val bytes = body.toByteArray(Charsets.UTF_8)
-            exchange.sendResponseHeaders(status, if (bytes.isEmpty()) -1 else bytes.size.toLong())
-            if (bytes.isNotEmpty()) exchange.responseBody.write(bytes)
-        }, test)
-        assertEquals(0, remaining.size)
+        withClient { server, client ->
+            for ((status, body) in replies) {
+                server.enqueue(MockResponse().setResponseCode(status).setHeader("Content-Type", "application/json").setBody(body))
+            }
+            test(client)
+            assertEquals(replies.size, server.requestCount)
+        }
     }
 
-    private fun withClient(respond: (HttpExchange) -> Unit, test: (FoodHubApi) -> Unit) {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/api/foodhub/kitchen/print-queue") { exchange ->
-            try {
-                respond(exchange)
-            } finally {
-                exchange.close()
-            }
-        }
-        server.start()
-        try {
-            test(FoodHubApi("http://127.0.0.1:${server.address.port}", { null }, "FoodHubTablet/JVM test"))
-        } finally {
-            server.stop(0)
+    private fun withClient(test: (MockWebServer, FoodHubApi) -> Unit) {
+        MockWebServer().use { server ->
+            server.start(InetAddress.getByName("127.0.0.1"), 0)
+            test(server, FoodHubApi("http://127.0.0.1:${server.port}", { null }, "FoodHubTablet/JVM test"))
         }
     }
 }

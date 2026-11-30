@@ -65,6 +65,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     // Real org.json in JVM unit tests (Android's is a stub there).
     testImplementation("org.json:json:20240303")
 }

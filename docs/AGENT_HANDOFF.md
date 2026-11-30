@@ -1,3 +1,9 @@
+## 2026-11-29 — Démarrage de la passerelle des écrans
+
+La passerelle Docker peut lire ses deux fichiers JavaScript en tant qu’utilisateur `node` même si les fichiers sources sont en mode `0600`. L’image de base échouait avec `EACCES` dans ce cas. L’image corrigée a démarré avec les mêmes modes et a acheminé les seize routes simulées en réseau isolé. L’accès anonyme et un identifiant absent ont été refusés. L’intégration réelle des plateformes, les tablettes physiques et l’installation sur le serveur restent à vérifier dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-29
+
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 
 Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.

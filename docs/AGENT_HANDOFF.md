@@ -1,3 +1,13 @@
+## 2026-11-30 — Reprendre un accusé perdu pour un billet d’annulation Android
+
+Le nouveau client enregistre un identifiant aléatoire avant de réclamer un billet d’annulation. Le serveur confirme à nouveau le même identifiant pendant 24 heures, pour la même commande, la même source et la même installation. Le signataire de la demande doit toujours avoir accès à cette cuisine. Une demande enregistrée sous l’inscription d’une tablette ne se reprend que sous cette inscription encore active. Une session individuelle seule reprend uniquement sa propre demande. La commande doit toujours être annulée et la tablette doit avoir réclamé le billet initial. La file GET reste compatible avec les anciennes versions et continue d’omettre les annulations déjà réclamées.
+
+Android conserve la tentative avant l’envoi. Il rapproche ensuite cet accusé et le billet à imprimer dans une seule écriture persistante, y compris après redémarrage. Le délai local de deux heures reprend celui du bac d’impression. Une tentative périmée ou une réponse terminale sans confirmation va en revue de cuisine. Le numéro du billet reste visible à la reprise dans la cuisine autorisée. Les 33 tests JVM utilisent des commandes fictives.
+
+La réservation temporaire de #287 et les anciens reçus sans identifiant restent distincts de cette confirmation. Une reprise ne rejoue ni le marquage cuisine ni l’événement historique. Le texte des nouveaux événements indique que la tablette a réclamé le billet. La sortie physique exige toujours une observation séparée. Un ancien serveur conserve ses réponses de réclamation ordinaires et ne confirme pas de nouveau une annulation déjà réclamée. Aucun changement de schéma.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Pause et réouverture manuelles Skip
 
 Les écrans Restaurants et Cuisine distinguent l’acceptation HTTP 202 d’un statut Skip observé. Les deux routes manuelles préservent l’état, la provenance et l’ancienne échéance. La feuille Cuisine conserve ses exclusions de sécurité. La commande explicite du gérant dans Restaurants reste disponible pour une liaison « Ne pas toucher », conformément au réglage. Food Hub garde la demande en attente séparément et utilise une notification Skip plus récente, explicite et de la bonne liaison pour résoudre l’état demandé. La notification atteste l’état à cet instant. JET ne renvoie aucun identifiant permettant d’attribuer cet état à un PUT en particulier. JET gère l’échéance de la pause minutée à partir de `onlineAt`.

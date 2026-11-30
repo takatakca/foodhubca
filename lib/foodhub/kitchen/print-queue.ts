@@ -240,7 +240,7 @@ export async function buildPrintQueue(opts: QueueOptions): Promise<{ items: Prin
 type OrderPrintRefusal = 'other_kitchen' | 'cancelled' | 'not_cancelled' | 'not_for_kitchen';
 
 export type ClaimResult =
-  | { claimed: true; id: string }
+  | { claimed: true; id: string; recovered?: true }
   | { claimed: false; id?: string; reason: OrderPrintRefusal | 'already_printed' | 'not_printed_here' | 'not_found' | 'conflict' };
 
 type Found = { source: 'platform'; order: StoredOrder } | { source: 'direct'; order: DirectOrder };
@@ -266,12 +266,65 @@ function orderPrintRefusal(found: Found, kind: PrintKind, location: string, now?
   return toCook ? null : 'not_for_kitchen';
 }
 
+export interface CancelPrintAttempt {
+  id: string;
+  authority: string;
+  isCurrent: () => Promise<boolean>;
+}
+
+type TabletPrintClaim = {
+  at: string;
+  cancelAttempt?: { id: string; authority: string; location: string };
+};
+
+type ClaimArgs = {
+  orderId: string;
+  deviceId: string;
+  location: string;
+  by: string;
+  source?: PrintSource | null;
+  kind?: PrintKind | null;
+  now?: number;
+  cancelAttempt?: CancelPrintAttempt;
+};
+
+function cancelAttemptOf(opts: ClaimArgs, kind: PrintKind): TabletPrintClaim['cancelAttempt'] {
+  return kind === 'cancel' && opts.cancelAttempt
+    ? { id: opts.cancelAttempt.id, authority: opts.cancelAttempt.authority, location: opts.location }
+    : undefined;
+}
+
+async function cancellationClaimRefusal(opts: ClaimArgs, source: PrintSource, orderId: string, id: string): Promise<Extract<ClaimResult, { claimed: false }> | null> {
+  const current = await findOrder(orderId, source);
+  if (!current) return { claimed: false, reason: 'not_found' };
+  if (current.order.locationCode !== opts.location) return { claimed: false, reason: 'other_kitchen' };
+  if (current.order.status !== 'cancelled') return { claimed: false, id, reason: 'not_cancelled' };
+  if (!await getRepo().getKv(claimKey(opts.deviceId, 'order', source, orderId))) return { claimed: false, id, reason: 'not_printed_here' };
+  return await opts.cancelAttempt?.isCurrent() ? null : { claimed: false, reason: 'other_kitchen' };
+}
+
+async function previouslyClaimed(opts: ClaimArgs, kind: PrintKind, source: PrintSource, orderId: string, id: string): Promise<ClaimResult> {
+  const attempt = kind === 'cancel' ? opts.cancelAttempt : undefined;
+  if (attempt) {
+    const repo = getRepo();
+    const saved = await repo.getKv<TabletPrintClaim>(claimKey(opts.deviceId, 'cancel', source, orderId));
+    const age = (opts.now ?? Date.now()) - Date.parse(saved?.at ?? '');
+    const recorded = saved?.cancelAttempt;
+    if (age >= 0 && age <= MAX_SINCE_MS && recorded?.id === attempt.id && recorded.authority === attempt.authority && recorded.location === opts.location) {
+      const refusal = await cancellationClaimRefusal(opts, source, orderId, id);
+      if (refusal) return refusal;
+      return { claimed: true, id, recovered: true };
+    }
+  }
+  return { claimed: false, id, reason: 'already_printed' };
+}
+
 /**
  * Confirms one ticket for one device, before it is printed. A retry can resume the reservation and recheck the
- * order. Only one atomic confirmation can grant permission to print. After a lost response, the queue offers
- * recovery only for a confirmed ticket the tablet did not record as handled (QueueLogic.plan, step RECOVER).
+ * order. Ordinary tickets can recover via the queue. A cancellation is hidden once claimed. Its originating
+ * installation can replay a matching confirmed attempt.
  */
-export async function claimTabletPrint(opts: { orderId: string; deviceId: string; location: string; by: string; source?: PrintSource | null; kind?: PrintKind | null; now?: number }): Promise<ClaimResult> {
+export async function claimTabletPrint(opts: ClaimArgs): Promise<ClaimResult> {
   const kind: PrintKind = opts.kind === 'cancel' ? 'cancel' : 'order';
   const found = await findOrder(opts.orderId, opts.source);
   if (!found) return { claimed: false, reason: 'not_found' };
@@ -285,7 +338,7 @@ export async function claimTabletPrint(opts: { orderId: string; deviceId: string
     return { claimed: false, id, reason: 'not_printed_here' };
   }
   const key = claimKey(opts.deviceId, kind, source, order.id);
-  if (await repo.getKv(key)) return { claimed: false, id, reason: 'already_printed' };
+  if (await repo.getKv(key)) return previouslyClaimed(opts, kind, source, order.id, id);
   const pendingKey = printReservationKey(opts.deviceId, kind, source, order.id);
   const proposed = { at: new Date(opts.now ?? Date.now()).toISOString(), nonce: crypto.randomUUID() };
   const pending = await repo.claimKv(pendingKey, proposed) ? proposed : await repo.getKv<typeof proposed>(pendingKey);
@@ -296,7 +349,14 @@ export async function claimTabletPrint(opts: { orderId: string; deviceId: string
     const currentRefusal = current ? orderPrintRefusal(current, kind, opts.location, opts.now) : 'not_found';
     if (currentRefusal === 'not_found' || currentRefusal === 'other_kitchen') return { claimed: false, reason: currentRefusal };
     if (currentRefusal) return { claimed: false, id, reason: currentRefusal };
-    const confirmed = await repo.claimKv(key, { at: proposed.at, nonce: pending.nonce, deviceId: opts.deviceId, by: opts.by });
+    const cancelAttempt = cancelAttemptOf(opts, kind);
+    if (cancelAttempt) {
+      const currentRefusal = await cancellationClaimRefusal(opts, source, order.id, id);
+      if (currentRefusal) return currentRefusal;
+    }
+    const confirmed = await repo.claimKv(key, {
+      at: proposed.at, nonce: pending.nonce, deviceId: opts.deviceId, by: opts.by, ...(cancelAttempt ? { cancelAttempt } : {}),
+    });
     if (!confirmed) return { claimed: false, id, reason: 'conflict' };
   } finally {
     await repo.releaseKvIf(pendingKey, pending).catch(() => undefined);
@@ -304,7 +364,7 @@ export async function claimTabletPrint(opts: { orderId: string; deviceId: string
   // Kitchen-wide mark (the first tablet wins; never read by the claim itself): a reinstalled app skips it on its first run.
   await repo.claimKv(kitchenPrintKey(kind, source, order.id), { at: new Date(opts.now ?? Date.now()).toISOString(), deviceId: opts.deviceId }).catch(() => false);
   if (source === 'platform') {
-    await repo.addEvent(order.id, kind === 'cancel' ? 'tablet_cancel_printed' : 'tablet_printed', { message: `${kind === 'cancel' ? 'Cancel ticket' : 'Ticket'} printed on the kitchen tablet app`, deviceId: opts.deviceId, by: opts.by }).catch(() => undefined);
+    await repo.addEvent(order.id, kind === 'cancel' ? 'tablet_cancel_printed' : 'tablet_printed', { message: `${kind === 'cancel' ? 'Cancel ticket' : 'Ticket'} claimed by the kitchen tablet app`, deviceId: opts.deviceId, by: opts.by }).catch(() => undefined);
   }
   return { claimed: true, id };
 }

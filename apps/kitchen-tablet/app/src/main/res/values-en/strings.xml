@@ -17,6 +17,8 @@
     <string name="printer_failed_title">Ticket not printed</string>
     <string name="printer_failed_text">%1$d ticket(s) waiting — check the printer (%2$s)</string>
     <string name="printer_gave_up">Ticket %1$s dropped after 2 h: see the kitchen screen</string>
+    <string name="cancel_claim_review_title">Cancellation needs review</string>
+    <string name="cancel_claim_review">Check cancellations on the kitchen screen before retrying printing.</string>
 
     <string name="status_ok">%1$s · kitchen %2$s · %3$d new</string>
     <string name="status_signed_out">Signed out: sign in inside the app (PIN screen or the code you received)</string>

@@ -4,9 +4,13 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.json.JSONObject
 import java.net.InetAddress
+import java.util.concurrent.TimeUnit
 
 class FoodHubApiTest {
     private val item = QueueItem("platform:fixture:order", "fixture", "platform", "order", "#fixture", null, false, "Test ticket")
@@ -120,6 +124,77 @@ class FoodHubApiTest {
                 assertEquals(since, retrySince)
                 assertEquals(Step.RECOVER, nextStep(client, retrySince))
             }
+        }
+    }
+
+    @Test
+    fun retryAfterLostCancelAcknowledgementUsesThePersistedTokenEvenWithAnEmptyQueue() {
+        val scope = CancelClaimScope("https://local-fixture.invalid", "fixture123", "TEST_KITCHEN")
+        val cancel = item.copy(id = "platform:fixture:cancel", kind = "cancel", ticket = "Cancel ticket")
+        val attempt = CancelClaimAttempt.stage(emptyList(), scope, cancel, 1000L)!!
+        withClient { server, client ->
+            server.enqueue(MockResponse().setBody("{"))
+            server.enqueue(MockResponse().setBody("""{"ok":true,"location":"TEST_KITCHEN","items":[]}"""))
+            server.enqueue(MockResponse().setBody("""{"ok":true,"id":"${cancel.id}","claimed":true,"recovered":true}"""))
+            assertEquals(0, assertThrows(FoodHubApi.ApiError::class.java) { client.claim(cancel, scope.deviceId, scope.location, attempt.token) }.status)
+            val afterRestart = CancelClaimAttempt.fromJson(JSONObject(attempt.toJson().toString()))
+            val queue = client.queue(since, scope.location, scope.deviceId, 80, "fr")
+            assertTrue(queue.items.isEmpty())
+            val offeredAgain = CancelClaimAttempt.restore(queue.items, listOf(afterRestart), scope, 2000L).single()
+            assertEquals(FoodHubApi.Claim(true, null, recovered = true), client.claim(offeredAgain, scope.deviceId, scope.location, afterRestart.token))
+
+            val first = checkNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+            val read = checkNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+            val retry = checkNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+            assertEquals("POST", first.method)
+            assertEquals("GET", read.method)
+            assertEquals(first.path, retry.path)
+            val firstBody = JSONObject(first.body.readUtf8())
+            val retryBody = JSONObject(retry.body.readUtf8())
+            assertTrue(firstBody.similar(retryBody))
+            assertEquals(attempt.token, retryBody.getString("attemptId"))
+            assertEquals(scope.location, retryBody.getString("location"))
+        }
+    }
+
+    @Test
+    fun aFreshLegacyCancelCanConfirmButAnAlreadyPrintedRefusalIsNotRecovered() {
+        val cancel = item.copy(id = "platform:fixture:cancel", kind = "cancel")
+        val token = "d580e614-8486-4d89-8e22-152bf5ec7361"
+        withReplies(
+            200 to """{"ok":true,"id":"${cancel.id}","claimed":true}""",
+            200 to """{"ok":true,"id":"${cancel.id}","claimed":false,"reason":"already_printed"}""",
+        ) { client ->
+            assertEquals(FoodHubApi.Claim(true, null), client.claim(cancel, "fixture123", "TEST_KITCHEN", token))
+            val refusal = client.claim(cancel, "fixture123", "TEST_KITCHEN", token)
+            assertEquals(FoodHubApi.Claim(false, "already_printed"), refusal)
+            assertFalse(refusal.recovered)
+        }
+    }
+
+    @Test
+    fun recoveredRequiresABooleanTrueOnTheExactOptInCancellation() {
+        val cancel = item.copy(id = "platform:fixture:cancel", kind = "cancel")
+        val token = "d580e614-8486-4d89-8e22-152bf5ec7361"
+        val invalid = listOf(
+            """{"ok":true,"id":"${cancel.id}","claimed":true,"recovered":"true"}""",
+            """{"ok":true,"id":"${cancel.id}","claimed":true,"recovered":false}""",
+            """{"ok":true,"id":"${cancel.id}","claimed":true,"recovered":null}""",
+            """{"ok":true,"id":"${item.id}","claimed":true,"recovered":true}""",
+            """{"ok":true,"id":"${cancel.id}","claimed":false,"reason":"already_printed","recovered":true}""",
+            """{"ok":true,"id":"${cancel.id}","claimed":true,"reason":"conflict","recovered":true}""",
+        )
+        withReplies(*invalid.map { 200 to it }.toTypedArray()) { client ->
+            repeat(invalid.size) {
+                assertEquals(0, assertThrows(FoodHubApi.ApiError::class.java) { client.claim(cancel, "fixture123", "TEST_KITCHEN", token) }.status)
+            }
+        }
+        withReplies(200 to """{"ok":true,"id":"${cancel.id}","claimed":true,"recovered":true}""") { client ->
+            assertEquals(0, assertThrows(FoodHubApi.ApiError::class.java) { client.claim(cancel, "fixture123", "TEST_KITCHEN") }.status)
+        }
+        withClient { server, client ->
+            assertThrows(IllegalArgumentException::class.java) { client.claim(item, "fixture123", "TEST_KITCHEN", token) }
+            assertEquals(0, server.requestCount)
         }
     }
 

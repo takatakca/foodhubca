@@ -21,6 +21,7 @@ import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -53,7 +54,15 @@ class MainActivity : Activity() {
             ui.postDelayed(this, 500)
         }
     }
-    private val retryLoad = Runnable { if (web.url.isNullOrBlank()) web.loadUrl(prefs.kitchenUrl) else web.reload() }
+    private var retryHttpUrl: String? = null
+    private val retryLoad = Runnable {
+        val target = retryHttpUrl
+        retryHttpUrl = null
+        if (target != null) {
+            if (trusted(target) != null) web.loadUrl(target)
+        } else if (web.url.isNullOrBlank()) web.loadUrl(prefs.kitchenUrl)
+        else web.reload()
+    }
     private var mainFrameFailed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -150,6 +159,7 @@ class MainActivity : Activity() {
     }
 
     private fun loadKitchen() {
+        clearRetryLoad()
         loadedUrl = prefs.kitchenUrl
         if (prefs.origin() == null) {
             showOffline(getString(R.string.status_bad_url))
@@ -195,6 +205,7 @@ class MainActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                clearRetryLoad()
                 mainFrameFailed = false
                 trustedOrigin = trusted(url)
             }
@@ -205,7 +216,19 @@ class MainActivity : Activity() {
 
             override fun onPageFinished(view: WebView, url: String?) {
                 CookieManager.getInstance().flush()
-                if (!mainFrameFailed) offline.visibility = View.GONE
+                if (!mainFrameFailed) {
+                    clearRetryLoad()
+                    offline.visibility = View.GONE
+                }
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+                val status = errorResponse.statusCode
+                if (status != 500 && status !in 502..504) return
+                val url = request.url.toString()
+                if (!request.isForMainFrame || request.method != "GET" || trusted(url) == null) return
+                mainFrameFailed = true
+                showOffline("HTTP $status", url)
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -217,10 +240,16 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showOffline(detail: String) {
+    private fun clearRetryLoad() {
+        ui.removeCallbacks(retryLoad)
+        retryHttpUrl = null
+    }
+
+    private fun showOffline(detail: String, retryUrl: String? = null) {
         offline.text = getString(R.string.offline, detail)
         offline.visibility = View.VISIBLE
-        ui.removeCallbacks(retryLoad)
+        clearRetryLoad()
+        retryHttpUrl = retryUrl
         ui.postDelayed(retryLoad, 10_000)
     }
 

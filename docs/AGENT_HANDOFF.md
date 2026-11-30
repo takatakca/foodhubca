@@ -1,3 +1,11 @@
+## 2026-11-30 — Reprendre la page de cuisine Android après une erreur HTTP temporaire
+
+La tablette utilisait déjà un rappel de dix secondes lorsque le WebView signalait une erreur de transport. Une réponse HTTP 503 à l’ouverture de la page suivait un autre rappel Android et pouvait laisser la page de cuisine sans nouveau chargement après le rétablissement du serveur. Le service natif interroge séparément la file d’impression. Le signal d’écran de la tablette reprend lorsque la page de cuisine est à nouveau chargée.
+
+Le client réessaie les réponses HTTP 500, 502, 503 et 504 d’une page principale demandée en GET sur l’origine HTTPS configurée. Une nouvelle navigation ou un chargement réussi annule le rappel précédent. Les erreurs des ressources de la page et les réponses d’authentification gardent leurs traitements habituels. Le contrôle se fait dans un émulateur isolé. Le motif de l’interruption de la tablette en service et son retour en cuisine restent à observer sur l’appareil inscrit.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 
 Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.

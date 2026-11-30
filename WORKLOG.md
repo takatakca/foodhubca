@@ -1,3 +1,4 @@
+- 2026-11-30 | Codex @ cloud | fix/validate-team-kitchens → PR | en revue | conserver les cuisines sélectionnées dans la fiche équipe | CI et revue du propriétaire. — signé : Codex @ cloud
 - 2026-11-30 | Codex @ cloud | fix/reconcile-payout-store-identity → [#304](https://github.com/takatakca/foodhubca/pull/304) | en revue | conserver le magasin et les dates du relevé Uber original dans Argent et Finance | vérifier la CI et le repli avant la revue propriétaire.
 - 2026-11-30 | Codex @ cloud | fix/reconcile-payout-store-identity → [#304](https://github.com/takatakca/foodhubca/pull/304) | en revue | conserver les lignes par magasin et rapprocher les versements avant de filtrer les cuisines | vérifier la CI et le repli, puis revue propriétaire.
 - 2026-11-30 | Codex @ cloud | feat/kitchen-alert-route-coverage → #307 | en revue | retrouver le résultat du fournisseur pour l’appel de la bonne alerte | vérifier la CI et le rechargement du reçu après publication

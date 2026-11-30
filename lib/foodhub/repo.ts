@@ -13,6 +13,12 @@ export interface DocFilter { since?: string; until?: string; keys?: string[]; id
 type StoreSnapshot = Pick<ChannelStore, 'channel' | 'channelStoreId' | 'locationCode' | 'updatedAt' | 'meta' | 'cloverMerchantId'>
   & Partial<Pick<ChannelStore, 'brandName'>>;
 
+type UserScopeSnapshot = Pick<FoodHubUser, 'id' | 'role' | 'locations'>;
+
+export class UserScopeChangedError extends Error {
+  constructor() { super('Team member scope changed.'); }
+}
+
 export interface FoodHubRepo {
   mode: 'supabase' | 'memory';
   insertOrderIfNew(order: NormalizedOrder & { locationCode?: string; createdAt?: string }): Promise<{ order: StoredOrder; isNew: boolean }>;
@@ -57,7 +63,8 @@ export interface FoodHubRepo {
   listActivity(filter?: ActivityFilter): Promise<ActivityEntry[]>;
   listUsers(): Promise<FoodHubUser[]>;
   getUser(username: string): Promise<FoodHubUser | null>;
-  saveUser(user: Omit<FoodHubUser, 'id' | 'createdAt'> & { id?: string; createdAt?: string }): Promise<FoodHubUser>;
+  // Edits can require the scope read at authorization. A null snapshot creates a new account only.
+  saveUser(user: Omit<FoodHubUser, 'id' | 'createdAt'> & { id?: string; createdAt?: string }, expected?: UserScopeSnapshot | null): Promise<FoodHubUser>;
   putDocs<T>(collection: string, docs: Doc<T>[]): Promise<void>;
   /** Atomically replace a document only if its stored data still matches the snapshot. */
   replaceDocIfUnchanged<T>(collection: string, doc: Doc<T>, expected: T): Promise<boolean>;
@@ -242,10 +249,14 @@ const memoryRepo: FoodHubRepo = {
   async getDoc<T>(collection: string, id: string) { return (memState().docs?.get(collection)?.get(id) as Doc<T> | undefined) ?? null; },
   async deleteDocs(collection, ids) { const col = memState().docs?.get(collection); for (const id of ids) col?.delete(id); },
   async getUser(username) { return memState().users.get(username.toLowerCase()) ?? null; },
-  async saveUser(user) {
+  async saveUser(user, expected) {
     const s = memState();
     const key = user.username.toLowerCase();
     const prev = s.users.get(key);
+    if (expected === null && prev) throw new UserScopeChangedError();
+    if (expected && (prev?.id !== expected.id || prev.role !== expected.role || !isDeepStrictEqual(prev.locations, expected.locations))) {
+      throw new UserScopeChangedError();
+    }
     const full: FoodHubUser = { ...prev, ...user, username: key, id: prev?.id ?? user.id ?? crypto.randomUUID(), createdAt: prev?.createdAt ?? user.createdAt ?? nowIso() } as FoodHubUser;
     s.users.set(key, full);
     return full;
@@ -594,11 +605,21 @@ function supabaseRepo(): FoodHubRepo {
       const data = must(await db.from('fh_users').select('*').eq('username', username.toLowerCase()).maybeSingle());
       return data ? rowToUser(data) : null;
     },
-    async saveUser(u) {
+    async saveUser(u, expected) {
       const row = {
         username: u.username.toLowerCase(), name: u.name, role: u.role, locations: u.locations, email: u.email ? u.email.toLowerCase() : null, phone: u.phone || null,
         password_hash: u.passwordHash ?? null, pin_hash: u.pinHash ?? null, prefs: u.prefs ?? {}, active: u.active, last_login_at: u.lastLoginAt ?? null,
       };
+      if (expected !== undefined) {
+        const users = db.from('fh_users');
+        const write = expected === null
+          ? users.upsert(row, { onConflict: 'username', ignoreDuplicates: true })
+          : users.update(row).eq('id', expected.id).eq('username', row.username).eq('role', expected.role)
+            .eq('locations', `{${expected.locations.map(code => JSON.stringify(code)).join(',')}}`);
+        const data = must(await write.select('*').maybeSingle());
+        if (!data) throw new UserScopeChangedError();
+        return rowToUser(data);
+      }
       const data = must(await db.from('fh_users').upsert(row, { onConflict: 'username' }).select('*').single());
       return rowToUser(data);
     },

@@ -1,3 +1,25 @@
+## 2026-11-30 — Actualiser les demandes dans la file propriétaire
+
+Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.
+
+La route d’actualisation lit les dossiers et les deux indicateurs de configuration. Le premier enregistrement de la demande reste le seul déclencheur des avis. Après la revue de la PR #275, vérifier l’aperçu hébergé protégé puis le suivi avec une boîte autorisée.
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Vérifier le jumelage, le ticket et le parcours clavier avant publication
+
+La PR #275 précise le rôle de la tablette de la plateforme avant la mise en service et en cas de commande manquante. Les consignes publiques FR/EN demandent de vérifier la caisse, l’écran et le billet de la cuisine prévue. L’en-tête des pages publiques laisse aussi voir le contrôle atteint avec Maj+Tab, même lorsque la navigation occupe plusieurs lignes. Après revue, vérifier ces parcours et l’inscription sur l’aperçu hébergé protégé. Le rapprochement des comptes, la réception sur appareils et les appels restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+## 2026-11-30 — Reprise d’une demande d’inscription
+
+Un essai Chromium sur PostgreSQL a reproduit le défaut de la réponse perdue. La première tentative était enregistrée et ses courriels acceptés. Le clic sur « Réessayer » créait alors un second dossier. La PR #275 réutilise maintenant un identifiant de demande et effectue une insertion atomique. Une reprise identique conserve les notes et le statut déjà saisis par le propriétaire. Le circuit ON2GO et les formulaires plus anciens gardent leur contrat. [Essai du suivi propriétaire](https://github.com/takatakca/foodhubca/pull/275#issuecomment-7275627602)
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-29 — Public merchant signup
+
+The French and English Food Hub landing and pricing pages link to a merchant signup form. Submissions enter the existing owner-only restaurant lead queue. A Food Hub signup requires durable storage in production. The public form confirms receipt of an application. Keep marketplace publication and provider activation behind the existing approval process. After the owner releases the change, check the exact deployed SHA, both locale routes and the approved merchant follow-up path. Physical order, screen and provider proof is tracked in [issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)
@@ -6,7 +28,17 @@ Les 114 essais ciblés couvrent le refus au niveau de l’application une fois p
 
 — signé : Codex @ cloud · 2026-11-29
 
+## 2026-11-29 — Démarrage de la passerelle des écrans
+
+La passerelle Docker peut lire ses deux fichiers JavaScript en tant qu’utilisateur `node` même si les fichiers sources sont en mode `0600`. L’image de base échouait avec `EACCES` dans ce cas. L’image corrigée a démarré avec les mêmes modes et a acheminé les seize routes simulées en réseau isolé. L’accès anonyme et un identifiant absent ont été refusés. L’intégration réelle des plateformes, les tablettes physiques et l’installation sur le serveur restent à vérifier dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+L’agent Web a reproduit le même refus. Avec les scripts appartenant à `node`, le conteneur a démarré et a transmis un signal signé au service de test local. L’essai a installé hors ligne l’archive officielle de Playwright Core 1.56.1, dont l’empreinte SHA‑512 correspond au fichier de verrouillage. Le registre npm en ligne a été bloqué par la chaîne de certificats du bac à sable. La commande npm existante reste en place. Les 36 essais ciblés sont passés.
+
+— signé : Codex @ cloud · 2026-11-29
+
 ## 2026-11-29 — Réservation du premier appel Watchtower
+
+La PR #277 intègre `711b433` après les fusions #275 et #276. La réconciliation manuelle porte sur les deux journaux et conserve leurs entrées. Attendre la vérification du SHA exact avant revue du propriétaire.
 
 Sur `cab173a`, un essai signé avec PostgreSQL isolé a enregistré la réservation, puis perdu sa réponse avant le premier appel. La version déployée a ensuite fermé l’attente sans appel ni reçu. Le correctif donne un identifiant unique à chaque réservation. Si la réponse se perd avant l’envoi, Watchtower tente de supprimer uniquement la réservation exacte de cette tentative, puis réessaie au prochain passage. Les 44 essais ciblés couvrent la reprise, la conservation des anciennes réservations ou des réservations concurrentes, l’échec du nettoyage et une réponse téléphonique incertaine après envoi. L’attribution reste liée à la cuisine de l’incident et au numéro partagé configuré.
 

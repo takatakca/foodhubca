@@ -1,3 +1,11 @@
+## 2026-11-30 — Demande d’étiquettes Clover et couverture vérifiée
+
+Connexions conserve la réponse de la demande d’étiquettes et recharge la couverture du même marchand après la réponse de Clover, y compris après une erreur partielle. Si la lecture échoue, les anciennes données et le bouton d’attribution sont masqués jusqu’à une nouvelle lecture. Le journal d’activité consigne les demandes acceptées par Clover. La sortie du ticket reste à observer pendant un essai autorisé dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+Les scénarios simulent notamment une réponse HTTP 200 sans nouvelle couverture, un deuxième lot refusé après 100 articles et une relecture indisponible. Le parcours d’écriture et l’autorisation du propriétaire sont conservés.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

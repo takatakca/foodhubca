@@ -1079,7 +1079,7 @@ try {
   check('a label without a printer cannot be used', (await call('POST', '/api/foodhub/clover-labels', { body: { merchantId: 'MAINMERCHANT', tagId: 'TAG-B', all: true } })).status === 400);
   const labAdd = await call('POST', '/api/foodhub/clover-labels', { body: { merchantId: 'MAINMERCHANT', tagId: 'TAG-K', all: true } });
   check('owner adds the kitchen label in Clover (links only)', labAdd.json?.added === 2 && cloverTagLinks.filter((l) => l.tag === 'TAG-K').length === 2, JSON.stringify(labAdd.json));
-  check('re-check: every item now prints in the kitchen', (await call('GET', '/api/foodhub/clover-labels?merchantId=MAINMERCHANT')).json?.report?.unprintedCount === 0);
+  check('re-check: every visible item has a Clover printer label', (await call('GET', '/api/foodhub/clover-labels?merchantId=MAINMERCHANT')).json?.report?.unprintedCount === 0);
   check('unknown merchant refused', (await call('GET', '/api/foodhub/clover-labels?merchantId=NOPE')).status === 404);
   check('Clover tax check flags "Sales Tax" 0.14975 % (should be 14.975 %), read-only', lab?.taxes?.ok === true && /14\.975%/.test(lab.taxes.problems?.[0] || '') && !log.some((e) => /tax_rates/.test(e.path) && e.method !== 'GET'), JSON.stringify(lab?.taxes));
 

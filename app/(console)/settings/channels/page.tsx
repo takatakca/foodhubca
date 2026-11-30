@@ -53,7 +53,7 @@ function UrlRow({ label, value }: { label: string; value: string }) {
 type TaxCheck = { ok: boolean; error?: string; rates: Array<{ id: string; name: string; percent: number; isDefault: boolean }>; defaultPercent: number; problems: string[]; problemsFr?: string[] };
 type LabelReport = { merchantId: string; ok: boolean; error?: string; kitchenLabels: Array<{ id: string; name: string; printers: number }>; items: number; unprinted: Array<{ id: string; name: string }>; unprintedCount: number };
 
-/** Clover kitchen printing check: items without a printer label never print (e.g. DoorDash orders through Clover). */
+/** Reports Clover's printer label configuration for the selected merchant. */
 function CloverPrinting() {
   const { t } = useI18n();
   const { can } = useViewer();
@@ -61,43 +61,58 @@ function CloverPrinting() {
   const [mid, setMid] = useState('');
   const [tag, setTag] = useState('');
   const [busy, setBusy] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ tone: 'go' | 'stop'; text: string } | null>(null);
-  const check = async (m = mid) => {
-    setBusy(true); setMsg(null);
+  const readReport = async (m: string) => {
     try {
       const d = await api<{ merchants: string[]; report: LabelReport | null; taxes?: TaxCheck }>(`/api/foodhub/clover-labels${m ? `?merchantId=${encodeURIComponent(m)}` : ''}`);
       setData(d); setMid(d.report?.merchantId ?? ''); setTag(d.report?.kitchenLabels[0]?.id ?? '');
-    } catch (e) { setMsg({ tone: 'stop', text: e instanceof Error ? e.message : String(e) }); } finally { setBusy(false); }
+      setCheckError(null);
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      setCheckError(t('Impossible de vérifier la couverture actuelle dans Clover.', 'Could not check current coverage in Clover.') + ` ${detail}`);
+    }
   };
+  const check = async (m = mid) => {
+    setBusy(true);
+    setMsg(null);
+    await readReport(m);
+    setBusy(false);
+  };
+  const r = !checkError && data?.report?.merchantId === mid ? data.report : null;
   const assign = async () => {
-    const r = data?.report;
-    if (!r || !tag) return;
+    if (busy || !r?.ok || !tag) return;
     const label = r.kitchenLabels.find((l) => l.id === tag)?.name ?? '';
     if (!window.confirm(t(`Ajouter l’étiquette « ${label} » aux ${r.unprintedCount} articles dans Clover ?`, `Add the "${label}" label to the ${r.unprintedCount} items in Clover?`))) return;
     setBusy(true);
+    setMsg(null);
     try {
       const res = await api<{ added: number; label: string }>('/api/foodhub/clover-labels', { method: 'POST', json: { merchantId: r.merchantId, tagId: tag, all: true } });
-      setMsg({ tone: 'go', text: t(`Étiquette de cuisine « ${res.label} » ajoutée à ${countFr(res.added, 'article')}.`, `Kitchen label "${res.label}" added to ${countEn(res.added, 'item')}.`) });
-      await check(r.merchantId);
-    } catch (e) { setMsg({ tone: 'stop', text: e instanceof Error ? e.message : String(e) }); } finally { setBusy(false); }
+      setMsg({ tone: 'go', text: t(`Clover a accepté la demande d’ajout de l’étiquette « ${res.label} » pour ${countFr(res.added, 'article')}.`, `Clover accepted the “${res.label}” label request for ${countEn(res.added, 'item')}.`) });
+    } catch (e) {
+      setMsg({ tone: 'stop', text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      await readReport(r.merchantId);
+      setBusy(false);
+    }
   };
-  const r = data?.report;
   return (
     <div className="mt-5 border-t border-line pt-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 font-bold text-ink"><Printer className="size-4" />{t('Vérification Clover : impression en cuisine et taxes', 'Clover check: kitchen printing and taxes')}</div>
-          <div className="text-[13px] text-ink-3">{t('Un article s’imprime en cuisine seulement s’il a une étiquette reliée à une imprimante dans Clover. Les taxes sont seulement vérifiées : corrigez-les dans Clover → Configuration → Taxes et frais.', 'An item prints in the kitchen only if it has a label linked to a printer in Clover. Taxes are only checked: fix them in Clover → Setup → Taxes & Fees.')}</div>
+          <div className="text-[13px] text-ink-3">{t('Vérifiez les étiquettes reliées aux imprimantes dans Clover. Pour confirmer l’impression, observez le ticket en cuisine lors d’un essai autorisé. Pour corriger les taxes, ouvrez Clover → Configuration → Taxes et frais.', 'Check the labels linked to printers in Clover. To confirm printing, check the kitchen ticket during an authorized test. To correct taxes, open Clover → Setup → Taxes & Fees.')}</div>
         </div>
         <div className="flex items-center gap-2">
-          {data && data.merchants.length > 1 && <Select selectSize="sm" value={mid} onChange={(e) => { setMid(e.target.value); void check(e.target.value); }}>{data.merchants.map((m) => <option key={m} value={m}>{m}</option>)}</Select>}
-          <Button variant="outline" loading={busy && !r} onClick={() => check()}>{t('Vérifier', 'Check')}</Button>
+          {data && data.merchants.length > 1 && <Select selectSize="sm" value={mid} disabled={busy} onChange={(e) => { setMid(e.target.value); void check(e.target.value); }}>{data.merchants.map((m) => <option key={m} value={m}>{m}</option>)}</Select>}
+          <Button variant="outline" disabled={busy} loading={busy && !r} onClick={() => check()}>{t('Vérifier', 'Check')}</Button>
         </div>
       </div>
       {msg && <Banner tone={msg.tone} className="mt-3">{msg.text}</Banner>}
-      {data && !r && <Banner tone="info" className="mt-3">{t('Aucun marchand Clover branché.', 'No Clover merchant connected.')}</Banner>}
+      {checkError && <Banner tone="stop" className="mt-3">{checkError}</Banner>}
+      {data && !checkError && !data.report && <Banner tone="info" className="mt-3">{t('Aucun marchand Clover branché.', 'No Clover merchant connected.')}</Banner>}
       {r && !r.ok && <Banner tone="stop" className="mt-3">{r.error}</Banner>}
-      {data?.taxes?.ok && (
+      {r && data?.taxes?.ok && (
         <div className="mt-3 text-[13px]">
           {data.taxes.problems.length
             ? <Banner tone="stop"><strong>{t('Taxes Clover à vérifier :', 'Clover taxes to check:')}</strong> {t((data.taxes.problemsFr ?? data.taxes.problems).join(' '), data.taxes.problems.join(' '))} <span className="text-ink-3">({data.taxes.rates.map((x) => `${x.name} ${x.percent}%${x.isDefault ? ' ✓' : ''}`).join(' · ')})</span></Banner>
@@ -112,7 +127,7 @@ function CloverPrinting() {
             : <Banner tone="warn">{t(`${countFr(r.unprintedCount, 'article')} sur ${r.items} sans étiquette reliée à une imprimante de cuisine.`, `Missing kitchen printer label on ${r.unprintedCount} of ${countEn(r.items, 'item')}.`)} {r.unprinted.slice(0, 12).map((i) => i.name).join(', ')}{r.unprintedCount > 12 ? '…' : ''}</Banner>}
           {r.unprintedCount > 0 && r.kitchenLabels.length > 0 && can('admin') && (
             <div className="flex flex-wrap items-center gap-2">
-              <Select selectSize="sm" value={tag} onChange={(e) => setTag(e.target.value)}>{r.kitchenLabels.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.printers} {t('imprimante(s)', 'printer(s)')})</option>)}</Select>
+              <Select selectSize="sm" value={tag} disabled={busy} onChange={(e) => setTag(e.target.value)}>{r.kitchenLabels.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.printers} {t('imprimante(s)', 'printer(s)')})</option>)}</Select>
               <Button loading={busy} onClick={assign}>{t(`Ajouter l’étiquette aux ${r.unprintedCount} articles`, `Add the label to the ${r.unprintedCount} items`)}</Button>
             </div>
           )}

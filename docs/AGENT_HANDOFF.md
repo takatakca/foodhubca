@@ -1,3 +1,11 @@
+## 2026-11-30 — Livraison native Coolify et preuves de publication
+
+Le guide de publication distingue la CI du commit, l’image GHCR épinglée et le conteneur construit par Coolify. La procédure GitHub Actions de déploiement d’octobre reste historique. Le propriétaire conserve la fusion, la publication et le rollback par la ressource native existante. [Guide de publication](RELEASE_GHCR_COOLIFY.md)
+
+Le contrôle public a confirmé `42ab0a4e477c99bf4ae53a3cfa1dc496f97ca439`. Le rollback d’image a été répété sur PostgreSQL jetable. La preuve de la ressource native, de la sauvegarde restaurable et des opérations marchandes reste suivie dans #46. [Checklist marchande](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

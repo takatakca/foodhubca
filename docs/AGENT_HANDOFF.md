@@ -42,6 +42,13 @@ Les régressions utilisent une tablette, des liaisons et un fournisseur simulés
 ## 2026-11-30 — Relevé du PC existant et des tablettes
 
 Le mode de relevé Windows et le comparateur local documentés dans [la relève du poste](EXISTING_PC_RELAY.md#verify-the-16-observed-screen-and-tablet-pairs) rapprochent les paires observées, les deux inventaires de console et les signaux récents. Le relevé se fait sur le poste et dans le compte qui héberge déjà les écrans. Les essais de régression emploient des données fictives. Le relevé du PC réel, la réception en cuisine et l’appel restent à vérifier dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+## 2026-11-30 — État du relais dans le mur des écrans
+
+La grille compacte et les onglets associent une description accessible à chaque écran. Elle indique l’état du relais et la cuisine configurée. L’écran agrandi précise visuellement « Relais en ligne ». Une mise à jour du signal conserve le nom de l’onglet et le focus clavier.
+
+La réconciliation avec `711b433` conserve les parcours d’accessibilité des formulaires publics et les contrôles clavier des tarifs. Les 144 tests ciblés des écrans, du site public et des demandes d’inscription passent. Vérifier la CI du SHA réconcilié avant la revue propriétaire.
+
+Le scénario Chromium de `npm run verify:a11y` exerce 16 écrans fictifs dans deux cuisines en français et en anglais. Il vérifie les descriptions calculées par le navigateur, la sélection clavier et la mise à jour du bon onglet. Le jumelage des comptes marchands avec les cuisines physiques reste suivi dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé : Codex @ cloud · 2026-11-30
 

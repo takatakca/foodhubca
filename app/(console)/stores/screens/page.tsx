@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import {
   Bell, BellOff, Columns2, ExternalLink, Expand, GripVertical, LayoutGrid, LogIn, Maximize2, MonitorPlay, Move, Pencil, Plus, RefreshCw,
   Download, List, Minus, Receipt, RotateCcw, Save, Search, Share2, ShieldAlert, Shrink, Smartphone, Square, Trash2, Wand2, X,
@@ -422,19 +422,23 @@ function GridWall({ screens, view, page, narrow, onMove, tile }: { screens: Scre
 }
 
 function TabsWall({ screens, active, t, onTab, onMove, tile }: { screens: Screen[]; active: string | null; t: T; onTab: (id: string) => void; onMove: (from: string, to: string) => void; tile: TileFor }) {
+  const descriptionPrefix = useId();
   const current = screens.find((s) => s.id === active) ?? screens[0];
   return (
     <div className="flex h-full flex-col gap-2">
       <div role="tablist" aria-label={t('Écrans', 'Screens')} className="flex gap-1 overflow-x-auto pb-1">
         {screens.map((s) => {
           const on = s.id === current?.id;
+          const { lang, loc } = tile(s);
+          const descriptionId = `${descriptionPrefix}-${s.id}`;
           return (
-            <button key={s.id} type="button" role="tab" aria-selected={on} onClick={() => onTab(s.id)} {...dragHandlers(s.id, onMove)}
+            <button key={s.id} type="button" role="tab" aria-selected={on} aria-describedby={descriptionId} onClick={() => onTab(s.id)} {...dragHandlers(s.id, onMove)}
               className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-bold', on ? 'border-ink bg-ink text-canvas' : 'border-line bg-surface text-ink-2 hover:bg-sunken')}>
               <span className={cn('size-2 rounded-full', PLATFORM_DOT[s.platform])} />
               {s.name}
               <StatusDot tone={statusTone(s.status)} />
               {(s.titleCount ?? 0) > 0 && s.status === 'online' && <Badge tone="wait">{s.titleCount}</Badge>}
+              <span id={descriptionId} hidden>{`${statusText(s, t, lang)}. ${configuredKitchenText(loc, t)}`}</span>
             </button>
           );
         })}
@@ -603,12 +607,16 @@ const statusTone = (s: Status) => (s === 'online' ? 'go' : s === 'never' ? 'neut
 
 function statusText(s: Screen, t: T, lang: 'fr' | 'en') {
   switch (s.status) {
-    case 'online': return t('En ligne', 'Online');
+    case 'online': return t('Relais en ligne', 'Relay online');
     case 'login_required': return t('Connexion requise', 'Sign-in needed');
-    case 'error': return t('Page plantée', 'Page crashed');
-    case 'offline': return `${t('Hors ligne', 'Offline')} · ${ago(s.lastSeenAt, lang)}`;
-    default: return t('Jamais vu', 'Never seen');
+    case 'error': return t('Erreur signalée', 'Reported error');
+    case 'offline': return `${t('Relais sans signal', 'No relay signal')} · ${ago(s.lastSeenAt, lang)}`;
+    default: return t('En attente du relais', 'Waiting for relay');
   }
+}
+
+function configuredKitchenText(loc: string, t: T) {
+  return t(`Cuisine configurée (${loc})`, `Configured kitchen (${loc})`);
 }
 
 type TileProps = {
@@ -621,12 +629,16 @@ type TileProps = {
 
 function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReload, onOpen, onPlatform, onFocus, onEdit, onRemove, onEnter }: TileProps) {
   const { t } = useI18n();
+  const descriptionId = useId();
   const tone = statusTone(s.status);
+  const status = statusText(s, t, lang);
+  const kitchen = configuredKitchenText(loc, t);
   const waiting = s.status === 'online' && (s.titleCount ?? 0) > 0 ? s.titleCount ?? 0 : 0;
   const protectedIds = s.protectedStoreIds ?? [];
   return (
-    <section aria-label={`${platformLabel(s.platform)} — ${s.name}`}
+    <section aria-label={`${platformLabel(s.platform)} — ${s.name}`} aria-describedby={descriptionId}
       className={cn('flex h-full min-h-0 flex-col overflow-hidden rounded-md border bg-surface shadow-card', waiting > 0 ? 'border-wait ring-2 ring-wait/60' : tone === 'stop' ? 'border-stop/50' : 'border-line')}>
+      <span id={descriptionId} hidden>{`${status}. ${kitchen}`}</span>
       <header {...header} onDoubleClick={onFocus} className={cn('flex items-center gap-1.5 border-b border-line', compact ? 'px-1.5 py-1' : 'px-2.5 py-1.5', header && 'cursor-grab active:cursor-grabbing')}>
         <span className={cn('size-2.5 shrink-0 rounded-full', PLATFORM_DOT[s.platform])} aria-hidden />
         {manage && !compact ? (
@@ -634,12 +646,12 @@ function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReload, o
             {PLATFORMS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
           </Select>
         ) : !compact ? <span className="shrink-0 text-xs font-bold text-ink">{platformLabel(s.platform)}</span> : null}
-        <span className={cn('min-w-0 truncate font-semibold text-ink', compact ? 'text-xs' : 'text-sm')} title={`${s.name} · ${loc}`}>{s.name}</span>
+        <span className={cn('min-w-0 truncate font-semibold text-ink', compact ? 'text-xs' : 'text-sm')} title={`${s.name} · ${kitchen}`}>{s.name}</span>
         {waiting > 0 && <Badge tone="wait" className={cn(compact ? '' : 'text-sm')}>{waiting} {t('en attente', 'waiting')}</Badge>}
         {s.mode === 'android' && <Badge tone="info" icon={<Smartphone className="size-3" />} title={s.app ?? undefined}>{compact ? '' : 'Android'}</Badge>}
         {protectedIds.length > 0 && <Badge tone="stop" icon={<ShieldAlert className="size-3" />} title={t(`Magasin protégé ${protectedIds.join(', ')} : personne n’agit dessus depuis Food Hub.`, `Protected store ${protectedIds.join(', ')}: nobody acts on it from Food Hub.`)}>{compact ? '' : t('protégé', 'protected')}</Badge>}
-        <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] text-ink-3">
-          <StatusDot tone={tone} pulse={s.status === 'online'} />{!compact && <span className="whitespace-nowrap">{statusText(s, t, lang)}</span>}
+        <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] text-ink-3" title={status}>
+          <StatusDot tone={tone} pulse={s.status === 'online'} />{!compact && <span className="max-w-20 truncate sm:max-w-none">{status}</span>}
         </span>
         <span className="inline-flex shrink-0">
           {canAct && s.platform !== 'other' && (compact

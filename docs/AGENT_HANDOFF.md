@@ -13,6 +13,21 @@ La vitrine FR/EN présente le produit, ses intégrations et les tarifs Clover. L
 Les captures de la refonte proviennent d’une installation de démonstration avec un compte restreint et des commandes synthétiques. La revue de la branche `feat/merchant-service-experience` précède la fusion par le propriétaire et la publication Coolify. Après publication, comparer le SHA servi à la fusion approuvée. Les reçus des fournisseurs, les écrans physiques et la ligne commune relèvent toujours du [suivi marchand #46](https://github.com/takatakca/foodhubca/issues/46).
 
 — Codex · 2026-11-30
+## 2026-11-30 — Origine des statuts dans la console
+
+L’accueil et les listes de marques identifient les fiches issues des captures DoorDash. Un magasin sans lecture exploitable apparaît avec un statut à vérifier. La liste des magasins, les liaisons et les vues de disponibilité affichent la date et la source des relevés fournisseur. Les boutons de pause et de reprise suivent les règles existantes.
+
+Le relevé de la base reliée au site et la provenance des fiches historiques sont consignés dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7275566948). Le registre privé indique les contrôles restants chez les fournisseurs et à la caisse de destination.
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Statut marchand ou tablette à vérifier
+
+Dans Restaurants → Statut maintenant, les magasins sans confirmation fournisseur portent une indication distincte. La cuisine affiche « Statut à vérifier » quand les heures locales ne suffisent pas à conclure à une fermeture et que des états fournisseur manquent. Une fermeture signalée par la plateforme garde son attribution. Les heures inscrites donnent une réouverture prévue. Une lecture de la liste de tablettes qui échoue affiche un état à vérifier. L’écran garde le dernier relevé en signalant un échec d’actualisation.
+
+Les essais couvrent les données fournisseur inconnues, les intentions locales, les fermetures, l’absence de liaison, les tablettes et les protections de magasin. La preuve marchande des trois fournisseurs et le rapprochement des écrans de relais restent suivis dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30 03:02 Montréal
 
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 

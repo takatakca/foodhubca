@@ -8,7 +8,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Plug, Search, Store } from 'lucide-react';
 import { ConnectRequestButton } from '@/components/home/connect-request';
-import { PlatformTag, StatusDot, type Tone } from '@/components/ui/badge';
+import { PlatformTag } from '@/components/ui/badge';
 import { BrandMark } from '@/components/ui/brand-mark';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { Banner, Card, EmptyState, PageHeader, Skeleton } from '@/components/ui/card';
@@ -22,14 +22,14 @@ import type { ChannelStore } from '@/lib/foodhub/types';
 import { api } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
 import { cn } from '@/lib/ui/cn';
-import { stateOf, stateText } from '../stores-view';
+import { StoreStatus, storeStatusText } from '@/components/stores/store-status';
+import { REPORTED_STATES, storeStatusEvidence } from '@/lib/foodhub/store-availability/status-evidence';
 import { StoresTabs } from '../stores-tabs';
 
 const PAGE = 25;
-const STATUSES = ['online', 'paused', 'closed', 'deactivated', 'unknown'] as const;
+const STATUSES = [...REPORTED_STATES, 'unknown'] as const;
 /** Deactivated first, then paused, then the rest. */
 const RANK: Record<string, number> = { deactivated: 0, paused: 1 };
-const DOT: Record<string, Tone> = { online: 'go', paused: 'wait', deactivated: 'stop', closed: 'neutral', unknown: 'neutral' };
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 export function StoresList() {
@@ -52,18 +52,16 @@ export function StoresList() {
   useRefreshOn(load);
   useEffect(() => { setPage(0); }, [site, status, q]);
 
-  const statusLabel = (s: string) => ({ online: t('Ouverts', 'Open'), paused: t('En pause', 'Paused'), closed: t('Fermés selon l’horaire', 'Closed (outside hours)'), deactivated: t('Désactivés', 'Deactivated'), unknown: t('Statut inconnu', 'Status unknown') } as Record<string, string>)[s] ?? s;
-  const inScopeRows = useMemo(() => (stores ?? []).filter((s) => inScope(s, site)), [stores, site]);
+  const inScopeRows = useMemo(() => (stores ?? []).filter((s) => inScope(s, site)).map((s) => ({ s, st: storeStatusEvidence(s) })), [stores, site]);
   const rows = useMemo(() => {
     const term = fold(q.trim());
     return inScopeRows
-      .map((s) => ({ s, st: stateOf(s) }))
-      .filter(({ s, st }) => (!status || (status === 'unknown' ? !STATUSES.slice(0, 4).includes(st.state as never) : st.state === status)) && (!term || fold(s.brandName).includes(term)))
+      .filter(({ s, st }) => (!status || st.state === status) && (!term || fold(s.brandName).includes(term)))
       .sort((a, b) => (RANK[a.st.state] ?? 2) - (RANK[b.st.state] ?? 2) || a.s.brandName.localeCompare(b.s.brandName, 'fr', { sensitivity: 'base' }) || a.s.locationCode.localeCompare(b.s.locationCode) || a.s.channel.localeCompare(b.s.channel));
   }, [inScopeRows, status, q]);
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
-    for (const s of inScopeRows) { const k = stateOf(s).state; c[k] = (c[k] ?? 0) + 1; }
+    for (const { st } of inScopeRows) c[st.state] = (c[st.state] ?? 0) + 1;
     return c;
   }, [inScopeRows]);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE));
@@ -74,10 +72,8 @@ export function StoresList() {
   const n = inScopeRows.length;
   const summary = [
     t(`${n} magasin${n > 1 ? 's' : ''}`, `${n} store${n > 1 ? 's' : ''}`),
-    counts.online ? t(`${counts.online} ouvert${counts.online > 1 ? 's' : ''}`, `${counts.online} open`) : null,
-    counts.paused ? t(`${counts.paused} en pause`, `${counts.paused} paused`) : null,
-    counts.closed ? t(`${counts.closed} fermé${counts.closed > 1 ? 's' : ''} selon l’horaire`, `${counts.closed} closed (outside hours)`) : null,
-    counts.deactivated ? t(`${counts.deactivated} désactivé${counts.deactivated > 1 ? 's' : ''}`, `${counts.deactivated} deactivated`) : null,
+    ...REPORTED_STATES.filter((state) => counts[state]).map((state) => `${counts[state]} ${storeStatusText(t, state, counts[state] > 1).toLowerCase()}`),
+    counts.unknown ? t(`${counts.unknown} à vérifier`, `${counts.unknown} unverified`) : null,
   ].filter(Boolean).join(' · ');
   const connect = full && can('stores:map');
 
@@ -88,13 +84,13 @@ export function StoresList() {
       {failed && !stores && <Banner tone="stop" className="mb-4">{t('La liste des magasins ne répond pas. On réessaie toutes les 30 secondes.', 'The store list is not answering. It retries every 30 seconds.')}</Banner>}
       <ScopeChips extraActive={Boolean(status || q.trim())} onClearExtra={() => { setStatus(null); setQ(''); }} extra={<>
         <FilterChip label={t('Statut', 'Status')} allLabel={t('Tous', 'All')} value={status} onClear={() => setStatus(null)} onPick={setStatus}
-          options={STATUSES.map((s) => ({ key: s, label: statusLabel(s), note: String(s === 'unknown' ? n - STATUSES.slice(0, 4).reduce((a, k) => a + (counts[k] ?? 0), 0) : counts[s] ?? 0) }))} />
+          options={STATUSES.map((s) => ({ key: s, label: storeStatusText(t, s, true), note: String(counts[s] ?? 0) }))} />
         <div className="relative w-full sm:w-auto">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-ink-3" />
           <Input inputSize="sm" className="h-11 w-full pl-8 sm:h-9 sm:w-56" placeholder={t('Chercher une marque', 'Search a brand')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('Chercher une marque', 'Search a brand')} />
         </div>
       </>} />
-      {stores && n > 0 && <p className="mb-3 text-body font-semibold text-ink-2">{summary}</p>}
+      {stores && n > 0 && <p className="mb-3 text-body font-semibold text-ink-2">{summary}{REPORTED_STATES.some((state) => counts[state]) && <span className="font-normal text-ink-3"> · {t('derniers relevés par magasin', 'last reports by store')}</span>}</p>}
       <Card>
         {!stores ? <div className="space-y-2 p-4">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-12" />)}</div>
           : (stores.length === 0 ? (
@@ -111,7 +107,7 @@ export function StoresList() {
                   <tbody>
                     {shown.map(({ s, st }) => (
                       <Tr key={s.id}>
-                        <Td><span className="flex items-center gap-2 font-semibold whitespace-nowrap"><StatusDot tone={DOT[st.state] ?? 'neutral'} />{stateText(t, st.state)}</span></Td>
+                        <Td><StoreStatus status={st} dot /></Td>
                         <Td><span className="flex items-center gap-2.5 font-semibold"><BrandMark name={s.brandName} size="xs" />{s.brandName}</span></Td>
                         <Td><PlatformTag channel={s.channel} /></Td>
                         <Td><span className="block font-semibold">{shortLoc(locName(s.locationCode))}</span>{address(s.locationCode) && <span className="block text-small text-ink-3">{address(s.locationCode)}</span>}</Td>
@@ -131,7 +127,7 @@ export function StoresList() {
                         <span className="block truncate font-bold text-ink">{s.brandName}</span>
                         <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-small text-ink-3"><PlatformTag channel={s.channel} className="text-small font-medium" /><span>{shortLoc(locName(s.locationCode))}</span></span>
                       </span>
-                      <span className="flex shrink-0 items-center gap-1.5 text-small font-semibold text-ink-2"><StatusDot tone={DOT[st.state] ?? 'neutral'} />{stateText(t, st.state)}</span>
+                      <StoreStatus status={st} dot />
                       <ChevronRight className="size-4 shrink-0 text-ink-4" />
                     </button>
                   </li>

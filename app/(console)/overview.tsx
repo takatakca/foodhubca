@@ -11,23 +11,23 @@ import { Button, ButtonLink } from '@/components/ui/button';
 import { CompareLine, HBars, LineLegend, VIZ } from '@/components/charts/charts';
 import { usePulse, useRefreshOn, useScopeHref } from '@/components/live/pulse';
 import { ServicesStrip, type ServiceRow } from '@/components/live/services-strip';
-import { PLATFORM_ORDER } from '@/components/live/brand-list';
+import { BrandList, PLATFORM_ORDER, PlatformCellDetail, PlatformLegend, PlatformStateDot } from '@/components/live/brand-list';
 import { ExpansionTiles } from '@/components/expansion/overview-tiles';
 import { GettingStarted } from '@/components/home/getting-started';
 import { BrandMark } from '@/components/ui/brand-mark';
 import { brandsText, storesText, useScopeLabel } from '@/components/shell/scope-switcher';
 import { plurals } from '@/components/live/words';
+import { countEn, countFr } from '@/lib/ui/count-label';
 import { shortLoc, useViewer } from '@/components/shell/viewer';
 import type { CommandCenter, MatrixCell } from '@/lib/foodhub/command';
 import type { OnboardingStep } from '@/lib/foodhub/onboarding';
-import { brandRows, channelName, countStores, scopedAlerts, scopeHref, type BrandRow } from '@/lib/foodhub/scope';
+import { brandOpenState, brandRows, cellPresentation, channelName, countStores, scopedAlerts, scopeHref, type BrandRow } from '@/lib/foodhub/scope';
 import type { Incident } from '@/lib/foodhub/watch/types';
 import { api, money, moneyShort } from '@/lib/ui/api';
 import { useFinanceRead } from '@/lib/ui/use-finance-read';
 import { useI18n } from '@/lib/i18n/client';
 import { cn } from '@/lib/ui/cn';
 
-const CELL: Record<string, string> = { online: 'bg-go', closed: 'bg-ink-4', paused: 'bg-wait', deactivated: 'bg-stop', unknown: 'bg-line-2', not_synced: 'bg-info/60', missing: 'border-2 border-dashed border-line-2 bg-transparent' };
 const QUEUE_TONE: Record<string, Tone> = { new: 'brand', accepted: 'wait', ready: 'go', dispatched: 'info' };
 /** The server names orders from a store nobody linked "Unmapped store"; on screen it is said in plain words. */
 const UNMAPPED = 'Unmapped store';
@@ -71,7 +71,7 @@ export function Overview({ steps }: { steps?: OnboardingStep[] | null }) {
       <ServiceHeader cc={cc} failed={failed} firstName={viewer.name.trim().split(/\s+/)[0]} />
 
       {failed && <Banner tone="stop" action={<Button variant="outline" size="sm" icon={<RotateCw className="size-4" />} onClick={() => void load()}>{t('Réessayer', 'Retry')}</Button>}>
-        {t('Les données du service sont indisponibles. Food Hub réessaie toutes les 20 secondes.', 'Service data is unavailable. Food Hub retries every 20 seconds.')}
+        {t('Les données du service sont indisponibles. Vérifiez la commande sur la tablette du partenaire et dans Clover. Food Hub réessaie toutes les 20 secondes.', 'Service data is unavailable. Check the order on the partner tablet and in Clover. Food Hub retries every 20 seconds.')}
       </Banner>}
 
       <GettingStarted steps={steps} />
@@ -305,6 +305,13 @@ function Kitchens({ cc, failed, onOpen }: { cc: CommandCenter | null; failed: bo
         {cc && locations.map((l) => {
           const rows = cc.matrix.filter((r) => r.locationCode === l.code);
           const mapped = rows.filter((r) => platforms.some((ch) => r.cells[ch]?.storeIds.length)).length;
+          const states = rows.map((r) => brandOpenState(platforms.flatMap((ch) => r.cells[ch] ? [r.cells[ch]] : [])));
+          const open = states.filter((state) => state === 'open').length;
+          const availability = open
+            ? t(`${countFr(open, 'marque ouverte', 'marques ouvertes')} au dernier relevé`, `${countEn(open, 'brand')} open when last reported`)
+            : states.some((state) => state === 'archived' || state === 'unverified')
+              ? t('Statuts à vérifier', 'Statuses unverified')
+              : rows.length ? t('Aucune marque signalée ouverte', 'No brands reported open') : t('Aucune marque branchée', 'No brand connected');
           const stats = cc.byLocation.find((x) => x.locationCode === l.code);
           const busy = cc.kitchen.find((x) => x.locationCode === l.code)?.isBusy;
           const tabs = pulse?.devices.list.filter((d) => d.locationCode === l.code) ?? [];
@@ -314,7 +321,7 @@ function Kitchens({ cc, failed, onOpen }: { cc: CommandCenter | null; failed: bo
               <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand" aria-hidden><Store className="size-5" /></span>
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap items-center gap-x-2"><span className="text-body font-bold text-ink">{shortLoc(l.name)}</span>{busy && <Badge tone="wait" icon={<Flame className="size-3" />}>{t('En pointe', 'Rush mode')}</Badge>}</span>
-                <span className="block text-small text-ink-3">{[mapped ? brandsText(t, mapped) : t('Aucune marque reliée', 'No mapped brands'), tabletCount].filter(Boolean).join(' · ')}</span>
+                <span className="block text-small text-ink-3">{[mapped ? brandsText(t, mapped) : t('Aucune marque reliée', 'No mapped brands'), availability, tabletCount].filter(Boolean).join(' · ')}</span>
               </span>
               <span className="w-24 text-right sm:w-28">
                 <span className="num text-body block font-extrabold text-ink">{money((stats?.sales ?? 0) + (stats?.inStore ?? 0), loc)}</span>
@@ -330,24 +337,12 @@ function Kitchens({ cc, failed, onOpen }: { cc: CommandCenter | null; failed: bo
 }
 
 function KitchenBrands({ rows, title, loading, failed, onOpen }: { rows: BrandRow[]; title: string; loading: boolean; failed: boolean; onOpen: (row: BrandRow) => void }) {
-  const { t, loc } = useI18n();
+  const { t } = useI18n();
   return (
     <Card className="min-w-0 overflow-hidden rounded-xl">
       <CardHeader title={t(`Les marques de ${title}`, `${title} brands`)} icon={<Store />} />
-      <div className="divide-y divide-line border-t border-line">
-        {loading && <ReadStatus failed={failed} />}
-        {!loading && !rows.length && <NoBrandHere />}
-        {rows.map((row) => (
-          <button key={`${row.locationCode}|${row.brandName}`} type="button" onClick={() => onOpen(row)} className="group flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand sm:px-5">
-            <BrandMark name={row.brandName} />
-            <span className="min-w-0 flex-1 font-bold text-ink">{row.brandName}</span>
-            <span className="shrink-0 text-right">
-              <span className="num block font-bold text-ink">{money(row.sales, loc)}</span>
-              <span className="block text-small text-ink-3">{t(...plurals(row.orders, ['commande'], ['order']))}</span>
-            </span>
-            <ChevronRight className="size-4 shrink-0 text-ink-4 group-hover:text-brand" aria-hidden />
-          </button>
-        ))}
+      <div className="border-t border-line">
+        {loading ? <ReadStatus failed={failed} /> : <BrandList rows={rows} onOpen={onOpen} empty={<NoBrandHere />} />}
       </div>
     </Card>
   );
@@ -355,7 +350,7 @@ function KitchenBrands({ rows, title, loading, failed, onOpen }: { rows: BrandRo
 
 /** A stored store mapping, a historical screenshot and an absent link are different states. */
 function storeMapping(cell: MatrixCell | undefined, t: ReturnType<typeof useI18n>['t']) {
-  if (cell?.source === 'screenshot') return t('Historique à vérifier', 'Historical record to verify');
+  if (cell?.source === 'screenshot') return t('Liaison à vérifier', 'Mapping to verify');
   return cell?.storeIds.length ? t('Magasin relié', 'Store mapped') : t('Magasin à relier', 'Store to map');
 }
 
@@ -378,13 +373,14 @@ function BrandPlatforms({ cc, brand, failed }: { cc: CommandCenter | null; brand
             {rows.length > 1 && <div className="eyebrow bg-raised px-5 py-2 text-ink-3">{shortLoc(locName(r.locationCode))}</div>}
             <div className={cn('grid grid-cols-1 gap-px bg-line', platforms.length > 1 && 'sm:grid-cols-2')}>
               {platforms.map((ch) => {
-                const c = r.cells[ch];
+                const cell = cellPresentation(r.cells[ch]);
                 return (
                   <div key={ch} className="flex min-w-0 items-center gap-3 bg-surface px-5 py-3.5">
-                    <PlatformMark channel={ch} size="sm" />
+                    <PlatformStateDot channel={ch} cell={cell} />
                     <span className="min-w-0">
                       <span className="text-body block font-bold text-ink">{channelName(ch)}</span>
-                      <span className="text-small block text-ink-3">{storeMapping(c, t)}</span>
+                      <span className="text-small block text-ink-3">{storeMapping(r.cells[ch], t)}</span>
+                      <PlatformCellDetail cell={cell} />
                     </span>
                   </div>
                 );
@@ -517,13 +513,12 @@ function StoreHealth({ cc }: { cc: CommandCenter | null }) {
   const locs = [...new Set((cc?.byLocation ?? []).map((l) => l.locationCode))];
   const brands = [...new Set(matrix.map((r) => r.brandName))].filter((b) => !onlyIssues || matrix.some((r) => r.brandName === b && r.issues > 0));
   const issues = matrix.filter((r) => r.issues > 0).length;
-  const stateLabel = (s: string) => ({ online: t('en ligne', 'online'), closed: t('fermé (heures)', 'closed (hours)'), paused: t('en pause', 'paused'), deactivated: t('désactivé', 'deactivated'), missing: t('pas branché', 'not connected'), not_synced: t('pas encore lu', 'not read yet'), unknown: t('inconnu', 'unknown') } as Record<string, string>)[s] ?? s;
   return (
     <Card>
       <CardHeader title={t('Santé des magasins', 'Store health')} icon={<Store className="size-5" />}
         subtitle={t('Chaque marque, chaque succursale : Uber Eats · DoorDash · Skip (obligatoires) · TGTG.', 'Every brand, every location: Uber Eats · DoorDash · Skip (required) · TGTG.')}
         right={<>
-          <div className="text-small hidden flex-wrap gap-3 text-ink-3 md:flex">{[['online', t('en ligne', 'online')], ['closed', t('fermé', 'closed')], ['paused', t('pause', 'paused')], ['deactivated', t('désactivé', 'deactivated')], ['missing', t('manquant', 'missing')]].map(([k, l]) => <span key={k} className="flex items-center gap-1.5"><span className={cn('size-3 rounded-[4px]', CELL[k])} />{l}</span>)}</div>
+          <PlatformLegend />
           <button type="button" onClick={() => setOnlyIssues(!onlyIssues)} aria-pressed={onlyIssues} className={cn('text-small h-11 rounded-full border px-3 font-semibold sm:h-9', onlyIssues ? 'border-ink bg-ink text-canvas' : 'border-line-2 text-ink-2')}>{t(`À corriger (${issues})`, `To fix (${issues})`)}</button>
         </>} />
       <div className="scrollbar-thin overflow-x-auto border-t border-line">
@@ -537,7 +532,7 @@ function StoreHealth({ cc }: { cc: CommandCenter | null }) {
                   const r = matrix.find((x) => x.brandName === b && x.locationCode === l);
                   return (
                     <td key={l} className="px-3 py-2.5">
-                      {r ? <div className="flex items-center gap-1">{CH.map((c) => <span key={c} title={`${c} · ${stateLabel(r.cells[c].state)}${r.cells[c].detail ? ` · ${r.cells[c].detail}` : ''}${r.cells[c].source === 'screenshot' ? ` · ${t('selon vos captures', 'from your screenshots')}` : ''}`} className={cn('size-4 rounded-[5px]', CELL[r.cells[c].state] ?? CELL.unknown, r.cells[c].source === 'screenshot' && 'opacity-55')} />)}{r.issues > 0 && <span className="text-micro ml-1 font-bold text-stop-2">{r.issues}</span>}</div> : <span className="text-ink-4">·</span>}
+                      {r ? <div className="flex items-center gap-1.5">{CH.map((channel) => <PlatformStateDot key={channel} channel={channel} cell={cellPresentation(r.cells[channel])} />)}{r.issues > 0 && <span className="text-micro ml-1 font-bold text-stop-2">{r.issues}</span>}</div> : <span className="text-ink-4">·</span>}
                     </td>
                   );
                 })}
@@ -546,7 +541,7 @@ function StoreHealth({ cc }: { cc: CommandCenter | null }) {
           </tbody>
         </table>
         {!cc && <div className="p-5"><Skeleton className="h-40" /></div>}
-        {cc && <div className="text-small border-t border-line px-5 py-2.5 text-ink-3">{t('Ordre des carrés : Uber Eats · DoorDash · Skip · TGTG. Pâle = selon vos captures d’écran, pas encore vérifié en direct.', 'Square order: Uber Eats · DoorDash · Skip · TGTG. Faded = from your screenshots, not verified live yet.')} <Link href="/stores" className="font-semibold text-ink underline-offset-4 hover:underline">{t('Gérer les magasins', 'Manage stores')} →</Link></div>}
+        {cc && <div className="text-small border-t border-line px-5 py-2.5 text-ink-3">{t('Les archives proviennent des anciennes captures DoorDash.', 'Archived listings are from earlier DoorDash screenshots.')} <Link href="/stores" className="font-semibold text-ink underline-offset-4 hover:underline">{t('Gérer les magasins', 'Manage stores')} →</Link></div>}
       </div>
     </Card>
   );

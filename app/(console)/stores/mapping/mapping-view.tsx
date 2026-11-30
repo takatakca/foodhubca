@@ -16,7 +16,8 @@ import { Hint } from '@/components/help/hint';
 import { ExtraBrandPriceNotice, useExtraBrandPriceConfirm } from '@/components/billing/extra-brand-price';
 import { shortLoc, useViewer } from '@/components/shell/viewer';
 import { StoresTabs } from '../stores-tabs';
-import { stateOf, stateText } from '../stores-view';
+import { StoreStatus } from '@/components/stores/store-status';
+import { storeStatusEvidence } from '@/lib/foodhub/store-availability/status-evidence';
 import { api, ApiError } from '@/lib/ui/api';
 import { formDraftId, useFormDraft } from '@/lib/ui/use-form-draft';
 import { useI18n } from '@/lib/i18n/client';
@@ -322,9 +323,7 @@ export function MappingView() {
           <Table cards>
             <thead><tr><Th>{t('Marque', 'Brand')}</Th><Th>{t('Plateforme', 'Platform')}</Th><Th>{t('Cuisine', 'Kitchen')}</Th><Th>{t('Numéro du magasin', 'Store number')}</Th><Th>Clover</Th><Th>{t('Accepte seul', 'Auto-accept')}</Th><Th>{t('Statut', 'Status')}</Th><Th><span className="sr-only">{t('Actions', 'Actions')}</span></Th></tr></thead>
             <tbody>
-              {shown.map((s) => {
-                const st = stateOf(s);
-                return (
+              {shown.map((s) => (
                   <Tr key={s.id}>
                     <Td primary className="font-semibold">{s.brandName}</Td>
                     <Td label={t('Plateforme', 'Platform')}><PlatformTag channel={s.channel} /></Td>
@@ -338,7 +337,7 @@ export function MappingView() {
                     <Td label={t('Accepte seul', 'Auto-accept')}>{s.autoAccept ? <span aria-label={t('oui', 'yes')}>✓</span> : <span aria-label={t('non', 'no')}>—</span>}</Td>
                     <Td label={t('Statut', 'Status')}>
                       <div className="flex flex-wrap gap-1">
-                        <Badge tone={st.tone}>{stateText(t, st.state)}</Badge>
+                        <StoreStatus status={storeStatusEvidence(s)} />
                         {s.channel === 'uber_eats' && <ManagerBadge value={(checks[s.id]?.orderManager ?? (s.meta?.uberPos as { orderManager?: OrderManager } | undefined)?.orderManager) || undefined} title={checks[s.id]?.message} />}
                         {s.meta?.doNotTouch === true && <Badge tone="neutral" title={t('Food Hub n’envoie ni menu ni rupture à ce magasin.', 'Food Hub sends this store no menu and no 86.')}>{t('ne pas toucher', 'do not touch')}</Badge>}
                       </div>
@@ -348,8 +347,7 @@ export function MappingView() {
                       <Hint id="mapping.disconnect"><button type="button" className="inline-flex size-11 items-center justify-center rounded-md text-ink-3 hover:bg-sunken hover:text-stop" onClick={() => remove(s)} aria-label={t('Débrancher', 'Disconnect')}><Trash2 className="size-4" /></button></Hint>
                     </Td>
                   </Tr>
-                );
-              })}
+              ))}
             </tbody>
           </Table>
         )}

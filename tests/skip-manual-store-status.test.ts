@@ -1,7 +1,9 @@
 import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POST as editStoreMapping } from '../app/api/foodhub/stores/route';
 import { POST as storeStatus } from '../app/api/foodhub/stores/status/route';
 import { POST as kitchenStatus } from '../app/api/foodhub/order-tools/kitchen/status/route';
+import { POST as orderTimeNotice } from '../app/api/foodhub/webhooks/skip/order-time/route';
 import { POST as offlineNotice } from '../app/api/foodhub/webhooks/skip/offline/route';
 import { reopenExpiredPauses, setStoresOnline } from '../lib/foodhub/ops';
 import { retryableJob } from '../lib/foodhub/autopilot/retry';
@@ -134,6 +136,105 @@ it('continues excluding the same do-not-touch Skip setting from kitchen actions'
   expect(await res.json()).toMatchObject({ results: [], notSent: [{ storeId: saved.id, reason: 'do_not_touch' }] });
   expect(fetcher).not.toHaveBeenCalled();
   expect(skipStatusRequest(await read(saved.id))).toBeUndefined();
+});
+
+it('keeps a manual reservation when an older signed Skip prep-time notice finishes saving', async () => {
+  const { saved } = await seed('fixture-prep-note', true);
+  const fetcher = vi.fn(async () => new Response(null, { status: 202 }));
+  vi.stubGlobal('fetch', fetcher);
+  const repo = getRepo();
+  const update = repo.updateStore.bind(repo);
+  const entered = deferred<void>(), resumeSave = deferred<void>();
+  vi.spyOn(repo, 'updateStore').mockImplementation(async (id, patch, expected) => {
+    if (id === saved.id && patch.meta?.skipOrderTimes && !expected?.meta.skipOrderTimes && !patch.meta.skipStatusRequest) {
+      entered.resolve();
+      await resumeSave.promise;
+    }
+    return update(id, patch, expected);
+  });
+  const body = JSON.stringify({ restaurantId: saved.channelStoreId, serviceType: 'Delivery', dayOfWeek: 'Monday', lowerBoundMinutes: 25, upperBoundMinutes: 35 });
+  const hash = createHmac('sha256', 'fixture-secret').update(body).digest('base64');
+  const response = await orderTimeNotice(new Request('http://fixture.invalid/api/foodhub/webhooks/skip/order-time', {
+    method: 'POST', body, headers: { 'x-jet-connect-hash': `HMAC-SHA256 t=0,signature=${hash}` },
+  }) as Parameters<typeof orderTimeNotice>[0]);
+  expect(response.status).toBe(200);
+  const work = background.shift();
+  if (!work) throw new Error('Expected the deferred Skip note');
+  const saving = work();
+  await entered.promise;
+  expect(await status(action(saved.id, false))).toBe('queued');
+  resumeSave.resolve();
+  await saving;
+  expect(await status(action(saved.id, false))).toBe('queued');
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(await read(saved.id)).toMatchObject({
+    online: true, meta: { skipStatusRequest: { phase: 'queued' }, skipOrderTimes: { delivery: { monday: { from: 25, to: 35 } } } },
+  });
+});
+
+it('lets a stale mapping edit retry without overwriting an already queued pause', async () => {
+  const { saved } = await seed('fixture-edit-while-queueing', true);
+  const repo = getRepo();
+  const mapped = await repo.updateStore(saved.id, { locationCode: 'NDG_MAIN', brandName: 'Po Poulet' });
+  if (!mapped) throw new Error('Expected mapped fixture');
+  const request = () => new Request('http://fixture.invalid/api/foodhub/stores', {
+    method: 'POST', headers: { authorization, 'content-type': 'application/json' },
+    body: JSON.stringify({ id: mapped.id, channel: 'skip', channelStoreId: mapped.channelStoreId, locationCode: mapped.locationCode, brandName: mapped.brandName, autoAccept: true }),
+  });
+  const update = repo.updateStore.bind(repo);
+  const upsert = repo.upsertStore.bind(repo);
+  const entered = deferred<void>(), resumeSave = deferred<void>();
+  vi.spyOn(repo, 'updateStore').mockImplementation(async (id, patch, expected) => {
+    if (id === mapped.id && patch.autoAccept === true) {
+      entered.resolve();
+      await resumeSave.promise;
+    }
+    return update(id, patch, expected);
+  });
+  vi.spyOn(repo, 'upsertStore').mockImplementation(async (patch) => {
+    if (patch.id === mapped.id && patch.autoAccept === true) {
+      entered.resolve();
+      await resumeSave.promise;
+    }
+    return upsert(patch);
+  });
+  const fetcher = vi.fn(async () => new Response(null, { status: 202 }));
+  vi.stubGlobal('fetch', fetcher);
+  const olderEdit = editStoreMapping(request(), {});
+  await entered.promise;
+  expect(await status(action(mapped.id, false))).toBe('queued');
+  resumeSave.resolve();
+  expect((await olderEdit).status).toBe(409);
+  expect((await editStoreMapping(request(), {})).status).toBe(200);
+  expect(await status(action(mapped.id, false))).toBe('queued');
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(await read(mapped.id)).toMatchObject({ autoAccept: true, online: true, meta: { skipStatusRequest: { phase: 'queued' } } });
+});
+
+it('does not overwrite a newer Skip binding when an earlier mapping create finds no row', async () => {
+  const ref = 'fixture-created-while-pending';
+  const repo = getRepo();
+  const find = repo.findStore.bind(repo);
+  const entered = deferred<void>(), resumeLookup = deferred<void>();
+  vi.spyOn(repo, 'findStore').mockImplementationOnce(async (channel, id) => {
+    const snapshot = await find(channel, id);
+    entered.resolve();
+    await resumeLookup.promise;
+    return snapshot;
+  });
+  const fetcher = vi.fn(async () => new Response(null, { status: 202 }));
+  vi.stubGlobal('fetch', fetcher);
+  const olderEdit = editStoreMapping(new Request('http://fixture.invalid/api/foodhub/stores', {
+    method: 'POST', headers: { authorization, 'content-type': 'application/json' },
+    body: JSON.stringify({ channel: 'skip', channelStoreId: ref, locationCode: 'NDG_MAIN', brandName: 'Po Poulet', autoAccept: true }),
+  }), {});
+  await entered.promise;
+  const { saved } = await seed(ref, true);
+  expect(await status(action(saved.id, false))).toBe('queued');
+  resumeLookup.resolve();
+  expect((await olderEdit).status).toBe(409);
+  expect(await read(saved.id)).toMatchObject({ autoAccept: false, locationCode, meta: { skipStatusRequest: { phase: 'queued' } } });
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
 it('coalesces concurrent and identical sends, distinguishes a different duration, and allows an explicit opposite request', async () => {

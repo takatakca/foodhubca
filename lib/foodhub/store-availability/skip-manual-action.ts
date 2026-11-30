@@ -10,6 +10,17 @@ import { skipNoticeOnline, skipNoticeTime, skipStatusBinding, skipStatusObservat
 const wait = (message: string) => result('skip', 'blocked', message);
 const matches = (current: ChannelStore, initial: ChannelStore) => skipStatusBinding(current) === skipStatusBinding(initial);
 
+/** Reapply a small Skip metadata update without replacing a newer availability request. */
+export async function patchSkipStoreMeta(initial: ChannelStore, patch: (current: ChannelStore) => Record<string, unknown>): Promise<boolean> {
+  const repo = getRepo();
+  for (let retry = 0; retry < 3; retry++) {
+    const current = await repo.getStore(initial.id);
+    if (!current || !matches(current, initial)) return false;
+    if (await repo.updateStore(current.id, { meta: { ...current.meta, ...patch(current) } }, current)) return true;
+  }
+  throw new Error('Skip store metadata could not be saved after concurrent changes');
+}
+
 export interface ManualStoreStatus {
   locations: string[];
   minutes: number;

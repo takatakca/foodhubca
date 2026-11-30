@@ -7,6 +7,7 @@ import { fail, ok, readJson } from '@/lib/foodhub/http';
 import { menuLockOf } from '@/lib/foodhub/menu/lock';
 import { storeCloverMerchantIdProblem } from '@/lib/foodhub/pos/clover';
 import { getRepo } from '@/lib/foodhub/repo';
+import { skipStatusBinding } from '@/lib/foodhub/store-availability/skip-status-request';
 
 /** A manager limited to some locations may only map stores at those locations. */
 function scopeError(actor: AuthUser, locationCode: string): string | null {
@@ -46,13 +47,13 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
   const repo = getRepo();
   const byId = b.id ? await repo.getStore(String(b.id)) : null;
   // A missing or stale row id does not make an already mapped Uber store a fresh mapping.
-  const mapped = !b.id || channel === 'uber_eats' ? await repo.findStore(channel, channelStoreId) : null;
+  const mapped = !b.id || channel === 'uber_eats' || channel === 'skip' ? await repo.findStore(channel, channelStoreId) : null;
   const existing = byId ?? mapped;
   // Re-mapping a store that belongs to another location is out of scope too.
   if (existing && !inScope(actor, existing.locationCode)) return fail(scopeError(actor, existing.locationCode)!, 403);
   if (byId && mapped && byId.id !== mapped.id) {
     if (!inScope(actor, mapped.locationCode)) return fail(scopeError(actor, mapped.locationCode)!, 403);
-    return fail('This Uber Eats store already has a mapping. Open that mapping before moving it.', 409);
+    return fail(`This ${channel === 'skip' ? 'Skip' : 'Uber Eats'} store already has a mapping. Open that mapping before moving it.`, 409);
   }
   const badMerchant = storeCloverMerchantIdProblem({ channel, locationCode, cloverMerchantId: b.cloverMerchantId }, existing);
   if (badMerchant) return fail(badMerchant.en);
@@ -86,8 +87,7 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
     const next = menuLockOf({ channel, channelStoreId, meta });
     if (!next.locked || next.source === 'store') return fail(`This store's menu stays locked: ${standing.reason}`, 409);
   }
-  const store = await repo.upsertStore({
-    id: existing?.id,
+  const mapping = {
     channel,
     channelStoreId,
     brandName,
@@ -98,7 +98,12 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
     pausedUntil: existing?.pausedUntil ?? null,
     lastStatusSource: existing?.lastStatusSource ?? null,
     meta,
-  });
+  };
+  if (existing?.channel === 'skip' && skipStatusBinding(existing) !== skipStatusBinding(mapping)) delete meta.skipStatusRequest;
+  const store = existing?.channel === 'skip' || channel === 'skip'
+    ? existing ? await repo.updateStore(existing.id, mapping, existing) : await repo.insertStoreIfAbsent(mapping)
+    : await repo.upsertStore({ ...mapping, id: existing?.id });
+  if (!store) return fail('This store changed while the mapping was being saved. Refresh and try again.', 409);
   const touchChanged = typeof b.doNotTouch === 'boolean' && b.doNotTouch !== (existing?.meta?.doNotTouch === true);
   await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: existing ? 'store_mapping_updated' : 'store_mapped', status: 'success', channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, storeId: store.id,
     summary: `${existing ? 'Updated' : 'Mapped'} ${store.channel} store ${store.channelStoreId} → ${store.brandName} · ${store.locationCode}${menuLockOf(store).locked ? ' (menu locked — never changed by Food Hub)' : ''}${touchChanged ? (b.doNotTouch ? ' — marked “Do not touch” (no menu or 86 sent)' : ' — “Do not touch” removed') : ''}` });

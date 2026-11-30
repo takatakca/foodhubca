@@ -11,7 +11,7 @@ import { activeMenus, dishesOf, dishScope, getBrandDishes, getBrandMenu, getMenu
 import { menuSnapshot } from './menu/snapshot';
 import { getRepo } from './repo';
 import { menuWithAlcoholRules } from './alcohol/rules';
-import { manualSkipStatus, type ManualStoreStatus } from './store-availability/skip-manual-action';
+import { manualSkipStatus, patchSkipStoreMeta, type ManualStoreStatus } from './store-availability/skip-manual-action';
 import { skipStatusBinding, skipStatusHeld, skipStatusHttpRefused } from './store-availability/skip-status-request';
 import { foodhubTimeZone, startOfLocalDayMs } from './time';
 import type { ChannelKey, ChannelResult, ChannelStore, FoodHubJob, MasterMenu, PlatformStatus } from './types';
@@ -134,8 +134,12 @@ export async function publishMenu(brandName: string, opts: { storeIds?: string[]
     await logStore(actor, 'menu_publish', 'publish', store, res, `Menu published (${menu.items.length} items${ctx.hours ? '' : ', no store hours set'})`);
     // What the platform now has (or will have once it confirms): the baseline the next dry run compares against.
     if (res.ok && res.status !== 'skipped') {
-      const fresh = await getRepo().getStore(store.id).catch(() => null);
-      await getRepo().updateStore(store.id, { meta: { ...(fresh ?? store).meta, lastPublished: menuSnapshot(sent, store.channel, ctx.language), lastPublishedAt: nowIso() } }).catch(() => undefined);
+      const snapshot = { lastPublished: menuSnapshot(sent, store.channel, ctx.language), lastPublishedAt: nowIso() };
+      if (store.channel === 'skip') await patchSkipStoreMeta(store, () => snapshot).catch(() => undefined);
+      else {
+        const fresh = await getRepo().getStore(store.id).catch(() => null);
+        await getRepo().updateStore(store.id, { meta: { ...(fresh ?? store).meta, ...snapshot } }).catch(() => undefined);
+      }
     }
     rows.push(row(store, res));
   }

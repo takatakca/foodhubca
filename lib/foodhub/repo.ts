@@ -32,6 +32,7 @@ export interface FoodHubRepo {
   findStore(channel: ChannelKey, channelStoreId: string): Promise<ChannelStore | null>;
   getStore(id: string): Promise<ChannelStore | null>;
   upsertStore(store: Omit<ChannelStore, 'id'> & { id?: string }): Promise<ChannelStore>;
+  insertStoreIfAbsent(store: Omit<ChannelStore, 'id'>): Promise<ChannelStore | null>;
   /** With a snapshot, update only if the stored identity, location and metadata still match. */
   updateStore(id: string, patch: Partial<ChannelStore>, expected?: StoreSnapshot): Promise<ChannelStore | null>;
   deleteStore(id: string): Promise<void>;
@@ -144,6 +145,14 @@ const memoryRepo: FoodHubRepo = {
     const existing = store.id ? s.stores.get(store.id) : await memoryRepo.findStore(store.channel, store.channelStoreId);
     const next: ChannelStore = { ...(existing ?? {}), ...store, id: existing?.id ?? store.id ?? crypto.randomUUID(), updatedAt: nowIso(), createdAt: existing?.createdAt ?? nowIso() } as ChannelStore;
     s.stores.set(next.id, next);
+    return next;
+  },
+  async insertStoreIfAbsent(store) {
+    const stores = memState().stores;
+    if ([...stores.values()].some((row) => row.channel === store.channel && row.channelStoreId === store.channelStoreId)) return null;
+    const at = nowIso();
+    const next = { ...store, id: crypto.randomUUID(), updatedAt: at, createdAt: at };
+    stores.set(next.id, next);
     return next;
   },
   async updateStore(id, patch, expected) {
@@ -433,6 +442,11 @@ function supabaseRepo(): FoodHubRepo {
         ? await db.from('fh_channel_stores').update(row).eq('id', store.id).select('*').single()
         : await db.from('fh_channel_stores').upsert(row, { onConflict: 'channel,channel_store_id' }).select('*').single();
       return rowToStore(must(res));
+    },
+    async insertStoreIfAbsent(store) {
+      const row = { ...storeToRow(store), updated_at: nowIso() };
+      const data = must(await db.from('fh_channel_stores').upsert(row, { onConflict: 'channel,channel_store_id', ignoreDuplicates: true }).select('*').maybeSingle());
+      return data ? rowToStore(data) : null;
     },
     async updateStore(id, patch, expected) {
       let query = db.from('fh_channel_stores').update({ ...storeToRow(patch), updated_at: nowIso() }).eq('id', id);

@@ -352,9 +352,15 @@ export function parseStatement(fileName: string, bytes: Uint8Array, opts: { mapp
   return { format: det.format, channel: opts.channel ?? det.channel, headers, mapping, lines, skipped: rows.length - lines.length, sample: rows.slice(0, 5) };
 }
 
-/** Stable id: the same statement row imported twice (or in two overlapping files) is stored once. */
-export function lineId(channel: ChannelKey, l: Pick<PayoutLine, 'orderRef' | 'orderRef2' | 'kind' | 'net' | 'orderDate' | 'payoutRef' | 'description'>, occurrence: number) {
-  const key = [channel, l.orderRef ?? '', l.orderRef2 ?? '', l.kind, l.net.toFixed(2), l.orderDate ?? '', l.payoutRef ?? '', l.orderRef || l.orderRef2 ? '' : l.description, occurrence].join('|');
+export function statementStoreRef(value: string | null | undefined): string {
+  return isPlaceholder(value) ? '' : (value ?? '').trim();
+}
+
+/** Stable id: repeated files share the same row, with each store's occurrences counted separately. */
+export function lineId(channel: ChannelKey, l: Pick<PayoutLine, 'orderRef' | 'orderRef2' | 'storeRef' | 'kind' | 'net' | 'orderDate' | 'payoutRef' | 'description'>, occurrence: number) {
+  const fields = [channel, l.orderRef ?? '', l.orderRef2 ?? '', l.kind, l.net.toFixed(2), l.orderDate ?? '', l.payoutRef ?? '', l.orderRef || l.orderRef2 ? '' : l.description, occurrence];
+  const store = statementStoreRef(l.storeRef);
+  const key = store ? JSON.stringify([...fields, store]) : fields.join('|');
   return crypto.createHash('sha1').update(key).digest('hex').slice(0, 24);
 }
 

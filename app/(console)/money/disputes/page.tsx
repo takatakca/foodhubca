@@ -28,7 +28,7 @@ type Case = {
   id: string; type: string; channel: string; ref: string; orderId: string | null; brandName: string | null; locationCode: string | null; orderDate: string | null;
   amount: number; status: CaseStatus; platformCaseId?: string; recoveredAmount?: number; notes: Array<{ at: string; by: string; text: string }>; openedAt: string; updatedAt: string; autoClosed?: boolean;
 };
-const typeLabel = (t: T, k: string) => ({ short_paid: t('Payée en moins', 'Paid less than expected'), missing: t('Absente du paiement', 'Missing from payout'), error_charge: t('Frais d’erreur', 'Error charge'), refunded: t('Remboursement / rétrofacturation', 'Refund / chargeback'), unknown_order: t('Commande payée absente de Food Hub', 'Paid order not in Food Hub'), deposit_gap: t('Dépôt différent du relevé', 'Deposit differs from statement') } as Record<string, string>)[k] ?? k;
+const typeLabel = (t: T, k: string) => ({ short_paid: t('Payée en moins', 'Paid less than expected'), missing: t('Absente du paiement', 'Missing from payout'), error_charge: t('Frais d’erreur', 'Error charge'), refunded: t('Remboursement / rétrofacturation', 'Refund / chargeback'), unknown_order: t('Ligne de relevé à vérifier', 'Unmatched statement entry'), deposit_gap: t('Dépôt différent du relevé', 'Deposit differs from statement') } as Record<string, string>)[k] ?? k;
 type Tab = 'active' | 'recovered' | 'closed' | 'all';
 const TAB_STATUSES: Record<Tab, CaseStatus[]> = { active: ['open', 'disputed'], recovered: ['recovered'], closed: ['resolved', 'written_off', 'ignored'], all: [] };
 
@@ -80,7 +80,7 @@ export default function DisputesPage() {
         <StatTile label={t('Contesté, en attente', 'Disputed, waiting')} value={cad(sum((c) => owed(c) && c.status === 'disputed'), loc)} note={`${cases.filter((c) => owed(c) && c.status === 'disputed').length} ${t('dossier(s)', 'case(s)')}`} />
         <StatTile label={t('Récupéré', 'Recovered')} value={cad(sum((c) => c.status === 'recovered', (c) => c.recoveredAmount ?? c.amount), loc)} note={`${cases.filter((c) => c.status === 'recovered').length} ${t('dossier(s)', 'case(s)')} · ${cad(sum((c) => c.status === 'resolved'), loc)} ${t('réglés par des paiements', 'fixed by later payouts')}`} />
         <StatTile label={t('Radié', 'Written off')} value={cad(sum((c) => c.status === 'written_off'), loc)} />
-        <StatTile label={t('Payées mais absentes de Food Hub', 'Paid orders not in Food Hub')} value={fmtInt(unknownOpen, loc)} note={t('pas de l’argent perdu — webhook manqué ou magasin non jumelé', 'not money lost — missed webhook or unmapped store')} />
+        <StatTile label={t('Rapprochements à vérifier', 'Open matching cases')} value={fmtInt(unknownOpen, loc)} note={t('dossiers ouverts à comparer au relevé de la plateforme', 'open cases to check against the platform statement')} />
       </div>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <Hint id="disputes.tabs"><Tabs value={tab} onChange={setTab} className="flex-1" tabs={[
@@ -177,7 +177,7 @@ function CaseDialog({ c, canEdit, onClose, onSaved }: { c: Case; canEdit: boolea
     <Modal title={`${typeLabel(t, c.type)} — ${CH_NAME[c.channel] ?? c.channel} #${c.ref}`} subtitle={`${cad(c.amount, loc)} · ${t('ouvert le', 'opened')} ${dayOf(c.openedAt, loc)}${c.orderDate ? ` · ${t('commande du', 'order of')} ${dayOf(c.orderDate, loc)}` : ''}`} onClose={close}
       footer={canEdit ? <><Button variant="ghost" size="lg" onClick={close}>{t('Annuler', 'Cancel')}</Button><Hint id="disputes.save"><Button size="lg" loading={busy} onClick={save}>{t('Enregistrer', 'Save')}</Button></Hint></> : undefined}>
       {canEdit && <FormDraftNote restored={f.restored && dirty} onDiscard={f.discard} />}
-      {c.type === 'unknown_order' && <Banner tone="info" className="mb-4">{t('Pas de l’argent perdu : la plateforme a payé une commande que Food Hub n’a jamais reçue — un webhook manqué ou un magasin non jumelé. Vérifiez Magasins → Jumelage, puis mettez ce dossier à « Ignoré ».', 'Not money lost: the platform paid an order Food Hub never received — a missed webhook or an unmapped store. Check Stores → Mapping, then set this case to “Ignored”.')}</Banner>}
+      {c.type === 'unknown_order' && <Banner tone="info" className="mb-4">{t('Comparez la date, le magasin et la référence complète de la commande avec le relevé de la plateforme. Si le magasin diffère, vérifiez son jumelage avant de clore le dossier.', 'Compare the date, store and full order reference with the platform statement. If the store differs, check its mapping before closing the case.')}</Banner>}
       {canEdit && (
         <div className="mb-5 grid gap-3">
           <Field label={t('Statut', 'Status')}>

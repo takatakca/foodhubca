@@ -756,7 +756,7 @@ try {
   check('DoorDash paid $4.00 less → short-paid −$4.00', st31['dd-order-1']?.status === 'short_paid' && st31['dd-order-1'].diff === -4);
   check('DoorDash order paid in full → matched', st31['dd-order-2']?.status === 'matched');
   check('Skip error charge (matched by the short order number) → flagged −$6.00', st31['skip-order-0001']?.status === 'error_charge' && st31['skip-order-0001'].diff === -6, JSON.stringify(st31['skip-order-0001']));
-  check('paid order Food Hub never received → flagged (missed webhook / unmapped store)', rc1.unmatched.some((l) => l.ref === 'dd-ghost-77'));
+  check('statement entry with no corresponding order is flagged', rc1.unmatched.some((l) => l.ref === 'dd-ghost-77'));
   check('ads and tablet fees kept apart as other charges', rc1.other.some((l) => l.kind === 'ads' && l.net === -25) && rc1.other.some((l) => l.kind === 'fee' && l.net === -5));
   check('orders not on a statement yet stay "not due yet"', st31['tgtg-1']?.status === 'pending');
   check('money to recover = $4.00 + $6.00', rc1.totals.missingMoney === 10, JSON.stringify(rc1.totals));
@@ -770,7 +770,7 @@ try {
   check('case recovered — a re-check never overwrites the owner’s decision', up2.json?.case?.status === 'recovered' && rerun.json?.opened === 0 && (await call('GET', '/api/foodhub/recon/cases')).json.cases.find((c) => c.id === sc31?.id)?.status === 'recovered');
   check('recovered money is no longer counted as "to recover" ($6.00 left)', (await call('GET', `/api/foodhub/recon?from=${today}&to=${today}`)).json?.totals?.missingMoney === 6);
   const recAlert = ((await call('GET', '/api/foodhub/command')).json?.alerts || []).find((a) => a.id === 'recon-cases');
-  check('Command Center: $6.00 to recover, unknown paid orders mentioned separately (not counted as money lost)', /^6\.00 \$ to recover/.test(recAlert?.title || '') && /never received/.test(recAlert?.detail || ''), JSON.stringify(recAlert));
+  check('Command Center: $6.00 to recover, unmatched statement cases are separate from recoverable money', /^6\.00 \$ to recover/.test(recAlert?.title || '') && /unmatched statement case/.test(recAlert?.detail || ''), JSON.stringify(recAlert));
   const pays = (await call('GET', `/api/foodhub/recon/payouts?from=${today}&to=${today}`)).json?.payouts || [];
   const ddPay = pays.find((p) => p.channel === 'doordash');
   check('payouts grouped per platform payout', pays.length === 3 && ddPay?.payoutRef === 'DD-PAY-9' && ddPay.orders === 3, JSON.stringify(pays.map((p) => [p.key, p.net, p.orders])));

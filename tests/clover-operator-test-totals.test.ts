@@ -76,15 +76,19 @@ describe('historical Clover operator tests in merchant totals', () => {
   });
 
   it('excludes the test from expected payouts and leaves imported statement totals and unknown orders intact', async () => {
+    await getRepo().upsertStore({
+      channel: 'uber_eats', channelStoreId: 'fixture-store', brandName: 'Fixture brand', locationCode: 'NDG_MAIN',
+      autoAccept: false, online: true, pausedUntil: null, meta: {},
+    });
     await mirror('Genuine', today, 25, false);
     await mirror('AcceptedTest', today, 19.5, true);
-    const line = (id: string, orderRef: string, net: number): PayoutLine => ({
-      id, importId: 'fixture-import', channel: 'uber_eats', orderRef, orderRef2: null, storeRef: null,
+    const line = (id: string, orderRef: string, net: number, storeRef: string | null = null): PayoutLine => ({
+      id, importId: 'fixture-import', channel: 'uber_eats', orderRef, orderRef2: null, storeRef,
       orderDate: '2026-10-06', payoutDate: '2026-10-06', payoutRef: 'fixture-payout', kind: 'order',
       description: '', sales: net, tax: 0, commission: 0, commissionTax: 0, promotions: 0, adjustments: 0, otherFees: 0, net,
       hasBreakdown: true, row: 1,
     });
-    const lines = [line('known', 'clover-Genuine', 17), line('unknown', 'genuinely-unknown', 6)];
+    const lines = [line('known', 'TEST-ABCD', 17, 'fixture-store'), line('unknown', 'genuinely-unknown', 6)];
     await getRepo().putDocs(COL.lines, lines.map((data) => ({ id: data.id, key: data.channel, at: today, data })));
 
     const result = await reconcile({ ...range, channels: ['uber_eats'], now: asOf });

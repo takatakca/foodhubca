@@ -52,7 +52,7 @@ export default function ReconciliationPage() {
 
   function exportCsv() {
     downloadCsv(`commandes-vs-paiements-${filters.from}-${filters.to}`, [
-      [t('Date', 'Date'), t('Plateforme', 'Platform'), t('Commande', 'Order'), t('No plateforme', 'Platform order id'), t('Marque', 'Brand'), t('Succursale', 'Location'), t('Mode', 'Fulfillment'), t('Payé par le client', 'Customer paid'), t('Ventes nourriture', 'Food sales'), t('Taxes', 'Tax'), t('Commission %', 'Commission %'), t('Commission', 'Commission'), t('Taxes sur commission', 'Tax on commission'), t('Frais fixes', 'Fixed fee'), t('Paiement attendu', 'Expected payout'), t('Payé', 'Paid'), t('Écart', 'Difference'), t('À récupérer', 'To recover'), t('Statut', 'Status'), t('Date du paiement', 'Payout date')],
+      [t('Date', 'Date'), t('Plateforme', 'Platform'), t('Commande', 'Order'), t('Référence enregistrée', 'Recorded order reference'), t('Marque', 'Brand'), t('Succursale', 'Location'), t('Mode', 'Fulfillment'), t('Payé par le client', 'Customer paid'), t('Ventes nourriture', 'Food sales'), t('Taxes', 'Tax'), t('Commission %', 'Commission %'), t('Commission', 'Commission'), t('Taxes sur commission', 'Tax on commission'), t('Frais fixes', 'Fixed fee'), t('Paiement attendu', 'Expected payout'), t('Payé', 'Paid'), t('Écart', 'Difference'), t('À récupérer', 'To recover'), t('Statut', 'Status'), t('Date du paiement', 'Payout date')],
       ...rows.map((o) => [dayOf(o.date, loc), CH_NAME[o.channel] ?? o.channel, o.displayId, o.ref, o.brandName ?? '', o.locationCode ?? '', o.fulfillment, o.total.toFixed(2), o.expected.sales.toFixed(2), o.expected.tax.toFixed(2), o.expected.ratePct, o.expected.commission.toFixed(2), o.expected.commissionTax.toFixed(2), o.expected.fixedFee.toFixed(2), o.expected.net.toFixed(2), o.actual?.toFixed(2) ?? '', o.diff?.toFixed(2) ?? '', toRecover(o).toFixed(2), reconLabel(t, o.status), o.payoutDate ?? '']),
     ]);
   }
@@ -77,7 +77,7 @@ export default function ReconciliationPage() {
         { key: 'statement', label: t('Seulement sur les relevés', 'Only on statements'), count: data ? count('statement') : null },
       ]} />
 
-      {view === 'statement' ? <StatementOnly data={data} /> : (
+      {view === 'statement' ? (data ? <StatementOnly data={data} /> : !err && <p role="status">{t('Chargement du relevé…', 'Loading statement…')}</p>) : (
         <Card>
           <Table>
             <thead><tr><Th className="w-8" /><Th>Date</Th><Th>{t('Plateforme', 'Platform')}</Th><Th>{t('Commande', 'Order')}</Th><Th>{t('Marque · succursale', 'Brand · location')}</Th><Th align="right">{t('Client a payé', 'Customer paid')}</Th><Th align="right">{t('Attendu', 'Expected')}</Th><Th align="right">{t('Payé', 'Paid')}</Th><Th align="right">{t('Écart', 'Difference')}</Th><Th>{t('Statut', 'Status')}</Th></tr></thead>
@@ -148,7 +148,7 @@ function Detail({ o }: { o: OrderRecon }) {
       </div>
       <div className="rounded-lg border border-line bg-surface p-4">
         <div className="mb-2 text-xs font-bold tracking-wide text-ink-3 uppercase">{t('Commande', 'Order')}</div>
-        <Line label={t('No plateforme', 'Platform id')} value={o.ref.length > 18 ? `${o.ref.slice(0, 16)}…` : o.ref} />
+        <div className="flex flex-wrap justify-between gap-x-2 py-1 text-sm"><span className="text-ink-2">{t('Référence enregistrée', 'Recorded order reference')}</span><span className="min-w-0 break-all font-mono">{o.ref}</span></div>
         <Line label={t('Statut', 'Status')} value={statusLabel(t, o.orderStatus)} />
         <Line label={t('Client a payé', 'Customer paid')} value={cad(o.total, loc)} />
         {o.caseStatus && <div className="flex items-center justify-between py-1 text-[13px]"><span className="text-ink-2">{t('Litige', 'Dispute')}</span><CaseBadge status={o.caseStatus} /></div>}
@@ -164,6 +164,7 @@ function Detail({ o }: { o: OrderRecon }) {
 function explain(t: T, o: OrderRecon) {
   switch (o.status) {
     case 'matched': return t('La plateforme a payé ce que votre plan prévoit.', 'The platform paid what your plan says it should.');
+    case 'review': return t('Vérifiez le magasin, la date et la référence complète sur le relevé avant de contester le paiement.', 'Check the store, date and full order reference on the statement before disputing the payout.');
     case 'missing': return t('Cette commande est dans une période couverte par un relevé importé, mais aucune ligne ne la paie. Contestez-la auprès de la plateforme.', 'This order is inside a period covered by an imported statement, but no line pays it. Dispute it with the platform.');
     case 'short_paid': return t('Payée moins que prévu — vérifiez d’abord le plan de commission, puis contestez la différence.', 'Paid less than expected — check the commission plan first, then dispute the difference.');
     case 'over_paid': return t('Payée plus que prévu — souvent une promo payée par la plateforme, ou un taux différent sur ce magasin.', 'Paid more than expected — often a promotion the platform funded, or a different commission rate on this store.');
@@ -181,28 +182,29 @@ function StatementList({ rows, empty }: { rows: Unmatched[]; empty: string }) {
   const kind = (k: string) => ({ order: t('Commande', 'Order'), refund: t('Remboursement', 'Refund'), adjustment: t('Ajustement', 'Adjustment'), error_charge: t('Frais d’erreur', 'Error charge'), promotion: t('Promotion', 'Promotion'), ads: t('Publicité', 'Ads'), fee: t('Frais', 'Fee'), other: t('Autre', 'Other') } as Record<string, string>)[k] ?? k;
   return (
     <Table>
-      <thead><tr><Th>{t('Plateforme', 'Platform')}</Th><Th>{t('Date commande', 'Order date')}</Th><Th>{t('Date paiement', 'Payout date')}</Th><Th>{t('Référence', 'Reference')}</Th><Th>{t('Type', 'Type')}</Th><Th>{t('Description', 'Description')}</Th><Th align="right">{t('Montant', 'Amount')}</Th></tr></thead>
+      <thead><tr><Th>{t('Plateforme', 'Platform')}</Th><Th>{t('Date commande', 'Order date')}</Th><Th>{t('Date paiement', 'Payout date')}</Th><Th>{t('Magasin du relevé', 'Statement store')}</Th><Th>{t('Références du relevé', 'Statement references')}</Th><Th>{t('Type', 'Type')}</Th><Th>{t('Description', 'Description')}</Th><Th align="right">{t('Montant', 'Amount')}</Th></tr></thead>
       <tbody>
         {rows.map((l) => (
-          <Tr key={l.id}><Td><PlatformTag channel={l.channel} /></Td><Td className="text-ink-3">{l.orderDate ? dayOf(l.orderDate, loc) : '—'}</Td><Td className="text-ink-3">{l.payoutDate ? dayOf(l.payoutDate, loc) : '—'}</Td><Td className="font-mono text-xs">{l.ref ?? '—'}</Td><Td>{kind(l.kind)}</Td><Td className="max-w-80 text-ink-2">{l.description || '—'}</Td><Td align="right" className={l.net < 0 ? 'text-stop' : ''}>{signed(l.net, loc)}</Td></Tr>
+          <Tr key={l.id}><Td><PlatformTag channel={l.channel} /></Td><Td className="text-ink-3">{l.orderDate ? dayOf(l.orderDate, loc) : '—'}</Td><Td className="text-ink-3">{l.payoutDate ? dayOf(l.payoutDate, loc) : '—'}</Td><Td className="max-w-48 break-all">{l.storeRef ?? '—'}</Td>
+            <Td className="max-w-64 break-all font-mono text-xs"><div>{l.ref ?? '—'}</div>{l.alternateRef && <div>{l.alternateRef}</div>}</Td><Td>{kind(l.kind)}</Td><Td className="max-w-80 text-ink-2">{l.description || '—'}</Td><Td align="right" className={l.net < 0 ? 'text-stop' : ''}>{signed(l.net, loc)}</Td></Tr>
         ))}
-        {rows.length === 0 && <tr><td colSpan={7} className="px-4 py-8 text-center text-sm text-ink-3">{empty}</td></tr>}
+        {rows.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-sm text-ink-3">{empty}</td></tr>}
       </tbody>
     </Table>
   );
 }
 
-function StatementOnly({ data }: { data: Recon | null }) {
+function StatementOnly({ data }: { data: Recon }) {
   const { t } = useI18n();
   return (
     <div className="space-y-5">
       <Card>
-        <CardHeader title={t('Commandes payées que Food Hub n’a jamais reçues', 'Paid orders Food Hub never received')} subtitle={t('La plateforme a payé ces commandes mais Food Hub n’a aucune commande avec ce numéro : un webhook a été manqué, ou le magasin n’est pas encore branché. Vérifiez le jumelage des magasins.', 'The platform paid these orders but Food Hub has no order with that number: a webhook was missed, or the store is not connected yet. Check the store mapping.')} right={<Link href="/stores/mapping" className="text-[13px] font-bold underline-offset-4 hover:underline">{t('Jumelage', 'Mapping')} →</Link>} />
-        <StatementList rows={data?.unmatched ?? []} empty={t('Aucune — chaque commande payée est dans Food Hub.', 'None — every paid order on the statements is in Food Hub.')} />
+        <CardHeader title={t('Lignes de relevé à vérifier', 'Unmatched statement entries')} subtitle={t('Pour chaque ligne, comparez le magasin, la date et la référence complète de la plateforme avec la commande. Un même code court peut apparaître dans plusieurs cuisines.', 'For each entry, compare the store, date and full platform order reference with the order. Several kitchens can use the same short code.')} right={<Link href="/stores/mapping" className="text-[13px] font-bold underline-offset-4 hover:underline">{t('Jumelage', 'Mapping')} →</Link>} />
+        <StatementList rows={data.unmatched} empty={t('Aucune ligne à vérifier dans cette sélection.', 'No unmatched entries in this selection.')} />
       </Card>
       <Card>
         <CardHeader title={t('Frais et crédits sans commande', 'Charges and credits without an order')} subtitle={t('Publicités, frais de tablette, frais mensuels, ajustements et crédits qui ne sont pas liés à une commande. Ils vont au grand livre sous « Publicités et autres frais de plateforme ».', 'Ads, tablet fees, monthly fees, adjustments and credits not tied to one order. They go to the ledger under “Ads & other platform charges”.')} />
-        <StatementList rows={data?.other ?? []} empty={t('Aucun dans cette période.', 'None in this period.')} />
+        <StatementList rows={data.other} empty={t('Aucun dans cette période.', 'None in this period.')} />
       </Card>
     </div>
   );

@@ -155,7 +155,7 @@ function coveredMinutes(spans: Array<[number, number]>): number {
 }
 
 async function detect(s: WatchSettings, now: number) {
-  const suspendedWaiting = new Map<string, string>();
+  const suspendedScreenAlerts = new Map<string, string>();
   const repo = getRepo();
   const tz = foodhubTimeZone();
   const [catalog, hours, orders, stores, devices, jobs, sync, screens] = await Promise.all([
@@ -295,6 +295,15 @@ async function detect(s: WatchSettings, now: number) {
   // shows its sign-in page or a crashed page rings like a tablet that is off. A screen never set up (no heartbeat yet) waits.
   for (const sc of screens) {
     const st = screenStatus(sc, now);
+    if (st === 'online' && sc.foregroundUncertain) {
+      // The relay answered. Only a definite foreground observation can resolve or escalate the kitchen's open alert.
+      if (locationOpen(hours, sc.locationCode, brandsAt(sc.locationCode), now, tz)) {
+        for (const kind of ['screen_down', 'screen_waiting'] as const) {
+          if (on(kind)) suspendedScreenAlerts.set(`${kind}:${sc.id}`, sc.locationCode);
+        }
+      }
+      continue;
+    }
     if (!on('screen_down') || st === 'online' || st === 'never') continue;
     if (!locationOpen(hours, sc.locationCode, brandsAt(sc.locationCode), now, tz)) continue;
     const label = `${SCREEN_PLATFORM_LABEL[sc.platform]} « ${sc.name} »`;
@@ -312,14 +321,14 @@ async function detect(s: WatchSettings, now: number) {
   // longer than the "order waiting" delay, during opening hours: nobody is answering that screen. Only an online screen
   // counts — a screen that is down rings as screen_down instead.
   for (const sc of screens) {
-    if (!on('screen_waiting') || screenStatus(sc, now) !== 'online') continue;
+    if (!on('screen_waiting') || sc.foregroundUncertain || screenStatus(sc, now) !== 'online') continue;
     const key = `screen_waiting:${sc.id}`;
     const waitedSec = sc.waitingSince ? (now - Date.parse(sc.waitingSince)) / 1000 : 0;
     const qualifies = !!sc.titleCount && waitedSec >= s.unacceptedAfterSec;
     if (!qualifies && !sc.waitingReadInterrupted) continue;
     if (!locationOpen(hours, sc.locationCode, brandsAt(sc.locationCode), now, tz)) continue;
     // A failed count neither closes a known incident nor justifies a call. A positive count must qualify again.
-    if (!qualifies) { suspendedWaiting.set(key, sc.locationCode); continue; }
+    if (!qualifies) { suspendedScreenAlerts.set(key, sc.locationCode); continue; }
     const min = Math.max(1, Math.round(waitedSec / 60));
     const android = sc.mode === 'android';
     const plural = sc.titleCount === 1 ? '' : 's';
@@ -411,7 +420,7 @@ async function detect(s: WatchSettings, now: number) {
         detail: `${j.lastError ?? j.wait ?? ''}`.slice(0, 200) || undefined, detailEn: `${j.lastError ?? j.wait ?? ''}`.slice(0, 200) || undefined });
     }
   }
-  return { detections: out, suspendedWaiting };
+  return { detections: out, suspendedScreenAlerts };
 }
 
 // ---------- escalation ----------
@@ -552,7 +561,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
   try {
     await repo.setKv(LAST_KEY, { at: new Date(now).toISOString() });
     const report = empty(true);
-    const { detections, suspendedWaiting } = await detect(s, now);
+    const { detections, suspendedScreenAlerts } = await detect(s, now);
     report.detections = detections.length;
     const all = (await repo.listDocs<Incident>(INCIDENTS, { since: new Date(now - 3 * 86400_000).toISOString(), limit: 2000 })).map((d) => d.data);
     const live = new Map(all.filter((i) => i.status !== 'resolved').map((i) => [i.key, i]));
@@ -608,7 +617,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     }
     // Problems that went away close by themselves.
     for (const i of live.values()) {
-      if (seen.has(i.key) || (i.locationCode != null && suspendedWaiting.get(i.key) === i.locationCode)) continue;
+      if (seen.has(i.key) || (i.locationCode != null && suspendedScreenAlerts.get(i.key) === i.locationCode)) continue;
       Object.assign(i, { status: 'resolved', resolvedAt: iso, resolvedBy: 'auto', updatedAt: iso });
       i.steps.push({ at: iso, kind: 'resolved', by: 'auto', message: 'Réglé / Fixed' });
       dirty.set(i.id, i);
@@ -646,7 +655,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     const kitchenPhones = new Map((await getCatalog()).locations.filter((l) => l.phone).map((l) => [l.code, l.phone!] as const));
     for (const i of dirty.values()) if (await escalate(i, s, users, now, quiet, kitchenPhones)) report.escalated++;
     // Open incidents not touched this run can still need the next escalation step.
-    for (const i of live.values()) if (!dirty.has(i.id) && !suspendedWaiting.has(i.key) && (await escalate(i, s, users, now, quiet, kitchenPhones))) dirty.set(i.id, i);
+    for (const i of live.values()) if (!dirty.has(i.id) && !suspendedScreenAlerts.has(i.key) && (await escalate(i, s, users, now, quiet, kitchenPhones))) dirty.set(i.id, i);
 
     for (const i of dirty.values()) await saveIncident(i);
     for (const i of fresh.filter((x) => x.severity === 'critical')) {

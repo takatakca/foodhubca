@@ -111,7 +111,9 @@ export interface PlatformScreen {
   app?: string | null;
   /** Since when orders have been waiting on this screen (the count went up from 0, or dropped and stayed above 0). */
   waitingSince?: string | null;
-  /** An Android count was unreadable during an observed positive run on this app. */
+  /** An attached sign-in window exists, but the web agent cannot tell which merchant window is active. */
+  foregroundUncertain?: boolean;
+  /** A previously positive count needs a new uninterrupted observation before it can trigger an alert. */
   waitingReadInterrupted?: boolean;
   /** The platform's own store ids this screen shows: one account often shows several stores. */
   storeIds?: string[];
@@ -121,7 +123,7 @@ export interface PlatformScreen {
 const PLATFORM_BY_ORDER_APP = new Map<string, ScreenPlatform>([
   ['com.dd.ddmerchant', 'doordash'], ['com.uber.restaurants', 'ubereats'], ['ca.skipthedishes.dashboard', 'skip'],
 ]);
-const EMPTY_MERCHANT_SIGNAL = { pageTitle: null, pageHost: null, titleCount: null, waitingSince: null, waitingReadInterrupted: false, app: null } as const;
+const EMPTY_MERCHANT_SIGNAL = { pageTitle: null, pageHost: null, titleCount: null, waitingSince: null, waitingReadInterrupted: false, foregroundUncertain: false, app: null } as const;
 
 function omitForeignSignal(screen: PlatformScreen): PlatformScreen {
   if (screen.platform === 'other') return screen;
@@ -136,6 +138,8 @@ export type ScreenStatus = 'online' | 'login_required' | 'error' | 'offline' | '
 export function screenStatus(s: PlatformScreen, now = Date.now()): ScreenStatus {
   if (!s.lastSeenAt) return 'never';
   if (now - Date.parse(s.lastSeenAt) > SCREEN_OFFLINE_AFTER_MS) return 'offline';
+  // This legacy status describes relay reachability. Newer consoles also show the uncertain foreground separately.
+  if (s.foregroundUncertain) return 'online';
   if (s.state === 'login') return 'login_required';
   if (s.state === 'crashed' || s.state === 'blank') return 'error';
   return 'online';
@@ -345,6 +349,7 @@ export function agentAuthorized(req: Request): boolean {
 const reportSchema = z.object({
   id: z.string().min(1).max(64),
   state: z.enum(SCREEN_STATES),
+  foregroundUncertain: z.boolean().optional(),
   title: z.string().max(500).optional().nullable(),
   url: z.string().max(2000).optional().nullable(),
   autoReloads: z.number().int().min(0).max(1_000_000).optional().nullable(),
@@ -387,26 +392,32 @@ export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<
   for (const r of hb.screens) {
     const s = await getScreen(r.id);
     if (!s) { unknown.push(r.id); continue; }
-    const title = r.title ? r.title.slice(0, 120) : null;
+    const mode: ScreenMode = r.mode ?? 'web';
+    const foregroundUncertain = mode === 'web' && r.foregroundUncertain === true;
+    const title = !foregroundUncertain && r.title ? r.title.slice(0, 120) : null;
     const wasLogin = s.state === 'login';
     if (s.command?.kind === 'open' && allowedScreenUrl(s.command.url)) commands.push({ id: s.id, kind: 'open', url: s.command.url });
     else if (s.command?.kind === 'reload') commands.push({ id: s.id, kind: 'reload' });
-    const mode: ScreenMode = r.mode ?? 'web';
-    const count = titleCount(title) ?? r.waiting ?? null;
+    const count = foregroundUncertain ? null : titleCount(title) ?? r.waiting ?? null;
     const gap = now.getTime() - Date.parse(s.lastSeenAt ?? '');
     const sameAndroidApp = mode === 'android' && s.mode === mode && r.state === 'ok' && s.state === 'ok'
       && (s.app ?? null) === (r.app ?? null) && gap >= 0 && gap <= SCREEN_OFFLINE_AFTER_MS;
     const previousCount = s.titleCount ?? 0;
-    const waitingReadInterrupted = sameAndroidApp && (r.waiting === null
+    const sameWebScreen = mode === 'web' && s.mode !== 'android' && gap >= 0 && gap <= SCREEN_OFFLINE_AFTER_MS
+      && (foregroundUncertain || r.state === 'ok');
+    const unreadable = foregroundUncertain || (mode === 'android' && r.waiting === null);
+    const waitingReadInterrupted = (sameWebScreen || sameAndroidApp) && (unreadable
       ? previousCount > 0 || s.waitingReadInterrupted === true
       : !!count && count >= previousCount && s.waitingReadInterrupted === true);
     const previous = mode === 'android' && !sameAndroidApp ? EMPTY_MERCHANT_SIGNAL : s;
+    const lastWebState = s.mode === 'android' ? null : s.state;
     const next = await save(omitForeignSignal({
-      ...s, lastSeenAt: now.toISOString(), state: r.state, pageTitle: title, pageHost: hostOf(r.url), titleCount: count,
+      ...s, lastSeenAt: now.toISOString(), state: foregroundUncertain ? lastWebState : r.state,
+      foregroundUncertain, pageTitle: title, pageHost: hostOf(r.url), titleCount: count,
       waitingSince: nextWaitingSince(previous, count, now), waitingReadInterrupted, mode, app: mode === 'android' ? r.app ?? null : null,
       autoReloads: r.autoReloads ?? s.autoReloads ?? null, agentVersion: hb.version ?? s.agentVersion ?? null, command: null,
     }));
-    if (next.state === 'login' && !wasLogin) {
+    if (!next.foregroundUncertain && next.state === 'login' && !wasLogin) {
       await logActivity({ actor: 'Screen relay', source: 'automation', kind: 'device', action: 'screen_signed_out', status: 'failed', locationCode: s.locationCode, summary: `Platform screen "${s.name}" asks to sign in again` });
     }
   }

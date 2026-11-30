@@ -420,8 +420,15 @@ function StatusBanners() {
   const [netOk, setNetOk] = useState(true);
   useEffect(() => { const u = () => setNetOk(navigator.onLine); u(); window.addEventListener('online', u); window.addEventListener('offline', u); return () => { window.removeEventListener('online', u); window.removeEventListener('offline', u); }; }, []);
   const bars: ReactNode[] = [];
-  if (netOk && online && healthNow === 'stale') bars.push(<Bar key="stale" tone="wait" icon={<WifiOff className="size-4" aria-hidden />}>{t('Les données ne se rafraîchissent plus — reconnexion… Les commandes continuent sur les tablettes des plateformes et dans Clover.', 'Data is not refreshing — reconnecting… Orders keep arriving on the platform tablets and in Clover.')}</Bar>);
-  if (!netOk || !online) bars.push(<Bar key="off" tone="stop" icon={<WifiOff className="size-4" aria-hidden />}>{t('Pas de connexion — les commandes continuent sur les tablettes des plateformes et dans Clover. Reconnexion automatique…', 'No connection — orders keep coming on the platform tablets and in Clover. Reconnecting…')}</Bar>);
+  const offline = !netOk || !online;
+  if (offline || healthNow === 'stale') {
+    bars.push(
+      <Bar key="connection" tone={offline ? 'stop' : 'wait'} icon={<WifiOff className="size-4" aria-hidden />}>
+        {offline ? t('Connexion à Food Hub interrompue.', 'Connection to Food Hub lost.') : t('Les données de Food Hub ne se mettent plus à jour.', 'Food Hub data has stopped refreshing.')}
+        {' '}{t('Vérifiez les commandes sur la tablette du partenaire ou dans Clover, selon votre installation. Food Hub réessaie automatiquement.', 'Check for orders on the partner tablet or in Clover, depending on your setup. Food Hub retries automatically.')}
+      </Bar>,
+    );
+  }
   if (pulse?.devices.offline) bars.push(<Bar key="dev" tone="wait" href="/alerts">{t(pulse.devices.offline > 1 ? `${pulse.devices.offline} tablettes de cuisine hors ligne` : '1 tablette de cuisine hors ligne', pulse.devices.offline > 1 ? `${pulse.devices.offline} kitchen tablets offline` : '1 kitchen tablet offline')}</Bar>);
   if (pulse && !pulse.live && can('admin')) {
     bars.push(full

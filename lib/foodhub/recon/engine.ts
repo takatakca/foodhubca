@@ -15,7 +15,7 @@ import { getRepo, type Doc } from '../repo';
 import { SCREEN_ENTRY_PREFIX, screenEntryStoreRef } from '../screen-entry-id';
 import type { ChannelKey, ChannelStore, StoredOrder } from '../types';
 import { expectedPayout, getFees, planFor, type Expected, type FeeConfig } from './fees';
-import { headerSignature, isPlaceholder, lineId, parseStatement, type ColumnMapping, type FormatKey, type LineKind, type PayoutLine } from './statements';
+import { headerSignature, isPlaceholder, lineId, parseStatement, statementStoreRef, type ColumnMapping, type FormatKey, type LineKind, type PayoutLine } from './statements';
 
 export const COL = { imports: 'payout_imports', lines: 'payout_lines', cases: 'recon_cases', deposits: 'payout_deposits', mappings: 'statement_mappings', approvals: 'ledger_approvals' } as const;
 const DAY = 86400_000;
@@ -88,33 +88,45 @@ export async function importStatement(input: { fileName: string; bytes: Uint8Arr
     occurrences.set(base, n + 1);
     return { ...l, id: n ? lineId(channel, l, n) : base, importId, importIds: [importId], channel };
   });
-  const existing = new Map((await repo.listDocs<PayoutLine>(COL.lines, {})).map((d) => [d.id, d]));
-  // Lines saved before placeholder cells were read as empty carry the text "NULL" as a reference (DoorDash prints it in
-  // "Merchant delivery ID" on order rows and in "DoorDash order ID" on fee rows), so the same row read today has another id.
-  // Each such row this file contains again replaces the old line (keeping its imports): it is never counted twice.
-  const replaced: string[] = [];
-  const legacy = new Map<string, Doc<PayoutLine>[]>();
-  for (const d of existing.values()) {
-    if (d.data.channel !== channel || !(isPlaceholder(d.data.orderRef) || isPlaceholder(d.data.orderRef2) || isPlaceholder(d.data.payoutRef))) continue;
-    const k = sameRow(d.data);
-    legacy.set(k, [...(legacy.get(k) ?? []), d]);
+  const incomingIds = new Map(lines.map((l) => [l.id, l]));
+  const existing = new Map<string, Doc<PayoutLine>>();
+  const occupiedIds = new Set<string>();
+  const previousIds = new Map<string, Doc<PayoutLine>[]>();
+  const previousPlaceholders = new Map<string, Doc<PayoutLine>[]>();
+  for (const d of await repo.listDocs<PayoutLine>(COL.lines, {})) {
+    const incoming = incomingIds.get(d.id);
+    if (incoming) occupiedIds.add(d.id);
+    if (d.data.channel !== channel) continue;
+    if (incoming && statementStoreRef(d.data.storeRef) === statementStoreRef(incoming.storeRef)) {
+      existing.set(d.id, d);
+      continue;
+    }
+    const placeholder = [d.data.orderRef, d.data.orderRef2, d.data.payoutRef].some(isPlaceholder);
+    const index = placeholder ? previousPlaceholders : previousIds;
+    const key = placeholder ? sameRow(d.data) : lineId(channel, d.data, 0);
+    if (!placeholder && !occurrences.has(key)) continue;
+    const rows = index.get(key);
+    if (rows) rows.push(d);
+    else index.set(key, [d]);
   }
-  if (legacy.size) for (const l of lines) {
-    if (existing.has(l.id)) continue;
-    const old = legacy.get(sameRow(l))?.shift();
-    if (!old) continue;
-    replaced.push(old.id);
-    const ids = [...new Set([...lineImportIds(old.data), importId])];
-    l.importId = ids[0]; l.importIds = ids;
-  }
-  if (replaced.length) await repo.deleteDocs(COL.lines, replaced);
-  const fresh = lines.filter((l) => !existing.has(l.id));
-  // A line an earlier file already had now belongs to both imports, so it survives deleting either one.
-  const shared = lines.filter((l) => existing.has(l.id)).map((l) => { const d = existing.get(l.id)!; return { ...d, data: { ...d.data, importIds: [...new Set([...lineImportIds(d.data), importId])] } }; });
-  await repo.putDocs(COL.lines, [...fresh.map((l) => ({ id: l.id, key: refKey(l.orderRef) ?? refKey(l.orderRef2), at: lineAt(l), data: l })), ...shared]);
+  let newLines = 0;
+  const docs = lines.map((l): Doc<PayoutLine> => {
+    // Older hashes did not include the store. Reuse only an equivalent row in this store's own occurrence group.
+    const match = existing.get(l.id) ?? previousIds.get(lineId(channel, l, 0))?.pop();
+    if (match) return { ...match, data: { ...match.data, importIds: [...lineImportIds(match.data), importId] } };
+
+    // Clean values such as DoorDash's "NULL" merchant delivery IDs in place, retaining each import and the stored id.
+    const previous = previousPlaceholders.get(sameRow(l))?.pop();
+    if (!previous) newLines++;
+    // A storeless row keeps its original hash unless a known-store archive already owns it.
+    const id = previous?.id ?? (occupiedIds.has(l.id) ? crypto.createHash('sha1').update(`payout:storeless:${l.id}`).digest('hex').slice(0, 24) : l.id);
+    const importIds = previous ? [...lineImportIds(previous.data), importId] : [importId];
+    return { id, key: refKey(l.orderRef) ?? refKey(l.orderRef2), at: lineAt(l), data: { ...l, id, importId: importIds[0], importIds } };
+  });
+  await repo.putDocs(COL.lines, docs);
   const { periodFrom, periodTo } = statementPeriod(lines);
   const record: StatementImport = {
-    id: importId, channel, fileName: input.fileName.slice(0, 120), format: parsed.format, rows: parsed.lines.length + parsed.skipped, lines: lines.length, newLines: fresh.length - replaced.length,
+    id: importId, channel, fileName: input.fileName.slice(0, 120), format: parsed.format, rows: parsed.lines.length + parsed.skipped, lines: lines.length, newLines,
     skipped: parsed.skipped, totalNet: r2(lines.reduce((s, l) => s + l.net, 0)), periodFrom, periodTo, periodRule: PERIOD_RULE,
     importedBy: input.actor.name, importedAt: nowIso(), source: input.source ?? 'upload',
   };
@@ -146,9 +158,12 @@ export function statementPeriod(lines: Array<Pick<PayoutLine, 'kind' | 'orderDat
   return { periodFrom: days[0] ?? null, periodTo: days[days.length - 1] ?? null };
 }
 
-/** One statement row, whatever its id: references (placeholders read as empty), amount, order date and payout. */
-function sameRow(l: Pick<PayoutLine, 'orderRef' | 'orderRef2' | 'net' | 'orderDate' | 'payoutRef'>): string {
-  return [refKey(l.orderRef) ?? '', refKey(l.orderRef2) ?? '', l.net.toFixed(2), l.orderDate ?? '', isPlaceholder(l.payoutRef) ? '' : l.payoutRef ?? ''].join('|');
+/** Compatibility key for rows stored before placeholder references were read as empty. */
+function sameRow(l: PayoutLine): string {
+  const a = refKey(l.orderRef);
+  const b = refKey(l.orderRef2);
+  const description = a || b ? '' : (l.description ?? '').split(' — ').filter((part) => !isPlaceholder(part)).join(' — ');
+  return JSON.stringify([a, b, statementStoreRef(l.storeRef), l.net.toFixed(2), l.orderDate, isPlaceholder(l.payoutRef) ? null : l.payoutRef, description]);
 }
 
 /** Imports a line belongs to (older lines only know their first import). */

@@ -7,6 +7,9 @@ pkg=ca.takatak.foodhub.tablet.httpfixture
 activity="$pkg/ca.takatak.foodhub.tablet.MainActivity"
 google_image="system-images;android-34;google_apis;x86_64"
 aosp_image="system-images;android-34;default;x86_64"
+for required in awk curl df find grep ldd python3 sed sort timeout tr yes; do
+  command -v "$required" >/dev/null || { printf 'Missing runner command: %s\n' "$required" >&2; exit 1; }
+done
 sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 test -d "$sdk_root"
 sdk_manager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
@@ -30,7 +33,7 @@ cleanup() {
     if [[ -f "$runtime/emulator.log" ]]; then tail -n 45 "$runtime/emulator.log"; fi
     timeout 8 adb devices || true
     timeout 8 adb shell getprop sys.boot_completed || true
-    timeout 8 adb shell dumpsys webviewupdate | head -n 15 || true
+    timeout 8 adb shell dumpsys webviewupdate | sed -n '1,15p' || true
   fi
   if [[ -n $fixture_pid ]]; then
     kill "$fixture_pid" 2>/dev/null || true
@@ -187,7 +190,7 @@ launch() {
 install() {
   adb uninstall "$pkg" >/dev/null 2>&1 || true
   adb install -g "$runtime/$1/app/build/outputs/apk/debug/app-debug.apk"
-  adb shell dumpsys package "$pkg" | rg 'versionName=' | head -n 1
+  timeout 12 adb shell dumpsys package "$pkg" | awk '/versionName=/ && !found { print; found=1 } END { if (!found) exit 1 }'
 }
 
 wait_for_ui() {
@@ -195,9 +198,10 @@ wait_for_ui() {
   local alternate=${2:-}
   local tries=12
   until (( tries == 0 )); do
-    if adb shell uiautomator dump /sdcard/foodhub-fixture.xml >/dev/null 2>&1 \
-      && { adb exec-out cat /sdcard/foodhub-fixture.xml | grep -Fq "$wanted" \
-        || { [[ -n $alternate ]] && adb exec-out cat /sdcard/foodhub-fixture.xml | grep -Fq "$alternate"; }; }; then
+    if timeout 12 adb shell uiautomator dump /sdcard/foodhub-fixture.xml >/dev/null 2>&1 \
+      && timeout 8 adb exec-out cat /sdcard/foodhub-fixture.xml >"$runtime/ui.xml" \
+      && { grep -Fq "$wanted" "$runtime/ui.xml" \
+        || { [[ -n $alternate ]] && grep -Fq "$alternate" "$runtime/ui.xml"; }; }; then
       printf 'Visible via UI Automator: %s\n' "$wanted"
       return
     fi
@@ -239,7 +243,7 @@ adb install "$runtime/fixed/app/build/outputs/apk/androidTest/debug/app-debug-an
 instrument() {
   adb shell am force-stop "$pkg"
   set_scenario "$1" retry
-  output=$(adb shell am instrument -w -e probe "$2" "$pkg.test/ca.takatak.foodhub.tablet.FixtureInstrumentation")
+  output=$(timeout 120 adb shell am instrument -w -e probe "$2" "$pkg.test/ca.takatak.foodhub.tablet.FixtureInstrumentation")
   printf '%s\n' "$output"
   grep -Fq "fixture-pass:$2" <<<"$output"
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, CircleCheck } from 'lucide-react';
 import { FOOD_HUB_SIGNUP_SOURCE } from '@/lib/foodhub/public-merchant-signup';
 import type { Lang } from '@/lib/foodhub/pricing';
@@ -124,8 +124,10 @@ export function MerchantSignupForm({ lang, backPath, privacyPath, supportPath, l
     focus(errorRef);
   }
 
-  function clearError(event: ChangeEvent<HTMLFormElement>) {
-    const field = (event.target as HTMLInputElement).name as Field;
+  function clearError(event: FormEvent<HTMLFormElement>) {
+    const { target } = event;
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement)) return;
+    const field = target.name as Field;
     if (errors[field]) setErrors((current) => ({ ...current, [field]: undefined }));
   }
 

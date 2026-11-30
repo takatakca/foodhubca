@@ -51,6 +51,29 @@ if (Test-Path -LiteralPath $manifestPath) {
 
 This reads status only. It does not restart browsers, change sessions, register tasks or print .env values. Keep any output containing real screen names/paths/logs private. `installed=true` establishes that configs exist; browser/agent PIDs and port responses show local process state; current Food Hub heartbeats and an owner view of each platform establish whether actual provider sessions work.
 
+## Verify the 16 observed screen and tablet pairs
+
+Use the existing Windows account and installation. Before collecting the time-sensitive files, observe which PC slot and Food Hub screen correspond to each physical tablet. On the tablet, its signed-in `/api/foodhub/devices` response identifies the enrolled device in `thisDevice`. Record the three IDs from the observation in a private `pairs.json`. A kitchen can have several tablets. The same kitchen or restaurant name alone cannot identify a pair.
+
+```json
+{"pairs":[{"pcScreenId":"SCREEN_ID_UBER_1","screenId":"s01","deviceId":"example-tablet-id"}]}
+```
+
+This one-row example illustrates the different ID namespaces. A Windows slot can have a different Food Hub ID configured for its heartbeat. Keep the existing settings and record the association witnessed on the screens. Store these files in a private folder outside the repository.
+
+1. From an already authorized Food Hub console session with visibility of the intended kitchens, save the successful JSON responses of `GET /api/foodhub/screens` and `GET /api/foodhub/devices` as UTF-8 `screens.json` and `devices.json`. Obtain both immediately before sampling the PC, using synchronized clocks.
+2. On the PC, run the reviewed script with the root of the current installation. The evidence mode reads the IDs in `kit.json`, their installed configs and the local process state. Retained profiles outside that manifest are excluded. It outputs the local ID, platform and three booleans for the matching browser, matching agent and open local port. An ambiguous process or incomplete inventory returns a failure. Preserve the installation during investigation.
+3. Run the comparison promptly in the same private working folder. With the kit checkout and installed root set as `$checkout` and `$screenRoot`, the commands are:
+
+```powershell
+$capture = & (Join-Path $checkout 'deploy/screens/windows/Status-Screens.ps1') -Root $screenRoot -EvidenceJson
+if ($LASTEXITCODE -ne 0) { throw 'PC capture unavailable.' }
+$capture | Set-Content -LiteralPath pc.json -Encoding UTF8
+node (Join-Path $checkout 'deploy/screens/verify-pairs.mjs') --pc pc.json --screens screens.json --devices devices.json --pairs pairs.json
+```
+
+The default target is 16 observed pairs. Exit 0 means the supplied observations have matching platform and kitchen, distinct IDs, live PC processes and fresh Food Hub signals, including a tablet heartbeat after enrollment. Exit 1 reports discrepancies or stale evidence. Exit 2 means the inputs could not be read or validated. The relay heartbeat window is 120 seconds and the tablet window is 90 seconds. Additional screens outside the 16 witnesses are listed separately within the supplied scope. Keep per-device results private. Provider account identity, real order receipt, kitchen ticket and the shared-line call each require a separate observation.
+
 ## Extend the existing manifest without changing account identities
 
 Keep the actual `screensFile` recorded in `kit.json` and its existing ID → provider assignments. A factory `screens.54.example.json` is for a new installation; replacing a mixed 18-screen manifest with that preset could redirect an existing Uber profile to DoorDash even though the profile directory remains intact.

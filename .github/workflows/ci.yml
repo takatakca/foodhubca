@@ -27,7 +27,9 @@ jobs:
           node-version: 22
           cache: npm
       - name: Install
-        run: npm ci
+        run: |
+          npm ci
+          npm ci --prefix deploy/screens/agent
       - name: Production dependency audit (high+)
         run: npm audit --omit=dev --audit-level=high
       - name: Typecheck
@@ -35,6 +37,9 @@ jobs:
       - name: Lint
         run: npm run lint
       - name: Unit tests
+        # The hosted Ubuntu runner provides full Chrome. The relay exercises actual tab focus over CDP.
+        env:
+          REQUIRE_RELAY_CHROMIUM: "1"
         run: npm test
       - name: Build
         id: build

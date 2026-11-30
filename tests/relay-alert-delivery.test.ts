@@ -199,6 +199,71 @@ describe('Screen relay alerts without a console open', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('suspends a web waiting incident while the foreground is uncertain and times the next confirmed count', async () => {
+    const { incident } = await openScreenIncident({ platform: 'ubereats', kind: 'screen_waiting', detectedAt: 2 });
+    const id = incident.deviceId!;
+    await saveWatchSettings({ screenAlertPhone: SHARED_PHONE }, OWNER);
+    for (let minute = 3; minute <= 14; minute++) {
+      advanceTo(minute);
+      const beat = { id, state: 'ok' as const, title: '(12) Old tab', waiting: 12, foregroundUncertain: true };
+      expect((await relayRequest(beat)).status).toBe(200);
+      expect(await runCron()).toMatchObject({ opened: 0, resolved: 0, escalated: 0 });
+    }
+    expect(await getScreen(id)).toMatchObject({ foregroundUncertain: true, titleCount: null, pageTitle: null, waitingSince: null });
+    advanceTo(15);
+    await reportScreen(id, 'ubereats', 2);
+    expect(await runCron()).toMatchObject({ opened: 0, resolved: 0, escalated: 0 });
+    expect(await getScreen(id)).toMatchObject({ foregroundUncertain: false, waitingSince: new Date(START + 15 * 60_000).toISOString() });
+    expect(fetchMock).not.toHaveBeenCalled();
+    advanceTo(16);
+    await reportScreen(id, 'ubereats', 2);
+    fetchMock.mockResolvedValueOnce(Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+    expect(await runCron()).toMatchObject({ opened: 0, resolved: 0, escalated: 1 });
+    expect(await readOutbox()).toMatchObject([{ incidentId: incident.id, purpose: 'alert_shared_screen' }]);
+    advanceTo(17);
+    await reportScreen(id, 'ubereats', 0);
+    expect(await runCron()).toMatchObject({ resolved: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the login incident while the active web window is unknown and calls once on confirmed login', async () => {
+    await saveLocation({ code: KITCHEN, name: 'Test kitchen', address: '', active: true });
+    await saveHours({ locations: { [KITCHEN]: allDayWeek() }, brands: {}, holidays: [] });
+    await saveWatchSettings({ enabled: true, screenAlertPhone: SHARED_PHONE, smsAfterMin: 1, postToChat: false, aiExplain: false }, OWNER);
+    const screen = await addScreen({ platform: 'ubereats', locationCode: KITCHEN, viewUrl: 'https://relay.example.test/s01/' }, OWNER);
+    if ('error' in screen) throw new Error(screen.error);
+    const id = screen.id;
+    const unknown = { id, state: 'ok' as const, foregroundUncertain: true, title: '(4) Background tab' };
+    await relayRequest(unknown);
+    expect(await runCron()).toMatchObject({ opened: 0, resolved: 0, escalated: 0 });
+    advanceTo(1);
+    await relayRequest({ id, state: 'login', title: 'Sign in' });
+    expect(await runCron()).toMatchObject({ opened: 1 });
+    const [incident] = await listIncidents({ status: ['open'] });
+    for (let minute = 2; minute <= 6; minute++) {
+      advanceTo(minute);
+      await relayRequest(unknown);
+      expect(await runCron()).toMatchObject({ opened: 0, resolved: 0, escalated: 0 });
+    }
+    expect(await getIncident(incident.id)).toMatchObject({ status: 'open', level: 0, locationCode: KITCHEN });
+    expect(fetchMock).not.toHaveBeenCalled();
+    advanceTo(7);
+    await relayRequest({ id, state: 'login', title: 'Sign in' });
+    fetchMock.mockResolvedValueOnce(Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+    expect(await runCron()).toMatchObject({ opened: 0, resolved: 0, escalated: 1 });
+    expect(await readOutbox()).toMatchObject([{ incidentId: incident.id, purpose: 'alert_shared_screen' }]);
+    advanceTo(8);
+    await relayRequest(unknown);
+    await runCron();
+    advanceTo(11);
+    expect(await runCron()).toMatchObject({ opened: 0, resolved: 0 });
+    expect((await getIncident(incident.id))?.titleEn).toContain('offline');
+    advanceTo(12);
+    await reportScreen(id, 'ubereats', 0);
+    expect(await runCron()).toMatchObject({ resolved: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the first call completed at the kitchen number when a shared number is saved later', async () => {
     const { incident, tick } = await openScreenIncident(offlineScreen, KITCHEN_PHONE);
     fetchMock.mockResolvedValueOnce(Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));

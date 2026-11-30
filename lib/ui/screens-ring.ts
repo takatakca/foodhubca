@@ -6,7 +6,7 @@
 
 import type { T } from '../i18n';
 
-export type RingScreen = { id: string; name: string; status: string; mode?: 'web' | 'android' | null; titleCount?: number | null };
+export type RingScreen = { id: string; name: string; status: string; mode?: 'web' | 'android' | null; titleCount?: number | null; foregroundUncertain?: boolean };
 export type RingMemory = Record<string, string>;
 
 export interface RingDecision {
@@ -21,6 +21,10 @@ export interface RingDecision {
   memory: RingMemory;
 }
 
+export function unknownWebWindow(s: Pick<RingScreen, 'status' | 'mode' | 'foregroundUncertain'>): boolean {
+  return s.status === 'online' && s.mode !== 'android' && s.foregroundUncertain === true;
+}
+
 export function ringDecision(screens: RingScreen[], prev: RingMemory): RingDecision {
   const memory: RingMemory = {};
   const waitingOn: string[] = [];
@@ -30,7 +34,7 @@ export function ringDecision(screens: RingScreen[], prev: RingMemory): RingDecis
   for (const s of screens) {
     memory[s.id] = s.status;
     const count = s.titleCount ?? 0;
-    if (s.status === 'online' && count > 0) {
+    if (s.status === 'online' && count > 0 && !unknownWebWindow(s)) {
       waiting += count;
       if (s.mode === 'android') androidNotifications += count;
       waitingOn.push(s.name);

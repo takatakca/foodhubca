@@ -12,46 +12,12 @@ param([string]$Root, [switch]$AsJson)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Screens-Common.ps1')
 
-$windowsPath = [IO.Path]::DirectorySeparatorChar -eq '\'
 $roots = [ordered]@{}
 $issues = [System.Collections.Generic.List[object]]::new()
 
 function Add-Finding {
   param([string]$Source, [string]$Reason, [bool]$Incomplete)
   $issues.Add([pscustomobject]@{ source = $Source; reason = $Reason; incomplete = $Incomplete })
-}
-
-function Get-LocatorPath {
-  param([string]$Path)
-  if ($windowsPath) {
-    if ($Path -notmatch '^[a-z]:[\\/]') { throw 'Expected a local absolute path.' }
-    $pathBody = $Path.Substring(2)
-  } else {
-    if ($Path -notmatch '^/(?!/)') { throw 'Expected a local absolute path.' }
-    $pathBody = $Path
-  }
-  if ($pathBody -match '[\x00-\x1f<>:"|?*]') { throw 'Unsupported path.' }
-  $full = [IO.Path]::GetFullPath($Path)
-  $base = [IO.Path]::GetPathRoot($full)
-  if ($windowsPath -and [IO.DriveInfo]::new($base).DriveType -notin @('Fixed', 'Removable', 'Ram')) {
-    throw 'Expected a local drive.'
-  }
-  if ($full.Length -eq $base.Length) { return $full }
-  return $full.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
-}
-
-function Get-LocatorItem {
-  # Inspect each component before entering it, so an offline share or junction is never followed.
-  param([string]$Path)
-  $full = Get-LocatorPath $Path
-  $itemPath = [IO.Path]::GetPathRoot($full)
-  $parts = @('') + @($full.Substring($itemPath.Length) -split '[\\/]' | Where-Object { $_ })
-  foreach ($part in $parts) {
-    if ($part) { $itemPath = Join-Path $itemPath $part }
-    try { $item = Get-Item -LiteralPath $itemPath -Force } catch [System.Management.Automation.ItemNotFoundException] { return $null }
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected path.' }
-  }
-  return $item
 }
 
 function Add-LocatorRoot {

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { zipSync } from 'fflate';
 import { withPerm } from '@/lib/foodhub/auth';
+import filenames from '@/deploy/screens/windows/locator-files.json';
 import { fail } from '@/lib/foodhub/http';
 
 export const dynamic = 'force-dynamic';
@@ -9,12 +10,8 @@ export const dynamic = 'force-dynamic';
 export const GET = withPerm('stores:map', async () => {
   try {
     const root = path.join(process.cwd(), 'deploy/screens/windows');
-    const [launcher, locator, common] = await Promise.all([
-      readFile(path.join(root, 'Find-Screens.cmd')),
-      readFile(path.join(root, 'Find-Screens.ps1')),
-      readFile(path.join(root, 'Screens-Common.ps1')),
-    ]);
-    const archive = zipSync({ 'Find-Screens.cmd': launcher, 'Find-Screens.ps1': locator, 'Screens-Common.ps1': common });
+    const files = await Promise.all(filenames.map(async name => [name, await readFile(path.join(root, name))] as const));
+    const archive = zipSync(Object.fromEntries(files));
     return new Response(Uint8Array.from(archive), {
       headers: {
         'Content-Type': 'application/zip',

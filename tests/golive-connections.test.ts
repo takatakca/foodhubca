@@ -208,6 +208,16 @@ describe('Go-live screen relay and alert routing review', () => {
     expect(fresh).toMatchObject({ state: 'done', body: '1 sur 1 en ligne. DoorDash 1/1' });
   });
 
+  it('keeps the relay online count and flags its uncertain foreground window before marking the step ready', () => {
+    const relay = { agentConfigured: true, screens: [{ ...screen('ubereats', 'NDG'), mode: 'web' as const, foregroundUncertain: true }] };
+    const [check] = steps({ relay });
+    expect(check.state).toBe('warn');
+    expect(check.body).toContain('1 of 1 online.');
+    expect(check.body).toContain('Check the active window on the PC');
+    const [frCheck] = relayGoLiveSteps({ ...input, relay }, fr, locName);
+    expect(frCheck.body).toContain('Vérifiez la fenêtre active sur le PC');
+  });
+
   it('guides the viewer to disabled rules, missing Twilio or an unconfigured relay', () => {
     const calls = (check: RelayGoLiveInput['watch']) => steps({ watch: check })[1];
     expect(calls({ ...watch, enabled: false })).toMatchObject({ state: 'warn', href: '/settings/alerts', body: 'Turn on Watchtower to monitor the screens.' });

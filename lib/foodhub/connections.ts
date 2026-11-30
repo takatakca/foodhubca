@@ -81,7 +81,7 @@ function screensRow(screens: PlatformScreen[], now: number): ServiceHealth {
   }
   if (!screens.length) return { key: 'screens', status: 'warn', detail: 'Relay ready: no platform screen added yet.', detailFr: 'Relais prêt : aucun écran de plateforme ajouté.', missing: [] };
   const st = screens.map((s) => screenStatus(s, now));
-  const up = st.filter((s) => s === 'online').length;
+  const up = screens.filter((screen, index) => st[index] === 'online' && !screen.foregroundUncertain).length;
   const silent = st.filter((s) => s === 'offline' || s === 'never').length;
   if (up === screens.length) return { key: 'screens', status: 'ok', detail: `${up} screen(s) reporting in.`, detailFr: `${up} écran(s) au rapport.`, missing: [] };
   if (silent === screens.length) return { key: 'screens', status: 'warn', detail: 'No heartbeat from the relay host.', detailFr: 'Aucune nouvelle du serveur relais.', missing: [] };

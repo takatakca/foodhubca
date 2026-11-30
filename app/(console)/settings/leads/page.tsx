@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Globe, Mail, MapPin, Phone, Search } from 'lucide-react';
+import { Globe, Mail, MapPin, Phone, RefreshCw, Search } from 'lucide-react';
 import { Badge, type Tone } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Banner, Card, EmptyState } from '@/components/ui/card';
@@ -21,6 +21,7 @@ type Lead = {
   platforms: string[]; brands?: number; message?: string; lang: 'fr' | 'en'; source: string; status: Status; notes: string; updatedAt: string; updatedBy?: string;
 };
 type Filter = 'open' | Status | 'all';
+type LeadQueue = { leads: Lead[]; supportEmail: 'set' | null; emailConfigured: boolean };
 
 const STATUS_TONE: Record<Status, Tone> = { new: 'brand', contacted: 'info', won: 'go', lost: 'neutral' };
 const PLATFORM: Record<string, string> = { uber: 'Uber Eats', doordash: 'DoorDash', skip: 'SkipTheDishes', tgtg: 'Too Good To Go', direct: 'Direct', phone: 'Phone' };
@@ -30,15 +31,37 @@ export default function LeadsPage() {
   const { can } = useViewer();
   const toast = useToast();
   const [leads, setLeads] = useState<Lead[]>([]);
-  const [supportEmail, setSupportEmail] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [mail, setMail] = useState<Omit<LeadQueue, 'leads'> | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<Filter>('open');
   const [open, setOpen] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
 
-  const load = useCallback(() => api<{ leads: Lead[]; supportEmail: string | null }>('/api/foodhub/restaurant-leads').then((d) => { setLeads(d.leads); setSupportEmail(d.supportEmail); setLoaded(true); setErr(''); }).catch((e) => setErr(e instanceof Error ? e.message : String(e))), []);
-  useEffect(() => { if (can('admin')) load(); }, [load, can]);
+  const load = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const { leads: incoming, ...mail } = await api<LeadQueue>('/api/foodhub/restaurant-leads');
+      setLeads((current) => {
+        const currentById = new Map(current.map((lead) => [lead.id, lead]));
+        return incoming.map((lead) => {
+          // A status or note save can finish after this read took its snapshot.
+          const saved = currentById.get(lead.id);
+          return saved && saved.updatedAt > lead.updatedAt ? saved : lead;
+        });
+      });
+      setMail(mail);
+      setErr('');
+      return true;
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+      return false;
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+  useEffect(() => { if (can('admin')) void load(); }, [load, can]);
 
   const statusLabel = (s: Status) => ({ new: t('Nouvelle', 'New'), contacted: t('Contactée', 'Contacted'), won: t('Gagnée', 'Won'), lost: t('Perdue', 'Lost') })[s];
   const platformLabel = (p: string) => (p === 'direct' ? t('Commande directe', 'Direct ordering') : p === 'phone' ? t('Téléphone', 'Phone') : PLATFORM[p] ?? p);
@@ -55,19 +78,50 @@ export default function LeadsPage() {
   async function patch(id: string, p: { status?: Status; notes?: string }) {
     try {
       const r = await api<{ lead: Lead }>('/api/foodhub/restaurant-leads', { method: 'POST', json: { id, ...p } });
-      setLeads((cur) => cur.map((l) => (l.id === id ? r.lead : l)));
+      setLeads((cur) => cur.map((l) => (l.id === id && r.lead.updatedAt >= l.updatedAt ? r.lead : l)));
       if (p.status) toast.success(t('Statut mis à jour', 'Status updated'), `${r.lead.restaurant} · ${statusLabel(r.lead.status)}`);
       else toast.success(t('Note enregistrée', 'Note saved'));
-    } catch (e) { toast.error(t('Échec', 'Failed'), e instanceof Error ? e.message : String(e)); }
+      return true;
+    } catch (e) {
+      toast.error(t('Échec', 'Failed'), e instanceof Error ? e.message : String(e));
+      return false;
+    }
+  }
+
+  function changeDraft(id: string, note: string | undefined, savedDraft?: string) {
+    setDrafts((current) => {
+      if (savedDraft !== undefined && current[id] !== savedDraft) return current;
+      const next = { ...current };
+      if (note === undefined) delete next[id];
+      else next[id] = note;
+      return next;
+    });
   }
 
   if (!can('admin')) return <div><SettingsHead title={t('Demandes de restaurants', 'Restaurant leads')} /><Banner tone="info">{t('Seul le propriétaire voit les demandes de restaurants.', 'Only the owner sees restaurant leads.')}</Banner></div>;
 
   return (
     <div>
-      <SettingsHead title={t('Demandes de restaurants', 'Restaurant leads')} intro={t('Les demandes envoyées à TAKATAK Food Hub et à ON2GO s’affichent ici, de la plus récente à la plus ancienne. Mettez leur statut à jour et ajoutez vos notes de suivi privées.', 'Requests from TAKATAK Food Hub and ON2GO appear here, newest first. Update their status and keep private follow-up notes.')} />
-      {err && <Banner tone="stop" className="mb-4">{err}</Banner>}
-      {loaded && !supportEmail && <Banner tone="warn" className="mb-4">{t('Aucune adresse courriel de soutien n’est réglée : pas d’alerte par courriel à l’arrivée d’une demande (la liste ici reste complète).', 'No support email address is set: no email alert when a lead arrives (this list is still complete).')}<TechDetails>FOODHUB_SUPPORT_EMAIL</TechDetails></Banner>}
+      <SettingsHead title={t('Demandes de restaurants', 'Restaurant leads')}
+        intro={t('Consultez les demandes de Food Hub et d’ON2GO, modifiez leur statut et ajoutez vos notes de suivi privées.', 'Review requests from Food Hub and ON2GO, update their status and keep private follow-up notes.')}
+        right={<Button variant="outline" icon={<RefreshCw aria-hidden />} loading={refreshing} onClick={async () => {
+          if (await load()) toast.success(t('Demandes actualisées', 'Leads refreshed'));
+        }}>{t('Actualiser les demandes', 'Refresh leads')}</Button>} />
+      {err && <Banner tone="stop" className="mb-4">
+        {mail
+          ? t('L’actualisation a échoué. La liste affiche les dernières demandes chargées.', 'Could not refresh. The list shows the last leads loaded.')
+          : t('Impossible de charger les demandes. Réessayez avec le bouton d’actualisation.', 'Could not load leads. Use the refresh button to try again.')}
+        <TechDetails>{err}</TechDetails>
+      </Banner>}
+      {mail && !mail.emailConfigured && <Banner tone="warn" className="mb-4">
+        {t('L’envoi de courriels n’est pas configuré. Les avis au soutien et les accusés de réception sont désactivés. Actualisez cette liste pour donner suite aux demandes enregistrées.',
+          'Email sending is not configured. Support alerts and applicant acknowledgments are off. Refresh this list to follow up on saved leads.')}
+      </Banner>}
+      {mail?.emailConfigured && !mail.supportEmail && <Banner tone="warn" className="mb-4">
+        {t('Ajoutez une adresse de soutien pour recevoir les avis. Le service d’envoi reste configuré pour les accusés de réception aux restaurants.',
+          'Set a support email address to receive alerts. The sender is still configured for applicant acknowledgments.')}
+        <TechDetails>FOODHUB_SUPPORT_EMAIL</TechDetails>
+      </Banner>}
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="relative">
@@ -115,22 +169,27 @@ export default function LeadsPage() {
                   </Select>
                   <Button size="sm" variant="outline" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : l.id)}>{expanded ? t('Fermer', 'Close') : t('Détails et notes', 'Details & notes')}</Button>
                 </div>
-                {expanded && <LeadDetails lead={l} onSave={(notes) => patch(l.id, { notes })} />}
+                {expanded && <LeadDetails lead={l} draft={drafts[l.id]} onDraftChange={(notes) => changeDraft(l.id, notes === l.notes ? undefined : notes)} onSave={async (notes) => {
+                  if (await patch(l.id, { notes })) changeDraft(l.id, undefined, notes);
+                }} />}
               </li>
             );
           })}
         </ul>
-        {rows.length === 0 && <EmptyState title={loaded ? t('Aucune demande ici', 'No leads here') : t('Chargement…', 'Loading…')} body={loaded && filter === 'open' && !q ? t('Les demandes envoyées à Food Hub et à ON2GO apparaîtront ici dès leur arrivée.', 'Requests sent to Food Hub and ON2GO will appear here as soon as they arrive.') : undefined} />}
+        {rows.length === 0 && (mail || !err) && <EmptyState
+          title={mail ? t('Aucune demande ici', 'No leads here') : t('Chargement…', 'Loading…')}
+          body={mail && filter === 'open' && !q ? t('Actualisez la liste pour rechercher de nouvelles demandes.', 'Refresh the list to check for new leads.') : undefined} />}
       </Card>
     </div>
   );
 }
 
-function LeadDetails({ lead, onSave }: { lead: Lead; onSave: (notes: string) => Promise<void> }) {
+function LeadDetails({ lead, draft, onDraftChange, onSave }: {
+  lead: Lead; draft?: string; onDraftChange: (notes: string | undefined) => void; onSave: (notes: string) => Promise<void>;
+}) {
   const { t, lang } = useI18n();
-  const [notes, setNotes] = useState(lead.notes);
   const [busy, setBusy] = useState(false);
-  useEffect(() => setNotes(lead.notes), [lead.notes]);
+  const notes = draft ?? lead.notes;
   const dirty = notes !== lead.notes;
   return (
     <div className="mt-3 grid gap-4 rounded-md bg-sunken p-4 md:grid-cols-2">
@@ -145,10 +204,10 @@ function LeadDetails({ lead, onSave }: { lead: Lead; onSave: (notes: string) => 
       <div>
         <label className="flex flex-col gap-1.5">
           <span className="text-small font-semibold text-ink-2">{t('Notes internes', 'Internal notes')}</span>
-          <Textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t('Appel du 21 oct. : intéressé par Uber Eats et la commande directe…', 'Call on Oct 21: interested in Uber Eats and direct ordering…')} />
+          <Textarea rows={4} value={notes} onChange={(e) => onDraftChange(e.target.value)} placeholder={t('Appel du 21 oct. : intéressé par Uber Eats et la commande directe…', 'Call on Oct 21: interested in Uber Eats and direct ordering…')} />
         </label>
         <div className="mt-2 flex justify-end gap-2">
-          <Button size="sm" variant="ghost" disabled={!dirty || busy} onClick={() => setNotes(lead.notes)}>{t('Annuler', 'Cancel')}</Button>
+          <Button size="sm" variant="ghost" disabled={!dirty || busy} onClick={() => onDraftChange(undefined)}>{t('Annuler', 'Cancel')}</Button>
           <Button size="sm" loading={busy} disabled={!dirty} onClick={async () => { setBusy(true); try { await onSave(notes); } finally { setBusy(false); } }}>{t('Enregistrer la note', 'Save note')}</Button>
         </div>
       </div>

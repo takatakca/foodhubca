@@ -4,6 +4,7 @@
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as leadApi from '../lib/foodhub/restaurant-leads';
+import * as notify from '../lib/foodhub/notify';
 import {
   allowLead, LEAD_RATE_MAX, leadAutoReplyText, leadCorsHeaders, leadNotificationText, leadOrigin, listLeads, notifyLead, parseLead,
   resetLeadRateLimit, saveLead, updateLead,
@@ -353,6 +354,57 @@ describe('listing and follow-up', () => {
     expect(anon.status).toBe(401);
     const owner = await GET(new Request('http://hub.local/api/foodhub/restaurant-leads', { headers: { authorization: `Basic ${Buffer.from('owner:Owner-pass-123').toString('base64')}` } }), {} as never);
     expect(owner.status).toBe(200);
+    expect(owner.headers.get('cache-control')).toBe('private, no-store');
     expect(await owner.json()).toMatchObject({ ok: true, leads: [], statuses: ['new', 'contacted', 'won', 'lost'] });
+  });
+
+  it('refreshes stored leads and reports recipient and sender readiness separately without sending mail', async () => {
+    for (const name of ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'RESEND_API_KEY', 'AUTH_EMAIL_FROM', 'REPORT_EMAIL_FROM']) {
+      vi.stubEnv(name, undefined);
+    }
+    vi.stubEnv('FOODHUB_SUPPORT_EMAIL', 'private-support@example.test');
+    process.env.DASHBOARD_PASSWORD = 'Owner-pass-123';
+    process.env.SESSION_SECRET = 's'.repeat(32);
+    const { GET } = await import('../app/api/foodhub/restaurant-leads/route');
+    const read = () => GET(new Request('http://hub.local/api/foodhub/restaurant-leads', {
+      headers: { authorization: 'Basic ' + Buffer.from('owner:Owner-pass-123').toString('base64') },
+    }), {} as never);
+    const send = vi.spyOn(notify, 'sendEmail').mockResolvedValue({ ok: true, channel: 'email', message: 'synthetic' });
+    try {
+      const initial = await read();
+      expect(initial.status).toBe(200);
+      const initialJson = await initial.json();
+      expect(initialJson).toMatchObject({ leads: [], supportEmail: 'set', emailConfigured: false });
+      expect(JSON.stringify(initialJson)).not.toContain('private-support@example.test');
+
+      const parsed = parseLead(valid());
+      if (parsed.kind !== 'ok') throw new Error('fixture');
+      const lead = await saveLead(parsed.lead);
+      await updateLead(lead.id, { status: 'contacted', notes: 'Reviewed privately' }, 'owner');
+
+      vi.stubEnv('RESEND_API_KEY', 'synthetic-key');
+      vi.stubEnv('FOODHUB_SUPPORT_EMAIL', undefined);
+      const withoutFrom = await read();
+      expect(await withoutFrom.json()).toMatchObject({ supportEmail: null, emailConfigured: false });
+      vi.stubEnv('REPORT_EMAIL_FROM', 'synthetic-sender@example.test');
+      const resend = await read();
+      expect(await resend.json()).toMatchObject({
+        leads: [{ id: lead.id, status: 'contacted', notes: 'Reviewed privately' }],
+        supportEmail: null,
+        emailConfigured: true,
+      });
+
+      vi.stubEnv('RESEND_API_KEY', undefined);
+      vi.stubEnv('SMTP_HOST', 'smtp.example.test');
+      vi.stubEnv('SMTP_USER', 'synthetic-user');
+      vi.stubEnv('SMTP_PASS', 'synthetic-pass');
+      vi.stubEnv('FOODHUB_SUPPORT_EMAIL', 'private-support@example.test');
+      const smtp = await read();
+      expect(await smtp.json()).toMatchObject({ supportEmail: 'set', emailConfigured: true });
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 });

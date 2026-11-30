@@ -1,3 +1,11 @@
+## 2026-11-30 — Actualiser les demandes dans la file propriétaire
+
+Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.
+
+La route d’actualisation lit les dossiers et les deux indicateurs de configuration. Le premier enregistrement de la demande reste le seul déclencheur des avis. Après la revue de la PR #275, vérifier l’aperçu hébergé protégé puis le suivi avec une boîte autorisée.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Restauration sur une cible vide
 
 La procédure de la PR #286 décrit la restauration des données, des rôles et des photos, puis leur lecture par Food Hub sur une cible neuve. Quatre tests isolés sur `42ab0a4` et `cfaa2da` ont confirmé que la minuterie de surveillance et de reprise démarre dès le lancement même si la synchronisation et les connecteurs sont désactivés. Le guide précise le réglage qui la désactive pour l’exercice. Le suivi de la restauration et les preuves de production restent dans le carnet de lancement. [Procédure](RELEASE_GHCR_COOLIFY.md) · [Suivi de lancement](https://github.com/takatakca/foodhubca/issues/155)

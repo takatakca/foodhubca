@@ -17,7 +17,7 @@ import { aiConfigured, callConfigured, maskContact, normalizePhone, placeCall, p
 import { listCases, RECOVERABLE } from '../recon/engine';
 import { getRepo } from '../repo';
 import { isWaitingScheduled } from '../scheduling';
-import { foodhubTimeZone, localParts } from '../time';
+import { foodhubTimeZone, localParts, localTimestamp } from '../time';
 import type { ChannelKey, ChannelStore, FoodHubUser, HoursConfig, PlatformStatus, StoredOrder } from '../types';
 import { explainIncident, PLAYBOOK } from './ai';
 import { customerContact, lateMessage } from './customer';
@@ -323,9 +323,8 @@ async function detect(s: WatchSettings, now: number): Promise<Detection[]> {
       detail: `Personne n’a répondu depuis ${min} min`, detailEn: `Nobody has answered for ${min} min` });
   }
 
-  // Silence alarm: a platform that used to send orders has sent none for `silenceAfterMin` of OPENING time — a closed
-  // night never counts — over its stores that are taking orders (relay-only stores are not the platform's own link),
-  // while one of them is open right now: a webhook or a key is probably broken. Stores without known hours never count.
+  // The activity timestamp may come from a webhook, screen entry or Clover import, including a test.
+  // Count scheduled time for eligible stores. Neither this timestamp nor the schedule reports provider sales or live status.
   // Too Good To Go is left out: a few surplus bags at set times make quiet hours normal there.
   if (on('platform_silent')) {
     const last = await lastOrderTimes();
@@ -343,13 +342,14 @@ async function detect(s: WatchSettings, now: number): Promise<Detection[]> {
       if (!openNow.length) continue;
       const openMin = coveredMinutes(live.flatMap((x) => openIntervals(x.week, x.off, since, now, tz)));
       if (openMin < s.silenceAfterMin) continue;
-      const hoursQuiet = Math.floor((now - lastMs) / 3600_000);
-      const openHm = `${Math.floor(openMin / 60)} h ${String(Math.floor(openMin % 60)).padStart(2, '0')}`;
+      const scheduledTime = `${Math.floor(openMin / 60)} h ${Math.floor(openMin % 60)} min`;
       const label = CHANNEL_LABELS[ch];
+      const count = openNow.length;
+      const activityAt = `${localTimestamp(lastMs, tz)} (${tz})`;
       out.push({ key: `platform_silent:${ch}`, kind: 'platform_silent', severity: 'warning', channel: ch,
-        title: `Aucune commande ${label} depuis ${hoursQuiet || 1} h — ${openNow.length} magasin(s) ouvert(s)`, titleEn: `No ${label} order for ${hoursQuiet || 1} h — ${openNow.length} store(s) open`,
-        detail: `${openHm} d’ouverture sans commande. Dernière commande : ${localDate(lastMs, tz)} ${new Date(lastMs).toLocaleTimeString('fr-CA', { timeZone: tz, hour: '2-digit', minute: '2-digit' })}. Vérifiez la tablette ${label} et la boîte de réception des webhooks.`,
-        detailEn: `${openHm} of opening hours without an order. Last order: ${new Date(lastMs).toLocaleString('en-CA', { timeZone: tz, dateStyle: 'medium', timeStyle: 'short' })}. Check the ${label} tablet and the webhook inbox.` });
+        title: `Vérifier la réception des commandes ${label} dans Food Hub`, titleEn: `Check ${label} order intake in Food Hub`,
+        detail: `Dernière activité de commande dans Food Hub le ${activityAt}, source non vérifiée. L’horaire compte ${scheduledTime} d’ouverture depuis cette activité sur les 7 derniers jours. ${count === 1 ? '1 magasin devrait être ouvert' : `${count} magasins devraient être ouverts`} selon l’horaire.`,
+        detailEn: `Last order activity in Food Hub was dated ${activityAt}, source unverified. The schedule covers ${scheduledTime} of opening time since that activity within the past 7 days. ${count === 1 ? '1 store is' : `${count} stores are`} scheduled to be open now.` });
     }
   }
 
@@ -566,7 +566,11 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
         }
         cur = undefined;
       }
+      const p = PLAYBOOK[d.kind];
+      const guidance = { explanation: `${p.fr}\n\n${p.en}`, suggestions: p.doFr };
       if (cur) {
+        // Refresh legacy sale/open-state claims on the existing incident without resetting its escalation or acknowledgement.
+        if (d.kind === 'platform_silent') Object.assign(cur, guidance);
         const up = SEV[d.severity] > SEV[cur.severity];
         const reopened = cur.status === 'resolved';
         const unsnoozed = cur.status === 'snoozed' && cur.snoozedUntil && Date.parse(cur.snoozedUntil) <= now;
@@ -578,12 +582,11 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
         dirty.set(cur.id, cur);
         report.updated++;
       } else {
-        const p = PLAYBOOK[d.kind];
         const i: Incident = {
           id: crypto.randomUUID(), key: d.key, kind: d.kind, severity: d.severity, status: 'open', title: d.title, titleEn: d.titleEn, detail: d.detail, detailEn: d.detailEn,
           locationCode: d.locationCode ?? null, brandName: d.brandName ?? null, channel: d.channel ?? null, orderId: d.orderId ?? null, storeId: d.storeId ?? null, deviceId: d.deviceId ?? null,
           openedAt: iso, updatedAt: iso, lastSeenAt: iso, level: 0, steps: [{ at: iso, kind: 'opened', message: KIND_LABEL[d.kind].fr }],
-          explanation: `${p.fr}\n\n${p.en}`, suggestions: p.doFr, customer: d.customer ?? null, count: 1,
+          ...guidance, customer: d.customer ?? null, count: 1,
         };
         fresh.push(i);
         dirty.set(i.id, i);
@@ -608,7 +611,8 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
       }
     }
     if (s.aiExplain && aiConfigured()) {
-      for (const i of fresh.filter((x) => x.severity !== 'info').slice(0, 2)) {
+      // Intake silence has no provider-side provenance. Keep its explanation grounded in the local evidence.
+      for (const i of fresh.filter((x) => x.severity !== 'info' && x.kind !== 'platform_silent').slice(0, 2)) {
         const text = await explainIncident(i, { location: i.locationCode, brand: i.brandName, channel: i.channel, playbook: PLAYBOOK[i.kind].fr });
         if (text) { i.explanation = text; i.steps.push({ at: iso, kind: 'ai', message: 'Explication par Claude / Explained by Claude' }); }
       }

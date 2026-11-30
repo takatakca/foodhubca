@@ -4,6 +4,8 @@
 
 Dans Réglages → Alertes, le propriétaire peut simuler la relève de toutes les cuisines actives. La vue indique la ligne commune, le numéro de la cuisine ou l’absence de destination utilisable. Elle compte les numéros distincts après normalisation et présente séparément les trois règles de relève et l’état de configuration du service vocal. Une erreur de lecture apparaît comme inconnue. Le contrôle respecte les restrictions de compte et ne transmet aucun appel.
 
+Dans le même lot, une alerte de réception indique désormais l’heure de la dernière activité locale et le nombre de magasins dont l’ouverture est prévue. Un essai, une saisie sur écran ou un import Clover peuvent produire ce signal. Au passage suivant, Watchtower corrige le diagnostic actif en conservant son acquittement, son niveau et son historique. Les incidents archivés conservent leur texte d’origine.
+
 Après revue et publication par le propriétaire, ouvrir la simulation avec les réglages enregistrés. Pour la preuve de réception, suivre l’essai autorisé dans [#46](https://github.com/takatakca/foodhubca/issues/46).
 
 Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.

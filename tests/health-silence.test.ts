@@ -1,17 +1,17 @@
-// /api/health for an outside uptime monitor and the Overview, and the silence alarm: a platform that used to send
-// orders goes quiet for hours while its stores are open.
+// Public and authenticated health evidence, plus local order activity during scheduled hours.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as healthRoute } from '../app/api/health/route';
 import { allDayWeek, saveHours } from '../lib/foodhub/hours';
 import { buildHealth } from '../lib/foodhub/health';
+import * as watchAi from '../lib/foodhub/watch/ai';
 import { noteLastOrder } from '../lib/foodhub/order-retry';
 import { getRepo } from '../lib/foodhub/repo';
-import { listIncidents, runWatch, saveWatchSettings } from '../lib/foodhub/watch/engine';
-import { WATCH_BACKGROUND_COMPLETION_KEY } from '../lib/foodhub/watch/types';
+import { actOnIncident, getIncident, INCIDENTS, listIncidents, runWatch, saveWatchSettings } from '../lib/foodhub/watch/engine';
+import { WATCH_BACKGROUND_COMPLETION_KEY, type Incident } from '../lib/foodhub/watch/types';
 
 const saved: Record<string, string | undefined> = {};
 const ENV: Record<string, string | undefined> = {
-  FOODHUB_FORCE_MEMORY: 'true', CRON_SECRET: 'cron-test', UBER_CLIENT_ID: 'uber-id', UBER_CLIENT_SECRET: 'uber-secret',
+  ANTHROPIC_API_KEY: undefined, FOODHUB_FORCE_MEMORY: 'true', FOODHUB_TIMEZONE: 'America/Toronto', CRON_SECRET: 'cron-test', UBER_CLIENT_ID: 'uber-id', UBER_CLIENT_SECRET: 'uber-secret',
   CLOVER_MERCHANT_ID: undefined, CLOVER_ACCESS_TOKEN: undefined, CLOVER_CLIENT_ID: undefined, DASHBOARD_PASSWORD: 'Owner-pass-123',
 };
 beforeEach(() => {
@@ -143,11 +143,63 @@ describe('silence alarm', () => {
     return (await listIncidents({ status: ['open'] })).filter((i) => i.kind === 'platform_silent');
   }
 
-  it('no Uber order for 4 h while a store was open all along → "Platform gone quiet"', async () => {
+  it('describes a historical local timestamp and scheduled hours in French and English when provider status is unknown', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-30T18:20:00Z'));
     const found = await setup({ lastOrderMinAgo: 240 });
     expect(found).toHaveLength(1);
-    expect(found[0]).toMatchObject({ key: 'platform_silent:uber_eats', severity: 'warning', channel: 'uber_eats' });
-    expect(found[0].titleEn).toMatch(/No Uber Eats order for 4 h — 1 store\(s\) open/);
+    const [incident] = found;
+    expect(incident).toMatchObject({ key: 'platform_silent:uber_eats', severity: 'warning', channel: 'uber_eats' });
+    expect(incident.title).toContain('Vérifier la réception des commandes Uber Eats');
+    expect(incident.titleEn).toContain('Check Uber Eats order intake');
+    expect(incident.detail).toContain('2026-11-30 09:20:00 (America/Toronto), source non vérifiée');
+    expect(incident.detailEn).toContain('2026-11-30 09:20:00 (America/Toronto), source unverified');
+    expect(incident.detail).toMatch(/4 h 0 min d’ouverture.*1 magasin devrait être ouvert selon l’horaire/);
+    expect(incident.detailEn).toMatch(/4 h 0 min of opening time.*1 store is scheduled to be open now/);
+    expect(incident.explanation).toMatch(/import Clover ou d’un essai.*portail marchand/s);
+    expect(incident.explanation).toMatch(/Clover import or a test.*merchant portal/s);
+  });
+
+  it('retains the bilingual evidence when AI explanations are enabled for other alerts', async () => {
+    process.env.ANTHROPIC_API_KEY = 'fixture';
+    const explain = vi.spyOn(watchAi, 'explainIncident').mockResolvedValue('Generated explanation');
+    const [incident] = await setup({ lastOrderMinAgo: 240 });
+    expect(explain).toHaveBeenCalled();
+    expect(explain.mock.calls.map(([i]) => i.kind)).not.toContain('platform_silent');
+    expect(incident.explanation).toMatch(/portail marchand.*merchant portal/s);
+  });
+
+  it.each(['open', 'acknowledged'] as const)('refreshes a legacy %s incident in place without repeating its calls', async (status) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-30T18:20:00Z'));
+    const [created] = await setup({ lastOrderMinAgo: 1097 * 60 });
+    const existing = status === 'acknowledged'
+      ? (await actOnIncident(created.id, 'ack', { username: 'operator', name: 'Operator', source: 'dashboard' }))!
+      : created;
+    const legacy: Incident = {
+      ...existing, level: 2, title: 'Aucune commande depuis des heures', titleEn: 'No orders for hours',
+      detail: '7 magasins ouverts', detailEn: '7 stores open', explanation: 'Ancienne hypothèse / Old diagnosis',
+      suggestions: ['Old instruction'], steps: [...existing.steps, { kind: 'call', at: existing.openedAt, ok: true }],
+    };
+    const repo = getRepo();
+    const archive = { ...legacy, id: 'old-incident', status: 'resolved' as const, resolvedAt: legacy.openedAt, resolvedBy: 'operator' };
+    await repo.putDocs(INCIDENTS, [legacy, archive].map((data) => ({ id: data.id, key: data.key, at: data.openedAt, data })));
+    const before = structuredClone(legacy);
+    vi.setSystemTime(Date.now() + 60_000);
+    const report = await runWatch({ trigger: 'timer' });
+    expect(report).toMatchObject({ ran: true, opened: 0, escalated: 0 });
+    const current = await getIncident(legacy.id);
+    expect(current).toMatchObject({
+      key: before.key, status, openedAt: before.openedAt, level: before.level, count: before.count, steps: before.steps,
+      title: created.title, titleEn: created.titleEn, explanation: created.explanation, suggestions: created.suggestions,
+    });
+    expect(current?.ackBy).toBe(before.ackBy);
+    expect(current?.ackAt).toBe(before.ackAt);
+    expect(current?.detail).toContain('source non vérifiée');
+    expect(current?.detailEn).toContain('source unverified');
+    expect((await getIncident(archive.id))?.explanation).toBe(archive.explanation);
+    const matching = (await listIncidents({ status: ['open', 'acknowledged'] })).filter((i) => i.key === legacy.key);
+    expect(matching.map((i) => i.id)).toEqual([legacy.id]);
   });
 
   it('quiet for less than the threshold, the stores paused, or no hours known → no alarm', async () => {

@@ -75,7 +75,7 @@ export default function AlertSettingsPage() {
   const screenPhoneInvalid = Boolean(w?.screenAlertPhone && !e164(w.screenAlertPhone));
 
   const validate = useCallback((r: Rules) => {
-    const names: Record<NumKey, [string, string]> = { smsAfterMin: ['Texto', 'Text'], callAfterMin: ['Appel', 'Call'], ownerAfterMin: ['Propriétaire', 'Owner'], unacceptedAfterSec: ['Non acceptée', 'Not accepted'], unseenAfterSec: ['Pas vue', 'Not seen'], lateAfterMin: ['En retard', 'Late'], courierWaitMin: ['Livreur', 'Courier'], silenceAfterMin: ['Plateforme silencieuse', 'Platform quiet'] };
+    const names: Record<NumKey, [string, string]> = { smsAfterMin: ['Texto', 'Text'], callAfterMin: ['Appel', 'Call'], ownerAfterMin: ['Propriétaire', 'Owner'], unacceptedAfterSec: ['Non acceptée', 'Not accepted'], unseenAfterSec: ['Pas vue', 'Not seen'], lateAfterMin: ['En retard', 'Late'], courierWaitMin: ['Livreur', 'Courier'], silenceAfterMin: ['Réception des commandes', 'Order intake'] };
     const out: string[] = [];
     for (const k of Object.keys(RANGE) as NumKey[]) {
       const [min, max, unit] = RANGE[k];
@@ -272,7 +272,7 @@ export default function AlertSettingsPage() {
               <Field label={t('Pas vue en cuisine après (s)', 'Not seen in the kitchen after (s)')}><NumField range={RANGE.unseenAfterSec} value={w.unseenAfterSec} disabled={!edit} onChange={(v) => setNum('unseenAfterSec', v)} /></Field>
               <Field label={t('En retard après (min)', 'Late after (min)')} hint={t('Après l’heure promise.', 'Past the promised time.')}><NumField range={RANGE.lateAfterMin} value={w.lateAfterMin} disabled={!edit} onChange={(v) => setNum('lateAfterMin', v)} /></Field>
               <Field label={t('Livreur qui attend (min)', 'Courier waiting (min)')}><NumField range={RANGE.courierWaitMin} value={w.courierWaitMin} disabled={!edit} onChange={(v) => setNum('courierWaitMin', v)} /></Field>
-              <Field label={t('Aucune commande d’une plateforme depuis (min)', 'No order from a platform for (min)')} hint={t('Pendant que ses magasins sont ouverts : un branchement est peut-être cassé.', 'While its stores are open: a connection may be broken.')}><NumField range={RANGE.silenceAfterMin} value={w.silenceAfterMin ?? 180} disabled={!edit} onChange={(v) => setNum('silenceAfterMin', v)} /></Field>
+              <Field label={t('Délai sans activité de commande dans Food Hub (min)', 'Time without order activity in Food Hub (min)')} hint={t('Seules les minutes d’ouverture prévues à l’horaire des magasins de la plateforme comptent.', 'Only time within the scheduled hours of stores on the platform counts.')}><NumField range={RANGE.silenceAfterMin} value={w.silenceAfterMin ?? 180} disabled={!edit} onChange={(v) => setNum('silenceAfterMin', v)} /></Field>
             </div>
           </Section>
 

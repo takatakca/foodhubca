@@ -1,6 +1,6 @@
 // End-to-end run of the two relay agents against a fake Food Hub on localhost. Nothing leaves the machine.
 //  - agent.mjs (web): a real headless Chromium with a debugging port (the cached Playwright build, when present;
-//    otherwise the web test is skipped with the reason) → heartbeat state/title/url, "login" on a sign-in address,
+//    optional locally, required in Food Hub CI) → heartbeat state/title/url, "login" on a sign-in address,
 //    and the "reload" command honoured.
 //  - android.mjs: a fake `adb` on PATH (deterministic) → heartbeat v2 (mode, app, waiting count), "login" and "blank"
 //    decisions, and "reload" = bring the app to the front, nothing else.
@@ -60,15 +60,20 @@ const logsOf = (p: ChildProcess, into: string[]) => { p.stdout?.on('data', (d) =
 
 // ---------------------------------------------------------------- web agent (real Chromium when available)
 // The agent's own dependency (playwright-core) launches the Chromium it finds (Playwright's cached build, or
-// CHROME_PATH). Without either, this block is skipped: it is a local proof, not a CI gate.
+// CHROME_PATH). The CI job installs that lockfile and requires a browser; local runs may omit it.
 const chromePath = [
   process.env.CHROME_PATH,
   path.join(process.env.LOCALAPPDATA ?? '', 'ms-playwright', 'chromium-1140', 'chrome-win', 'chrome.exe'),
-  '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome',
+  '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable',
 ].find((p) => p && existsSync(p));
 const haveAgentDeps = existsSync(path.join(AGENT_DIR, 'node_modules', 'playwright-core'));
 
-// Some sandboxes refuse to spawn a browser at all (spawn UNKNOWN / EPERM); that is skipped too, with the reason logged.
+const requireRelayChromium = process.env.REQUIRE_RELAY_CHROMIUM === '1';
+if (requireRelayChromium && (!chromePath || !haveAgentDeps)) {
+  throw new Error('Web relay tests require an installed Chrome or Chromium and npm ci --prefix deploy/screens/agent.');
+}
+
+// A local sandbox may refuse browser launch; CI must surface that failure.
 let launchRefused = '';
 describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () => {
   const hub = fakeFoodHub(); const site = fakePlatform();
@@ -77,7 +82,9 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
   const logs: string[] = []; let cdpPort = 0; let sitePort = 0; let hubPort = 0;
   const profile = mkdtempSync(path.join(tmpdir(), 'fh-screen-'));
   const login = 'https://auth.uber.com/v2/';
+  const flowUrl = login + '?state=fixture-flow#fixture-step';
   const uberOrders = 'https://merchants.ubereats.com/manager/orders';
+  const merchantStart = 'https://merchants.ubereats.com/manager';
 
   beforeAll(async () => {
     sitePort = await site.listen(); hubPort = await hub.listen();
@@ -85,12 +92,17 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
     const { chromium } = await import(/* @vite-ignore */ path.join(AGENT_DIR, 'node_modules', 'playwright-core', 'index.mjs'));
     let ctx;
     try { ctx = await chromium.launchPersistentContext(profile, { executablePath: chromePath, headless: true, args: [`--remote-debugging-port=${cdpPort}`, '--no-sandbox', '--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] }); }
-    catch (e) { launchRefused = e instanceof Error ? e.message.split('\n')[0] : String(e); console.warn('web agent e2e skipped: browser launch refused here —', launchRefused); return; }
+    catch (e) {
+      if (requireRelayChromium) throw e;
+      launchRefused = e instanceof Error ? e.message.split('\n')[0] : String(e);
+      console.warn('web agent e2e skipped: browser launch refused here —', launchRefused);
+      return;
+    }
     browser = ctx;
     await browser.route('**/*', (route) => {
       const url = route.request().url();
-      if (url === login) return route.fulfill({ contentType: 'text/html', body: '<title>Sign in</title>' });
-      if (url === uberOrders) return route.fulfill({ contentType: 'text/html', body: '<title>Orders</title>' });
+      if (url === login || url === flowUrl.split('#')[0]) return route.fulfill({ contentType: 'text/html', body: '<title>Sign in</title>' });
+      if (url === uberOrders || url === merchantStart) return route.fulfill({ contentType: 'text/html', body: '<title>Orders</title>' });
       if (url === `http://127.0.0.1:${hubPort}/other`) return route.fulfill({ contentType: 'text/html', body: '<title>(9) Unrelated</title>' });
       return url.startsWith(`http://127.0.0.1:${sitePort}/`) ? route.continue() : route.abort();
     });
@@ -154,6 +166,57 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
     const idle = await hub.waitFor((x) => x.body.screens[0].url === uberOrders, 20_000);
     expect(idle.body.screens[0]).toMatchObject({ state: 'ok', title: 'Orders', url: uberOrders });
   }, 55_000);
+
+  it('follows the merchant’s sign-in popup and returns to its opener when the popup closes', async ({ skip }) => {
+    if (launchRefused) skip();
+    const start = hub.beats.length;
+    hub.queue.push({ id: 'SCREEN_ID_TEST_1', kind: 'open', url: merchantStart });
+    await hub.waitFor(x => x.body.screens[0].url === merchantStart, 30_000, start);
+    const merchant = browser.pages().find(p => p.url() === merchantStart)!;
+
+    async function signInWindow(opener: Page, title: string, url = login) {
+      const opened = opener.waitForEvent('popup');
+      await opener.evaluate(address => { window.open(address); }, url);
+      const popup = await opened;
+      await popup.waitForURL(url, { waitUntil: 'domcontentloaded' });
+      await popup.evaluate(value => { document.title = value; }, title);
+      return popup;
+    }
+    const other = await browser.newPage();
+    await other.goto(login);
+    await other.evaluate(() => { document.title = 'Other account'; });
+    const otherPopup = await signInWindow(other, 'Other window');
+    const nextScreen = async () => (await hub.waitFor(() => true, 20_000, hub.beats.length)).body.screens[0];
+    expect(await nextScreen()).toMatchObject({ state: 'ok', url: merchantStart });
+
+    await merchant.bringToFront();
+    const linked = await signInWindow(merchant, 'Merchant sign-in', flowUrl);
+    expect(await nextScreen()).toMatchObject({ state: 'login', url: login, title: 'Merchant sign-in', autoReloads: 0 });
+    const reloaded = merchant.waitForEvent('framenavigated', frame => frame === merchant.mainFrame());
+    hub.queue.push({ id: 'SCREEN_ID_TEST_1', kind: 'reload' });
+    expect(await nextScreen()).toMatchObject({ state: 'login', title: 'Merchant sign-in', autoReloads: 0 });
+    await reloaded;
+    expect(await linked.title()).toBe('Merchant sign-in');
+    expect(linked.url()).toBe(flowUrl);
+    await other.bringToFront();
+    expect(await nextScreen()).toMatchObject({ state: 'ok', url: merchantStart, title: null, autoReloads: 0, foregroundUncertain: true });
+    expect(logs.join('')).toContain('foreground unconfirmed');
+    await merchant.bringToFront();
+    const resumed = await nextScreen();
+    expect(resumed).toMatchObject({ state: 'ok', url: merchantStart, title: 'Orders', autoReloads: 0 });
+    expect(resumed).not.toHaveProperty('foregroundUncertain');
+    await linked.bringToFront();
+    expect(await nextScreen()).toMatchObject({ state: 'login', url: login, title: 'Merchant sign-in', autoReloads: 0 });
+    await linked.close();
+    expect(await nextScreen()).toMatchObject({ state: 'ok', url: merchantStart, title: 'Orders', autoReloads: 0 });
+    const lastLogin = await signInWindow(merchant, 'Merchant sign-in');
+    expect(await nextScreen()).toMatchObject({ state: 'login', title: 'Merchant sign-in' });
+    await merchant.close();
+    expect(await nextScreen()).toMatchObject({ state: 'blank', url: null, title: null, autoReloads: 0 });
+    expect(await lastLogin.title()).toBe('Merchant sign-in');
+    expect(await other.title()).toBe('Other account');
+    expect(await otherPopup.title()).toBe('Other window');
+  }, 165_000);
 
   it('never types, clicks or reads orders: the log holds no page text and no secret', ({ skip }) => {
     if (launchRefused) skip();

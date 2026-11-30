@@ -1,8 +1,9 @@
 // Android-mode relay agent (deploy/screens/agent/android-lib.mjs): reads adb output, decides the heartbeat v2 report.
 // The report carries mode "android", the package in front and a COUNT of notifications, never their text.
+import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain ESM module without types
-import { ADB_COMMANDS, countNotifications, decideReport, deviceOnline, parseCount, parseFrontActivity } from '../deploy/screens/agent/android-lib.mjs';
+import { ADB_COMMANDS, decideReport, deviceOnline, parseCount, parseFrontActivity } from '../deploy/screens/agent/android-lib.mjs';
 
 const PKG = 'com.doordash.merchant';
 // Shape of `dumpsys activity activities` on Android 14 (no mResumedActivity line any more).
@@ -15,15 +16,6 @@ Display #0 (activities from top to bottom):
 
   ResumedActivity: ActivityRecord{3f2 u0 ${pkg}/${act} t12}
 `;
-const notif = (entries: Array<[string, string]>) => `NOTIFICATION MANAGER (dumpsys notification)
-  Notification List:
-${entries.map(([pkg, text], i) => `    NotificationRecord(0x${i}: pkg=${pkg} user=UserHandle{0} id=${100 + i} tag=null key=0|${pkg}|${100 + i}|null|10123: 0)
-      uid=10123 opPkg=${pkg}
-      contentIntent=PendingIntent{…}
-      android.title=String (New order)
-      android.text=String (${text})`).join('\n')}
-`;
-
 describe('parseFrontActivity', () => {
   it('reads the package and activity in front, expanding a relative activity', () => {
     expect(parseFrontActivity(activities(PKG, '.ui.MainActivity'))).toEqual({ package: PKG, activity: `${PKG}.ui.MainActivity` });
@@ -40,26 +32,38 @@ describe('parseFrontActivity', () => {
   });
 });
 
-describe('countNotifications', () => {
-  it('counts only the order app’s records and never returns their text', () => {
-    const dump = notif([[PKG, 'Order #1234 for Ana — 2 items'], [PKG, 'Order #1235'], ['com.android.systemui', 'USB debugging']]);
-    expect(countNotifications(dump, PKG)).toBe(2);
-    expect(countNotifications(dump, 'com.android.systemui')).toBe(1);
-    expect(countNotifications(dump, 'com.other')).toBe(0);
-    expect(countNotifications(dump, '')).toBe(0);
-    expect(String(countNotifications(dump, PKG))).not.toContain('Ana');
+// The supported Play Store image runs Android's shell with pipefail. Execute the exact on-device command
+// using the Android 13 NotificationShellCmd.list key format, including group suffixes and other apps.
+describe.skipIf(process.platform === 'win32')('notification service active-key count', () => {
+  function read(keys: string, status = 0) {
+    const command = ADB_COMMANDS.notificationCount(PKG)[1];
+    return spawnSync('bash', ['-c', `cmd() { [ "$*" = 'notification list' ] || return 2; cat; return ${status}; }; ${command}`], {
+      encoding: 'utf8', input: keys,
+    });
+  }
+
+  it('returns only the number of active entries belonging to the exact merchant package', () => {
+    const keys = [`0|${PKG}|1|fixture-private|12345`, `0|${PKG}|2|null|12345|group`, `0|${PKG}x|2|null|23456`];
+    expect(read(keys.join('\n') + '\n')).toMatchObject({ status: 0, stdout: '2\n', stderr: '' });
+    expect(read('')).toMatchObject({ status: 0, stdout: '0\n' });
+    expect(read('0|com.example.other|1|null|12345\n')).toMatchObject({ status: 0, stdout: '0\n' });
   });
-  it('does not match a longer package name by prefix', () => {
-    expect(countNotifications(notif([['com.doordash.merchantx', 'x']]), PKG)).toBe(0);
+
+  it('rejects empty, partial or malformed service responses on failure', () => {
+    for (const result of [read('', 1), read(`0|${PKG}|1|null|10123\n`, 1), read('Permission Denial: fixture-private\n')]) {
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).not.toContain('fixture-private');
+    }
   });
 });
-
-describe('parseCount (on-device grep -c)', () => {
+describe('parseCount (on-device active count)', () => {
   it('reads a bare integer and NaN for anything else', () => {
     expect(parseCount('2\n')).toBe(2);
     expect(parseCount('  0 \n')).toBe(0);
     expect(parseCount('')).toBeNaN();
     expect(parseCount('error: closed')).toBeNaN();
+    expect(parseCount('error: closed\n0')).toBeNaN();
   });
 });
 
@@ -119,8 +123,11 @@ describe('decideReport (heartbeat v2)', () => {
     expect(r.state).toBe('crashed');
     expect(r.mode).toBe('android');
   });
-  it('clamps a bad notification count to 0', () => {
-    expect(decideReport({ ...base, notifications: NaN, front: { package: PKG, activity: `${PKG}.Main` } }).waiting).toBe(0);
+  it('reports an unreadable count as unknown and keeps a valid heartbeat for large queues', () => {
+    const front = { package: PKG, activity: `${PKG}.Main` };
+    expect(decideReport({ ...base, front, notifications: NaN }).waiting).toBeNull();
+    expect(decideReport({ ...base, front, notifications: 0 }).waiting).toBe(0);
+    expect(decideReport({ ...base, front, notifications: 1000 }).waiting).toBe(999);
   });
 });
 
@@ -130,7 +137,7 @@ describe('ADB_COMMANDS: the only actions the agent may take', () => {
     expect(ADB_COMMANDS.front[1]).toBe('dumpsys');
     const count = ADB_COMMANDS.notificationCount(PKG);
     expect(count[0]).toBe('shell');
-    expect(count[1]).toMatch(/^dumpsys notification \| grep -c -E '.*pkg=com\\.doordash\\.merchant ' \|\| true$/);
+    expect(count[1]).toContain('cmd notification list');
     expect(ADB_COMMANDS.toFront(PKG)).toEqual(['shell', 'am', 'start', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-p', PKG]);
     const all = JSON.stringify(ADB_COMMANDS) + JSON.stringify(ADB_COMMANDS.toFront(PKG)) + JSON.stringify(ADB_COMMANDS.wake) + count.join(' ');
     expect(all).not.toMatch(/\btap\b|input text|swipe|install|uninstall|pm clear|settings put|monkey/);

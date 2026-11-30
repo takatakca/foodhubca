@@ -227,6 +227,7 @@ export default function PlatformScreensPage() {
     else if (view === 'tabs' || !wall.custom.some((x) => x.id === id)) focus(id);
     wallRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+  const unreadableCounts = allOrdered.filter((s) => s.mode === 'android' && s.status === 'online' && s.titleCount == null);
   const waitingScreens = allOrdered.filter((s) => s.status === 'online' && (s.titleCount ?? 0) > 0);
 
   const tileProps = (s: Screen) => ({
@@ -257,6 +258,15 @@ export default function PlatformScreensPage() {
           {waitingScreens.map((s, i) => (
             <span key={s.id}>{i > 0 && ' · '}<button type="button" className="font-semibold underline underline-offset-2" onClick={() => reveal(s.id)}>{s.name} ({s.titleCount})</button></span>
           ))}. {t('Touchez un écran pour y aller, puis acceptez dans l’écran de la plateforme.', 'Tap a screen to go to it, then accept inside the platform screen.')}
+        </Banner>
+      )}
+      {unreadableCounts.length > 0 && (
+        <Banner tone="warn" className="mb-3">
+          <strong>{t('Notifications illisibles.', 'Notification count unavailable.')}</strong>{' '}
+          {t('Vérifiez les commandes dans l’appli sur ', 'Check orders in the app on ')}
+          {unreadableCounts.map((s, i) => (
+            <span key={s.id}>{i > 0 && ', '}<button type="button" className="font-semibold underline underline-offset-2" onClick={() => reveal(s.id)}>{s.name}</button></span>
+          ))}.
         </Banner>
       )}
       {loaded && down > 0 && <Banner tone="stop" className="mb-3">{t(`${down} écran(s) à vérifier : hors ligne, déconnecté(s) ou planté(s). Rechargez, ou reconnectez-vous dans l’écran.`, `${down} screen(s) need attention: offline, signed out or crashed. Reload, or sign in again inside the screen.`)}</Banner>}

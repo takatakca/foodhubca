@@ -181,13 +181,10 @@ describe('android.mjs end to end with a fake adb', () => {
     if(a[0]==='connect') out('connected to 127.0.0.1:5555\\n');
     if(a[0]==='get-state') out(st.online?'device\\n':'error: device offline\\n');
     if(a[1]==='dumpsys'&&a[2]==='activity') out(st.front?'  mResumedActivity: ActivityRecord{1 u0 '+st.front+' t1}\\n':'');
-    // The count request is "shell dumpsys notification | grep -c ... || true" as ONE string. A real adb binary gets it
-    // whole; through the Windows .cmd shim cmd.exe consumes the pipe, so only "shell dumpsys notification" reaches us.
-    // Either way the answer is a bare number (the exact command string is pinned by the unit test).
-    if(a[0]==='shell'&&a.slice(1).join(' ').startsWith('dumpsys notification')) out(String(st.notifs)+String.fromCharCode(10)); // only a number crosses adb (a real newline: this source is itself inside a template literal)
+    if(a[0]==='shell'&&a.slice(1).join(' ').includes('cmd notification list')) out(String(st.notifs)+String.fromCharCode(10));
     if(a[1]==='am'||a[1]==='input'){ st.front='${PKG}/.ui.MainActivity'; fs.writeFileSync(${JSON.stringify(stateFile)},JSON.stringify(st)); out(''); }
     out('');`;
-  const setState = (s: { online: boolean; front: string | null; notifs: number }) => writeFileSync(stateFile, JSON.stringify(s));
+  const setState = (s: { online: boolean; front: string | null; notifs: number | null }) => writeFileSync(stateFile, JSON.stringify(s));
 
   beforeAll(async () => {
     mkdirSync(dir, { recursive: true });
@@ -213,6 +210,13 @@ describe('android.mjs end to end with a fake adb', () => {
     expect(JSON.stringify(b.body)).not.toContain('Ana');
     expect(b.body.version).toMatch(/^agent-android-/);
   }, 20_000);
+
+  it('keeps the foreground observation when the notification count becomes unreadable', async () => {
+    const previous = hub.beats.length;
+    setState({ online: true, front: `${PKG}/.ui.MainActivity`, notifs: null });
+    const unreadable = await hub.waitFor(x => x.body.screens[0].waiting === null, 20_000, previous);
+    expect(unreadable.body.screens[0]).toMatchObject({ state: 'ok', app: PKG, waiting: null });
+  }, 25_000);
 
   it('keeps a merchant sign-in handoff in front across repeated polls and recovers two real blanks', async () => {
     const { readFileSync } = await import('node:fs');

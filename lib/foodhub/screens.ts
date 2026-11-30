@@ -111,6 +111,8 @@ export interface PlatformScreen {
   app?: string | null;
   /** Since when orders have been waiting on this screen (the count went up from 0, or dropped and stayed above 0). */
   waitingSince?: string | null;
+  /** An Android count was unreadable during an observed positive run on this app. */
+  waitingReadInterrupted?: boolean;
   /** The platform's own store ids this screen shows: one account often shows several stores. */
   storeIds?: string[];
 }
@@ -119,7 +121,7 @@ export interface PlatformScreen {
 const PLATFORM_BY_ORDER_APP = new Map<string, ScreenPlatform>([
   ['com.dd.ddmerchant', 'doordash'], ['com.uber.restaurants', 'ubereats'], ['ca.skipthedishes.dashboard', 'skip'],
 ]);
-const EMPTY_MERCHANT_SIGNAL = { pageTitle: null, pageHost: null, titleCount: null, waitingSince: null, app: null } as const;
+const EMPTY_MERCHANT_SIGNAL = { pageTitle: null, pageHost: null, titleCount: null, waitingSince: null, waitingReadInterrupted: false, app: null } as const;
 
 function omitForeignSignal(screen: PlatformScreen): PlatformScreen {
   if (screen.platform === 'other') return screen;
@@ -391,9 +393,17 @@ export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<
     else if (s.command?.kind === 'reload') commands.push({ id: s.id, kind: 'reload' });
     const mode: ScreenMode = r.mode ?? 'web';
     const count = titleCount(title) ?? r.waiting ?? null;
+    const gap = now.getTime() - Date.parse(s.lastSeenAt ?? '');
+    const sameAndroidApp = mode === 'android' && s.mode === mode && r.state === 'ok' && s.state === 'ok'
+      && (s.app ?? null) === (r.app ?? null) && gap >= 0 && gap <= SCREEN_OFFLINE_AFTER_MS;
+    const previousCount = s.titleCount ?? 0;
+    const waitingReadInterrupted = sameAndroidApp && (r.waiting === null
+      ? previousCount > 0 || s.waitingReadInterrupted === true
+      : !!count && count >= previousCount && s.waitingReadInterrupted === true);
+    const previous = mode === 'android' && !sameAndroidApp ? EMPTY_MERCHANT_SIGNAL : s;
     const next = await save(omitForeignSignal({
       ...s, lastSeenAt: now.toISOString(), state: r.state, pageTitle: title, pageHost: hostOf(r.url), titleCount: count,
-      waitingSince: nextWaitingSince(s, count, now), mode, app: mode === 'android' ? r.app ?? null : null,
+      waitingSince: nextWaitingSince(previous, count, now), waitingReadInterrupted, mode, app: mode === 'android' ? r.app ?? null : null,
       autoReloads: r.autoReloads ?? s.autoReloads ?? null, agentVersion: hb.version ?? s.agentVersion ?? null, command: null,
     }));
     if (next.state === 'login' && !wasLogin) {

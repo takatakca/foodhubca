@@ -2,6 +2,8 @@
 
 La passerelle Docker peut lire ses deux fichiers JavaScript en tant qu’utilisateur `node` même si les fichiers sources sont en mode `0600`. L’image de base échouait avec `EACCES` dans ce cas. L’image corrigée a démarré avec les mêmes modes et a acheminé les seize routes simulées en réseau isolé. L’accès anonyme et un identifiant absent ont été refusés. L’intégration réelle des plateformes, les tablettes physiques et l’installation sur le serveur restent à vérifier dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
 
+L’agent Web a reproduit le même refus. Avec les scripts appartenant à `node`, le conteneur a démarré et a transmis un signal signé au service de test local. L’essai a installé hors ligne l’archive officielle de Playwright Core 1.56.1, dont l’empreinte SHA‑512 correspond au fichier de verrouillage. Le registre npm en ligne a été bloqué par la chaîne de certificats du bac à sable. La commande npm existante reste en place. Les 36 essais ciblés sont passés.
+
 — signé : Codex @ cloud · 2026-11-29
 
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber

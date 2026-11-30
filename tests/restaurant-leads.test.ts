@@ -2,11 +2,14 @@
 // Validation, honeypot, CORS (on2go.ca only), per-IP quota, storage + listing (newest first, status, notes), emails
 // skipped without a provider, owner-only console route.
 import { NextRequest } from 'next/server';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as leadApi from '../lib/foodhub/restaurant-leads';
+import * as notify from '../lib/foodhub/notify';
 import {
   allowLead, LEAD_RATE_MAX, leadAutoReplyText, leadCorsHeaders, leadNotificationText, leadOrigin, listLeads, notifyLead, parseLead,
   resetLeadRateLimit, saveLead, updateLead,
 } from '../lib/foodhub/restaurant-leads';
+import { FOOD_HUB_SIGNUP_SOURCE } from '../lib/foodhub/public-merchant-signup';
 import { getRepo } from '../lib/foodhub/repo';
 import { resetThrottle } from '../lib/foodhub/session';
 
@@ -159,6 +162,121 @@ describe('POST /api/public/restaurant-leads', () => {
     expect(other.headers.get('access-control-allow-origin')).toBeNull();
   });
 
+  it.each(['fr', 'en'] as const)('accepts a %s Food Hub signup from the same site and stores the source', async (lang) => {
+    const { POST } = await import('../app/api/public/restaurant-leads/route');
+    const res = await POST(post({
+      ...valid(), lang, source: FOOD_HUB_SIGNUP_SOURCE, province: 'QC', platforms: ['uber', 'skip'],
+    }, { origin: `https://${FOOD_HUB_SIGNUP_SOURCE}` }));
+
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(res.headers.get('access-control-allow-origin')).toBeNull();
+    const [lead] = await listLeads();
+    expect(lead).toMatchObject({
+      source: FOOD_HUB_SIGNUP_SOURCE, lang, email: 'mimi@example.com',
+      province: 'QC', platforms: ['uber', 'skip'], status: 'new',
+    });
+    expect(leadNotificationText(lead).subject).toContain('[TAKATAK Food Hub]');
+    const reply = leadAutoReplyText(lead);
+    expect(reply.text).toContain('Clover');
+    expect(reply.text).not.toMatch(/ON2GO|deux jours|two business days/);
+    expect(reply.text).toContain(lang === 'fr' ? 'Bonjour Mimi Tremblay' : 'Hello Mimi Tremblay');
+  });
+
+  it('never accepts a production Food Hub signup into memory, while legacy directory intake keeps its contract', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('FOODHUB_FORCE_MEMORY', 'true');
+    try {
+      const { POST } = await import('../app/api/public/restaurant-leads/route');
+      const signup = await POST(post({ ...valid(), source: FOOD_HUB_SIGNUP_SOURCE }));
+      expect(signup.status).toBe(503);
+      expect(await signup.json()).toEqual({ ok: false });
+      expect(await listLeads()).toHaveLength(0);
+
+      const directory = await POST(post(valid()));
+      expect(directory.status).toBe(202);
+      expect((await listLeads())[0].source).toBe('on2go.ca');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('deduplicates concurrent and normalized Food Hub retries and preserves the owner follow-up', async () => {
+    const { POST } = await import('../app/api/public/restaurant-leads/route');
+    const notify = vi.spyOn(leadApi, 'notifyLead').mockResolvedValue({
+      support: { ok: true, message: '' }, reply: { ok: true, message: '' },
+    });
+    try {
+      const requestId = '12345678-1234-4abc-8def-123456789abc';
+      const signup = { ...valid(), requestId, source: FOOD_HUB_SIGNUP_SOURCE };
+      const responses = await Promise.all([POST(post(signup)), POST(post(signup))]);
+      for (const response of responses) {
+        expect(response.status).toBe(202);
+        expect(await response.json()).toEqual({ ok: true });
+      }
+      expect(notify).toHaveBeenCalledTimes(1);
+      const original = await listLeads();
+      expect(original).toHaveLength(1);
+      expect(original[0].id).toMatch(/^signup-[0-9a-f]{64}$/);
+      expect(original[0]).not.toHaveProperty('requestId');
+
+      await updateLead(original[0].id, { status: 'won', notes: 'Reviewed privately' }, 'owner');
+      const replay = await POST(post({
+        ...signup, requestId: requestId.toUpperCase(), email: 'mimi@example.com ', platforms: ['direct', 'uber'],
+      }));
+      expect(replay.status).toBe(202);
+      expect(await replay.json()).toEqual({ ok: true });
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(await listLeads()).toMatchObject([{ id: original[0].id, at: original[0].at, status: 'won', notes: 'Reviewed privately', updatedBy: 'owner' }]);
+
+      const next = await POST(post({ ...signup, requestId: '22345678-1234-4abc-8def-123456789abc' }));
+      const changed = await POST(post({ ...signup, restaurant: 'Chez Mimi Deux' }));
+      expect([next.status, changed.status]).toEqual([202, 202]);
+      expect(notify).toHaveBeenCalledTimes(3);
+      expect((await listLeads()).map((lead) => lead.restaurant).sort()).toEqual(['Chez Mimi', 'Chez Mimi', 'Chez Mimi Deux']);
+    } finally {
+      notify.mockRestore();
+    }
+  });
+
+  it('validates keyed Food Hub input without changing legacy directory intake', async () => {
+    const { POST } = await import('../app/api/public/restaurant-leads/route');
+    const requestId = '12345678-1234-4abc-8def-123456789abc\n';
+    const rejected = await POST(post({ ...valid(), source: FOOD_HUB_SIGNUP_SOURCE, requestId }));
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toEqual({ ok: false, errors: { requestId: 'invalid' } });
+    expect(await listLeads()).toHaveLength(0);
+
+    expect((await POST(post({ ...valid(), requestId }))).status).toBe(202);
+    expect((await POST(post({ ...valid(), requestId }))).status).toBe(202);
+    expect(await listLeads()).toHaveLength(2);
+  });
+
+  it('keeps a failed keyed storage write retryable without notifying for that failure', async () => {
+    const { POST } = await import('../app/api/public/restaurant-leads/route');
+    const signup = { ...valid(), requestId: '12345678-1234-4abc-8def-123456789abc', source: FOOD_HUB_SIGNUP_SOURCE };
+    const insert = vi.spyOn(getRepo(), 'insertDocIfNew').mockRejectedValueOnce(new Error('synthetic private store detail'));
+    const notify = vi.spyOn(leadApi, 'notifyLead').mockResolvedValue({
+      support: { ok: true, message: '' }, reply: { ok: true, message: '' },
+    });
+    try {
+      const failed = await POST(post(signup));
+      expect(failed.status).toBe(503);
+      expect(await failed.json()).toEqual({ ok: false });
+      expect(await listLeads()).toHaveLength(0);
+      expect(notify).not.toHaveBeenCalled();
+
+      const retried = await POST(post(signup));
+      expect(retried.status).toBe(202);
+      expect(await retried.json()).toEqual({ ok: true });
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(await listLeads()).toHaveLength(1);
+    } finally {
+      insert.mockRestore();
+      notify.mockRestore();
+    }
+  });
+
   it('honeypot: silent 202 and nothing stored; invalid: 400 with field errors; wrong content type: 415; bad JSON: 400', async () => {
     const { POST } = await import('../app/api/public/restaurant-leads/route');
     const bot = await POST(post({ ...valid(), company: 'SEO Agency' }));
@@ -236,6 +354,57 @@ describe('listing and follow-up', () => {
     expect(anon.status).toBe(401);
     const owner = await GET(new Request('http://hub.local/api/foodhub/restaurant-leads', { headers: { authorization: `Basic ${Buffer.from('owner:Owner-pass-123').toString('base64')}` } }), {} as never);
     expect(owner.status).toBe(200);
+    expect(owner.headers.get('cache-control')).toBe('private, no-store');
     expect(await owner.json()).toMatchObject({ ok: true, leads: [], statuses: ['new', 'contacted', 'won', 'lost'] });
+  });
+
+  it('refreshes stored leads and reports recipient and sender readiness separately without sending mail', async () => {
+    for (const name of ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'RESEND_API_KEY', 'AUTH_EMAIL_FROM', 'REPORT_EMAIL_FROM']) {
+      vi.stubEnv(name, undefined);
+    }
+    vi.stubEnv('FOODHUB_SUPPORT_EMAIL', 'private-support@example.test');
+    process.env.DASHBOARD_PASSWORD = 'Owner-pass-123';
+    process.env.SESSION_SECRET = 's'.repeat(32);
+    const { GET } = await import('../app/api/foodhub/restaurant-leads/route');
+    const read = () => GET(new Request('http://hub.local/api/foodhub/restaurant-leads', {
+      headers: { authorization: 'Basic ' + Buffer.from('owner:Owner-pass-123').toString('base64') },
+    }), {} as never);
+    const send = vi.spyOn(notify, 'sendEmail').mockResolvedValue({ ok: true, channel: 'email', message: 'synthetic' });
+    try {
+      const initial = await read();
+      expect(initial.status).toBe(200);
+      const initialJson = await initial.json();
+      expect(initialJson).toMatchObject({ leads: [], supportEmail: 'set', emailConfigured: false });
+      expect(JSON.stringify(initialJson)).not.toContain('private-support@example.test');
+
+      const parsed = parseLead(valid());
+      if (parsed.kind !== 'ok') throw new Error('fixture');
+      const lead = await saveLead(parsed.lead);
+      await updateLead(lead.id, { status: 'contacted', notes: 'Reviewed privately' }, 'owner');
+
+      vi.stubEnv('RESEND_API_KEY', 'synthetic-key');
+      vi.stubEnv('FOODHUB_SUPPORT_EMAIL', undefined);
+      const withoutFrom = await read();
+      expect(await withoutFrom.json()).toMatchObject({ supportEmail: null, emailConfigured: false });
+      vi.stubEnv('REPORT_EMAIL_FROM', 'synthetic-sender@example.test');
+      const resend = await read();
+      expect(await resend.json()).toMatchObject({
+        leads: [{ id: lead.id, status: 'contacted', notes: 'Reviewed privately' }],
+        supportEmail: null,
+        emailConfigured: true,
+      });
+
+      vi.stubEnv('RESEND_API_KEY', undefined);
+      vi.stubEnv('SMTP_HOST', 'smtp.example.test');
+      vi.stubEnv('SMTP_USER', 'synthetic-user');
+      vi.stubEnv('SMTP_PASS', 'synthetic-pass');
+      vi.stubEnv('FOODHUB_SUPPORT_EMAIL', 'private-support@example.test');
+      const smtp = await read();
+      expect(await smtp.json()).toMatchObject({ supportEmail: 'set', emailConfigured: true });
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 });

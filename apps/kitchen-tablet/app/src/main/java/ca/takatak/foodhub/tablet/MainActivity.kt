@@ -54,13 +54,9 @@ class MainActivity : Activity() {
             ui.postDelayed(this, 500)
         }
     }
-    private sealed interface PageRetry {
-        data object Transport : PageRetry
-        data class HttpGet(val url: String, val kitchenUrl: String) : PageRetry
-    }
-
     private var pageRetry: PageRetry? = null
     private var resumed = false
+    private var startedMainFrameUrl: String? = null
     private val retryLoad = Runnable {
         val retry = pageRetry ?: return@Runnable
         if (retry is PageRetry.HttpGet && !resumed) return@Runnable
@@ -179,6 +175,7 @@ class MainActivity : Activity() {
 
     private fun loadKitchen() {
         clearRetryLoad()
+        startedMainFrameUrl = null
         loadedUrl = prefs.kitchenUrl
         if (prefs.origin() == null) {
             showOffline(getString(R.string.status_bad_url))
@@ -224,8 +221,12 @@ class MainActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                clearRetryLoad()
-                mainFrameFailed = false
+                val httpRetry = pageRetry as? PageRetry.HttpGet
+                if (httpRetry?.keepsRetryThroughStart(url) != true) {
+                    clearRetryLoad()
+                    mainFrameFailed = false
+                }
+                startedMainFrameUrl = url
                 trustedOrigin = trusted(url)
             }
 
@@ -234,6 +235,7 @@ class MainActivity : Activity() {
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
+                if (startedMainFrameUrl == url) startedMainFrameUrl = null
                 CookieManager.getInstance().flush()
                 if (!mainFrameFailed) {
                     clearRetryLoad()
@@ -249,7 +251,7 @@ class MainActivity : Activity() {
                 if (!request.isForMainFrame || request.method != "GET" || trusted(url) == null) return
                 if (kitchenUrl != prefs.kitchenUrl) return
                 mainFrameFailed = true
-                showOffline("HTTP $status", PageRetry.HttpGet(url, kitchenUrl))
+                showOffline("HTTP $status", PageRetry.HttpGet(url, kitchenUrl, startedMainFrameUrl))
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {

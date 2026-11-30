@@ -74,6 +74,10 @@ object QueueLogic {
     /** Auto-print only with a printer chosen; otherwise the tablet rings and the kitchen reads the screen. */
     fun shouldPrint(autoPrint: Boolean, printer: PrinterType): Boolean = autoPrint && printer != PrinterType.NONE
 
+    /** An older queue read may have missed this device's confirmed claim. That also applies to a legacy HTTP 200 conflict. */
+    fun shouldRefreshOrderClaim(item: QueueItem, reason: String?): Boolean =
+        item.kind == "order" && (reason == "already_printed" || reason == "conflict")
+
     /**
      * The next since cursor: the last server time minus the overlap, only once every ticket of that answer was handled
      * (claimed, printed or skipped). Otherwise the same cursor again, so nothing is lost after a network error.

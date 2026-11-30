@@ -157,7 +157,11 @@ class OrderWatchService : Service() {
                         if (e.status == 404 || e.status == 400) prefs.markSeen(item.id) else allHandled = false
                         continue
                     }
-                    if (claim.claimed) { toPrinter(item); ring += item } else prefs.markSeen(item.id)
+                    when {
+                        claim.claimed -> { toPrinter(item); ring += item }
+                        QueueLogic.shouldRefreshOrderClaim(item, claim.reason) -> allHandled = false
+                        else -> prefs.markSeen(item.id)
+                    }
                 }
             }
         }

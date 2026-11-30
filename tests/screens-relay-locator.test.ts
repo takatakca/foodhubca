@@ -60,7 +60,7 @@ const taskWithRoot = (folder: string) => [
   '[pscustomobject]@{ Actions = @([pscustomobject]@{ Execute = $launch.file; Arguments = $launch.arguments }) }',
 ].join('\n');
 
-describe.skipIf(!available)('Read-only Windows relay location', () => {
+describe.skipIf(!available && process.platform !== 'win32')('Read-only Windows relay location', () => {
   it('locates and deduplicates configured roots, including the actual encoded Startup form', () => isolate((folder) => {
     const explicit = path.join(folder, 'A quoted Task root');
     const environment = path.join(folder, 'Another local root');
@@ -108,17 +108,18 @@ describe.skipIf(!available)('Read-only Windows relay location', () => {
     expect(existsSync(stale)).toBe(false);
   }), 30_000);
 
-  it('treats the Windows provider response for a missing named task as a checked source', () => isolate((folder) => {
-    const result = locate(folder, {
-      taskBody: "throw [System.Management.Automation.ErrorRecord]::new([Exception]::new('No task'), 'CmdletizationQuery_NotFound_TaskName,Get-ScheduledTask', 'ObjectNotFound', $null)",
-    });
-    expect(result).toEqual({
-      status: 'not_found',
-      complete: true,
-      candidates: [],
-      findings: [{ source: 'default', reason: 'manifest_missing', incomplete: false }],
-    });
-  }), 30_000);
+  it.each(['CmdletizationQuery_NotFound_TaskName', 'CmdletizationQuery_NotFound'])(
+    'treats a missing Windows task (%s) as a checked source', (errorId) => isolate((folder) => {
+      const result = locate(folder, {
+        taskBody: `throw [System.Management.Automation.ErrorRecord]::new([Exception]::new('No task'), '${errorId},Get-ScheduledTask', 'ObjectNotFound', $null)`,
+      });
+      expect(result).toEqual({
+        status: 'not_found',
+        complete: true,
+        candidates: [],
+        findings: [{ source: 'default', reason: 'manifest_missing', incomplete: false }],
+      });
+    }), 30_000);
 
   it('keeps unknown launchers, unreadable manifests, and refused paths inconclusive without executing anything', () => isolate((folder) => {
     const defaultRoot = path.join(folder, 'FoodHubScreens');
@@ -165,4 +166,34 @@ describe.skipIf(!available)('Read-only Windows relay location', () => {
       ],
     });
   }), 30_000);
+});
+
+describe.skipIf(process.platform !== 'win32')('Portable Windows launcher', () => {
+  it('locates the merchant installation from the extracted kit and preserves policy errors', () => isolate((folder) => {
+    const extracted = path.join(folder, 'Extracted Food Hub kit');
+    const root = path.join(folder, 'Configured Food Hub screens');
+    mkdirSync(extracted);
+    manifest(root, 2);
+    for (const file of ['Find-Screens.cmd', 'Find-Screens.ps1', 'Screens-Common.ps1']) {
+      copyFileSync(path.join(kit, file), path.join(extracted, file));
+    }
+    function doubleClick(policy: 'RemoteSigned' | 'Restricted') {
+      return spawnSync('cmd.exe', ['/d', '/c', 'Find-Screens.cmd'], {
+        cwd: extracted,
+        env: { ...process.env, LOCALAPPDATA: folder, FOODHUB_SCREENS_ROOT: root, PSExecutionPolicyPreference: policy },
+        encoding: 'utf8',
+        input: '\r\n',
+        timeout: 30_000,
+      });
+    }
+    const found = doubleClick('RemoteSigned');
+    expect(found.status, found.stdout + found.stderr).toBe(0);
+    expect(found.stdout).toContain(root);
+    expect(found.stdout).toContain('2 configured screens');
+    expect(found.stdout + found.stderr).not.toContain(localOnly);
+    const denied = doubleClick('Restricted');
+    expect(denied.status).toBeGreaterThan(0);
+    expect(denied.stdout).toContain('Le localisateur');
+    expect(denied.stdout).not.toContain(root);
+  }), 65_000);
 });

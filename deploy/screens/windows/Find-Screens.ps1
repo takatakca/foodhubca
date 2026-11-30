@@ -105,7 +105,7 @@ try {
     }
   }
 } catch {
-  if ($_.FullyQualifiedErrorId -notmatch '^CmdletizationQuery_NotFound_(TaskName|TaskPath),Get-ScheduledTask$') {
+  if ($_.FullyQualifiedErrorId -notmatch '^CmdletizationQuery_NotFound(?:_TaskName|_TaskPath)?,Get-ScheduledTask$') {
     Add-Finding 'scheduled_task' 'unavailable' $true
   }
 }

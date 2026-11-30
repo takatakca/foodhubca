@@ -101,11 +101,21 @@ function errorMessage(ui: (typeof copy)[Lang], field: Field, error: string) {
   return ui.invalid;
 }
 
+function newRequestId() {
+  if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID();
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export function MerchantSignupForm({ lang, backPath, privacyPath, supportPath, limits, provinces }: Props) {
   const ui = copy[lang];
   const errorRef = useRef<HTMLDivElement>(null);
   const successRef = useRef<HTMLDivElement>(null);
   const submitting = useRef(false);
+  const attempt = useRef<{ application: string; requestId: string } | null>(null);
   const [pending, setPending] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [problem, setProblem] = useState<{ kind: Problem }>();
@@ -116,8 +126,12 @@ export function MerchantSignupForm({ lang, backPath, privacyPath, supportPath, l
 
   useEffect(() => {
     // The feedback target must be mounted before moving focus.
-    if (accepted) successRef.current?.focus();
-    else if (problem) errorRef.current?.focus();
+    if (accepted) {
+      attempt.current = null;
+      successRef.current?.focus();
+    } else if (problem) {
+      errorRef.current?.focus();
+    }
   }, [accepted, problem]);
 
   function showProblem(kind: Problem, fieldErrors: FieldErrors = {}) {
@@ -154,15 +168,20 @@ export function MerchantSignupForm({ lang, backPath, privacyPath, supportPath, l
     setProblem(undefined);
     setErrors({});
     try {
+      const payload = {
+        ...Object.fromEntries(formData),
+        platforms: formData.getAll('platforms'),
+        lang,
+        source: FOOD_HUB_SIGNUP_SOURCE,
+      };
+      const application = JSON.stringify(payload);
+      if (attempt.current?.application !== application) {
+        attempt.current = { application, requestId: newRequestId() };
+      }
       const response = await fetch(LEAD_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...Object.fromEntries(formData),
-          platforms: formData.getAll('platforms'),
-          lang,
-          source: FOOD_HUB_SIGNUP_SOURCE,
-        }),
+        body: JSON.stringify({ ...payload, requestId: attempt.current.requestId }),
       });
       if (response.status === 429) {
         showProblem('rate');

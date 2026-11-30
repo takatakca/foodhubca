@@ -3,6 +3,7 @@
 // skipped without a provider, owner-only console route.
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as leadApi from '../lib/foodhub/restaurant-leads';
 import {
   allowLead, LEAD_RATE_MAX, leadAutoReplyText, leadCorsHeaders, leadNotificationText, leadOrigin, listLeads, notifyLead, parseLead,
   resetLeadRateLimit, saveLead, updateLead,
@@ -196,6 +197,82 @@ describe('POST /api/public/restaurant-leads', () => {
       expect((await listLeads())[0].source).toBe('on2go.ca');
     } finally {
       vi.unstubAllEnvs();
+    }
+  });
+
+  it('deduplicates concurrent and normalized Food Hub retries and preserves the owner follow-up', async () => {
+    const { POST } = await import('../app/api/public/restaurant-leads/route');
+    const notify = vi.spyOn(leadApi, 'notifyLead').mockResolvedValue({
+      support: { ok: true, message: '' }, reply: { ok: true, message: '' },
+    });
+    try {
+      const requestId = '12345678-1234-4abc-8def-123456789abc';
+      const signup = { ...valid(), requestId, source: FOOD_HUB_SIGNUP_SOURCE };
+      const responses = await Promise.all([POST(post(signup)), POST(post(signup))]);
+      for (const response of responses) {
+        expect(response.status).toBe(202);
+        expect(await response.json()).toEqual({ ok: true });
+      }
+      expect(notify).toHaveBeenCalledTimes(1);
+      const original = await listLeads();
+      expect(original).toHaveLength(1);
+      expect(original[0].id).toMatch(/^signup-[0-9a-f]{64}$/);
+      expect(original[0]).not.toHaveProperty('requestId');
+
+      await updateLead(original[0].id, { status: 'won', notes: 'Reviewed privately' }, 'owner');
+      const replay = await POST(post({
+        ...signup, requestId: requestId.toUpperCase(), email: 'mimi@example.com ', platforms: ['direct', 'uber'],
+      }));
+      expect(replay.status).toBe(202);
+      expect(await replay.json()).toEqual({ ok: true });
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(await listLeads()).toMatchObject([{ id: original[0].id, at: original[0].at, status: 'won', notes: 'Reviewed privately', updatedBy: 'owner' }]);
+
+      const next = await POST(post({ ...signup, requestId: '22345678-1234-4abc-8def-123456789abc' }));
+      const changed = await POST(post({ ...signup, restaurant: 'Chez Mimi Deux' }));
+      expect([next.status, changed.status]).toEqual([202, 202]);
+      expect(notify).toHaveBeenCalledTimes(3);
+      expect((await listLeads()).map((lead) => lead.restaurant).sort()).toEqual(['Chez Mimi', 'Chez Mimi', 'Chez Mimi Deux']);
+    } finally {
+      notify.mockRestore();
+    }
+  });
+
+  it('validates keyed Food Hub input without changing legacy directory intake', async () => {
+    const { POST } = await import('../app/api/public/restaurant-leads/route');
+    const requestId = '12345678-1234-4abc-8def-123456789abc\n';
+    const rejected = await POST(post({ ...valid(), source: FOOD_HUB_SIGNUP_SOURCE, requestId }));
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toEqual({ ok: false, errors: { requestId: 'invalid' } });
+    expect(await listLeads()).toHaveLength(0);
+
+    expect((await POST(post({ ...valid(), requestId }))).status).toBe(202);
+    expect((await POST(post({ ...valid(), requestId }))).status).toBe(202);
+    expect(await listLeads()).toHaveLength(2);
+  });
+
+  it('keeps a failed keyed storage write retryable without notifying for that failure', async () => {
+    const { POST } = await import('../app/api/public/restaurant-leads/route');
+    const signup = { ...valid(), requestId: '12345678-1234-4abc-8def-123456789abc', source: FOOD_HUB_SIGNUP_SOURCE };
+    const insert = vi.spyOn(getRepo(), 'insertDocIfNew').mockRejectedValueOnce(new Error('synthetic private store detail'));
+    const notify = vi.spyOn(leadApi, 'notifyLead').mockResolvedValue({
+      support: { ok: true, message: '' }, reply: { ok: true, message: '' },
+    });
+    try {
+      const failed = await POST(post(signup));
+      expect(failed.status).toBe(503);
+      expect(await failed.json()).toEqual({ ok: false });
+      expect(await listLeads()).toHaveLength(0);
+      expect(notify).not.toHaveBeenCalled();
+
+      const retried = await POST(post(signup));
+      expect(retried.status).toBe(202);
+      expect(await retried.json()).toEqual({ ok: true });
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(await listLeads()).toHaveLength(1);
+    } finally {
+      insert.mockRestore();
+      notify.mockRestore();
     }
   });
 

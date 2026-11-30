@@ -1,3 +1,9 @@
+## 2026-11-30 — Reprise d’une demande d’inscription
+
+Un essai Chromium sur PostgreSQL a reproduit le défaut de la réponse perdue. La première tentative était enregistrée et ses courriels acceptés. Le clic sur « Réessayer » créait alors un second dossier. La PR #275 réutilise maintenant un identifiant de demande et effectue une insertion atomique. Une reprise identique conserve les notes et le statut déjà saisis par le propriétaire. Le circuit ON2GO et les formulaires plus anciens gardent leur contrat. [Essai du suivi propriétaire](https://github.com/takatakca/foodhubca/pull/275#issuecomment-7275627602)
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Origine des statuts dans la console
 
 L’accueil et les listes de marques identifient les fiches issues des captures DoorDash. Un magasin sans lecture exploitable apparaît avec un statut à vérifier. La liste des magasins, les liaisons et les vues de disponibilité affichent la date et la source des relevés fournisseur. Les boutons de pause et de reprise suivent les règles existantes.

@@ -1,4 +1,4 @@
-// Restaurant leads: the "Join / get listed" form on ON2GO.ca (static site, separate repo) posts here.
+// Restaurant leads from the ON2GO.ca directory and the TAKATAK Food Hub signup form.
 //
 //   POST /api/public/restaurant-leads  (app/api/public/restaurant-leads/route.ts) — no sign-in, CORS for on2go.ca only
 //   GET/POST /api/foodhub/restaurant-leads (owner only) — the list in Settings → Restaurant leads
@@ -12,6 +12,7 @@
 import crypto from 'node:crypto';
 import { normalizeEmail, normalizePhone, sendEmail } from './notify';
 import { getRepo, type Doc } from './repo';
+import { FOOD_HUB_SIGNUP_SOURCE } from './public-merchant-signup';
 
 export const LEADS = 'restaurant_leads';
 export const LEAD_PLATFORMS = ['uber', 'doordash', 'skip', 'tgtg', 'direct', 'phone'] as const;
@@ -102,7 +103,7 @@ export function resetLeadRateLimit(): void { hits.clear(); }
 export const LEAD_LIMITS = { restaurant: 120, contact: 80, email: 254, phone: 30, city: 80, address: 200, website: 200, message: 2000, source: 40 } as const;
 export const LEAD_MAX_BODY_BYTES = 16_000;
 
-export type LeadParse = { kind: 'ok'; lead: LeadInput } | { kind: 'honeypot' } | { kind: 'invalid'; errors: Record<string, string> };
+export type LeadParse = { kind: 'ok'; lead: LeadInput; requestId?: string } | { kind: 'honeypot' } | { kind: 'invalid'; errors: Record<string, string> };
 
 // Every text field loses its control characters; single-line fields (everything but the message) also lose their line
 // breaks, so a name can never carry a second email header or a second line in the console. Restaurant, contact and city
@@ -111,6 +112,7 @@ export type LeadParse = { kind: 'ok'; lead: LeadInput } | { kind: 'honeypot' } |
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, max + 1) : '');
 const line = (v: unknown, max: number) => str(v, max).replace(/\s+/g, ' ').trim();
 const LINK_LIKE = /https?:|:\/\/|www\./i;
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function parseLead(body: unknown): LeadParse {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
@@ -179,9 +181,21 @@ export function parseLead(body: unknown): LeadParse {
   if (b.lang !== undefined && b.lang !== 'fr' && b.lang !== 'en') errors.lang = 'invalid';
   const source = line(b.source, LEAD_LIMITS.source) || 'on2go.ca';
   if (source.length > LEAD_LIMITS.source) errors.source = 'too_long';
+  let requestId: string | undefined;
+  if (source === FOOD_HUB_SIGNUP_SOURCE && b.requestId !== undefined) {
+    if (typeof b.requestId === 'string' && b.requestId.length === 36 && UUID_V4.test(b.requestId)) {
+      requestId = b.requestId.toLowerCase();
+    } else {
+      errors.requestId = 'invalid';
+    }
+  }
 
   if (Object.keys(errors).length) return { kind: 'invalid', errors };
-  return { kind: 'ok', lead: { restaurant, contact, email: email!, phone: phone!, city, province, address, website, platforms, brands, message, lang, source } };
+  return {
+    kind: 'ok',
+    lead: { restaurant, contact, email: email!, phone: phone!, city, province, address, website, platforms, brands, message, lang, source },
+    ...(requestId ? { requestId } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -191,10 +205,22 @@ function toDoc(lead: RestaurantLead): Doc<RestaurantLead> {
   return { id: lead.id, at: lead.at, key: lead.status, data: lead };
 }
 
+function newLead(input: LeadInput, id: string, now: string): RestaurantLead {
+  return { ...input, id, at: now, status: 'new', notes: '', updatedAt: now };
+}
+
 export async function saveLead(input: LeadInput, now = new Date().toISOString()): Promise<RestaurantLead> {
-  const lead: RestaurantLead = { ...input, id: crypto.randomUUID(), at: now, status: 'new', notes: '', updatedAt: now };
+  const lead = newLead(input, crypto.randomUUID(), now);
   await getRepo().putDocs<RestaurantLead>(LEADS, [toDoc(lead)]);
   return lead;
+}
+
+export async function saveLeadOnce(input: LeadInput, requestId: string, now = new Date().toISOString()): Promise<RestaurantLead | null> {
+  // A proposed ID cannot reserve a different valid application, and the lead keeps its original platform order.
+  const application = { ...input, platforms: [...input.platforms].sort() };
+  const fingerprint = crypto.createHash('sha256').update(JSON.stringify([requestId, application])).digest('hex');
+  const lead = newLead(input, `signup-${fingerprint}`, now);
+  return await getRepo().insertDocIfNew(LEADS, toDoc(lead)) ? lead : null;
 }
 
 export async function listLeads(limit = 500): Promise<RestaurantLead[]> {
@@ -238,8 +264,11 @@ export function supportEmail(): string | null {
 
 export function leadNotificationText(lead: RestaurantLead): { subject: string; text: string } {
   const platforms = lead.platforms.length ? lead.platforms.map((p) => PLATFORM_LABELS[p].fr).join(', ') : '—';
+  const fromFoodHub = lead.source === FOOD_HUB_SIGNUP_SOURCE;
+  const heading = fromFoodHub ? 'Demande d’inscription Food Hub' : 'Demande de restaurant';
+  const brand = fromFoodHub ? 'TAKATAK Food Hub' : 'ON2GO';
   const lines = [
-    `Nouvelle demande de restaurant (${lead.source}) — ${lead.restaurant}`,
+    `${fromFoodHub ? heading : 'Nouvelle demande de restaurant'} (${lead.source}) — ${lead.restaurant}`,
     '',
     `Restaurant : ${lead.restaurant}`,
     `Contact : ${lead.contact}`,
@@ -255,10 +284,38 @@ export function leadNotificationText(lead: RestaurantLead): { subject: string; t
     '',
     `Reçue le ${lead.at} — à suivre dans Food Hub → Réglages → Demandes de restaurants.`,
   ].filter((l): l is string => l !== null);
-  return { subject: `[ON2GO] Demande de restaurant — ${lead.restaurant} (${lead.city})`, text: lines.join('\n') };
+  return { subject: `[${brand}] ${heading} — ${lead.restaurant} (${lead.city})`, text: lines.join('\n') };
+}
+
+function foodHubSignupReply(lead: RestaurantLead): { subject: string; text: string } {
+  if (lead.lang === 'en') {
+    return {
+      subject: 'TAKATAK Food Hub signup request received',
+      text: [
+        `Hello ${lead.contact},`,
+        '',
+        `We received your Food Hub signup request for ${lead.restaurant} (${lead.city}).`,
+        'Our team will contact you to review your Clover POS and delivery platform setup and explain the next steps.',
+        '',
+        'TAKATAK Food Hub',
+      ].join('\n'),
+    };
+  }
+  return {
+    subject: 'TAKATAK Food Hub a reçu votre demande d’inscription',
+    text: [
+      `Bonjour ${lead.contact},`,
+      '',
+      `Nous avons reçu votre demande d’inscription à Food Hub pour ${lead.restaurant} (${lead.city}).`,
+      'Notre équipe vous contactera pour examiner votre configuration Clover et vos plateformes de livraison, puis vous guidera pour la suite.',
+      '',
+      'TAKATAK Food Hub',
+    ].join('\n'),
+  };
 }
 
 export function leadAutoReplyText(lead: RestaurantLead): { subject: string; text: string } {
+  if (lead.source === FOOD_HUB_SIGNUP_SOURCE) return foodHubSignupReply(lead);
   if (lead.lang === 'en') {
     return {
       subject: `ON2GO — we received your request for ${lead.restaurant}`,
@@ -294,11 +351,12 @@ export interface LeadMailResult { support: { ok: boolean; skipped?: boolean; mes
 /** Sends both emails; never throws, never slows the public answer when email is not configured. */
 export async function notifyLead(lead: RestaurantLead): Promise<LeadMailResult> {
   const to = supportEmail();
+  const by = lead.source === FOOD_HUB_SIGNUP_SOURCE ? FOOD_HUB_SIGNUP_SOURCE : 'on2go.ca';
   const notification = leadNotificationText(lead);
   const reply = leadAutoReplyText(lead);
   const send = async (toAddress: string, m: { subject: string; text: string }, purpose: string): Promise<{ ok: boolean; skipped?: boolean; message: string }> => {
     try {
-      const r = await sendEmail({ to: toAddress, ...m }, { purpose, by: 'on2go.ca' });
+      const r = await sendEmail({ to: toAddress, ...m }, { purpose, by });
       return { ok: r.ok, skipped: r.skipped, message: r.message };
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) };

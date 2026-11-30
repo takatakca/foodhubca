@@ -1,3 +1,9 @@
+## 2026-11-30 — Restauration sur une cible vide
+
+La procédure de la PR #286 décrit la restauration des données, des rôles et des photos, puis leur lecture par Food Hub sur une cible neuve. Quatre tests isolés sur `42ab0a4` et `cfaa2da` ont confirmé que la minuterie de surveillance et de reprise démarre dès le lancement même si la synchronisation et les connecteurs sont désactivés. Le guide précise le réglage qui la désactive pour l’exercice. Le suivi de la restauration et les preuves de production restent dans le carnet de lancement. [Procédure](RELEASE_GHCR_COOLIFY.md) · [Suivi de lancement](https://github.com/takatakca/foodhubca/issues/155)
+
+— signé Codex @ cloud · 30 novembre 2026
+
 ## 2026-11-30 — Livraison native Coolify et preuves de publication
 
 Le guide de publication distingue la CI du commit, l’image GHCR épinglée et le conteneur construit par Coolify. La procédure GitHub Actions de déploiement d’octobre reste historique. Le propriétaire conserve la fusion, la publication et le rollback par la ressource native existante. [Guide de publication](RELEASE_GHCR_COOLIFY.md)

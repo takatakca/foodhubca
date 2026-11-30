@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { ArrowRight, CircleCheck } from 'lucide-react';
-import { FOOD_HUB_SIGNUP_SOURCE } from '@/lib/foodhub/public-merchant-signup';
+import { FOOD_HUB_SIGNUP_ENDPOINT } from '@/lib/foodhub/public-merchant-signup';
 import type { Lang } from '@/lib/foodhub/pricing';
 import type { LEAD_LIMITS, LeadProvince } from '@/lib/foodhub/restaurant-leads';
 import styles from './merchant-signup.module.css';
@@ -58,7 +58,6 @@ const copy = {
   },
 };
 
-const LEAD_ENDPOINT = '/api/public/restaurant-leads';
 const subscribeToHydration = () => () => {};
 const clientSnapshot = () => true;
 const serverSnapshot = () => false;
@@ -187,14 +186,14 @@ export function MerchantSignupForm({ lang, backPath, privacyPath, supportPath, l
         ...Object.fromEntries(formData),
         platforms: formData.getAll('platforms'),
         lang,
-        source: FOOD_HUB_SIGNUP_SOURCE,
       };
       const application = JSON.stringify(payload);
       if (attempt.current?.application !== application) {
         attempt.current = { application, requestId: newRequestId() };
       }
-      const response = await fetch(LEAD_ENDPOINT, {
+      const response = await fetch(FOOD_HUB_SIGNUP_ENDPOINT, {
         method: 'POST',
+        redirect: 'error',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...payload, requestId: attempt.current.requestId }),
         signal: controller.signal,

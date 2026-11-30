@@ -4,6 +4,8 @@ Point d’entrée en production : [Magasins → Tablettes virtuelles](https://fo
 
 Le repérage du kit Windows sur le poste existant est décrit dans [le guide du PC](EXISTING_PC_RELAY.md). Le relais Android laisse la connexion officielle se terminer lorsqu’il reconnaît le passage vers un onglet d’authentification Chrome. À la fin, le signal reprend l’état observé de l’application marchande. Confirmer ensuite, sur le relais autorisé, la succursale, le retour dans l’application et le reçu de commande de la cuisine prévue.
 
+Dans la version en revue, ouvrir « Retrouver le relais Windows » sur le mur permet à un gestionnaire de télécharger les trois fichiers du kit. Le navigateur de test a obtenu l’archive en français et en anglais. Le serveur a retourné 403 au compte opérateur. Le [test Windows PowerShell 5.1](https://github.com/takatakca/foodhubca/actions/runs/46518810662) exerce le double-clic et le cas où Windows interdit l’exécution. L’installation du restaurant reste à observer sur son propre poste.
+
 — Codex · 2026-11-30
 
 ## 2026-11-30 — De la vitrine au service en cuisine
@@ -11,6 +13,8 @@ Le repérage du kit Windows sur le poste existant est décrit dans [le guide du 
 La vitrine FR/EN présente le produit, ses intégrations et les tarifs Clover. L’inscription enregistre les renseignements sur les marques et les plateformes et indique la prochaine étape. La page de connexion conserve les méthodes activées pour chaque installation. Dans la console, Aujourd’hui utilise le restaurant et la plateforme sélectionnés pour afficher la file de commandes et mener aux écrans de service.
 
 Les captures de la refonte proviennent d’une installation de démonstration avec un compte restreint et des commandes synthétiques. La revue de la branche `feat/merchant-service-experience` précède la fusion par le propriétaire et la publication Coolify. Après publication, comparer le SHA servi à la fusion approuvée. Les reçus des fournisseurs, les écrans physiques et la ligne commune relèvent toujours du [suivi marchand #46](https://github.com/takatakca/foodhubca/issues/46).
+
+Lors d’une coupure réseau ou d’un retard de lecture, le tableau de bord invite l’équipe à vérifier la commande sur la tablette de la plateforme et dans Clover. L’inscription utilise désormais sa propre adresse d’envoi avec un identifiant stable. Un formulaire resté ouvert durant un retour de version peut réessayer à la reprise. L’ancienne route de l’annuaire garde son contrat. Pour un repli vers 42ab0a4, prévoir que les pages publiques d’inscription de cette ancienne version répondent 404.
 
 — Codex · 2026-11-30
 ## 2026-11-30 — Origine des statuts dans la console

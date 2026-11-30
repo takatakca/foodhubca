@@ -252,6 +252,24 @@ describe('POST /api/public/restaurant-leads', () => {
     expect(await listLeads()).toHaveLength(2);
   });
 
+  it('requires a request ID on the Food Hub endpoint and deduplicates the same application across both intake routes', async () => {
+    const { POST: signup } = await import('../app/api/public/foodhub-signup/route');
+    const { POST: directory } = await import('../app/api/public/restaurant-leads/route');
+    const body = { ...valid(), requestId: '12345678-1234-4abc-8def-123456789abc' };
+    expect((await signup(post(valid()))).status).toBe(400);
+    expect((await signup(post({ ...body, requestId: 'invalid' }))).status).toBe(400);
+    expect(await listLeads()).toHaveLength(0);
+
+    const first = await signup(post({ ...body, source: 'on2go.ca' }));
+    expect(first.status).toBe(202);
+    expect(first.headers.has('Access-Control-Allow-Origin')).toBe(false);
+    expect((await signup(post(body))).status).toBe(202);
+    expect((await directory(post({ ...body, source: FOOD_HUB_SIGNUP_SOURCE }))).status).toBe(202);
+    const rows = await listLeads();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].source).toBe(FOOD_HUB_SIGNUP_SOURCE);
+  });
+
   it('keeps a failed keyed storage write retryable without notifying for that failure', async () => {
     const { POST } = await import('../app/api/public/restaurant-leads/route');
     const signup = { ...valid(), requestId: '12345678-1234-4abc-8def-123456789abc', source: FOOD_HUB_SIGNUP_SOURCE };

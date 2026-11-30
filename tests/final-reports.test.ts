@@ -2,10 +2,11 @@
 // retry, strict schedule reads, hasOwn report keys, Resend error detail, numeric CSV cells, DST-safe previous
 // period, uptime seeded from the store record, limit sanitising.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { duePeriod, isReportKey, ownsSchedule, toCsv } from '../lib/foodhub/reports';
+import { buildReport, duePeriod, isReportKey, ownsSchedule, toCsv } from '../lib/foodhub/reports';
 import { seedState } from '../lib/foodhub/analytics';
 import { parseLimit, parseRange } from '../lib/foodhub/report-filter';
-import type { ActivityEntry } from '../lib/foodhub/types';
+import { getRepo } from '../lib/foodhub/repo';
+import type { ActivityEntry, NormalizedOrder } from '../lib/foodhub/types';
 
 const manager = { username: 'marie', name: 'Marie', source: 'dashboard' as const };
 const jsonRes = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -53,6 +54,71 @@ describe('report keys and CSV cells', () => {
     expect(ownsSchedule({ ...base, createdBy: 'Someone', createdByUsername: 'marie' }, manager)).toBe(true);
     expect(ownsSchedule({ ...base, createdBy: 'Marie', createdByUsername: 'owner' }, manager)).toBe(false);
     expect(ownsSchedule({ ...base, createdBy: 'Marie' }, manager)).toBe(true);
+  });
+});
+
+describe('order reference provenance in merchant exports', () => {
+  beforeEach(() => {
+    vi.stubEnv('FOODHUB_FORCE_MEMORY', 'true');
+    vi.stubEnv('FOODHUB_TIMEZONE', 'America/Toronto');
+    vi.stubGlobal('__foodhubMem', undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps Clover references in their own columns and direct provider references intact', async () => {
+    const at = '2026-11-12T07:00:00.000Z';
+    const range = { from: '2026-11-12T05:00:00.000Z', to: '2026-11-13T05:00:00.000Z' };
+    const repo = getRepo();
+    const base = {
+      channel: 'doordash', marketplace: 'doordash', currency: 'CAD', fulfillment: 'delivery',
+      placedAt: at, createdAt: at, subtotal: 12, tax: 0, deliveryFee: 0, tip: 0, discount: 0, total: 12, raw: {},
+      lines: [{ name: 'Fixture meal', quantity: 1, unitPrice: 12, total: 12, modifiers: [{ name: 'Fixture option', quantity: 1, unitPrice: 0 }] }],
+    } satisfies Omit<NormalizedOrder, 'externalOrderId' | 'channelStoreId'> & { createdAt: string };
+    const mirror = (await repo.insertOrderIfNew({
+      ...base, viaPos: 'clover', externalOrderId: 'clover-fixture-register-order', displayId: 'PAPER-REF', channelStoreId: 'clover:fixture-register',
+      raw: { cloverOrderId: 'fixture-register-order', title: 'DoorDash #PAPER-REF' },
+    })).order;
+    await repo.updateOrder(mirror.id, { posOrderId: 'fixture-register-order', status: 'accepted', timeline: { acceptedAt: at, acceptedBy: 'clover', seenAt: at, seenBy: 'Clover' } });
+    const candidateStore = (await repo.insertOrderIfNew({
+      ...base, viaPos: 'clover', externalOrderId: 'clover-fixture-mapped-order', displayId: 'SECOND-REF', channelStoreId: 'saved-store-candidate',
+    })).order;
+    const direct = (await repo.insertOrderIfNew({
+      ...base, externalOrderId: 'provider-fixture-order', displayId: 'DIRECT-REF', channelStoreId: 'provider-fixture-store',
+    })).order;
+    await repo.updateOrder(direct.id, { status: 'accepted', timeline: { acceptedAt: at, acceptedBy: 'auto' } });
+
+    for (const key of ['order_transactions', 'order_status_transitions', 'item_wise', 'option_wise'] as const) {
+      const report = await buildReport(key, range);
+      const providerOrder = report.columns.indexOf('Platform order id');
+      const row = (id: string) => report.rows.find((r) => r[0] === id)!;
+      expect(report.rows).toHaveLength(3);
+      expect(report.rows.every((r) => r.length === report.columns.length)).toBe(true);
+      expect.soft(row(mirror.id)[providerOrder], key).toBe('');
+      expect.soft(row(candidateStore.id)[providerOrder], key).toBe('');
+      expect.soft(row(direct.id)[providerOrder], key).toBe('provider-fixture-order');
+      if (key === 'order_transactions') {
+        const column = (name: string) => report.columns.indexOf(name);
+        expect.soft(row(mirror.id)[column('Platform store id')]).toBe('');
+        expect.soft(row(candidateStore.id)[column('Platform store id')]).toBe('');
+        expect.soft(row(direct.id)[column('Platform store id')]).toBe('provider-fixture-store');
+        expect.soft(row(mirror.id)[column('Order number')]).toBe('PAPER-REF');
+        expect.soft(row(mirror.id)[column('Clover order id')]).toBe('fixture-register-order');
+        expect.soft(row(mirror.id)[column('Payment')]).toBe('Not verified');
+        expect.soft(row(direct.id)[column('Payment')]).toBe('Paid on platform');
+        const csv = toCsv(report);
+        expect(csv).toContain('Platform order id,Order number');
+        expect(csv).toContain('fixture-register-order');
+        expect(csv).not.toContain('clover-fixture-register-order');
+      }
+      if (key === 'order_status_transitions') {
+        expect.soft(row(mirror.id)[report.columns.indexOf('Accepted')]).toBe('');
+        expect.soft(row(mirror.id)[report.columns.indexOf('Accepted by')]).toBe('');
+        expect.soft(row(direct.id)[report.columns.indexOf('Accepted by')]).toBe('auto');
+      }
+    }
   });
 });
 

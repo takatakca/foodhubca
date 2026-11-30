@@ -26,7 +26,7 @@ type Preview = { title: string; columns: string[]; rows: Array<Array<string | nu
 type MailForm = { emails: string; format: 'xlsx' | 'csv' };
 type ScheduleForm = MailForm & { frequency: Schedule['frequency']; locationCodes: string[]; channels: string[]; brands: string[] };
 const FR: Record<string, [string, string]> = {
-  order_transactions: ['Transactions par commande', 'Une ligne par commande : montants, taxes, statut, plateforme, Clover.'],
+  order_transactions: ['Transactions par commande', 'Montants, statut et identifiants disponibles. Pour les imports Clover, Order number donne la référence affichée et Clover order id permet de retrouver la commande dans la caisse.'],
   order_status_transitions: ['Étapes des commandes', 'Heures de réception, acceptation, prête, ramassée, annulée — et qui l’a fait.'],
   item_wise: ['Articles vendus', 'Quantités et revenus par article.'],
   option_wise: ['Options vendues', 'Quantités et revenus par option (sauces, extras…).'],

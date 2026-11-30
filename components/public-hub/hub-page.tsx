@@ -8,6 +8,7 @@ import {
   hubRequirements, jsonLdScript, pendingPlatforms, platformList, type HubContext, type HubPageKey,
 } from '@/lib/foodhub/public-hub';
 import { HUB_UI, type Block, type Card } from '@/lib/foodhub/public-hub-content';
+import { PUBLIC_MERCHANT_SIGNUP_PATHS } from '@/lib/foodhub/public-merchant-signup';
 import { HeroShot, LandingTour } from './landing-tour';
 import landing from './landing.module.css';
 
@@ -56,14 +57,6 @@ function MarketButton({ lang, ctx, large }: { lang: Lang; ctx: HubContext; large
   );
 }
 
-/** Where "ask for a demo" goes: a pre-filled email when the support address is set, else the support page. */
-function demoHref(lang: Lang, ctx: HubContext): string {
-  if (!ctx.supportEmail) return LEGAL_PATHS.support;
-  return `mailto:${ctx.supportEmail}?subject=${encodeURIComponent(HUB_UI[lang].demoSubject)}`;
-}
-
-/** The hero and closing buttons: the App Market listing once it is live; until then, a demo request (a real link,
- * never a button that does nothing) with the review status written under it. */
 function Ctas({ lang, ctx, page, center }: { lang: Lang; ctx: HubContext; page: HubPageKey; center?: boolean }) {
   const ui = HUB_UI[lang];
   const secondary = 'inline-flex rounded-md border border-silver/40 px-5 py-3 font-bold text-white hover:border-white';
@@ -72,10 +65,10 @@ function Ctas({ lang, ctx, page, center }: { lang: Lang; ctx: HubContext; page: 
       <div className={`mt-8 flex flex-wrap items-center gap-3 ${center ? 'justify-center' : ''}`}>
         {ctx.appMarketUrl
           ? <MarketButton lang={lang} ctx={ctx} large />
-          : <a href={demoHref(lang, ctx)} className="inline-flex rounded-md bg-brand px-5 py-3 text-base font-bold text-on-brand shadow-[0_8px_30px_-8px_rgb(31_139_255/0.8)] hover:bg-brand-2">{ui.demoCta}</a>}
+          : <a href={PUBLIC_MERCHANT_SIGNUP_PATHS[lang]} className="inline-flex rounded-md bg-brand px-5 py-3 text-base font-bold text-on-brand shadow-[0_8px_30px_-8px_rgb(31_139_255/0.8)] hover:bg-brand-2">{ui.signupCta}</a>}
         {page !== 'pricing'
           ? <a href={HUB_PATHS.pricing[lang]} className={secondary}>{ui.seePricing}</a>
-          : ctx.appMarketUrl && <a href={demoHref(lang, ctx)} className={secondary}>{ui.demoCta}</a>}
+          : ctx.appMarketUrl && <a href={PUBLIC_MERCHANT_SIGNUP_PATHS[lang]} className={secondary}>{ui.signupCta}</a>}
       </div>
       {!ctx.appMarketUrl && (
         <p className={`mt-3 flex items-center gap-2 text-[13px] font-semibold text-silver ${center ? 'justify-center' : ''}`}>
@@ -113,10 +106,35 @@ function PricingBlock({ lang, ctx }: { lang: Lang; ctx: HubContext }) {
       <div className="mt-5 flex flex-wrap items-center gap-3">
         {ctx.appMarketUrl
           ? <MarketButton lang={lang} ctx={ctx} />
-          : <a href={demoHref(lang, ctx)} className="inline-flex items-center rounded-md bg-brand px-4 py-2 text-sm font-bold text-on-brand hover:bg-brand-2">{ui.demoCta}</a>}
+          : <a href={PUBLIC_MERCHANT_SIGNUP_PATHS[lang]} className="inline-flex min-h-11 items-center rounded-md bg-brand px-4 py-2 text-sm font-bold text-on-brand hover:bg-brand-2">{ui.signupCta}</a>}
         {!ctx.appMarketUrl && <span className="text-sm text-ink-3">{ctx.marketStatus === 'review' ? ui.marketReviewNote : ui.marketSoonNote}</span>}
       </div>
     </div>
+  );
+}
+
+function Onboarding({ lang }: { lang: Lang }) {
+  const ui = HUB_UI[lang];
+  return (
+    <section aria-labelledby="onboarding-title" className={landing.onboarding}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- responsive static WebP files for the public site */}
+      <img
+        alt=""
+        className={landing.onboardingPhoto}
+        decoding="async"
+        loading="lazy"
+        src="/hub-media/restaurant-onboarding-768.webp"
+        srcSet="/hub-media/restaurant-onboarding-768.webp 768w, /hub-media/restaurant-onboarding-1200.webp 1200w"
+        sizes="(min-width: 1024px) 540px, (min-width: 768px) 50vw, calc(100vw - 32px)"
+        width={1200}
+        height={800}
+      />
+      <div className={landing.onboardingCopy}>
+        <h2 id="onboarding-title" className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">{ui.onboardingTitle}</h2>
+        <p className="mt-3 max-w-md text-[15px] leading-relaxed text-ink-2 sm:text-base">{ui.onboardingLead}</p>
+        <a href={PUBLIC_MERCHANT_SIGNUP_PATHS[lang]} className="mt-5 inline-flex min-h-11 items-center rounded-md bg-brand px-4 py-2 text-sm font-bold text-on-brand hover:bg-brand-2">{ui.signupCta}</a>
+      </div>
+    </section>
   );
 }
 
@@ -226,9 +244,9 @@ export function HubPage({ page, lang, ctx }: { page: HubPageKey; lang: Lang; ctx
   const pending = pendingPlatforms(ctx);
   const isLanding = page === 'landing';
   return (
-    <div lang={lang === 'fr' ? 'fr-CA' : 'en-CA'} className="min-h-dvh bg-canvas text-ink">
+    <div lang={lang === 'fr' ? 'fr-CA' : 'en-CA'} className={`${landing.publicPage} min-h-dvh bg-canvas text-ink`}>
       <a href="#contenu" className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-30 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2">{ui.skip}</a>
-      <header className="z-20 border-b border-white/10 bg-rail/95 text-white backdrop-blur sm:sticky sm:top-0">
+      <header className={`${landing.publicHeader} z-20 border-b border-white/10 bg-rail/95 text-white backdrop-blur`}>
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <a href={home} className="flex items-center gap-2 text-lg font-extrabold tracking-tight">
             <TakatakMark size="sm" /><span>TAKATAK <span className="font-semibold text-silver">Food Hub</span></span>
@@ -239,6 +257,7 @@ export function HubPage({ page, lang, ctx }: { page: HubPageKey; lang: Lang; ctx
             <a href={HUB_PATHS.pricing[lang]} className="inline-flex min-h-11 items-center hover:text-white">{ui.pricing}</a>
             <a href={HUB_PATHS[page][other]} hrefLang={other === 'fr' ? 'fr-CA' : 'en-CA'} lang={other === 'fr' ? 'fr-CA' : 'en-CA'} className="inline-flex min-h-11 items-center hover:text-white">{ui.otherLang}</a>
             <a href="/login" rel="nofollow" className="inline-flex min-h-11 items-center rounded-md border border-silver/40 px-3 text-white hover:border-white">{ui.signIn}</a>
+            <a href={PUBLIC_MERCHANT_SIGNUP_PATHS[lang]} className="inline-flex min-h-11 items-center rounded-md bg-brand px-3 font-bold text-on-brand hover:bg-brand-2">{ui.signupNav}</a>
           </nav>
         </div>
       </header>
@@ -285,6 +304,7 @@ export function HubPage({ page, lang, ctx }: { page: HubPageKey; lang: Lang; ctx
         {isLanding && <LandingTour lang={lang} />}
 
         <div className="mx-auto max-w-6xl px-4">
+          {isLanding && <Onboarding lang={lang} />}
           {c.blocks.map((b) => <BlockView key={b.id} block={b} lang={lang} ctx={ctx} />)}
 
           {faq.length > 0 && (

@@ -162,6 +162,21 @@ describe('Screen relay alerts without a console open', () => {
     expect(updated?.steps.filter((step) => step.kind === 'sms')).toEqual(waitingSteps);
   });
 
+  it('refreshes old order-only guidance on the same Android incident before calling', async () => {
+    const { incident, tick } = await openScreenIncident({ platform: 'doordash', kind: 'screen_waiting', detectedAt: 2 });
+    const old = {
+      ...incident, title: '2 commande(s) en attente sur DoorDash', titleEn: '2 order(s) waiting on DoorDash',
+      explanation: 'Nobody has accepted the orders.', suggestions: ['Accepter la commande dans l’écran de la plateforme'],
+    };
+    await getRepo().putDocs(INCIDENTS, [{ id: old.id, key: old.key, at: old.openedAt, data: old }]);
+    await tick(1);
+    const updated = await getIncident(old.id);
+    expect(updated?.titleEn).toContain('2 Android notifications');
+    expect(updated?.explanation).toContain('persistent notifications');
+    expect(updated?.suggestions).toContain('Si une commande attend, l’accepter dans la plateforme');
+    expect(updated?.steps.filter((step) => step.kind === 'opened')).toHaveLength(1);
+  });
+
   it('keeps a waiting incident during unreadable Android counts and only calls after newly observed waiting', async () => {
     const { incident } = await openScreenIncident({ platform: 'doordash', kind: 'screen_waiting', detectedAt: 2 });
     await saveWatchSettings({ screenAlertPhone: SHARED_PHONE }, OWNER);

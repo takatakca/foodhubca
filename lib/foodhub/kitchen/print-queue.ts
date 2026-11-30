@@ -295,7 +295,7 @@ export async function claimTabletPrint(opts: { orderId: string; deviceId: string
     const confirmed = await repo.claimKv(key, { at: proposed.at, nonce: pending.nonce, deviceId: opts.deviceId, by: opts.by });
     if (!confirmed) return { claimed: false, id, reason: 'conflict' };
   } finally {
-    await repo.releaseKv(pendingKey, pending.nonce).catch(() => undefined);
+    await repo.releaseKvIf(pendingKey, pending).catch(() => undefined);
   }
   // Kitchen-wide mark (the first tablet wins; never read by the claim itself): a reinstalled app skips it on its first run.
   await repo.claimKv(kitchenPrintKey(kind, source, order.id), { at: new Date(opts.now ?? Date.now()).toISOString(), deviceId: opts.deviceId }).catch(() => false);

@@ -145,7 +145,14 @@ describe('Screen relay alerts without a console open', () => {
     fetchMock.mockResolvedValueOnce(Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
     expect(await tick(2)).toMatchObject({ opened: 0, escalated: 1 });
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${CALLS}.json`, expect.objectContaining({ method: 'POST' }));
-    expect(new URLSearchParams(String(fetchMock.mock.calls[0][1]?.body)).get('To')).toBe(SHARED_PHONE);
+    const call = new URLSearchParams(String(fetchMock.mock.calls[0][1]?.body));
+    expect(call.get('To')).toBe(SHARED_PHONE);
+    if (scenario.kind === 'screen_waiting' && scenario.platform === 'doordash') {
+      expect(incident.title).toContain('2 notifications Android sur DoorDash « Test platform screen »');
+      expect(incident.titleEn).toContain('2 Android notifications on DoorDash “Test platform screen”');
+      expect(incident.detailEn).toContain('Check the app for orders');
+      expect(call.get('Twiml')).toContain('2 notifications Android sur DoorDash');
+    }
 
     expect(await tick(3)).toMatchObject({ opened: 0, escalated: 0 });
     expect(fetchMock).toHaveBeenCalledTimes(1);

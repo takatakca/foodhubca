@@ -151,7 +151,7 @@ export const KIND_LABEL: Record<IncidentKind, { fr: string; en: string }> = {
   device_offline: { fr: 'Tablette éteinte', en: 'Tablet off' },
   device_muted: { fr: 'Tablette sans son', en: 'Tablet muted' },
   screen_down: { fr: 'Écran de plateforme déconnecté', en: 'Platform screen down' },
-  screen_waiting: { fr: 'Commande en attente sur un écran de plateforme', en: 'Order waiting on a platform screen' },
+  screen_waiting: { fr: 'Commande ou notification sur un écran de plateforme', en: 'Order or notification on a platform screen' },
   cancel_spike: { fr: 'Annulations en hausse', en: 'Cancellation spike' },
   sync_stale: { fr: 'Statuts pas à jour', en: 'Statuses not refreshed' },
   webhook_unreadable: { fr: 'Message illisible d’une plateforme', en: 'Unreadable platform message' },

@@ -400,6 +400,20 @@ describe('Watchtower: calls a configured phone for screen and tablet incidents',
 });
 
 describe('screens wall: when the one device rings', () => {
+  it('keeps web orders separate from Android notifications in both wall languages', async () => {
+    const { ringDecision, wallCountLabel } = await import('../lib/ui/screens-ring');
+    const { translator } = await import('../lib/i18n');
+    const web = { id: 'w', name: 'Uber screen', status: 'online', titleCount: 1 };
+    const android = { id: 'a', name: 'DoorDash screen', status: 'online', mode: 'android' as const, titleCount: 2 };
+    const stale = { ...android, id: 'stale', status: 'offline', titleCount: 4 };
+    const mixed = ringDecision([web, android, stale], {});
+    expect(mixed).toMatchObject({ tone: 'order', waiting: 3, androidNotifications: 2, waitingOn: ['Uber screen', 'DoorDash screen'] });
+    expect(wallCountLabel(mixed, translator('fr'))).toBe('1 commande en attente · 2 notifications Android');
+    expect(wallCountLabel(mixed, translator('en'))).toBe('1 order waiting · 2 Android notifications');
+    expect(wallCountLabel(ringDecision([android], {}), translator('fr'))).toBe('2 notifications Android');
+    expect(wallCountLabel(ringDecision([web], {}), translator('en'))).toBe('1 order waiting');
+  });
+
   it('rings "order" while orders wait on an online screen, "alert" when a screen drops, nothing otherwise', async () => {
     const { ringDecision } = await import('../lib/ui/screens-ring');
     const a = { id: 'a', name: 'Uber NDG', status: 'online', titleCount: 0 };

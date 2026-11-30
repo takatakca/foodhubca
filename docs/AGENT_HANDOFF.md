@@ -28,6 +28,14 @@ Les 114 essais ciblés couvrent le refus au niveau de l’application une fois p
 
 — signé : Codex @ cloud · 2026-11-29
 
+## 2026-11-29 — Démarrage de la passerelle des écrans
+
+La passerelle Docker peut lire ses deux fichiers JavaScript en tant qu’utilisateur `node` même si les fichiers sources sont en mode `0600`. L’image de base échouait avec `EACCES` dans ce cas. L’image corrigée a démarré avec les mêmes modes et a acheminé les seize routes simulées en réseau isolé. L’accès anonyme et un identifiant absent ont été refusés. L’intégration réelle des plateformes, les tablettes physiques et l’installation sur le serveur restent à vérifier dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+L’agent Web a reproduit le même refus. Avec les scripts appartenant à `node`, le conteneur a démarré et a transmis un signal signé au service de test local. L’essai a installé hors ligne l’archive officielle de Playwright Core 1.56.1, dont l’empreinte SHA‑512 correspond au fichier de verrouillage. Le registre npm en ligne a été bloqué par la chaîne de certificats du bac à sable. La commande npm existante reste en place. Les 36 essais ciblés sont passés.
+
+— signé : Codex @ cloud · 2026-11-29
+
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 
 Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.

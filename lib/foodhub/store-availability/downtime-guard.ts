@@ -7,7 +7,7 @@
 import { z } from 'zod';
 import { logActivity, type Actor } from '../activity';
 import { brandHoursState, effectiveHours, getHours, holidaysFor, localDate, openIntervals } from '../hours';
-import { deviceStatus, listDevices, type Device } from '../identity/devices';
+import { deviceSilentSince, deviceStatus, listDevices, type Device } from '../identity/devices';
 import { setStoresOnline, storesFor, type FanOut } from '../ops';
 import { getRepo } from '../repo';
 import { foodhubTimeZone } from '../time';
@@ -68,8 +68,8 @@ export async function saveGuardConfig(locationCode: string, input: unknown, acto
 }
 
 /** Since when every tablet of the kitchen has been silent (latest heartbeat; enrolment time for one never seen). */
-function offSince(devices: Device[]): number {
-  return Math.max(...devices.map((d) => Date.parse(d.lastSeenAt ?? d.enrolledAt) || 0));
+function offSince(devices: Device[], now: number): number {
+  return Math.max(...devices.map((d) => deviceSilentSince(d, now) ?? now));
 }
 
 /**
@@ -155,7 +155,7 @@ export async function tickDowntimeGuard(now = Date.now()): Promise<GuardTick> {
         }
         // "Off for N minutes during the opening hours": the grace time counts from the later of the last heartbeat and
         // the brand's opening, so a tablet switched off overnight is not "off for 13 h" on the first minute of service.
-        const silentSince = offSince(kitchen);
+        const silentSince = offSince(kitchen, now);
         const ready = new Set(opened.filter((o) => now - Math.max(silentSince, o.since) >= cfg.graceMin * 60_000).map((o) => o.brand));
         if (!ready.size) continue;
         const untilMs = now + cfg.pauseMin * 60_000;

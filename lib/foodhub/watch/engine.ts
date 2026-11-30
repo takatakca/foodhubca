@@ -11,7 +11,7 @@ import { getCatalog } from '../catalog';
 import { deadlineFor } from '../deadline';
 import { inboxSummary } from '../inbox';
 import { effectiveHours, getHours, holidaysFor, isOpenAt, localDate, openIntervals } from '../hours';
-import { DEVICE_OFFLINE_AFTER_MS, listDevices } from '../identity/devices';
+import { DEVICE_OFFLINE_AFTER_MS, deviceHeartbeatAt, deviceSilentSince, listDevices } from '../identity/devices';
 import { listScreens, SCREEN_PLATFORM_LABEL, screenStatus } from '../screens';
 import { aiConfigured, callConfigured, maskContact, normalizePhone, placeCall, postToChat, sendSms } from '../notify';
 import { listCases, RECOVERABLE } from '../recon/engine';
@@ -277,14 +277,18 @@ async function detect(s: WatchSettings, now: number): Promise<Detection[]> {
   for (const d of devices.filter((x) => !x.revoked)) {
     const open = locationOpen(hours, d.locationCode, brandsAt(d.locationCode), now, tz);
     if (!open) continue;
-    const seenAgo = d.lastSeenAt ? now - Date.parse(d.lastSeenAt) : Infinity;
+    const observed = deviceHeartbeatAt(d, now);
+    const silentSince = deviceSilentSince(d, now);
+    const silentFor = now - (silentSince ?? now);
     const base = { locationCode: d.locationCode, deviceId: d.id };
-    if (on('device_offline') && seenAgo > DEVICE_OFFLINE_AFTER_MS) {
-      const min = Number.isFinite(seenAgo) ? Math.round(seenAgo / 60000) : null;
-      out.push({ ...base, key: `device_offline:${d.id}`, kind: 'device_offline', severity: seenAgo > 5 * 60_000 ? 'critical' : 'warning',
-        title: `Tablette « ${d.name} » éteinte — ${loc(d.locationCode)}`, titleEn: `Tablet “${d.name}” is off — ${loc(d.locationCode)}`,
-        detail: min !== null ? `Aucun signal depuis ${min} min${d.battery !== null && d.battery !== undefined ? ` · batterie ${Math.round(d.battery * 100)} %` : ''}` : 'Jamais connectée', detailEn: min !== null ? `No signal for ${min} min` : 'Never connected' });
-    } else if (on('device_muted') && seenAgo <= DEVICE_OFFLINE_AFTER_MS && (d.soundOn === false || d.visible === false)) {
+    if (on('device_offline') && silentFor > DEVICE_OFFLINE_AFTER_MS) {
+      const min = Math.round(silentFor / 60000);
+      out.push({ ...base, key: `device_offline:${d.id}`, kind: 'device_offline', severity: silentFor > 5 * 60_000 ? 'critical' : 'warning',
+        title: observed ? `Tablette « ${d.name} » éteinte — ${loc(d.locationCode)}` : `Tablette « ${d.name} » sans premier signal — ${loc(d.locationCode)}`,
+        titleEn: observed ? `Tablet “${d.name}” is off — ${loc(d.locationCode)}` : `Tablet “${d.name}” has never checked in — ${loc(d.locationCode)}`,
+        detail: observed ? `Aucun signal depuis ${min} min${d.battery !== null && d.battery !== undefined ? ` · batterie ${Math.round(d.battery * 100)} %` : ''}` : 'Jamais connectée',
+        detailEn: observed ? `No signal for ${min} min` : 'Never connected' });
+    } else if (on('device_muted') && observed && silentFor <= DEVICE_OFFLINE_AFTER_MS && (d.soundOn === false || d.visible === false)) {
       out.push({ ...base, key: `device_muted:${d.id}`, kind: 'device_muted', severity: 'warning',
         title: `Tablette « ${d.name} » ${d.soundOn === false ? 'sans son' : 'écran caché'} — ${loc(d.locationCode)}`, titleEn: `Tablet “${d.name}” ${d.soundOn === false ? 'muted' : 'screen hidden'} — ${loc(d.locationCode)}` });
     }

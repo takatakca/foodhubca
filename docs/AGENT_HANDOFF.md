@@ -34,6 +34,11 @@ Les essais couvrent les données fournisseur inconnues, les intentions locales, 
 Les six champs du code de connexion utilisent la langue sélectionnée sur la page. Sur le build publié `42ab0a4`, les deux parcours anglais annonçaient encore « Chiffre » dans Chromium. Le même contrôle passe avec des comptes fictifs en français et en anglais, par courriel et par texto. Le test utilise les routes de connexion de l’application et les services simulés en boucle locale. Il vérifie aussi le retour au premier champ après un code invalide, puis l’ouverture de session du gérant de test.
 
 La branche `fix/bilingual-login-code` reste locale pour revue. Rejouer `FOODHUB_A11Y_PAGES='sign-in code' npm run verify:a11y` sur un build du commit exact avant publication. Le client Windows charge cette même page. Les essais sur le poste marchand et la distribution signée restent suivis dans [#155](https://github.com/takatakca/foodhubca/issues/155).
+## 2026-11-30 — Confirmer le premier signal des tablettes de cuisine
+
+L’enregistrement d’une tablette la laisse en attente tant que Food Hub n’a pas reçu son signal signé. Les anciens enregistrements sans télémétrie restent en attente, même si leurs dates d’inscription et de dernière activité diffèrent. Les anciens signaux avec télémétrie restent reconnus. Après un déplacement, y compris un aller-retour entre cuisines, la prochaine observation signée confirme l’affectation. L’heure du dernier signal antérieur est conservée dans la fiche. Les écritures concurrentes vérifient l’affectation avant de modifier la fiche. La surveillance conserve les délais et suit une panne déjà en cours dans la nouvelle cuisine, en gardant le début de la panne séparé du signal observé. Elle ne lève une pause liée à la panne qu’après un signal observé. Le réglage des tablettes, la mise en service et l’état des cuisines utilisent ce même signal.
+
+Les régressions utilisent une tablette, des liaisons et un fournisseur simulés. La réception sur le matériel de cuisine et l’appel de relève restent à vérifier selon [#46](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé : Codex @ cloud · 2026-11-30
 

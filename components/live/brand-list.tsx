@@ -3,10 +3,11 @@
 // "All the brands of a kitchen in one list, one tap opens one brand": the console's brand list (home and Restaurants).
 import type { ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { Badge, PlatformMark, type Tone } from '@/components/ui/badge';
+import { Badge, PlatformMark, platformOf } from '@/components/ui/badge';
+import { StoreStatusCapture, storeStatusText } from '@/components/stores/store-status';
 import { BrandMark } from '@/components/ui/brand-mark';
 import { shortLoc, useViewer } from '@/components/shell/viewer';
-import type { BrandOpenState, BrandRow, CellState } from '@/lib/foodhub/scope';
+import type { BrandOpenState, BrandRow, CellPresentation } from '@/lib/foodhub/scope';
 import { brandVars } from '@/lib/foodhub/brand-kit';
 import { money } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
@@ -16,23 +17,63 @@ import { cn } from '@/lib/ui/cn';
 
 export const PLATFORM_ORDER = ['uber_eats', 'doordash', 'skip', 'tgtg'] as const;
 
-const STATE_TONE: Record<BrandOpenState, Tone> = { open: 'go', paused: 'wait', closed: 'neutral', deactivated: 'stop', not_connected: 'neutral' };
-export function openStateText(t: T, s: BrandOpenState) {
-  return { open: t('Ouvert', 'Open'), paused: t('En pause', 'Paused'), closed: t('Fermé', 'Closed'), deactivated: t('Désactivé', 'Deactivated'), not_connected: t('Pas branché', 'Not connected') }[s];
-}
-export function cellText(t: T, s: CellState) {
-  return ({ online: t('en ligne', 'online'), closed: t('fermé (heures)', 'closed (hours)'), paused: t('en pause', 'paused'), deactivated: t('désactivé', 'deactivated'), missing: t('pas branché', 'not connected'), not_synced: t('pas encore lu', 'not read yet'), unknown: t('inconnu', 'unknown') } as Record<string, string>)[s] ?? s;
-}
-const DOT: Partial<Record<CellState, string>> = { online: 'bg-go', paused: 'bg-wait', deactivated: 'bg-stop', closed: 'bg-ink-4', not_synced: 'bg-line-2', unknown: 'bg-line-2' };
+const MISSING = { kind: 'missing' } as const;
+const DOT: Record<CellPresentation['kind'], string> = {
+  reported: 'bg-info', unverified: 'bg-ink-4', archive: 'border border-ink-4 bg-transparent', missing: 'bg-transparent',
+};
 
-/** One platform: its 20 px chip (11 px letters) and a 6 px state dot beside it, never on top (faded, no dot = not connected). */
-export function PlatformStateDot({ channel, state }: { channel: string; state: CellState }) {
-  const { t } = useI18n();
-  const missing = state === 'missing';
+export function openStateText(t: T, s: BrandOpenState) {
+  return {
+    open: t('Ouvert au dernier relevé', 'Open when last reported'),
+    paused: t('En pause au dernier relevé', 'Paused when last reported'),
+    closed: t('Fermé au dernier relevé', 'Closed when last reported'),
+    deactivated: t('Désactivé au dernier relevé', 'Deactivated when last reported'),
+    unverified: storeStatusText(t, 'unknown'),
+    archived: t('Archive DoorDash', 'DoorDash archive'),
+    not_connected: t('Pas branché', 'Not connected'),
+  }[s];
+}
+
+function cellText(t: T, cell: CellPresentation) {
+  if (cell.kind === 'reported') return `${t('Dernier relevé', 'Last reported')} · ${storeStatusText(t, cell.state)}`;
+  if (cell.kind === 'archive') return t('Archive DoorDash · capture d’écran', 'DoorDash archive · screenshot');
+  if (cell.kind === 'missing') return openStateText(t, 'not_connected');
+  return storeStatusText(t, 'unknown');
+}
+
+function lastReport(cell: CellPresentation) {
+  return cell.kind === 'reported' ? cell : cell.kind === 'unverified' ? cell.lastReported : undefined;
+}
+
+/** A source marker beside the platform mark. Its color describes the evidence, not current availability. */
+export function PlatformStateDot({ channel, cell = MISSING }: { channel: string; cell?: CellPresentation }) {
+  const { t, loc } = useI18n();
+  const last = lastReport(cell);
+  const source = last?.report.source === 'sync' ? t('lecture fournisseur', 'provider read') : t('avis fournisseur', 'provider notice');
+  const stamp = last && new Date(last.report.at).toLocaleString(loc, { dateStyle: 'short', timeStyle: 'short' });
+  const summary = [
+    platformOf(channel).label, cellText(t, cell),
+    cell.kind === 'unverified' && cell.readError ? t('Lecture fournisseur impossible', 'Provider read failed') : undefined,
+    cell.kind === 'unverified' && last ? storeStatusText(t, last.state) : undefined,
+    last ? source : undefined, stamp,
+  ].filter(Boolean).join(' · ');
   return (
-    <span className="inline-flex items-center gap-1" title={`${channel === 'uber_eats' ? 'Uber Eats' : channel === 'doordash' ? 'DoorDash' : channel === 'skip' ? 'SkipTheDishes' : 'Too Good To Go'} · ${cellText(t, state)}`}>
-      <PlatformMark channel={channel} size="xs" className={cn(missing && 'opacity-25 grayscale')} />
-      <span className={cn('size-1.5 rounded-full', missing ? 'bg-transparent' : DOT[state] ?? 'bg-line-2')} aria-hidden />
+    <span className="inline-flex items-center gap-1" title={summary} aria-label={summary} role="img">
+      <PlatformMark channel={channel} size="xs" className={cn(cell.kind === 'missing' && 'opacity-25 grayscale', cell.kind === 'archive' && 'opacity-60 grayscale')} />
+      <span className={cn('size-1.5 shrink-0 rounded-full', DOT[cell.kind])} aria-hidden />
+    </span>
+  );
+}
+
+export function PlatformCellDetail({ cell = MISSING }: { cell?: CellPresentation }) {
+  const { t } = useI18n();
+  const last = lastReport(cell);
+  return (
+    <span className="block min-w-0 text-small text-ink-3">
+      <span className="block">{cell.kind === 'reported' ? storeStatusText(t, cell.state) : cellText(t, cell)}</span>
+      {cell.kind === 'unverified' && cell.readError && <span className="block">{t('Lecture fournisseur impossible', 'Provider read failed')}</span>}
+      {cell.kind === 'unverified' && last && <span className="block">{t('État au dernier relevé', 'State when last reported')} · {storeStatusText(t, last.state)}</span>}
+      {last && <StoreStatusCapture report={last.report} />}
     </span>
   );
 }
@@ -40,7 +81,14 @@ export function PlatformStateDot({ channel, state }: { channel: string; state: C
 export function BrandListRow({ row, onOpen, showKitchen }: { row: BrandRow; onOpen: () => void; showKitchen?: boolean }) {
   const { t, loc } = useI18n();
   const { locName, brandKit } = useViewer();
-  const quiet = (row.state === 'not_connected' || row.state === 'deactivated' || row.state === 'closed') && !row.sales && !row.orders;
+  const quiet = (row.state === 'not_connected' || row.state === 'deactivated' || row.state === 'closed' || row.state === 'archived' || row.state === 'unverified') && !row.sales && !row.orders;
+  const evidence = Object.values(row.cells);
+  const showArchive = row.state !== 'archived' && evidence.some((cell) => cell.kind === 'archive');
+  const showUnverified = row.state !== 'unverified' && evidence.some((cell) => cell.kind === 'unverified');
+  const reports = Object.entries(row.cells).flatMap(([channel, cell]) => {
+    const last = lastReport(cell);
+    return last ? [{ channel, ...last }] : [];
+  });
   // Brand kit (docs/BRAND_KIT.md): a stripe in the brand's colour on the row's left edge; the mark shows its logo or colour.
   const kit = brandKit(row.brandName);
   return (
@@ -50,14 +98,21 @@ export function BrandListRow({ row, onOpen, showKitchen }: { row: BrandRow; onOp
       <span className="min-w-0 flex-1">
         <span className="block truncate text-body font-bold text-ink">{row.brandName}</span>
         <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-ink-3">
-          <Badge tone={STATE_TONE[row.state]}>{openStateText(t, row.state)}</Badge>
+          <Badge tone={row.state === 'archived' ? 'info' : 'neutral'}>{openStateText(t, row.state)}</Badge>
+          {showArchive && <span className="sm:hidden">{openStateText(t, 'archived')}</span>}
+          {showUnverified && <span className="sm:hidden">{openStateText(t, 'unverified')}</span>}
           {showKitchen && <span className="truncate">{shortLoc(locName(row.locationCode))}</span>}
           {row.open > 0 && <span className="font-semibold text-brand">{t(`${row.open} en cours`, `${row.open} in progress`)}</span>}
         </span>
+        {reports.length > 0 && (
+          <span className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
+            {reports.map(({ channel, report }) => <span className="inline-flex min-w-0 flex-wrap gap-x-1 text-small text-ink-3" key={channel}>{platformOf(channel).label} · <StoreStatusCapture report={report} /></span>)}
+          </span>
+        )}
       </span>
       <span className="hidden items-center gap-2.5 sm:flex" aria-label={t('Plateformes', 'Platforms')}>
         {/* With a platform picked, a row carries that platform only. */}
-        {PLATFORM_ORDER.filter((ch) => ch in row.cells || Object.keys(row.cells).length > 1).map((ch) => <PlatformStateDot key={ch} channel={ch} state={row.cells[ch] ?? 'missing'} />)}
+        {PLATFORM_ORDER.filter((ch) => ch in row.cells || Object.keys(row.cells).length > 1).map((ch) => <PlatformStateDot key={ch} channel={ch} cell={row.cells[ch]} />)}
       </span>
       {/* A brand that is off or not connected and sold nothing shows no "0,00 $ · 0": the column stays for alignment. */}
       <span className="w-24 text-right">
@@ -79,7 +134,7 @@ export function BrandList({ rows, onOpen, showKitchen, empty }: { rows: BrandRow
 /** The legend under a brand list: what the dots mean. */
 export function PlatformLegend() {
   const { t } = useI18n();
-  const items: Array<[string, string]> = [['bg-go', t('en ligne', 'online')], ['bg-wait', t('en pause', 'paused')], ['bg-ink-4', t('fermé', 'closed')], ['bg-stop', t('désactivé', 'deactivated')]];
+  const items: Array<[string, string]> = [[DOT.reported, t('dernier relevé', 'last reported')], [DOT.unverified, t('statut à vérifier', 'status unverified')], [DOT.archive, t('archive DoorDash', 'DoorDash archive')]];
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-small text-ink-3">
       {items.map(([c, l]) => <span key={l} className="flex items-center gap-1.5"><span className={cn('size-2.5 rounded-full', c)} />{l}</span>)}

@@ -25,7 +25,7 @@ const saved: Record<string, string | undefined> = {};
 async function store(brandName: string, channel: ChannelKey, channelStoreId: string, extra: Partial<ChannelStore> = {}, ps?: Partial<PlatformStatus>) {
   return getRepo().upsertStore({
     channel, channelStoreId, brandName, locationCode: LOC, autoAccept: true, online: extra.online ?? true, pausedUntil: extra.pausedUntil ?? null,
-    meta: { ...(extra.meta ?? {}), ...(ps ? { platformStatus: { checkedAt: new Date().toISOString(), source: 'dashboard', state: 'online', ...ps } } : {}) },
+    meta: { ...(extra.meta ?? {}), ...(ps ? { platformStatus: { checkedAt: new Date(CLOSED - 10 * 60_000).toISOString(), source: 'dashboard', state: 'online', ...ps } } : {}) },
   });
 }
 const rowsOf = async (now: number) => (await availabilityBoard({ locationCodes: [LOC] }, now)).kitchens[0];

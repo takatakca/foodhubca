@@ -1,3 +1,11 @@
+## 2026-11-30 — Origine des statuts dans la console
+
+L’accueil et les listes de marques identifient les fiches issues des captures DoorDash. Un magasin sans lecture exploitable apparaît avec un statut à vérifier. La liste des magasins, les liaisons et les vues de disponibilité affichent la date et la source des relevés fournisseur. Les boutons de pause et de reprise suivent les règles existantes.
+
+Le relevé de la base reliée au site et la provenance des fiches historiques sont consignés dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7275566948). Le registre privé indique les contrôles restants chez les fournisseurs et à la caisse de destination.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Statut marchand ou tablette à vérifier
 
 Dans Restaurants → Statut maintenant, les magasins sans confirmation fournisseur portent une indication distincte. La cuisine affiche « Statut à vérifier » quand les heures locales ne suffisent pas à conclure à une fermeture et que des états fournisseur manquent. Une fermeture signalée par la plateforme garde son attribution. Les heures inscrites donnent une réouverture prévue. Une lecture de la liste de tablettes qui échoue affiche un état à vérifier. L’écran garde le dernier relevé en signalant un échec d’actualisation.

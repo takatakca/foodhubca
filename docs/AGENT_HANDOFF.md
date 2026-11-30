@@ -1,10 +1,20 @@
+## 30 novembre 2026 — Reprendre la connexion depuis le mur des tablettes
+
+Pendant une coupure, le mur affiche l’heure de la dernière lecture, retire les compteurs et permet de réessayer, y compris en plein écran. Un panier Clover en cours peut reprendre après la coupure si la même cuisine et les mêmes magasins sont toujours affectés à l’écran. Le mur efface le brouillon si l’accès a été refusé ou si l’affectation a changé.
+
+Sur le poste Windows qui héberge les applications, extraire le kit dans un dossier local. `Find-Screens.cmd` affiche les installations reconnues. `Check-Screens.cmd` enregistre l’inventaire local des processus et des ports du relais. Si plusieurs installations existent, choisir le dossier correspondant au poste. Garder le relevé dans le dossier privé du projet. [Guide du poste Windows](EXISTING_PC_RELAY.md)
+
+Publier d’abord la console et Watchtower, puis mettre à jour l’agent sur le poste. Lorsqu’un portail ouvre sa fenêtre de connexion officielle, le relais suit la fenêtre au premier plan. Une fenêtre de connexion ouverte en arrière-plan peut rester ouverte après le retour au portail. Si le premier plan est indéterminé, le mur invite à vérifier la fenêtre sur le PC. Watchtower conserve alors l’incident de la cuisine et suspend les relances jusqu’à une nouvelle observation. Une perte du signal du relais déclenche toujours la surveillance hors ligne. Si un retour à la version précédente est nécessaire, rétablir d’abord l’agent du navigateur, puis Watchtower et la console. Le kit de diagnostic peut s’utiliser indépendamment de ces mises à jour. Pour accepter le parcours en restaurant, rapprocher une commande autorisée du ticket de la bonne cuisine et vérifier le reçu d’un appel sur la ligne commune.
+
+— signé : Codex @ cloud · 2026-11-30 23:52 UTC
+
 ## 2026-11-30 — Retrouver le relais existant et préserver la connexion Android
 
 Point d’entrée en production : [Magasins → Tablettes virtuelles](https://foodhub.on2go.ca/stores/screens). Le propriétaire a signalé une installation existante. Les enregistrements disponibles situent un essai du kit sur son PC Windows. Le nom du poste actuellement actif et les comptes effectivement ouverts restent à constater sur ce poste. Le kit Windows conserve des profils Chrome. Le mode Android héberge les applications marchandes dans des appareils virtuels persistants sur Linux.
 
 Le repérage du kit Windows sur le poste existant est décrit dans [le guide du PC](EXISTING_PC_RELAY.md). Le relais Android laisse la connexion officielle se terminer lorsqu’il reconnaît le passage vers un onglet d’authentification Chrome. À la fin, le signal reprend l’état observé de l’application marchande. Confirmer ensuite, sur le relais autorisé, la succursale, le retour dans l’application et le reçu de commande de la cuisine prévue.
 
-Dans la version en revue, ouvrir « Retrouver le relais Windows » sur le mur permet à un gestionnaire de télécharger les trois fichiers du kit. Le navigateur de test a obtenu l’archive en français et en anglais. Le serveur a retourné 403 au compte opérateur. Le [test Windows PowerShell 5.1](https://github.com/takatakca/foodhubca/actions/runs/46518810662) exerce le double-clic et le cas où Windows interdit l’exécution. L’installation du restaurant reste à observer sur son propre poste.
+Dans la première version du localisateur, la rubrique « Retrouver le relais Windows » permettait à un gestionnaire de télécharger trois fichiers. Le kit décrit ci-dessus y ajoute le relevé local. Le navigateur de test a obtenu l’archive en français et en anglais. Le serveur a retourné 403 au compte opérateur. Le [test Windows PowerShell 5.1](https://github.com/takatakca/foodhubca/actions/runs/46518810662) exerce le double-clic et le cas où Windows interdit l’exécution. L’installation du restaurant reste à observer sur son propre poste.
 
 Le relais Android distingue désormais les notifications actives et une lecture impossible. Un incident déjà ouvert reste en attente pendant l’interruption. Une lecture positive doit de nouveau satisfaire le délai avant une relance. Publier la console et le service d’alertes avant de mettre à jour l’agent du relais afin qu’ils interprètent le signal de lecture interrompue. Une lecture à zéro clôt l’incident.
 

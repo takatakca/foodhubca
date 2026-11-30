@@ -28,7 +28,7 @@ For Food Hub signup, the browser sends an optional UUID v4 in `requestId` and re
 | Quota | 5 submissions per 10 minutes per client IP (`x-forwarded-for` only with `FOODHUB_TRUST_PROXY=true` or on Vercel), then `429` + `Retry-After: 600` |
 | Body limit | 16 000 bytes (`413`), JSON only (`415`) |
 | Storage | `fh_docs` collection `restaurant_leads` (same table as the outbox and payout lines: **no migration**); `at` = received, `key` = status |
-| Emails | notification to `FOODHUB_SUPPORT_EMAIL` + auto-reply to the lead, through the usual sender (SMTP or Resend). Without a provider or without `FOODHUB_SUPPORT_EMAIL`, skipped, never an error; both attempts land in the message outbox |
+| Emails | notification to `FOODHUB_SUPPORT_EMAIL` + auto-reply to the lead, through the usual sender (SMTP or Resend). Without a configured sender, both emails are skipped. Without `FOODHUB_SUPPORT_EMAIL`, only the support alert is skipped. A skipped email never blocks the saved lead |
 | Console | `GET/POST /api/foodhub/restaurant-leads` (permission `admin` = owner), page `app/(console)/settings/leads/page.tsx` |
 | Code | `lib/foodhub/restaurant-leads.ts`, `app/api/public/restaurant-leads/route.ts`, tests `tests/restaurant-leads.test.ts` |
 
@@ -126,7 +126,7 @@ document.getElementById('join').addEventListener('submit', async (e) => {
 ```
 
 `POST /api/foodhub/restaurant-leads` with `{ "id", "status"?, "notes"? }` (owner) moves the status or saves the note; a
-status change is written to the activity log. Leads are never deleted from the console: mark them `lost`.
+status change is written to the activity log. Leads are never deleted from the console: mark them `lost`. The refresh button reloads the owner’s list. The read response reports sender configuration separately from the support recipient flag and uses private, no-store caching.
 
 ## Environment
 

@@ -1,3 +1,11 @@
+## 2026-11-30 — Actualiser les demandes dans la file propriétaire
+
+Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.
+
+La route d’actualisation lit les dossiers et les deux indicateurs de configuration. Le premier enregistrement de la demande reste le seul déclencheur des avis. Après la revue de la PR #275, vérifier l’aperçu hébergé protégé puis le suivi avec une boîte autorisée.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Vérifier le jumelage, le ticket et le parcours clavier avant publication
 
 La PR #275 précise le rôle de la tablette de la plateforme avant la mise en service et en cas de commande manquante. Les consignes publiques FR/EN demandent de vérifier la caisse, l’écran et le billet de la cuisine prévue. L’en-tête des pages publiques laisse aussi voir le contrôle atteint avec Maj+Tab, même lorsque la navigation occupe plusieurs lignes. Après revue, vérifier ces parcours et l’inscription sur l’aperçu hébergé protégé. Le rapprochement des comptes, la réception sur appareils et les appels restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).

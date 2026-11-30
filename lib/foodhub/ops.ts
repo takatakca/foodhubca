@@ -11,6 +11,8 @@ import { activeMenus, dishesOf, dishScope, getBrandDishes, getBrandMenu, getMenu
 import { menuSnapshot } from './menu/snapshot';
 import { getRepo } from './repo';
 import { menuWithAlcoholRules } from './alcohol/rules';
+import { manualSkipStatus, patchSkipStoreMeta, type ManualStoreStatus } from './store-availability/skip-manual-action';
+import { skipStatusBinding, skipStatusHeld, skipStatusHttpRefused } from './store-availability/skip-status-request';
 import { foodhubTimeZone, startOfLocalDayMs } from './time';
 import type { ChannelKey, ChannelResult, ChannelStore, FoodHubJob, MasterMenu, PlatformStatus } from './types';
 
@@ -132,8 +134,12 @@ export async function publishMenu(brandName: string, opts: { storeIds?: string[]
     await logStore(actor, 'menu_publish', 'publish', store, res, `Menu published (${menu.items.length} items${ctx.hours ? '' : ', no store hours set'})`);
     // What the platform now has (or will have once it confirms): the baseline the next dry run compares against.
     if (res.ok && res.status !== 'skipped') {
-      const fresh = await getRepo().getStore(store.id).catch(() => null);
-      await getRepo().updateStore(store.id, { meta: { ...(fresh ?? store).meta, lastPublished: menuSnapshot(sent, store.channel, ctx.language), lastPublishedAt: nowIso() } }).catch(() => undefined);
+      const snapshot = { lastPublished: menuSnapshot(sent, store.channel, ctx.language), lastPublishedAt: nowIso() };
+      if (store.channel === 'skip') await patchSkipStoreMeta(store, () => snapshot).catch(() => undefined);
+      else {
+        const fresh = await getRepo().getStore(store.id).catch(() => null);
+        await getRepo().updateStore(store.id, { meta: { ...(fresh ?? store).meta, ...snapshot } }).catch(() => undefined);
+      }
     }
     rows.push(row(store, res));
   }
@@ -233,17 +239,38 @@ export async function setItemAvailability(brandName: string, refs: string[], ava
 }
 
 /** Pause / resume stores on every channel. */
-export async function setStoresOnline(storeIds: string[], online: boolean, opts: { untilMs?: number; reason?: string; actor?: Actor } = {}): Promise<FanOut> {
+export async function setStoresOnline(storeIds: string[], online: boolean, opts: { untilMs?: number; reason?: string; actor?: Actor; manual?: ManualStoreStatus } = {}): Promise<FanOut> {
   const actor = opts.actor ?? SYSTEM_ACTOR;
   const repo = getRepo();
   const stores = await storesFor({ storeIds });
   const rows: FanOutRow[] = [];
-  for (const store of stores) {
+  for (let store of stores) {
+    if (store.channel === 'skip') {
+      if (opts.manual) {
+        const res = await manualSkipStatus(store, online, opts.untilMs, opts.manual);
+        if (!res.reused) {
+          await record('store_toggle', store, res, { online, untilMs: opts.untilMs ?? null, reason: opts.reason ?? null, manual: true });
+          const summary = res.status === 'queued' ? 'Skip accepted a store status request (waiting for an observation)' : 'Skip store status request not confirmed';
+          await logStore(actor, 'store_status', online ? 'resume' : 'pause', store, res, summary, { requestedOnline: online, untilMs: opts.untilMs ?? null, reason: opts.reason ?? null, manual: true });
+        }
+        rows.push(row(store, res));
+        continue;
+      }
+      const current = await repo.getStore(store.id);
+      if (!current || skipStatusBinding(current) !== skipStatusBinding(store) || skipStatusHeld(current)) continue;
+      store = current;
+    }
     const res = await getAdapter(store.channel).setStoreOnline(store, online, opts.untilMs, opts.reason);
     if (res.ok) {
       const until = !online && opts.untilMs ? new Date(opts.untilMs).toISOString() : null;
       const platformStatus: PlatformStatus = { state: online ? 'online' : 'paused', detail: online ? undefined : opts.reason || 'Paused from TAKATAK', until, checkedAt: nowIso(), source: 'dashboard' };
-      await repo.updateStore(store.id, { online, pausedUntil: until, lastStatusSource: 'foodhub', meta: { ...store.meta, platformStatus, ...(opts.reason === HOLIDAY_REASON ? { holidayPause: localDate(Date.now()) } : {}) } });
+      const patch = { online, pausedUntil: until, lastStatusSource: 'foodhub', meta: { ...store.meta, platformStatus, ...(opts.reason === HOLIDAY_REASON ? { holidayPause: localDate(Date.now()) } : {}) } };
+      const saved = await repo.updateStore(store.id, patch, store.channel === 'skip' ? store : undefined);
+      if (store.channel === 'skip' && !saved) {
+        await logStore(actor, 'store_status', 'status_needs_review', store, res,
+          'Skip received an automatic status request while Food Hub received a newer update. Check the status in Skip.', { requestedOnline: online });
+        continue;
+      }
     }
     await record('store_toggle', store, res, { online, untilMs: opts.untilMs ?? null, reason: opts.reason ?? null });
     await logStore(actor, 'store_status', online ? 'resume' : 'pause', store, res,
@@ -251,7 +278,9 @@ export async function setStoresOnline(storeIds: string[], online: boolean, opts:
     rows.push(row(store, res));
   }
   const out = withSummary(rows);
-  if (out.summary.allFailed) {
+  // A manual Skip request can reach the provider before the transport loses its response.
+  const unclearSkip = opts.manual && rows.some(({ channel, result }) => channel === 'skip' && result.status === 'error' && !skipStatusHttpRefused(result.httpStatus));
+  if (out.summary.allFailed && !unclearSkip) {
     await logActivity({ actor: actor.name, source: actor.source, kind: 'store_status', action: online ? 'resume' : 'pause', status: 'failed',
       summary: `Store ${online ? 'resume' : 'pause'} not applied on any platform (${out.summary.blockedCount} blocked, ${out.summary.errorCount} failed): ${stores.map((s) => `${s.brandName} · ${s.locationCode} (${CHANNEL_LABELS[s.channel]})`).join(', ')}`,
       detail: { online, untilMs: opts.untilMs ?? null, reason: opts.reason ?? null, notSent: true, summary: out.summary } });
@@ -265,7 +294,7 @@ const REOPEN_RETRY_MIN = [5, 15, 60];
 /** Re-opens stores whose timed pause has expired (for channels without native timed pause). */
 export async function reopenExpiredPauses(now = Date.now()): Promise<FanOut> {
   const repo = getRepo();
-  const due = (await repo.listStores()).filter((s) => !s.online && s.pausedUntil && new Date(s.pausedUntil).getTime() <= now);
+  const due = (await repo.listStores()).filter((s) => !s.online && s.pausedUntil && new Date(s.pausedUntil).getTime() <= now && !skipStatusHeld(s, now));
   // A failed re-open backs off (meta.reopenAttempts / reopenAttemptAt) instead of a failed job + alert on every sync.
   const stores = due.filter((s) => {
     const attempts = Number(s.meta?.reopenAttempts ?? 0);
@@ -276,11 +305,12 @@ export async function reopenExpiredPauses(now = Date.now()): Promise<FanOut> {
   const rows = await setStoresOnline(stores.map((s) => s.id), true, { reason: 'Timed pause ended' });
   for (const r of rows) {
     const store = await repo.getStore(r.storeId);
-    if (!store) continue;
+    if (!store || skipStatusHeld(store, now)) continue;
+    const expected = store.channel === 'skip' ? store : undefined;
     const { reopenAttempts, reopenAttemptAt, ...meta } = store.meta;
-    if (r.result.ok) { if (reopenAttempts !== undefined || reopenAttemptAt !== undefined) await repo.updateStore(store.id, { meta }); continue; }
+    if (r.result.ok) { if (reopenAttempts !== undefined || reopenAttemptAt !== undefined) await repo.updateStore(store.id, { meta }, expected); continue; }
     const attempts = Number(reopenAttempts ?? 0) + 1;
-    await repo.updateStore(store.id, { meta: { ...meta, reopenAttempts: attempts, reopenAttemptAt: new Date(now).toISOString() } });
+    await repo.updateStore(store.id, { meta: { ...meta, reopenAttempts: attempts, reopenAttemptAt: new Date(now).toISOString() } }, expected);
     if (attempts === 1) {
       await logActivity({ actor: SYSTEM_ACTOR.name, source: SYSTEM_ACTOR.source, kind: 'store_status', action: 'reopen_failed', status: 'failed', channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, storeId: store.id,
         summary: `Automatic re-open failed — ${store.brandName} · ${store.locationCode} on ${CHANNEL_LABELS[store.channel]} stays paused (${r.result.message}). Food Hub retries in 5, 15 then every 60 min; resume it from Stores if needed.` });
@@ -332,7 +362,7 @@ export const HOLIDAY_REASON = 'Holiday closure';
 export async function applyHolidayClosures(now = Date.now()): Promise<number> {
   const hours = await getHours();
   const today = localDate(now);
-  const stores = (await getRepo().listStores()).filter((s) => s.channel === 'skip' && !isRelayStore(s) && s.online && (s.meta as Record<string, unknown>)?.holidayPause !== today);
+  const stores = (await getRepo().listStores()).filter((s) => s.channel === 'skip' && !isRelayStore(s) && s.online && (s.meta as Record<string, unknown>)?.holidayPause !== today && !skipStatusHeld(s, now));
   const closing = stores.filter((s) => holidaysFor(hours, s.locationCode, today, 0).some((h) => h.date === today && h.closed));
   if (!closing.length) return 0;
   const nextMidnight = startOfLocalDayMs(startOfLocalDayMs(now) + 36 * 3600_000);

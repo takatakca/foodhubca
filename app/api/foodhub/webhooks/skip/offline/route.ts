@@ -3,6 +3,7 @@ import { skipAdapter } from '@/lib/foodhub/adapters/skip';
 import { logActivity } from '@/lib/foodhub/activity';
 import { nowIso } from '@/lib/foodhub/config';
 import { getRepo } from '@/lib/foodhub/repo';
+import { skipNoticeOnline, skipStatusObservation, skipStatusRequest } from '@/lib/foodhub/store-availability/skip-status-request';
 import type { PlatformStatus } from '@/lib/foodhub/types';
 import { background, parseJson, unauthorized } from '@/lib/foodhub/webhook-utils';
 import { readTextOr413 } from '@/lib/foodhub/http';
@@ -26,6 +27,10 @@ function noticeTime(timestamp: unknown): NoticeTime | null {
   let digits = fraction.length;
   while (digits > 0 && fraction[digits - 1] === '0') digits--;
   return Number.isFinite(wholeSecondMs) ? { wholeSecondMs, fraction: fraction.slice(0, digits) } : null;
+}
+
+function noticeMilliseconds({ wholeSecondMs, fraction }: NoticeTime): number {
+  return wholeSecondMs + Number(fraction.slice(0, 3).padEnd(3, '0'));
 }
 
 function isNewer(incoming: NoticeTime, saved: NoticeTime): boolean {
@@ -82,12 +87,19 @@ export async function POST(req: NextRequest) {
       if (!current || current.id !== original.id || current.brandName !== original.brandName
         || current.locationCode !== original.locationCode || current.cloverMerchantId !== original.cloverMerchantId) return;
       const savedTime = savedNoticeTime(current.meta.skipOfflineNotice);
-      if (savedTime && (!incoming || !isNewer(incoming, savedTime))) return;
+      const noticeAt = incoming ? noticeMilliseconds(incoming) : undefined;
+      const now = Date.now();
+      const request = skipStatusRequest(current);
+      if (request && (noticeAt === undefined || noticeAt > now || skipNoticeOnline(body) !== !offline)) return;
+      // Older releases could persist a future notice. That notice cannot govern a manual request.
+      if (savedTime && (!request || noticeMilliseconds(savedTime) <= now) && (!incoming || !isNewer(incoming, savedTime))) return;
+      const observation = skipStatusObservation(current, !offline, noticeAt);
       const saved = await repo.updateStore(current.id, {
+        ...observation,
         online: !offline,
         lastStatusSource: 'skip:platform',
         meta: {
-          ...current.meta,
+          ...(observation.meta ?? current.meta),
           platformStatus: { state: offline ? 'paused' : 'online', detail: offline ? 'Taken offline by SkipTheDishes' : undefined, until: null, checkedAt: nowIso(), source: 'webhook' } satisfies PlatformStatus,
           skipOfflineNotice: body,
         },

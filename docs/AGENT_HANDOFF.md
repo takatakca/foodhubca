@@ -1,3 +1,15 @@
+## 2026-11-30 — Pause et réouverture manuelles Skip
+
+Les écrans Restaurants et Cuisine distinguent l’acceptation HTTP 202 d’un statut Skip observé. Les deux routes manuelles préservent l’état, la provenance et l’ancienne échéance. La feuille Cuisine conserve ses exclusions de sécurité. La commande explicite du gérant dans Restaurants reste disponible pour une liaison « Ne pas toucher », conformément au réglage. Food Hub garde la demande en attente séparément et utilise une notification Skip plus récente, explicite et de la bonne liaison pour résoudre l’état demandé. La notification atteste l’état à cet instant. JET ne renvoie aucun identifiant permettant d’attribuer cet état à un PUT en particulier. JET gère l’échéance de la pause minutée à partir de `onlineAt`.
+
+Une demande concurrente est bloquée pendant l’envoi. Une répétition à durée identique réutilise l’acceptation en attente. Une durée différente attend un état vérifiable. Une instruction contraire peut être envoyée explicitement après la réponse ou l’expiration du délai d’envoi. Vérifier d’abord l’état du magasin dans Skip en cas de réponse perdue, de délai expiré ou de résultat inconcluant. Les tâches automatiques respectent cette demande manuelle et leurs chemins historiques restent en place pour les magasins sans demande manuelle en attente. Une tâche ayant déjà envoyé une demande avant la nouvelle instruction peut encore avoir un effet chez JET. Sa réponse ne remplace pas l’intention manuelle plus récente.
+
+Le suivi du temps de préparation et la capture du menu Skip réappliquent leurs seules données sur la liaison courante si une autre écriture a eu lieu. La modification d’une liaison lue avant la demande répond 409 et invite à actualiser. Une création qui entre en concurrence avec une nouvelle liaison ne remplace pas celle-ci.
+
+**Repli** — Avant de redémarrer une version antérieure qui ignore les demandes manuelles enregistrées, le propriétaire doit arrêter les écritures JET. Le réglage existant `LIVE_CONNECTORS_GLOBAL_ENABLED=false` arrête les écritures des connecteurs, y compris le minuteur et les reprises JET. Vérifier dans Skip son état et son échéance réellement en vigueur pour chaque liaison concernée, puis réconcilier l’ancienne échéance Food Hub et les reprises en attente avant de réactiver les écritures. L’ancienne échéance reste enregistrée tant que l’état demandé est inconnu. Aucun exercice marchand réel n’est requis pour le test de ce correctif.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Résultat de la publication des horaires
 
 Dans Restaurants → Horaires, le bilan sépare les magasins confirmés, en attente, sans envoi, bloqués et en erreur. Il indique aussi les marques sans résultat ou laissées de côté quand la publication est interrompue. Les demandes d’API et les protections des magasins suivent le parcours existant.

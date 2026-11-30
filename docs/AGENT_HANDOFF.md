@@ -1,3 +1,13 @@
+## 2026-11-30 — Montréal midnight in the end-to-end fixtures
+
+When the simulated Clover report rolls into a new day, the mock excludes dated payments before the requested `createdTime` bound. The synthetic payment without a tender is dated from its injected order, so the same-day checks still verify exclusion by order ID. Both Too Good To Go bag dates come from the accepted webhook order's persisted timestamp, even when the date changes before later tests run.
+
+The first verification attempt for #278 returned the prior-day Clover fixture after midnight. The first image attempt for #275 showed the same Clover mismatch and a duplicate bag date. Both boundary checks failed against the original fixture and pass with the correction, including the spring daylight-saving case. The exact compiled verification result belongs in the review record. [#278 verification](https://github.com/takatakca/foodhubca/actions/runs/46356110168) · [#275 image](https://github.com/takatakca/foodhubca/actions/runs/46356239401)
+
+This branch changes the mock, test scenarios and continuity notes. Merchant data, connector behavior and the deployed application are outside this change.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

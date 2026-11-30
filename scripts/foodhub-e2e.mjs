@@ -219,9 +219,14 @@ try {
   const o1 = await waitFor(async () => { const o = await findOrder('uber-order-1'); return o?.status === 'accepted' ? o : null; });
   check('Uber order fetched, parsed, accepted', o1?.total === 39.07 && o1.lines[0].quantity === 2, JSON.stringify(o1 && { total: o1.total, s: o1.status }));
   const li1 = sent('POST', /\/atomic_order\/orders$/)[0]?.body?.orderCart?.lineItems?.[0];
-  check('order created in Clover with the inventory item and its real Clover modification (Piri-piri +1.00)', o1?.posOrderId?.startsWith('CLV') && li1?.item?.id === 'clv-item-1' && li1.price === 1499
+  const injectedAt = Date.parse(o1?.createdAt || '');
+  check('order created in Clover with the inventory item and its real Clover modification (Piri-piri +1.00)', Number.isFinite(injectedAt) && o1?.posOrderId?.startsWith('CLV') && li1?.item?.id === 'clv-item-1' && li1.price === 1499
     && JSON.stringify(li1.modifications) === JSON.stringify([{ modifier: { id: 'mod-1' }, name: 'Piri-piri', amount: 100 }]), JSON.stringify(li1));
   check('Uber accept carries the Clover order id', sent('POST', /^\/uber\/v1\/eats\/orders\/uber-order-1\/accept_pos_order$/)[0]?.body?.external_reference_id === o1?.posOrderId);
+  // This synthetic payment has no platform tender. Same-day sales must exclude it by the injected order ID.
+  if (o1?.posOrderId) {
+    cloverPayments.push({ id: 'p4', amount: 3907, result: 'SUCCESS', createdTime: injectedAt, order: { id: o1.posOrderId } });
+  }
   const cloverBefore = sent('POST', /\/atomic_order\/orders$/).length;
   await uberWebhook('uber-order-1');
   await sleep(800);
@@ -303,9 +308,11 @@ try {
     const order = await findOrder('tgtg-1');
     if (!order?.posOrderId || order.locationCode !== 'NDG_MAIN' || order.status !== 'accepted') return null;
     const { json } = await call('GET', `/api/foodhub/orders/${order.id}`);
-    return (json?.events ?? []).find((event) => event.type === 'accepted' && event.detail?.response?.status === 'skipped');
+    const acceptedEvent = (json?.events ?? []).find((event) => event.type === 'accepted' && event.detail?.response?.status === 'skipped');
+    return acceptedEvent ? order : null;
   });
-  check('TGTG bag order received, in Clover; accept logged as "nothing sent" (no fake API call)', Boolean(acceptedTgtg));
+  const tgtgCreatedAt = Date.parse(acceptedTgtg?.createdAt || '');
+  check('TGTG bag order received, in Clover; accept logged as "nothing sent" (no fake API call)', Number.isFinite(tgtgCreatedAt));
   await call('POST', '/api/foodhub/webhooks/tgtg', { auth: false, headers: { authorization: 'tgtg-hook-e2e' }, body: { weird: true } });
   const unparsedTgtg = await waitFor(async () => ((await call('GET', '/api/foodhub/channels')).json?.unparsed || []).find((j) => j.channel === 'tgtg'));
   check('unknown payload kept, not lost', !!unparsedTgtg && JSON.stringify(unparsedTgtg.request).includes('weird'), JSON.stringify(unparsedTgtg)?.slice(0, 160));
@@ -775,13 +782,14 @@ try {
   check('a manager limited to one location cannot see payouts (they cover every location)', mli.status === 200 && mRecon.status === 403 && mPage.status === 200 && !mPage.text.includes('href="/money"'));
 
   console.log('\n32. Too Good To Go daily bags');
-  const yday = localDay(-1);
+  const bagDay = localDay(0, tgtgCreatedAt);
+  const yday = localDay(-1, tgtgCreatedAt);
   const bag1 = await call('POST', '/api/foodhub/tgtg', { body: { date: yday, locationCode: 'NDG_MAIN', bagsOffered: 12, bagsSold: 9, pricePerBag: 5.99 } });
   const ydayOrders = (await call('GET', `/api/foodhub/orders?limit=500&from=${yday}&to=${yday}`)).json?.orders || [];
   const logOrder = ydayOrders.find((o) => o.externalOrderId === `tgtg-log-NDG_MAIN-${yday}`);
   check('bag log → a Too Good To Go sale for that day (9 × $5.99 = $53.91)', !!bag1.json?.day?.orderId && logOrder?.status === 'completed' && logOrder.total === 53.91 && logOrder.channel === 'tgtg', JSON.stringify(logOrder && { s: logOrder.status, t: logOrder.total }));
-  const bag2 = await call('POST', '/api/foodhub/tgtg', { body: { date: today, locationCode: 'NDG_MAIN', bagsOffered: 5, bagsSold: 3, pricePerBag: 5.99 } });
-  check('TGTG orders already came by webhook today → logged, not counted twice', bag2.json?.day?.feedOrders === 1 && bag2.json.day.orderId === null);
+  const bag2 = await call('POST', '/api/foodhub/tgtg', { body: { date: bagDay, locationCode: 'NDG_MAIN', bagsOffered: 5, bagsSold: 3, pricePerBag: 5.99 } });
+  check('TGTG orders already came by webhook that day → logged, not counted twice', bag2.json?.day?.feedOrders === 1 && bag2.json.day.orderId === null);
   check('more bags sold than offered is refused', (await call('POST', '/api/foodhub/tgtg', { body: { date: yday, locationCode: 'NDG_MAIN', bagsOffered: 2, bagsSold: 9, pricePerBag: 5.99 } })).status === 400);
   check('bag days listed', ((await call('GET', `/api/foodhub/tgtg?from=${yday}`)).json?.days || []).length === 2);
 
@@ -1036,7 +1044,7 @@ try {
     lineItems: { elements: [{ id: 'L1', name: 'Poulet Grillé', price: 1599, item: { id: 'clv-item-1' }, modifications: { elements: [{ name: 'Piri-piri', amount: 100 }] } }, { id: 'L2', name: 'Frites', price: 499 }] },
     payments: { elements: [{ id: 'P-DDN', amount: 2499, taxAmount: 301, tipAmount: 0, tender: { id: 'T-DDN', label: 'DoorDash' } }] },
   });
-  cloverPayments.push({ id: 'P-DDN', amount: 2499, taxAmount: 301, tipAmount: 0, result: 'SUCCESS', order: { id: 'DDNATIVE-1' }, tender: { id: 'T-DDN', label: 'DoorDash' } });
+  cloverPayments.push({ id: 'P-DDN', amount: 2499, taxAmount: 301, tipAmount: 0, result: 'SUCCESS', createdTime: Date.now(), order: { id: 'DDNATIVE-1' }, tender: { id: 'T-DDN', label: 'DoorDash' } });
   const injectsBefore = sent('POST', /\/atomic_order\/orders$/).length;
   const sy38 = await call('POST', '/api/foodhub/sync', { body: { force: true } });
   const main38 = sy38.json?.report?.clover?.find((c) => c.merchantId === 'MAINMERCHANT');

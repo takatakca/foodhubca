@@ -66,6 +66,7 @@ export interface FoodHubRepo {
   getDoc<T>(collection: string, id: string): Promise<Doc<T> | null>;
   writeInboxEntry(collection: string, entry: InboxEntry, expected?: InboxSnapshot): Promise<boolean>;
   deleteInboxEntry(collection: string, id: string, expected: InboxSnapshot): Promise<void>;
+  deleteExpiredInboxEntries(collection: string, ids: string[], until: string): Promise<void>;
   deleteDocs(collection: string, ids: string[]): Promise<void>;
 }
 
@@ -252,6 +253,13 @@ const memoryRepo: FoodHubRepo = {
   async deleteInboxEntry(collection, id, expected) {
     const docs = memState().docs.get(collection);
     if (matchesInboxSnapshot(docs?.get(id)?.data, expected)) docs?.delete(id);
+  },
+  async deleteExpiredInboxEntries(collection, ids, until) {
+    const docs = memState().docs.get(collection);
+    for (const id of ids) {
+      const doc = docs?.get(id);
+      if (doc?.at && doc.at < until && (doc.key === 'done' || doc.key === 'refused') && doc.key === doc.data?.status) docs?.delete(id);
+    }
   },
   async deleteDocs(collection, ids) { const col = memState().docs?.get(collection); for (const id of ids) col?.delete(id); },
   async getUser(username) { return memState().users.get(username.toLowerCase()) ?? null; },
@@ -602,6 +610,10 @@ function supabaseRepo(): FoodHubRepo {
       query = expected.attemptId ? query.eq('data->>attemptId', expected.attemptId) : query.is('data->>attemptId', null);
       query = expected.deliveryId ? query.eq('data->>deliveryId', expected.deliveryId) : query.is('data->>deliveryId', null);
       must(await query);
+    },
+    async deleteExpiredInboxEntries(collection, ids, until) {
+      must(await db.from('fh_docs').delete().eq('collection', collection).in('id', ids)
+        .in('key', ['done', 'refused']).in('data->>status', ['done', 'refused']).lt('at', until));
     },
     async deleteDocs(collection, ids) {
       for (let i = 0; i < ids.length; i += 500) must(await db.from('fh_docs').delete().eq('collection', collection).in('id', ids.slice(i, i + 500)));

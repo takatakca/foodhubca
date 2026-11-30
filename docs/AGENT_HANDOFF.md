@@ -1,6 +1,6 @@
 ## 2026-11-30 — Reprise concurrente du même reçu webhook
 
-Deux demandes simultanées peuvent viser le même reçu. Food Hub réserve une tentative en comparant l’état lu et conserve le résultat de la tentative qui détient le reçu. Une reprise d’un traitement interrompu obtient sa propre identité. Une réponse tardive ne peut plus remplacer son résultat. Les reprises autorisées, les délais des commandes et les périmètres de cuisine restent en vigueur. Le nettoyage et le refus après échec d’écriture vérifient aussi la version du reçu.
+Deux demandes simultanées peuvent viser le même reçu. Food Hub réserve une tentative en comparant l’état lu et conserve le résultat de la tentative qui détient le reçu. Une reprise d’un traitement interrompu obtient sa propre identité. Une réponse tardive ne peut plus remplacer son résultat. Les reprises autorisées, les délais des commandes et les périmètres de cuisine restent en vigueur. Le refus après échec d’écriture vérifie la version du reçu. Le nettoyage vérifie l’état terminal et l’âge au moment de supprimer le lot.
 
 Le contrôle s’applique au même reçu. La relance de deux lignes distinctes dans les avis non interprétés crée toujours deux reçus. Si une réception concurrente observe une écriture encore au stade « reçu » avant que son auteur ne la marque refusée, la course de confirmation fournisseur existe toujours. Le changement ne crée pas de transaction avec le fournisseur et ne retire pas un appel déjà envoyé par une ancienne tentative. Les essais isolés n’utilisent aucune plateforme marchande.
 

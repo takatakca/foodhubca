@@ -3,7 +3,7 @@ import { saveUberWebhook } from '../lib/foodhub/adapters/uber-inbox';
 import { getInboxEntry, receiveWebhook, refuseInboxEntry, replayInboxEntry, runInboxEntry } from '../lib/foodhub/inbox';
 import { getRepo } from '../lib/foodhub/repo';
 
-const actor = { name: 'Synthetic owner', source: 'dashboard' as const };
+const actor = { name: 'Synthetic owner', username: 'synthetic-owner', source: 'dashboard' as const };
 const ref = 'synthetic-uber-inbox-race';
 const body = { event_type: 'orders.notification', meta: { resource_id: ref, user_id: 'synthetic-store' } };
 
@@ -23,7 +23,9 @@ afterEach(() => {
 });
 
 function barrier() {
-  return Promise.withResolvers<void>();
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
 }
 
 function provider(read: (attempt: number) => Promise<Response>) {

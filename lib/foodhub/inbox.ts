@@ -301,9 +301,7 @@ export async function sweepInbox(opts: { now?: number; limit?: number } = {}): P
   // Housekeeping: processed and refused entries are kept two weeks (proof of what each platform sent), then removed.
   const until = new Date(now - KEEP_DONE_DAYS * 86400_000).toISOString();
   const old = await repo.listDocs<InboxEntry>(INBOX, { keys: ['done', 'refused'], until, limit: 500 }).catch(() => []);
-  for (let i = 0; i < old.length; i += 20) {
-    await Promise.allSettled(old.slice(i, i + 20).map(({ id, data }) => repo.deleteInboxEntry(INBOX, id, data)));
-  }
+  if (old.length) await repo.deleteExpiredInboxEntries(INBOX, old.map(({ id }) => id), until).catch(() => undefined);
   return out;
 }
 

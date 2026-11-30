@@ -18,7 +18,7 @@ import { ago, api, ApiError } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
 import { cn } from '@/lib/ui/cn';
 import { playSound, unlockAudio } from '@/lib/ui/sound';
-import { ringDecision, type RingMemory } from '@/lib/ui/screens-ring';
+import { ringDecision, screenCountLabel, wallCountLabel, type RingMemory } from '@/lib/ui/screens-ring';
 import { missingScreenCounts, nextScreenNumber } from '@/lib/ui/screens-setup';
 import { resetVisibleScreenTiles, revealScreenScope, screenInScope, screenWallState } from '@/lib/ui/screens-scope';
 import {
@@ -266,10 +266,10 @@ export default function PlatformScreensPage() {
       )}
       {waitingNow.waiting > 0 && (
         <Banner tone="warn" className={cn('mb-3 text-base', ring && 'animate-pulse')}>
-          <strong>{t(`${waitingNow.waiting} commande(s) en attente`, `${waitingNow.waiting} order(s) waiting`)}</strong> —{' '}
+          <strong>{wallCountLabel(waitingNow, t)}</strong> —{' '}
           {waitingScreens.map((s, i) => (
-            <span key={s.id}>{i > 0 && ' · '}<button type="button" className="font-semibold underline underline-offset-2" onClick={() => reveal(s.id)}>{s.name} ({s.titleCount})</button></span>
-          ))}. {t('Touchez un écran pour y aller, puis acceptez dans l’écran de la plateforme.', 'Tap a screen to go to it, then accept inside the platform screen.')}
+            <span key={s.id}>{i > 0 && ' · '}<button type="button" className="font-semibold underline underline-offset-2" onClick={() => reveal(s.id)}>{s.name} ({screenCountLabel(s.titleCount ?? 0, s.mode, t)})</button></span>
+          ))}. {t('Ouvrez l’écran indiqué pour vérifier les commandes dans la plateforme.', 'Open the indicated screen to check orders in the platform.')}
         </Banner>
       )}
       {unreadableCounts.length > 0 && (
@@ -456,7 +456,7 @@ function TabsWall({ screens, active, t, onTab, onMove, tile }: { screens: Screen
               <span className={cn('size-2 rounded-full', PLATFORM_DOT[s.platform])} />
               {s.name}
               <StatusDot tone={statusTone(s.status)} />
-              {(s.titleCount ?? 0) > 0 && s.status === 'online' && <Badge tone="wait">{s.titleCount}</Badge>}
+              {(s.titleCount ?? 0) > 0 && s.status === 'online' && <Badge tone="wait"><span aria-hidden>{s.titleCount}</span><span className="sr-only">{screenCountLabel(s.titleCount ?? 0, s.mode, t)}</span></Badge>}
             </button>
           );
         })}
@@ -608,7 +608,7 @@ function ListRow({ s, locations, manage, canAct, t, lang, onSaved, onFocus, onCo
       </td>
       <td className="px-2 py-1.5 whitespace-nowrap text-xs">
         <span className="inline-flex items-center gap-1.5"><StatusDot tone={statusTone(s.status)} />{statusText(s, t, lang)}</span>
-        {waiting > 0 && <Badge tone="wait" className="ml-1">{waiting} {t('en attente', 'waiting')}</Badge>}
+        {waiting > 0 && <Badge tone="wait" className="ml-1">{screenCountLabel(waiting, s.mode, t)}</Badge>}
       </td>
       <td className="px-2 py-1.5 whitespace-nowrap text-right">
         {manage && <Button size="xs" variant={dirty ? 'primary' : 'ghost'} disabled={!dirty} loading={busy} onClick={save} icon={<Save className="size-3.5" />}>{t('Enregistrer', 'Save')}</Button>}
@@ -657,7 +657,7 @@ function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReload, o
           </Select>
         ) : !compact ? <span className="shrink-0 text-xs font-bold text-ink">{platformLabel(s.platform)}</span> : null}
         <span className={cn('min-w-0 truncate font-semibold text-ink', compact ? 'text-xs' : 'text-sm')} title={`${s.name} · ${loc}`}>{s.name}</span>
-        {waiting > 0 && <Badge tone="wait" className={cn(compact ? '' : 'text-sm')}>{waiting} {t('en attente', 'waiting')}</Badge>}
+        {waiting > 0 && <Badge tone="wait" className={cn(compact ? '' : 'text-sm')}>{screenCountLabel(waiting, s.mode, t)}</Badge>}
         {s.mode === 'android' && <Badge tone="info" icon={<Smartphone className="size-3" />} title={s.app ?? undefined}>{compact ? '' : 'Android'}</Badge>}
         {protectedIds.length > 0 && <Badge tone="stop" icon={<ShieldAlert className="size-3" />} title={t(`Magasin protégé ${protectedIds.join(', ')} : personne n’agit dessus depuis Food Hub.`, `Protected store ${protectedIds.join(', ')}: nobody acts on it from Food Hub.`)}>{compact ? '' : t('protégé', 'protected')}</Badge>}
         <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] text-ink-3">

@@ -321,10 +321,15 @@ async function detect(s: WatchSettings, now: number) {
     // A failed count neither closes a known incident nor justifies a call. A positive count must qualify again.
     if (!qualifies) { suspendedWaiting.set(key, sc.locationCode); continue; }
     const min = Math.max(1, Math.round(waitedSec / 60));
+    const android = sc.mode === 'android';
+    const plural = sc.titleCount === 1 ? '' : 's';
+    const signal = android ? `notification${plural} Android` : 'commande(s) en attente';
+    const signalEn = android ? `Android notification${plural}` : 'order(s) waiting';
     out.push({ key, kind: 'screen_waiting', severity: 'critical', locationCode: sc.locationCode, deviceId: sc.id,
-      title: `${sc.titleCount} commande(s) en attente sur ${SCREEN_PLATFORM_LABEL[sc.platform]} « ${sc.name} » — ${loc(sc.locationCode)}`,
-      titleEn: `${sc.titleCount} order(s) waiting on ${SCREEN_PLATFORM_LABEL[sc.platform]} “${sc.name}” — ${loc(sc.locationCode)}`,
-      detail: `Personne n’a répondu depuis ${min} min`, detailEn: `Nobody has answered for ${min} min` });
+      title: `${sc.titleCount} ${signal} sur ${SCREEN_PLATFORM_LABEL[sc.platform]} « ${sc.name} » — ${loc(sc.locationCode)}`,
+      titleEn: `${sc.titleCount} ${signalEn} on ${SCREEN_PLATFORM_LABEL[sc.platform]} “${sc.name}” — ${loc(sc.locationCode)}`,
+      detail: android ? `Notifications présentes depuis ${min} min. Vérifiez les commandes dans l’appli.` : `Personne n’a répondu depuis ${min} min`,
+      detailEn: android ? `Notifications present for ${min} min. Check the app for orders.` : `Nobody has answered for ${min} min` });
   }
 
   // Silence alarm: a platform that used to send orders has sent none for `silenceAfterMin` of OPENING time — a closed

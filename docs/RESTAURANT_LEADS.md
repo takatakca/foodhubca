@@ -8,6 +8,18 @@ The “Join ON2GO / get listed” form on the static on2go.ca site (separate rep
 lead, emails the owner, auto-replies to the restaurant (FR or EN) and lists everything under **Settings → Restaurant
 leads** (owner only): status `new → contacted → won / lost` plus private notes.
 
+Les formulaires Food Hub de `/hub/inscription` et `/en/hub/signup` utilisent le même service sur leur propre domaine.
+Ils portent la source `foodhub.on2go.ca` et entrent dans la même file de demandes. En production, ces formulaires
+requièrent le stockage durable Supabase. La confirmation décrit une demande de configuration marchande en attente d’examen.
+
+Food Hub signup at `/hub/inscription` and `/en/hub/signup` uses the same endpoint on its own domain. These applications
+use the `foodhub.on2go.ca` source and enter the same lead queue. Production signup requires durable Supabase storage.
+The acknowledgment confirms receipt for merchant setup review.
+
+Lors d’une nouvelle tentative dans le même formulaire Food Hub, une demande identique réutilise son identifiant. Une seule insertion crée le dossier et déclenche les deux avis. Le statut et les notes du propriétaire sont conservés.
+
+For Food Hub signup, the browser sends an optional UUID v4 in `requestId` and reuses it for an unchanged retry. PostgreSQL records that combination of key and validated application once. The first insert triggers the notifications. A successful retry returns the same public 202 acknowledgment. The existing rate limit applies to each attempt.
+
 | What | Detail |
 |---|---|
 | Public endpoint | `POST /api/public/restaurant-leads` (no sign-in: this exact path is listed in `PUBLIC_PATHS` of `proxy.ts`; other `/api/public/*` paths stay protected) |
@@ -16,7 +28,7 @@ leads** (owner only): status `new → contacted → won / lost` plus private not
 | Quota | 5 submissions per 10 minutes per client IP (`x-forwarded-for` only with `FOODHUB_TRUST_PROXY=true` or on Vercel), then `429` + `Retry-After: 600` |
 | Body limit | 16 000 bytes (`413`), JSON only (`415`) |
 | Storage | `fh_docs` collection `restaurant_leads` (same table as the outbox and payout lines: **no migration**); `at` = received, `key` = status |
-| Emails | notification to `FOODHUB_SUPPORT_EMAIL` + auto-reply to the lead, through the usual sender (SMTP or Resend). Without a provider or without `FOODHUB_SUPPORT_EMAIL`, skipped, never an error; both attempts land in the message outbox |
+| Emails | notification to `FOODHUB_SUPPORT_EMAIL` + auto-reply to the lead, through the usual sender (SMTP or Resend). Without a configured sender, both emails are skipped. Without `FOODHUB_SUPPORT_EMAIL`, only the support alert is skipped. A skipped email never blocks the saved lead |
 | Console | `GET/POST /api/foodhub/restaurant-leads` (permission `admin` = owner), page `app/(console)/settings/leads/page.tsx` |
 | Code | `lib/foodhub/restaurant-leads.ts`, `app/api/public/restaurant-leads/route.ts`, tests `tests/restaurant-leads.test.ts` |
 
@@ -72,6 +84,7 @@ Nothing is ever HTML-rendered from the request.
 | `413` | `{ "ok": false, "error": "Too large." }` | body over 16 000 bytes |
 | `415` | `{ "ok": false, "error": "…" }` | `Content-Type` is not `application/json` |
 | `429` | `{ "ok": false, "error": "Too many requests…" }` + `Retry-After` | quota spent for this IP |
+| `503` | `{ "ok": false }` | durable storage is unavailable for a Food Hub signup in production |
 
 Every answer carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and, for an allowed origin,
 `Access-Control-Allow-Origin` + `Vary: Origin`.
@@ -113,7 +126,7 @@ document.getElementById('join').addEventListener('submit', async (e) => {
 ```
 
 `POST /api/foodhub/restaurant-leads` with `{ "id", "status"?, "notes"? }` (owner) moves the status or saves the note; a
-status change is written to the activity log. Leads are never deleted from the console: mark them `lost`.
+status change is written to the activity log. Leads are never deleted from the console: mark them `lost`. The refresh button reloads the owner’s list. The read response reports sender configuration separately from the support recipient flag and uses private, no-store caching.
 
 ## Environment
 

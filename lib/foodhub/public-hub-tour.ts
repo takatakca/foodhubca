@@ -72,8 +72,8 @@ export const TOUR: Record<Lang, TourWords> = {
       {
         id: 'commandes', shot: 'orders', eyebrow: 'Commandes',
         title: 'Toutes vos plateformes sur un seul tableau',
-        text: 'Les commandes Uber Eats, DoorDash et SkipTheDishes de toutes vos succursales et de toutes vos marques arrivent au même endroit. Chacune passe de nouvelle à en préparation, prête, puis partie.',
-        points: ['Filtres par succursale, par marque et par plateforme', 'Une alerte sonore à chaque nouvelle commande', 'La commande est créée dans Clover et son billet sort à la cuisine'],
+        text: 'Les commandes Uber Eats, DoorDash et SkipTheDishes des succursales et des marques que vous avez reliées se retrouvent au même endroit. Chacune passe de nouvelle à en préparation, prête, puis partie.',
+        points: ['Filtres par succursale, par marque et par plateforme', 'Une alerte sonore à chaque nouvelle commande', 'Envoi à la caisse Clover associée et demande d’impression du billet'],
         alt: 'Tableau des commandes : colonnes nouvelles, en préparation, prêtes et parties, avec un bouton « Prête » sur chaque commande.',
       },
       {
@@ -118,8 +118,8 @@ export const TOUR: Record<Lang, TourWords> = {
       {
         id: 'orders', shot: 'orders', eyebrow: 'Orders',
         title: 'All your platforms on one board',
-        text: 'Uber Eats, DoorDash and SkipTheDishes orders from every location and every brand land in one place. Each one moves from new to preparing, ready, then picked up.',
-        points: ['Filters by location, brand and platform', 'A sound alert for every new order', 'The order is created in Clover and its ticket prints in the kitchen'],
+        text: 'Uber Eats, DoorDash and SkipTheDishes orders from the locations and brands you have connected appear on one board. Each one moves from new to preparing, ready, then picked up.',
+        points: ['Filters by location, brand and platform', 'A sound alert for every new order', 'Order sent to the linked Clover register with a request to print the ticket'],
         alt: 'Orders board: new, preparing, ready and picked-up columns, with a “Ready” button on each order.',
       },
       {

@@ -4,6 +4,8 @@ La vitrine FR/EN présente le produit, ses intégrations et les tarifs Clover. L
 
 Les captures de la refonte proviennent d’une installation de démonstration avec un compte restreint et des commandes synthétiques. La revue de la branche `feat/merchant-service-experience` précède la fusion par le propriétaire et la publication Coolify. Après publication, comparer le SHA servi à la fusion approuvée. Les reçus des fournisseurs, les écrans physiques et la ligne commune relèvent toujours du [suivi marchand #46](https://github.com/takatakca/foodhubca/issues/46).
 
+Lors d’une coupure réseau ou d’un retard de lecture, le tableau de bord invite l’équipe à vérifier la commande sur la tablette de la plateforme et dans Clover. L’inscription utilise désormais sa propre adresse d’envoi avec un identifiant stable. Un formulaire resté ouvert durant un retour de version peut réessayer à la reprise. L’ancienne route de l’annuaire garde son contrat. Pour un repli vers 42ab0a4, prévoir que les pages publiques d’inscription de cette ancienne version répondent 404.
+
 — Codex · 2026-11-30
 
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire

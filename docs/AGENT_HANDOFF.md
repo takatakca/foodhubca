@@ -1,3 +1,9 @@
+## 2026-11-30 — Restauration sur une cible vide
+
+La procédure de la PR #286 décrit la restauration des données, des rôles et des photos, puis leur lecture par Food Hub sur une cible neuve. Quatre tests isolés sur `42ab0a4` et `cfaa2da` ont confirmé que la minuterie de surveillance et de reprise démarre dès le lancement même si la synchronisation et les connecteurs sont désactivés. Le guide précise le réglage qui la désactive pour l’exercice. Le suivi de la restauration et les preuves de production restent dans le carnet de lancement. [Procédure](RELEASE_GHCR_COOLIFY.md) · [Suivi de lancement](https://github.com/takatakca/foodhubca/issues/155)
+
+— signé Codex @ cloud · 30 novembre 2026
+
 ## 2026-11-30 — Vérifier le jumelage, le ticket et le parcours clavier avant publication
 
 La PR #275 précise le rôle de la tablette de la plateforme avant la mise en service et en cas de commande manquante. Les consignes publiques FR/EN demandent de vérifier la caisse, l’écran et le billet de la cuisine prévue. L’en-tête des pages publiques laisse aussi voir le contrôle atteint avec Maj+Tab, même lorsque la navigation occupe plusieurs lignes. Après revue, vérifier ces parcours et l’inscription sur l’aperçu hébergé protégé. Le rapprochement des comptes, la réception sur appareils et les appels restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).

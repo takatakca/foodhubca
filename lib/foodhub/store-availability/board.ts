@@ -1,5 +1,6 @@
 // "Statut maintenant": every kitchen, every brand, every platform store — open, paused (by whom), closed by the hours —
 // and when it reopens. Read-only: pausing and resuming stay on /stores (stores-view.tsx); nothing here calls a platform.
+import { storePauseDeadline, storeStatusEvidence, type StoreStatusEvidence, type StoreStatusReport } from './status-evidence';
 import { isRelayStore } from '../adapters/relay';
 import { getCatalog } from '../catalog';
 import { effectiveHours, getHours, holidaysFor, isOpenAt, localDate } from '../hours';
@@ -27,6 +28,8 @@ export interface ChannelRow {
   by: PausedBy | null;
   /** No successful platform report confirms the displayed state. */
   unverified?: true;
+  report?: StoreStatusReport;
+  savedState?: NonNullable<StoreStatusEvidence['savedState']>;
   /** ISO: end of the pause (or the next opening after it), or the next opening when closed by the hours. */
   reopensAt: string | null;
   /** Never paused or resumed by an automation ("do not touch", or a store the owner forbids). */
@@ -76,29 +79,28 @@ export function isCloverWebsiteBrand(brandName: string, locationCode: string, br
 /** One platform store's row. `opening` is the brand's opening (hours) at this kitchen. */
 export function channelRow(store: ChannelStore, opening: NextOpening, reopenAfter: (ms: number) => number, now = Date.now()): ChannelRow {
   const ps = platformStatusOf(store);
-  let state: ChannelState = ps?.state ?? (store.online ? 'online' : 'paused');
+  const evidence = storeStatusEvidence(store, now);
+  let state: ChannelState = evidence.savedState ?? (ps ? 'unknown' : store.online ? 'online' : 'paused');
   const closedByHours = state === 'online' && opening.known && !opening.openNow;
   if (closedByHours) state = 'closed';
-  const pausedUntil = state !== 'online' && !store.online && store.pausedUntil ? store.pausedUntil : null;
+  const pause = state === 'paused' ? storePauseDeadline(store, evidence, now) : null;
   let by: PausedBy | null = null;
-  if (state !== 'online' && state !== 'unknown') {
-    if (ps?.detail === GUARD_REASON) by = 'garde';
-    else if (ps?.detail === HOLIDAY_REASON || closedByHours) by = 'horaire';
-    else if (ps?.source === 'dashboard') by = 'TAKATAK';
-    else if (ps) by = 'plateforme';
+  if (closedByHours) by = 'horaire';
+  else if (state !== 'online' && state !== 'unknown') {
+    if (ps?.source === 'dashboard' && !evidence.readError) {
+      by = ps.detail === GUARD_REASON ? 'garde' : ps.detail === HOLIDAY_REASON ? 'horaire' : 'TAKATAK';
+    } else if (evidence.report) by = 'plateforme';
   }
-  let reopensAt: number | null = null;
-  if (closedByHours) reopensAt = opening.nextOpenAt ?? null;
-  else if (state === 'paused' && pausedUntil) {
-    const until = Date.parse(pausedUntil);
-    reopensAt = Number.isFinite(until) ? Math.max(until, until > now ? reopenAfter(until) : now) : null;
-  }
+  const pauseAt = pause ? Date.parse(pause.at) : null;
+  const reopensAt = closedByHours ? opening.nextOpenAt ?? null
+    : pauseAt === null ? null : pause?.source === 'local' ? Math.max(pauseAt, reopenAfter(pauseAt)) : pauseAt;
   return {
-    storeId: store.id, channel: store.channel, state, pausedUntil, by,
-    reopensAt: reopensAt ? new Date(reopensAt).toISOString() : null,
+    storeId: store.id, channel: store.channel, state, pausedUntil: pause?.at ?? null, by,
+    reopensAt: reopensAt !== null ? new Date(reopensAt).toISOString() : null,
     locked: isLockedStore(store),
-    ...(!ps || ps.source === 'dashboard' || ps.state === 'unknown' || ps.error ? { unverified: true } : {}),
-    ...(ps?.detail ? { detail: ps.detail } : {}),
+    ...(evidence.report ? { report: evidence.report } : { unverified: true }),
+    ...(!evidence.report && evidence.savedState ? { savedState: evidence.savedState } : {}),
+    ...(evidence.detail ? { detail: evidence.detail } : {}),
   };
 }
 

@@ -9,6 +9,7 @@ import { Banner, Card, CardHeader, EmptyState, PageHeader, Skeleton } from '@/co
 import { Checkbox, Chips, Input, Select, Switch } from '@/components/ui/form';
 import { Table, Td, Th, Tr } from '@/components/ui/table';
 import { SectionPicker } from '@/components/stores/section-picker';
+import { savedStoreStatusText, StoreStatusCapture, storeStatusText } from '@/components/stores/store-status';
 import { statusDetailText } from '@/components/stores/status-detail';
 import { useToast } from '@/components/ui/toast';
 import { useRefreshOn } from '@/components/live/pulse';
@@ -47,7 +48,7 @@ function stateText(t: T, row: ChannelRow): { text: string; tone: Tone } {
   switch (row.state) {
     case 'online': return { text: t('En ligne', 'Online'), tone: 'go' };
     case 'paused': return { text: t('En pause', 'Paused'), tone: 'wait' };
-    case 'closed': return { text: row.by === 'horaire' ? t('Fermé (heures)', 'Closed (hours)') : t('Fermé', 'Closed'), tone: 'neutral' };
+    case 'closed': return { text: row.by === 'horaire' ? t('Fermé (heures)', 'Closed (hours)') : row.report ? storeStatusText(t, 'closed') : t('Fermé', 'Closed'), tone: 'neutral' };
     case 'deactivated': return { text: t('Désactivé', 'Deactivated'), tone: 'stop' };
     case 'manuel': return { text: t('À faire dans Clover', 'Do it in Clover'), tone: 'info' };
     default: return { text: t('Inconnu', 'Unknown'), tone: 'neutral' };
@@ -170,7 +171,8 @@ function KitchenCard({ k, tz }: { k: KitchenBoard; tz?: string }) {
               <div className="mb-2 flex flex-wrap items-baseline gap-x-3"><span className="text-body font-bold">{b.name}</span><span className="text-small text-ink-3">{pick(t, b.nextOpening.label)}</span></div>
               <div className="space-y-1.5">
                 {b.channels.map((c, i) => {
-                  const st = stateText(t, c);
+                  const localClosure = c.state === 'closed' && c.by === 'horaire';
+                  const st = c.unverified && !localClosure ? { text: storeStatusText(t, 'unknown'), tone: 'neutral' as const } : stateText(t, c);
                   const by = byText(t, c.by);
                   // Two stores of one brand on the same platform (e.g. two Too Good To Go stores) read « magasin 2 », not a twin row.
                   const twin = b.channels.filter((x) => x.channel === c.channel).length > 1 ? b.channels.slice(0, i + 1).filter((x) => x.channel === c.channel).length : 0;
@@ -179,10 +181,12 @@ function KitchenCard({ k, tz }: { k: KitchenBoard; tz?: string }) {
                     <div key={c.storeId ?? `${b.name}-${c.channel}`} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-raised px-3 py-2">
                       <span className="text-body flex w-48 items-center gap-2 font-semibold">{c.channel === 'clover_online' ? CHANNEL_NAME.clover_online : <PlatformTag channel={c.channel} />}{twin > 0 && <span className="text-small font-normal text-ink-3">{t(`magasin ${twin}`, `store ${twin}`)}</span>}</span>
                       <Badge tone={c.unverified ? 'neutral' : st.tone}>{st.text}</Badge>
-                      {c.unverified && <span className="text-small font-semibold text-wait-2">{t('Statut fournisseur à vérifier', 'Provider status unverified')}</span>}
+                      {c.report && <StoreStatusCapture report={c.report} timeZone={tz} />}
+                      {c.unverified && c.savedState && !localClosure && <span className="text-small text-ink-3">{savedStoreStatusText(t, c.savedState)}</span>}
+                      {c.unverified && localClosure && <span className="text-small font-semibold text-wait-2">{t('Statut fournisseur à vérifier', 'Provider status unverified')}</span>}
                       {c.text && <span className="text-body font-semibold text-ink">{pick(t, c.text)}</span>}
                       {by && <span className={c.by === 'plateforme' || c.by === 'garde' ? 'text-small font-semibold text-wait-2' : 'text-small text-ink-3'}>{by}</span>}
-                      {c.reopensAt && <span className="text-body font-semibold text-ink">{t('Réouverture prévue', 'Expected reopening')} {whenText(c.reopensAt, loc, tz)}</span>}
+                      {c.reopensAt && <span className="text-body font-semibold text-ink">{c.state === 'closed' ? t('Réouverture prévue', 'Expected reopening') : c.by === 'plateforme' ? t('Pause indiquée jusqu’à', 'Pause reported until') : t('Reprise prévue', 'Scheduled resume attempt')} {whenText(c.reopensAt, loc, tz)}</span>}
                       {c.state === 'paused' && !c.reopensAt && <span className="text-small text-ink-3">{t('Aucune heure de réouverture confirmée', 'No reopening time confirmed')}</span>}
                       {detail && <span className="truncate text-small text-ink-3" title={detail}>{detail}</span>}
                       {c.locked && <Badge tone="dark" icon={<Lock className="size-3" />} title={t('Jamais touché par les automatismes', 'Never touched by automations')}>{t('ne pas toucher', 'do not touch')}</Badge>}

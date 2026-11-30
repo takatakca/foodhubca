@@ -1,3 +1,11 @@
+## 2026-11-30 — Origine des statuts dans la console
+
+L’accueil et les listes de marques identifient les fiches issues des captures DoorDash. Un magasin sans lecture exploitable apparaît avec un statut à vérifier. La liste des magasins, les liaisons et les vues de disponibilité affichent la date et la source des relevés fournisseur. Les boutons de pause et de reprise suivent les règles existantes.
+
+Le relevé de la base reliée au site et la provenance des fiches historiques sont consignés dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7275566948). Le registre privé indique les contrôles restants chez les fournisseurs et à la caisse de destination.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Commandes de vérification Clover dans l’historique Uber
 
 L’enquête sur les anciennes commandes a identifié deux imports Uber provenant du test Clover intégré. Le correctif reconnaît les marqueurs produits par Food Hub avant l’import et conserve les commandes marchandes dont le code ressemble à un essai. Les anciens essais restent consultables avec leurs références et leur note. Les vues de vente, les opérations de cuisine et l’alerte de commande en attente écartent ces enregistrements. Le correctif ne nécessite aucune migration.

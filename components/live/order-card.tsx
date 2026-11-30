@@ -6,13 +6,14 @@ import { BrandMark } from '@/components/ui/brand-mark';
 import { Button } from '@/components/ui/button';
 import { Countdown, Elapsed, useNow } from '@/components/ui/timer';
 import { shortLoc, useViewer } from '@/components/shell/viewer';
-import { ALLERGY, courierLabel, primaryAction, useOrderActions } from './order-drawer';
+import { ALLERGY, cloverOperatorTestLabel, courierLabel, primaryAction, useOrderActions } from './order-drawer';
 import { orderNumber } from './words';
 import { money, timeOf } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
 import { orderSourceLabel, type StoredOrder } from '@/lib/foodhub/types';
 import { brandVars } from '@/lib/foodhub/brand-kit';
 import { cn } from '@/lib/ui/cn';
+import { isStoredCloverOperatorTest } from '@/lib/foodhub/pos/clover-test-markers';
 
 export type BoardOrder = StoredOrder & { actions: string[] };
 
@@ -28,6 +29,7 @@ export function OrderCard({ o, onOpen, big }: { o: BoardOrder; onOpen: () => voi
   const { can, locName, brandKit } = useViewer();
   const { run, busy } = useOrderActions();
   const tl = o.timeline ?? {};
+  const operatorTest = isStoredCloverOperatorTest(o);
   const prim = primaryAction(o);
   const items = o.lines.reduce((s, l) => s + l.quantity, 0);
   const now = useNow(15_000);
@@ -43,7 +45,7 @@ export function OrderCard({ o, onOpen, big }: { o: BoardOrder; onOpen: () => voi
     <div style={brandVars(kit)} className={cn('group rounded-md border bg-surface shadow-card motion-safe:transition-[box-shadow,transform] motion-safe:duration-(--duration-fast) motion-safe:hover:-translate-y-px hover:shadow-pop', o.status === 'new' ? 'border-brand ring-2 ring-brand/20' : late ? cn('border-stop/60', kit?.accent && LATE_RING) : 'border-line', kit?.accent && 'brand-stripe')}>
       <button type="button" onClick={onOpen} className="block w-full rounded-md p-4 text-left">
         <div className="flex items-start gap-2.5">
-          <PlatformMark channel={o.channel} size={big ? 'md' : 'sm'} />
+          {!operatorTest && <PlatformMark channel={o.channel} size={big ? 'md' : 'sm'} />}
           <div className="min-w-0 flex-1">
             <div className={cn('flex min-w-0 items-baseline gap-2 font-extrabold text-ink', big ? 'text-title' : 'text-body')}><span className="shrink-0">#{orderNumber(o)}</span>{kit?.logo && o.brandName && <BrandMark name={o.brandName} kit={kit} size="xs" className="self-center" />}<span className="text-small truncate font-semibold text-ink-3">{o.brandName ?? '—'}</span></div>
             <div className="text-small line-clamp-2 text-ink-3">{o.locationCode ? shortLoc(locName(o.locationCode)) : t('non relié', 'unmapped')} · {items} {items > 1 ? t('articles', 'items') : t('article', 'item')}</div>
@@ -69,7 +71,7 @@ export function OrderCard({ o, onOpen, big }: { o: BoardOrder; onOpen: () => voi
         <div className="mt-3 flex flex-wrap items-center gap-1.5 empty:hidden">
           {o.status === 'accepted' && tl.readyTarget && <Badge tone={late ? 'stop' : 'neutral'} icon={<AlarmClock className="size-3" />}>{timeOf(tl.readyTarget, loc)} · <Countdown to={tl.readyTarget} className="text-inherit" /></Badge>}
           {orderSourceLabel(o.orderSource) && <Badge tone="neutral" title={t('Où le client a commandé', 'Where the customer ordered')}>{orderSourceLabel(o.orderSource)}</Badge>}
-          {o.viaPos && <Badge tone="info" title={t('Reçue par l’intégration Clover de la plateforme — Food Hub suit seulement.', 'Received through the platform’s Clover integration — Food Hub only follows it.')}>{t('via Clover', 'via Clover')}</Badge>}
+          {operatorTest ? <Badge tone="info">{cloverOperatorTestLabel(t)}</Badge> : o.viaPos && <Badge tone="info" title={t('Reçue par l’intégration Clover de la plateforme — Food Hub suit seulement.', 'Received through the platform’s Clover integration — Food Hub only follows it.')}>{t('via Clover', 'via Clover')}</Badge>}
           {scheduled && <Badge tone="violet" icon={<CalendarClock className="size-3" />}>{t('planifiée', 'scheduled')} {timeOf(tl.scheduledFor ?? tl.fireAt, loc)}</Badge>}
           {tl.courier && <Badge tone={tl.courier.status === 'at_store' ? 'wait' : 'info'} icon={<Bike className="size-3" />}>{courierLabel(t, tl.courier.status)}</Badge>}
           {unseen && <Badge tone="brand" icon={<Eye className="size-3" />}>{t('pas vue', 'not seen')}</Badge>}
@@ -79,7 +81,7 @@ export function OrderCard({ o, onOpen, big }: { o: BoardOrder; onOpen: () => voi
           {(tl.delayedMinutes ?? 0) > 0 && <Badge tone="wait">+{tl.delayedMinutes} min</Badge>}
         </div>
       </button>
-      {can('orders:act') && (prim || unseen) && (
+      {!operatorTest && can('orders:act') && (prim || unseen) && (
         <div className="border-t border-line p-2">
           {unseen && !prim ? (
             <Button variant="soft" size="sm" className="w-full" loading={busy === 'ack'} onClick={() => run(o.id, 'ack')} icon={<Eye className="size-4" />}>{t('Vu', 'Seen')}</Button>

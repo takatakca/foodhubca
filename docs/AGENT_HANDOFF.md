@@ -1,3 +1,11 @@
+## 2026-11-30 — Commandes de vérification Clover dans l’historique Uber
+
+L’enquête sur les anciennes commandes a identifié deux imports Uber provenant du test Clover intégré. Le correctif reconnaît les marqueurs produits par Food Hub avant l’import et conserve les commandes marchandes dont le code ressemble à un essai. Les anciens essais restent consultables avec leurs références et leur note. Les vues de vente, les opérations de cuisine et l’alerte de commande en attente écartent ces enregistrements. Le correctif ne nécessite aucune migration.
+
+Les essais de régression utilisent une caisse et des commandes synthétiques. Le suivi de terrain conserve les preuves du test Clover et les conditions restantes pour une commande marchande jusqu’au ticket. [Enquête sur les trois commandes historiques](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7274659428)
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

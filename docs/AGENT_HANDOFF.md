@@ -1,3 +1,11 @@
+## 2026-11-30 — Libellés accessibles du code de connexion
+
+Les six champs du code de connexion utilisent la langue sélectionnée sur la page. Sur le build publié `42ab0a4`, les deux parcours anglais annonçaient encore « Chiffre » dans Chromium. Le même contrôle passe avec des comptes fictifs en français et en anglais, par courriel et par texto. Le test utilise les routes de connexion de l’application et les services simulés en boucle locale. Il vérifie aussi le retour au premier champ après un code invalide, puis l’ouverture de session du gérant de test.
+
+La branche `fix/bilingual-login-code` reste locale pour revue. Rejouer `FOODHUB_A11Y_PAGES='sign-in code' npm run verify:a11y` sur un build du commit exact avant publication. Le client Windows charge cette même page. Les essais sur le poste marchand et la distribution signée restent suivis dans [#155](https://github.com/takatakca/foodhubca/issues/155).
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

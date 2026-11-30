@@ -196,6 +196,7 @@ function GoogleMark() {
 
 /** Six boxes; paste / SMS autofill friendly; submits by itself on the 6th digit. */
 function CodeInput({ onDone, busy, error }: { onDone: (code: string) => void; busy: boolean; error: boolean }) {
+  const { t } = useI18n();
   const [digits, setDigits] = useState<string[]>(Array(6).fill(''));
   const refs = useRef<Array<HTMLInputElement | null>>([]);
   useEffect(() => { refs.current[0]?.focus(); }, []);
@@ -226,7 +227,7 @@ function CodeInput({ onDone, busy, error }: { onDone: (code: string) => void; bu
   return (
     <div className="mt-8 flex justify-between gap-2" onPaste={(e) => { const s = e.clipboardData.getData('text').replace(/\D/g, ''); if (s.length >= 6) { e.preventDefault(); set(0, s.slice(0, 6)); } }}>
       {digits.map((d, i) => (
-        <input key={i} ref={(el) => { refs.current[i] = el; }} value={d} disabled={busy} inputMode="numeric" autoComplete={i === 0 ? 'one-time-code' : 'off'} maxLength={i === 0 ? 6 : 1} aria-label={`Chiffre ${i + 1}`}
+        <input key={i} ref={(el) => { refs.current[i] = el; }} value={d} disabled={busy} inputMode="numeric" autoComplete={i === 0 ? 'one-time-code' : 'off'} maxLength={i === 0 ? 6 : 1} aria-label={t(`Chiffre ${i + 1}`, `Digit ${i + 1}`)}
           onChange={(e) => set(i, e.target.value)} onKeyDown={(e) => { if (e.key === 'Backspace' && !digits[i] && i > 0) refs.current[i - 1]?.focus(); }}
           className={cn('num h-16 w-full min-w-0 rounded-lg border-2 bg-surface text-center text-3xl font-extrabold outline-none transition-colors focus:border-ink', error ? 'border-stop' : d ? 'border-ink' : 'border-line-2')} />
       ))}

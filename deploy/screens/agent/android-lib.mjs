@@ -24,20 +24,12 @@ export function parseFrontActivity(dumpsys) {
   return { package: pkg, activity };
 }
 
-/** Count the notifications posted by one package in `dumpsys notification` output (used by tests and as a fallback). */
-export function countNotifications(dumpsys, pkg) {
-  const text = String(dumpsys ?? '');
-  if (!pkg) return 0;
-  const esc = pkg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // One "NotificationRecord(… pkg=com.x …)" line per notification; group summaries are counted once like any other.
-  const records = text.match(new RegExp(`NotificationRecord\\([^\\n]*\\bpkg=${esc}\\b`, 'g')) ?? [];
-  return records.length;
-}
-
-/** The output of the on-device count (`grep -c`): a bare integer, or NaN when it is not one. */
+/** The on-device counter returns exactly one unsigned integer, including a confirmed zero. */
 export function parseCount(stdout) {
-  const m = /^\s*(\d+)\s*$/m.exec(String(stdout ?? ''));
-  return m ? Number(m[1]) : NaN;
+  const text = String(stdout ?? '').trim();
+  if (!/^\d+$/.test(text)) return NaN;
+  const count = Number(text);
+  return Number.isSafeInteger(count) ? count : NaN;
 }
 
 /** Device state from `adb get-state` / `adb devices` output. */
@@ -47,7 +39,7 @@ export function deviceOnline(getState) {
 
 /**
  * Decide the report for one heartbeat. `front` = parseFrontActivity(), `online` = deviceOnline(), `notifications` =
- * countNotifications(). An explicit Chrome Auth Tab can follow the merchant app directly. A generic Custom Tab
+ * the on-device count. An explicit Chrome Auth Tab can follow the merchant app directly. A generic Custom Tab
  * continues only a sign-in we already observed, since merchant apps can also open help or menus that way.
  */
 export function decideReport({ id, pkg, online, front, notifications, autoReloads = 0, merchantHandoff = null }) {
@@ -62,7 +54,7 @@ export function decideReport({ id, pkg, online, front, notifications, autoReload
   else state = 'ok';
   const report = { id, state, mode: 'android', autoReloads };
   if (front?.package) report.app = front.package;
-  if (state === 'ok' || state === 'login') report.waiting = Number.isFinite(notifications) ? Math.max(0, notifications) : 0;
+  if (state === 'ok' || state === 'login') report.waiting = Number.isSafeInteger(notifications) && notifications >= 0 ? Math.min(999, notifications) : null;
   return report;
 }
 
@@ -70,8 +62,17 @@ export function decideReport({ id, pkg, online, front, notifications, autoReload
 export const ADB_COMMANDS = Object.freeze({
   state: ['get-state'],
   front: ['shell', 'dumpsys', 'activity', 'activities'],
-  /** Counted ON the device: only a number crosses adb, never a notification line. grep -c exits 1 on zero, hence "|| true". */
-  notificationCount: (pkg) => ['shell', `dumpsys notification | grep -c -E '^ +NotificationRecord\\(0x[0-9a-f]+: pkg=${pkg.replace(/\./g, '\\.')} ' || true`],
+  // Android's notification service lists active keys as user|package|id|tag|uid[|group]. Keep keys on the device.
+  // pipefail preserves a failed binder call, even when its output was empty or contained some valid keys.
+  notificationCount: (pkg) => ['shell', [
+    'set -o pipefail; total=$(cmd notification list 2>/dev/null | { count=0;',
+    "while IFS='|' read -r user app id tag uid; do",
+    "case $user in ''|*[!0-9-]*) exit 1;; esac;",
+    "case $id in ''|*[!0-9-]*) exit 1;; esac;",
+    "case $uid in '') exit 1;; esac;",
+    `case $app in '') exit 1;; '${pkg}') count=$((count + 1));; esac;`,
+    'done; echo $count; }) && echo $total',
+  ].join(' ')],
   /** "reload": bring the order app back to the front. `am start` of its launcher intent is deterministic and has no side effect (no tap). */
   toFront: (pkg) => ['shell', 'am', 'start', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-p', pkg],
   wake: ['shell', 'input', 'keyevent', 'KEYCODE_WAKEUP'],

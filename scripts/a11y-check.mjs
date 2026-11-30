@@ -24,12 +24,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import AxeBuilder from '@axe-core/playwright';
+import { verifyScreensWallStatus } from './e2e/screens-wall-a11y.mjs';
 
 const MOCK_PORT = Number(process.env.FOODHUB_A11Y_MOCK_PORT || process.env.FOODHUB_E2E_MOCK_PORT) || 4797;
 const APP_PORT = Number(process.env.FOODHUB_A11Y_APP_PORT || process.env.FOODHUB_E2E_APP_PORT) || 4798;
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const MOCK = `http://127.0.0.1:${MOCK_PORT}`;
 const PASSWORD = 'a11y-dashboard-pass';
+const SCREENS_TOKEN = 'a11y-synthetic-relay-token';
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 /** Optional: also list axe's best-practice findings (landmarks, heading order…) as notes; they never fail the run. */
 const BEST_PRACTICE = process.env.FOODHUB_A11Y_BEST_PRACTICE === '1';
@@ -120,6 +122,8 @@ const env = {
   FOODHUB_TIMEZONE: 'America/Toronto',
   LIVE_CONNECTORS_GLOBAL_ENABLED: 'true',
   DASHBOARD_PASSWORD: PASSWORD,
+  FOODHUB_SCREENS_AGENT_TOKEN: SCREENS_TOKEN,
+  FOODHUB_SCREENS_VIEW_HOSTS: '', // the simulated relay uses HTTP loopback
   CRON_SECRET: 'cron-a11y',
   UBER_BASE_URL: `${MOCK}/uber`, UBER_AUTH_URL: `${MOCK}/uber/oauth/v2/token`, UBER_CLIENT_ID: 'uber-id', UBER_CLIENT_SECRET: 'uber-client-secret-a11y', UBER_WEBHOOK_SIGNING_KEY: 'uber-signing-key-a11y',
   DOORDASH_BASE_URL: `${MOCK}/dd`, DOORDASH_DEVELOPER_ID: 'dd-dev-a11y', DOORDASH_KEY_ID: 'dd-key-a11y', DOORDASH_SIGNING_SECRET: Buffer.from('doordash-signing-secret-a11y-32b!').toString('base64'), DOORDASH_PROVIDER_TYPE: 'takatak_a11y', DOORDASH_WEBHOOK_SECRET: 'dd-hook-a11y',
@@ -433,6 +437,9 @@ try {
     } finally {
       await ctx.close();
     }
+  }
+  if (picked([{ name: 'Platform screens wall' }]).length) {
+    await verifyScreensWallStatus({ call, newContext, appUrl: APP, relayUrl: MOCK, token: SCREENS_TOKEN });
   }
 
   // ---------------- a new platform order: the alert pops up over the console ----------------

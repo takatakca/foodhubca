@@ -1,3 +1,11 @@
+## 2026-11-30 — État du relais dans le mur des écrans
+
+La grille compacte et les onglets associent une description accessible à chaque écran. Elle indique l’état du relais et la cuisine configurée. L’écran agrandi précise visuellement « Relais en ligne ». Une mise à jour du signal conserve le nom de l’onglet et le focus clavier.
+
+Le scénario Chromium de `npm run verify:a11y` exerce 16 écrans fictifs dans deux cuisines en français et en anglais. Il vérifie les descriptions calculées par le navigateur, la sélection clavier et la mise à jour du bon onglet. Le jumelage des comptes marchands avec les cuisines physiques reste suivi dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Billets de commande dans ON2GO Hub Desktop 0.1.2
 
 Le client ouvre le billet marketplace, direct ou de miroir Clover dans une fenêtre attachée à la console et garde la session active. Il conserve le mode d’aperçu et le choix de copie fiscale. Une seconde ouverture du même billet sélectionne la fenêtre existante. La page de billet reste responsable de l’impression et des protections fiscales.

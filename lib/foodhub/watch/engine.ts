@@ -579,6 +579,13 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
         const up = SEV[d.severity] > SEV[cur.severity];
         const reopened = cur.status === 'resolved';
         const unsnoozed = cur.status === 'snoozed' && cur.snoozedUntil && Date.parse(cur.snoozedUntil) <= now;
+        // Older screen alerts saved order-only instructions alongside their title. Refresh that saved guidance
+        // once on renewed evidence so the detail drawer and the next call describe the same screen.
+        if (d.kind === 'screen_waiting' && cur.suggestions?.join('\n') !== PLAYBOOK.screen_waiting.doFr.join('\n')) {
+          const p = PLAYBOOK.screen_waiting;
+          cur.explanation = `${p.fr}\n\n${p.en}`;
+          cur.suggestions = p.doFr;
+        }
         // orderId follows the detection: store_unmapped points at its oldest waiting order, which changes as they are handled.
         Object.assign(cur, { title: d.title, titleEn: d.titleEn, detail: d.detail ?? cur.detail, detailEn: d.detailEn ?? cur.detailEn, orderId: d.orderId ?? cur.orderId, lastSeenAt: iso, updatedAt: iso, customer: d.customer ?? cur.customer });
         if (up) { cur.severity = d.severity; cur.count += 1; if (cur.status === 'acknowledged') { cur.status = 'open'; cur.steps.push({ at: iso, kind: 'reopened', message: 'Plus grave — réouvert / Got worse — reopened' }); } }

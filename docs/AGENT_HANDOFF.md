@@ -1,3 +1,11 @@
+## 2026-11-30 — Reprendre la page de cuisine Android après une erreur HTTP temporaire
+
+La tablette utilisait déjà un rappel de dix secondes lorsque le WebView signalait une erreur de transport. Une réponse HTTP 503 à l’ouverture de la page suivait un autre rappel Android et pouvait laisser la page de cuisine sans nouveau chargement après le rétablissement du serveur. Le service natif interroge séparément la file d’impression. Le signal d’écran de la tablette reprend lorsque la page de cuisine est à nouveau chargée.
+
+Le client réessaie les réponses HTTP 500, 502, 503 et 504 d’une page principale demandée en GET sur l’origine HTTPS configurée. Une nouvelle navigation ou un chargement réussi annule le rappel précédent. Les erreurs des ressources de la page et les réponses d’authentification gardent leurs traitements habituels. Le contrôle se fait dans un émulateur isolé. Le motif de l’interruption de la tablette en service et son retour en cuisine restent à observer sur l’appareil inscrit.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Reprendre un accusé perdu pour un billet d’annulation Android
 
 Le nouveau client enregistre un identifiant aléatoire avant de réclamer un billet d’annulation. Le serveur confirme à nouveau le même identifiant pendant 24 heures, pour la même commande, la même source et la même installation. Le signataire de la demande doit toujours avoir accès à cette cuisine. Une demande enregistrée sous l’inscription d’une tablette ne se reprend que sous cette inscription encore active. Une session individuelle seule reprend uniquement sa propre demande. La commande doit toujours être annulée et la tablette doit avoir réclamé le billet initial. La file GET reste compatible avec les anciennes versions et continue d’omettre les annulations déjà réclamées.

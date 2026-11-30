@@ -30,6 +30,11 @@ describe('landing product tour (/hub, /en/hub)', () => {
       expect(statSync(file).size, file).toBeLessThan(150_000);
       expect(readFileSync(file).subarray(8, 12).toString('ascii'), file).toBe('WEBP');
     }
+    for (const width of [768, 1200]) {
+      const file = `public/hub-media/restaurant-onboarding-${width}.webp`;
+      expect(statSync(file).size, file).toBeLessThan(150_000);
+      expect(readFileSync(file).subarray(8, 12).toString('ascii'), file).toBe('WEBP');
+    }
   });
   it('renders the benefits, every section and the demo note on the landing only, with no script', () => {
     for (const lang of LANGS) {
@@ -52,13 +57,16 @@ describe('landing product tour (/hub, /en/hub)', () => {
       expect(imgs(render('pricing', lang))).toHaveLength(0);
     }
   });
-  it('each picture has its alt text, its size (no layout shift) and a srcset; only the hero loads first', () => {
+  it('labels the product stills, skips the decorative photo, and gives only the hero loading priority', () => {
     for (const lang of LANGS) {
       const list = imgs(render('landing', lang));
       const expected = 1 + TOUR[lang].sections.length + TOUR[lang].sections.filter((s) => s.inset).length;
-      expect(list).toHaveLength(expected);
+      expect(list).toHaveLength(expected + 1);
+      const photo = list.filter((tag) => tag.includes('/hub-media/restaurant-onboarding-'));
+      expect(photo).toHaveLength(1);
+      expect(photo[0]).toContain('alt=""');
       for (const tag of list) {
-        expect(tag).toMatch(/ alt="[^"]{20,}"/);
+        if (tag !== photo[0]) expect(tag).toMatch(/ alt="[^"]{20,}"/);
         expect(tag).toMatch(/ width="\d+"/);
         expect(tag).toMatch(/ height="\d+"/);
         expect(tag).toMatch(/ srcSet="[^"]+ \d+w, [^"]+ \d+w"/);
@@ -69,7 +77,7 @@ describe('landing product tour (/hub, /en/hub)', () => {
       expect(list[0]).toContain(`/hub-media/orders-${lang}-1280.webp`);
       for (const tag of list.slice(1)) expect(tag).toContain('loading="lazy"');
       // the console speaks the visitor's language
-      for (const tag of list) if (!tag.includes('ordering-phone')) expect(tag).toContain(`-${lang}-`);
+      for (const tag of list) if (tag !== photo[0] && !tag.includes('ordering-phone')) expect(tag).toContain(`-${lang}-`);
     }
   });
   it('the words carry none of the banned claims or names, and every alt text is unique', () => {

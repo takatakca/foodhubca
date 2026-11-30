@@ -2,6 +2,8 @@
 
 Le nouveau client enregistre un identifiant aléatoire avant de réclamer un billet d’annulation. Le serveur confirme à nouveau le même identifiant pendant 24 heures, pour la même commande, la même source et la même installation. Le signataire de la demande doit toujours avoir accès à cette cuisine. Une demande enregistrée sous l’inscription d’une tablette ne se reprend que sous cette inscription encore active. Une session individuelle seule reprend uniquement sa propre demande. La commande doit toujours être annulée et la tablette doit avoir réclamé le billet initial. La file GET reste compatible avec les anciennes versions et continue d’omettre les annulations déjà réclamées.
 
+Android conserve la tentative avant l’envoi. Il rapproche ensuite cet accusé et le billet à imprimer dans une seule écriture persistante, y compris après redémarrage. Le délai local de deux heures reprend celui du bac d’impression. Une tentative périmée ou une réponse terminale sans confirmation va en revue de cuisine. Le numéro du billet reste visible à la reprise dans la cuisine autorisée. Les 33 tests JVM utilisent des commandes fictives.
+
 La réservation temporaire de #287 et les anciens reçus sans identifiant restent distincts de cette confirmation. Une reprise ne rejoue ni le marquage cuisine ni l’événement historique. Le texte des nouveaux événements indique que la tablette a réclamé le billet. La sortie physique exige toujours une observation séparée. Un ancien serveur conserve ses réponses de réclamation ordinaires et ne confirme pas de nouveau une annulation déjà réclamée. Aucun changement de schéma.
 
 — signé : Codex @ cloud · 2026-11-30

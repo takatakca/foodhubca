@@ -18,6 +18,8 @@
     <string name="printer_failed_title">Billet non imprimé</string>
     <string name="printer_failed_text">%1$d billet(s) en attente — vérifiez l’imprimante (%2$s)</string>
     <string name="printer_gave_up">Billet %1$s abandonné après 2 h : voyez l’écran cuisine</string>
+    <string name="cancel_claim_review_title">Annulation à vérifier</string>
+    <string name="cancel_claim_review">Vérifiez les annulations sur l’écran cuisine avant de relancer l’impression.</string>
 
     <string name="status_ok">%1$s · cuisine %2$s · %3$d nouveau(x)</string>
     <string name="status_signed_out">Déconnecté : connectez-vous dans l’application (écran NIP ou code reçu)</string>

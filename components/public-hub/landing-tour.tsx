@@ -1,17 +1,37 @@
 import type { ReactNode } from 'react';
-import { hubBenefits } from '@/lib/foodhub/public-hub';
+import { hubBenefits, type HubPageKey } from '@/lib/foodhub/public-hub';
 import type { Lang } from '@/lib/foodhub/pricing';
 import { HUB_SHOTS, shotSrc, shotSrcSet, TOUR, type ShotKey, type TourSection } from '@/lib/foodhub/public-hub-tour';
 import s from './landing.module.css';
 
-// The public landing's pictures: real stills of the console (lib/foodhub/public-hub-tour.ts), server-rendered as
-// plain <img> with a WebP srcset and their intrinsic size (no layout shift, no client component, no script).
-// The hero still loads first; every other still is lazy.
+const SERVICE_ALT: Record<Lang, string> = {
+  fr: 'Deux personnes se passent une assiette au comptoir d’une cuisine pendant le service.',
+  en: 'Two people pass a plate across a restaurant kitchen counter during service.',
+};
 
-function Shot({ shot, lang, alt, sizes, eager, className }: { shot: ShotKey; lang: Lang; alt: string; sizes: string; eager?: boolean; className?: string }) {
+export function ServicePhoto({ lang }: { lang: Lang }) {
+  return (
+    <div className={s.servicePhoto}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- pre-sized first-paint WebP variants */}
+      <img
+        src="/hub-media/service-pass-768.webp"
+        srcSet="/hub-media/service-pass-768.webp 768w, /hub-media/service-pass-1440.webp 1440w"
+        sizes="(min-width: 1440px) 900px, (min-width: 870px) 63vw, 100vw"
+        width={1440}
+        height={960}
+        alt={SERVICE_ALT[lang]}
+        loading="eager"
+        fetchPriority="high"
+        decoding="async"
+      />
+    </div>
+  );
+}
+
+function Shot({ shot, lang, alt, sizes }: { shot: ShotKey; lang: Lang; alt: string; sizes: string }) {
   const meta = HUB_SHOTS[shot];
   return (
-    // eslint-disable-next-line @next/next/no-img-element -- pre-sized WebP stills on a page that ships no client component
+    // eslint-disable-next-line @next/next/no-img-element -- pre-sized WebP stills, sized to their layout
     <img
       src={shotSrc(shot, lang, meta.widths[0])}
       srcSet={shotSrcSet(shot, lang)}
@@ -19,24 +39,10 @@ function Shot({ shot, lang, alt, sizes, eager, className }: { shot: ShotKey; lan
       width={meta.width}
       height={meta.height}
       alt={alt}
-      loading={eager ? 'eager' : 'lazy'}
-      fetchPriority={eager ? 'high' : undefined}
+      loading="lazy"
       decoding="async"
-      className={className}
+      className={s.img}
     />
-  );
-}
-
-/** A console still in a light window frame, with the address bar of the real console. */
-function Window({ children, address }: { children: ReactNode; address: string }) {
-  return (
-    <div className={s.window}>
-      <div className={s.windowBar} aria-hidden>
-        <span className={s.dot} /><span className={s.dot} /><span className={s.dot} />
-        <span className={s.address}>{address}</span>
-      </div>
-      {children}
-    </div>
   );
 }
 
@@ -45,15 +51,25 @@ const ADDRESS: Record<ShotKey, string> = {
   kitchen: 'foodhub.on2go.ca/kitchen', newOrder: 'foodhub.on2go.ca/kitchen', phone: 'foodhub.on2go.ca/commander',
 };
 
-/** The orders board featured in the landing hero. */
-export function HeroShot({ lang }: { lang: Lang }) {
-  const w = TOUR[lang];
+function Window({ children, shot }: { children: ReactNode; shot: ShotKey }) {
   return (
-    <figure className={s.heroShot}>
-      <Window address={ADDRESS.orders}>
-        <Shot shot="orders" lang={lang} alt={w.heroAlt} sizes="(min-width: 1152px) 580px, (min-width: 960px) 51vw, calc(100vw - 32px)" eager className={s.img} />
-      </Window>
-      <figcaption className="mt-3 text-center text-[13px] text-silver">{w.demoNote}</figcaption>
+    <div className={s.window}>
+      <div className={s.windowBar} aria-hidden>
+        <span className={s.windowDots} /><span className={s.address}>{ADDRESS[shot]}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+export function FeatureShot({ lang, page }: { lang: Lang; page: HubPageKey }) {
+  const words = TOUR[lang];
+  const section = words.sections.find((entry) => entry.shot === (page === 'kitchen' ? 'kitchen' : page === 'phone' ? 'phone' : 'orders'));
+  if (!section) return null;
+  return (
+    <figure className={s.featureShot}>
+      <TourPicture section={{ ...section, inset: undefined }} lang={lang} />
+      <figcaption>{words.demoNote}</figcaption>
     </figure>
   );
 }
@@ -62,67 +78,60 @@ function TourPicture({ section, lang }: { section: TourSection; lang: Lang }) {
   if (section.shot === 'phone') {
     return (
       <div className={s.phone}>
-        <Shot shot="phone" lang={lang} alt={section.alt} sizes="300px" className={s.img} />
+        <Shot shot="phone" lang={lang} alt={section.alt} sizes="260px" />
       </div>
     );
   }
   return (
-    <div className="relative">
-      <Window address={ADDRESS[section.shot]}>
-        <Shot shot={section.shot} lang={lang} alt={section.alt} sizes="(min-width: 1024px) 640px, calc(100vw - 32px)" className={s.img} />
+    <div className={s.screen}>
+      <Window shot={section.shot}>
+        <Shot shot={section.shot} lang={lang} alt={section.alt} sizes="(min-width: 1320px) 700px, (min-width: 900px) 55vw, calc(100vw - 40px)" />
       </Window>
       {section.inset && (
         <div className={s.inset}>
-          <Shot shot={section.inset} lang={lang} alt={section.insetAlt ?? ''} sizes="(min-width: 1024px) 360px, 60vw" className={s.img} />
+          <Shot shot={section.inset} lang={lang} alt={section.insetAlt ?? ''} sizes="(min-width: 900px) 330px, 52vw" />
         </div>
       )}
     </div>
   );
 }
 
-/** What changes (the listing's five benefits), then the product tour, one real screen per section. */
 export function LandingTour({ lang }: { lang: Lang }) {
   const w = TOUR[lang];
   return (
     <>
       <section aria-labelledby="avantages-title" className={s.benefits}>
-        <div className="mx-auto max-w-6xl px-4">
-          <h2 id="avantages-title" className="text-center text-[13px] font-bold uppercase tracking-[0.12em] text-brand">{w.benefitsTitle}</h2>
-          <ul className="mt-6 grid gap-x-8 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
-            {hubBenefits(lang).map((b) => (
-              <li key={b} className="flex gap-3 text-[15px] leading-relaxed text-ink-2">
-                <span aria-hidden className={s.check}>✓</span><span>{b}</span>
-              </li>
-            ))}
+        <div className={`${s.container} ${s.benefitsLayout}`}>
+          <h2 id="avantages-title" className={s.sectionTitle}>{w.benefitsTitle}</h2>
+          <ul className={s.benefitList}>
+            {hubBenefits(lang).map((benefit) => <li key={benefit}>{benefit}</li>)}
           </ul>
         </div>
       </section>
 
-      <section id={lang === 'fr' ? 'produit' : 'product'} aria-labelledby="produit-title" className="scroll-mt-20 bg-canvas py-16 sm:py-24">
-        <div className="mx-auto max-w-6xl px-4">
-          <div className="mx-auto max-w-2xl text-center">
-            <p className="text-[13px] font-bold uppercase tracking-[0.12em] text-brand">{w.tourEyebrow}</p>
-            <h2 id="produit-title" className="mt-3 text-3xl font-extrabold tracking-tight text-ink sm:text-4xl">{w.tourTitle}</h2>
-            <p className="mt-4 text-lg leading-relaxed text-ink-2">{w.tourLead}</p>
-          </div>
-          <div className="mt-14 space-y-20 sm:mt-20 sm:space-y-28">
-            {w.sections.map((section, i) => (
-              <article key={section.id} id={section.id} aria-labelledby={`${section.id}-title`} className={`${s.row} ${i % 2 ? s.rowFlip : ''}`}>
-                <div className={s.copy}>
-                  <p className="text-[13px] font-bold uppercase tracking-[0.12em] text-brand">{section.eyebrow}</p>
-                  <h3 id={`${section.id}-title`} className="mt-3 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">{section.title}</h3>
-                  <p className="mt-4 text-[16px] leading-relaxed text-ink-2">{section.text}</p>
-                  <ul className="mt-5 space-y-2.5">
-                    {section.points.map((p) => (
-                      <li key={p} className="flex gap-3 text-[15px] text-ink-2"><span aria-hidden className={s.check}>✓</span><span>{p}</span></li>
-                    ))}
-                  </ul>
+      <section id={lang === 'fr' ? 'produit' : 'product'} aria-labelledby="produit-title" className={s.tour}>
+        <div className={s.container}>
+          <header className={s.tourIntro}>
+            <p className={s.eyebrow}>{w.tourEyebrow}</p>
+            <h2 id="produit-title" className={s.sectionTitle}>{w.tourTitle}</h2>
+            <p className={s.sectionIntro}>{w.tourLead}</p>
+          </header>
+          <div className={s.tourRows}>
+            {w.sections.map((section, index) => (
+              <article key={section.id} id={section.id} aria-labelledby={`${section.id}-title`} className={`${s.row} ${index % 2 ? s.rowFlip : ''}`}>
+                <div className={s.tourCopy}>
+                  <p className={s.eyebrow}>{section.eyebrow}</p>
+                  <h3 id={`${section.id}-title`}>{section.title}</h3>
+                  <p>{section.text}</p>
+                  <ul>{section.points.map((point) => <li key={point}>{point}</li>)}</ul>
                 </div>
-                <div className={s.picture}><TourPicture section={section} lang={lang} /></div>
+                <div className={`${s.picture} ${section.shot === 'kitchen' ? s.pictureNight : ''}`}>
+                  <TourPicture section={section} lang={lang} />
+                </div>
               </article>
             ))}
           </div>
-          <p className="mt-16 text-center text-[13px] text-ink-3">{w.demoNote}</p>
+          <p className={s.tourCaption}>{w.demoNote}</p>
         </div>
       </section>
     </>

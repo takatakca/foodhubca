@@ -6,6 +6,14 @@ Le repérage du kit Windows sur le poste existant est décrit dans [le guide du 
 
 — Codex · 2026-11-30
 
+## 2026-11-30 — De la vitrine au service en cuisine
+
+La vitrine FR/EN présente le produit, ses intégrations et les tarifs Clover. L’inscription enregistre les renseignements sur les marques et les plateformes et indique la prochaine étape. La page de connexion conserve les méthodes activées pour chaque installation. Dans la console, Aujourd’hui utilise le restaurant et la plateforme sélectionnés pour afficher la file de commandes et mener aux écrans de service.
+
+Les captures de la refonte proviennent d’une installation de démonstration avec un compte restreint et des commandes synthétiques. La revue de la branche `feat/merchant-service-experience` précède la fusion par le propriétaire et la publication Coolify. Après publication, comparer le SHA servi à la fusion approuvée. Les reçus des fournisseurs, les écrans physiques et la ligne commune relèvent toujours du [suivi marchand #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— Codex · 2026-11-30
+
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 
 Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.

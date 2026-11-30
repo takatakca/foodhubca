@@ -1,4 +1,5 @@
 - 2026-11-30 | Codex @ cloud | fix/android-merchant-signin-continuity → revue propriétaire | en revue | repérer le relais Windows et préserver la connexion Android | vérifier la version sur le relais identifié après revue
+- 2026-11-30 | Codex @ cloud | feat/merchant-service-experience → revue propriétaire | en revue | refonte du parcours marchand bilingue, de la vitrine au service en cuisine | fusion propriétaire puis vérification du SHA publié et du parcours marchand
 - 2026-11-30 | Codex @ cloud | feat/public-merchant-launch → #275 | en revue | actualiser les demandes propriétaire et indiquer si les courriels sont configurés | vérifier le suivi sur l’aperçu hébergé protégé. — signé : Codex @ cloud
 - 2026-11-30 | Codex @ cloud | feat/public-merchant-launch → #275 | en revue | consignes de réception par restaurant et visibilité du focus clavier sur les tarifs | vérifier l’aperçu hébergé puis la version publiée
 - 2026-11-30 | Codex @ cloud | feat/public-merchant-launch → #275 | en revue | conserver une seule demande après la perte d’une réponse du formulaire | vérifier la reprise avec deux serveurs, PostgreSQL et une boîte SMTP isolée. — signé : Codex @ cloud

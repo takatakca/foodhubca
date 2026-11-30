@@ -3,6 +3,7 @@ import { firstRunNeeded, safeNext } from '@/lib/foodhub/identity/otp';
 import { googleSignInEnabled } from '@/lib/foodhub/identity/google';
 import { getViewer } from '@/lib/foodhub/viewer';
 import { liveCloverApps } from '@/lib/foodhub/clover-apps';
+import { LEGAL_PATHS } from '@/lib/foodhub/legal';
 import { LoginView, type GoogleNotice } from './login-view';
 
 export const dynamic = 'force-dynamic';
@@ -17,7 +18,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const google = GOOGLE_NOTICES.has(q.google as GoogleNotice) ? (q.google as GoogleNotice) : null;
   return (
     <LoginView next={next} error={q.error ?? null} firstRun={firstRun} google={google}
-      googleEnabled={googleSignInEnabled()}
+      googleEnabled={googleSignInEnabled()} legalLinks={LEGAL_PATHS}
       recovery={Boolean(process.env.DASHBOARD_PASSWORD)} cloverApps={liveCloverApps()}
       needsKey={firstRun && process.env.NODE_ENV === 'production' && !process.env.FOODHUB_OWNER_EMAIL && !process.env.FOODHUB_OWNER_PHONE} />
   );

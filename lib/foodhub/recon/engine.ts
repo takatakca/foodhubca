@@ -15,7 +15,7 @@ import { getRepo, type Doc } from '../repo';
 import { SCREEN_ENTRY_PREFIX, screenEntryStoreRef } from '../screen-entry-id';
 import type { ChannelKey, ChannelStore, StoredOrder } from '../types';
 import { expectedPayout, getFees, planFor, type Expected, type FeeConfig } from './fees';
-import { headerSignature, isPlaceholder, lineId, parseStatement, statementStoreRef, type ColumnMapping, type FormatKey, type LineKind, type PayoutLine } from './statements';
+import { headerSignature, isPlaceholder, lineId, parseStatement, statementStoreRef, withoutYearZero, type ColumnMapping, type FormatKey, type LineKind, type ParsedStatement, type PayoutLine } from './statements';
 
 export const COL = { imports: 'payout_imports', lines: 'payout_lines', cases: 'recon_cases', deposits: 'payout_deposits', mappings: 'statement_mappings', approvals: 'ledger_approvals' } as const;
 const DAY = 86400_000;
@@ -35,6 +35,8 @@ export interface StatementImport {
   totalNet: number;
   periodFrom: string | null;
   periodTo: string | null;
+  /** Included in the imported net, but not attributable to any day. */
+  undatedLines?: number;
   /** `PERIOD_RULE` the period was worked out with (absent on imports saved before it). */
   periodRule?: number;
   importedBy: string;
@@ -47,6 +49,104 @@ export interface StatementImport {
 export type ImportOutcome =
   | { ok: true; import: StatementImport }
   | { ok: false; needsMapping: true; headers: string[]; sample: string[][]; mapping: ColumnMapping; format: FormatKey; channel: ChannelKey | null; message: string };
+
+type StatementRow = ParsedStatement['lines'][number];
+const FULL_UBER_WORKFLOW = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+function uberMovementId(line: StatementRow): string {
+  return lineId('uber_eats', { ...line, storeRef: null, uberStoreUuid: undefined,
+    orderRef: isPlaceholder(line.orderRef) ? null : line.orderRef, orderRef2: isPlaceholder(line.orderRef2) ? null : line.orderRef2,
+    payoutRef: isPlaceholder(line.payoutRef) ? null : line.payoutRef }, 0);
+}
+
+/** Older Payment Details imports lost the store name when the Store ID column was present but empty.
+ * A fee has no workflow. Restore its label only from its original, order-anchored statement with a
+ * complete row-for-row match, including the amounts ignored by the ordinary deduplication hash. */
+async function restoreUberStoreNames(parsed: ParsedStatement, archive: Doc<PayoutLine>[], fileName: string): Promise<Doc<PayoutLine>[]> {
+  const restorable = (row: StatementRow) => row.storeRef && !row.uberStoreUuid && !row.uberExternalStoreId;
+  if (!parsed.lines.some(row => restorable(row) && !FULL_UBER_WORKFLOW.test(row.orderRef ?? '')) ||
+      !parsed.lines.some(row => FULL_UBER_WORKFLOW.test(row.orderRef ?? '')) ||
+      !archive.some(doc => doc.data.channel === 'uber_eats' && !doc.data.storeRef && !doc.data.uberStoreUuid)) return archive;
+
+  const sourceRows = new Map(parsed.lines.map(row => [row.row, row]));
+  const reports = (await getRepo().listDocs<StatementImport>(COL.imports, { keys: ['uber_eats'] }))
+    .filter(({ data }) => data.format === parsed.format && data.fileName === fileName.slice(0, 120) && data.lines === parsed.lines.length && data.skipped === parsed.skipped);
+  const comparable = ['payoutDate', 'description', 'sales', 'tax', 'commission', 'commissionTax', 'promotions', 'adjustments', 'otherFees', 'hasBreakdown'] as const;
+  const originals = new Set<string>();
+  for (const report of reports) {
+    const documents = archive.filter(doc => doc.data.channel === 'uber_eats' && lineImportIds(doc.data).includes(report.id));
+    if (documents.length !== parsed.lines.length || new Set(documents.map(doc => doc.data.row)).size !== documents.length) continue;
+    if (documents.every(({data}) => {
+      const row = sourceRows.get(data.row);
+      return row && uberMovementId(row) === uberMovementId(data) && comparable.every(key => row[key] === data[key]) &&
+        (!data.storeRef || data.storeRef === row.storeRef) && (!data.uberStoreUuid || data.uberStoreUuid === row.uberStoreUuid);
+    })) originals.add(report.id);
+  }
+  if (!originals.size) return archive;
+  return archive.map(doc => {
+    const row = sourceRows.get(doc.data.row);
+    if (doc.data.channel !== 'uber_eats' || doc.data.storeRef || doc.data.uberStoreUuid || !row || !restorable(row) ||
+        !lineImportIds(doc.data).every(id => originals.has(id))) return doc;
+    return { ...doc, data: { ...doc.data, storeRef: row.storeRef } };
+  });
+}
+
+/** Join compatible legacy rows by a full order workflow before allocating per-store occurrence IDs.
+ * Scope changes based only on a short order code, fees or a store name need the original reports. */
+async function prepareUberHistory(incoming: StatementRow[], archive: Doc<PayoutLine>[]): Promise<Doc<PayoutLine>[]> {
+  const groups = new Map<string, { incoming: StatementRow[]; archive: Doc<PayoutLine>[] }>();
+  for (const line of incoming) {
+    const k = uberMovementId(line);
+    const group = groups.get(k) ?? { incoming: [], archive: [] };
+    group.incoming.push(line);
+    groups.set(k, group);
+  }
+  for (const doc of archive) {
+    if (doc.data.channel === 'uber_eats') groups.get(uberMovementId(doc.data))?.archive.push(doc);
+  }
+
+  // Treat active legacy IDs exactly as before. A display label may itself resemble a UUID.
+  const scope = (row: StatementRow) => JSON.stringify([row.uberStoreUuid ? 'uuid' : 'legacy', row.uberStoreUuid ?? statementStoreRef(row.storeRef)]);
+  const upgrades = new Map<string, Partial<PayoutLine>>();
+  for (const group of groups.values()) {
+    if (!group.archive.length) continue;
+    const saved = group.archive.map(doc => doc.data);
+    const savedScopes = new Set(saved.map(scope));
+    if (group.incoming.every(row => savedScopes.has(scope(row)))) continue;
+    const rows = [...saved, ...group.incoming];
+    const uuids = new Set(rows.flatMap(row => row.uberStoreUuid ? [row.uberStoreUuid] : []));
+    const legacyRefs = new Set(rows.filter(row => !row.uberStoreUuid).map(row => statementStoreRef(row.storeRef)));
+    // Different UUIDs or two different named stores are separate ordinary rows. Only a change
+    // in the kind of evidence (unidentified → named, or untyped → UUID) can overlap an archive.
+    if (!legacyRefs.size || (!uuids.size && !legacyRefs.has(''))) continue;
+    legacyRefs.delete('');
+    const [storeRef] = legacyRefs;
+    const fullWorkflow = FULL_UBER_WORKFLOW.test(group.incoming[0].orderRef ?? '');
+    const [uuid] = uuids;
+    if (fullWorkflow && (uuids.size === 1 || (!uuids.size && legacyRefs.size === 1))) {
+      // Update comparison copies only. A rejected upload must never alter rows in the memory repo.
+      const patch = uuid ? { uberStoreUuid: uuid } : { storeRef };
+      for (const doc of group.archive) {
+        if (!doc.data.uberStoreUuid && (uuid || !doc.data.storeRef)) upgrades.set(doc.id, patch);
+      }
+      for (const row of group.incoming) {
+        if (uuid) row.uberStoreUuid ??= uuid;
+        else row.storeRef ||= storeRef;
+      }
+      continue;
+    }
+
+    const ids = new Set(group.archive.flatMap(doc => lineImportIds(doc.data)));
+    const imports = await Promise.all([...ids].map(async id => (await getRepo().getDoc<StatementImport>(COL.imports, id))?.data.fileName || id));
+    const files = [...new Set(imports)].join(', ');
+    throw new Error(`Magasin Uber ambigu. Comparez les relevés d’origine associés (${files}). Dans Argent → Relevés, retirez uniquement les imports qui se chevauchent, puis réimportez leurs fichiers d’origine magasin par magasin. / Ambiguous Uber store. Compare the original statements for ${files}. In Money → Statements remove only the overlapping imports, then reimport the original files by store.`);
+  }
+  if (!upgrades.size) return archive;
+  return archive.map(doc => {
+    const patch = upgrades.get(doc.id);
+    return patch ? { ...doc, data: { ...doc.data, ...patch } } : doc;
+  });
+}
 
 export async function importStatement(input: { fileName: string; bytes: Uint8Array; channel?: ChannelKey | null; mapping?: ColumnMapping; actor: Actor; source?: StatementImport['source'] }): Promise<ImportOutcome> {
   const repo = getRepo();
@@ -80,6 +180,11 @@ export async function importStatement(input: { fileName: string; bytes: Uint8Arr
   if (!channel) throw new Error('Choose the platform for this statement.');
   if (parsed.format === 'generic') await repo.putDocs(COL.mappings, [{ id: `${sig}:${channel}`, at: nowIso(), data: { mapping: parsed.mapping, channel } }]);
 
+  let archive = (await repo.listDocs<PayoutLine>(COL.lines, {})).map(normalizeArchivedLine);
+  if (parsed.format === 'uber_payment_details') {
+    archive = await restoreUberStoreNames(parsed, archive, input.fileName);
+    archive = await prepareUberHistory(parsed.lines, archive);
+  }
   const importId = crypto.randomUUID();
   const occurrences = new Map<string, number>();
   const lines: PayoutLine[] = parsed.lines.map((l) => {
@@ -93,11 +198,11 @@ export async function importStatement(input: { fileName: string; bytes: Uint8Arr
   const occupiedIds = new Set<string>();
   const previousIds = new Map<string, Doc<PayoutLine>[]>();
   const previousPlaceholders = new Map<string, Doc<PayoutLine>[]>();
-  for (const d of await repo.listDocs<PayoutLine>(COL.lines, {})) {
+  for (const d of archive) {
     const incoming = incomingIds.get(d.id);
     if (incoming) occupiedIds.add(d.id);
     if (d.data.channel !== channel) continue;
-    if (incoming && statementStoreRef(d.data.storeRef) === statementStoreRef(incoming.storeRef)) {
+    if (incoming && lineId(channel, d.data, 0) === lineId(channel, incoming, 0)) {
       existing.set(d.id, d);
       continue;
     }
@@ -113,7 +218,10 @@ export async function importStatement(input: { fileName: string; bytes: Uint8Arr
   const docs = lines.map((l): Doc<PayoutLine> => {
     // Older hashes did not include the store. Reuse only an equivalent row in this store's own occurrence group.
     const match = existing.get(l.id) ?? previousIds.get(lineId(channel, l, 0))?.pop();
-    if (match) return { ...match, data: { ...match.data, importIds: [...lineImportIds(match.data), importId] } };
+    if (match) return { ...match, data: { ...match.data,
+      ...(l.uberStoreUuid && { uberStoreUuid: l.uberStoreUuid, storeRef: l.storeRef || match.data.storeRef }),
+      ...(l.uberExternalStoreId && { uberExternalStoreId: l.uberExternalStoreId }),
+      importIds: [...lineImportIds(match.data), importId] } };
 
     // Clean values such as DoorDash's "NULL" merchant delivery IDs in place, retaining each import and the stored id.
     const previous = previousPlaceholders.get(sameRow(l))?.pop();
@@ -124,10 +232,10 @@ export async function importStatement(input: { fileName: string; bytes: Uint8Arr
     return { id, key: refKey(l.orderRef) ?? refKey(l.orderRef2), at: lineAt(l), data: { ...l, id, importId: importIds[0], importIds } };
   });
   await repo.putDocs(COL.lines, docs);
-  const { periodFrom, periodTo } = statementPeriod(lines);
+  const dates = statementDates(lines);
   const record: StatementImport = {
     id: importId, channel, fileName: input.fileName.slice(0, 120), format: parsed.format, rows: parsed.lines.length + parsed.skipped, lines: lines.length, newLines,
-    skipped: parsed.skipped, totalNet: r2(lines.reduce((s, l) => s + l.net, 0)), periodFrom, periodTo, periodRule: PERIOD_RULE,
+    skipped: parsed.skipped, totalNet: r2(lines.reduce((s, l) => s + l.net, 0)), ...dates, periodRule: PERIOD_RULE,
     importedBy: input.actor.name, importedAt: nowIso(), source: input.source ?? 'upload',
   };
   await repo.putDocs(COL.imports, [{ id: importId, at: record.importedAt, key: channel, data: record }]);
@@ -137,11 +245,13 @@ export async function importStatement(input: { fileName: string; bytes: Uint8Arr
 }
 
 /** Version of the `statementPeriod` rule an import's period was worked out with; imports saved by an older rule are redone from their lines. */
-export const PERIOD_RULE = 2;
+export const PERIOD_RULE = 3;
 /** Rows dated by an older order (or not by an order at all): they never stretch a statement's period. */
 const BACKDATED: LineKind[] = ['refund', 'adjustment', 'error_charge', 'other'];
 /** A credit or debit about an older order that reads as an order row: Uber's "Refund Disputed" (money back for a refund the restaurant disputed). */
 const CORRECTION = /refund|disput/i;
+
+type StatementDatesRow = Pick<PayoutLine, 'kind' | 'orderDate' | 'payoutDate' | 'description'>;
 
 /**
  * Days a statement covers (an order is only "missing" on a day the statement lists): from the earliest to the latest date
@@ -150,12 +260,32 @@ const CORRECTION = /refund|disput/i;
  * credits carry the date of an older order: neither stretches the period over days whose statement was never imported.
  * A statement whose rows have no order date (net-only payout lines) covers its payout dates; one with only charges covers no day.
  */
-export function statementPeriod(lines: Array<Pick<PayoutLine, 'kind' | 'orderDate' | 'payoutDate' | 'description'>>): { periodFrom: string | null; periodTo: string | null } {
-  const d10 = (v: string | null) => (v ? v.slice(0, 10) : null);
-  const own = lines.filter((l) => !BACKDATED.includes(l.kind) && !CORRECTION.test(l.description ?? ''));
-  const orderDays = (own.map((l) => d10(l.orderDate)).filter(Boolean) as string[]).sort();
-  const days = orderDays.length ? orderDays : (own.map((l) => d10(l.payoutDate)).filter(Boolean) as string[]).sort();
-  return { periodFrom: days[0] ?? null, periodTo: days[days.length - 1] ?? null };
+function statementDates(lines: StatementDatesRow[]) {
+  let orderFrom: string | null = null;
+  let orderTo: string | null = null;
+  let payoutFrom: string | null = null;
+  let payoutTo: string | null = null;
+  let undatedLines = 0;
+  for (const line of lines) {
+    const order = withoutYearZero(line.orderDate)?.slice(0, 10);
+    const payout = withoutYearZero(line.payoutDate)?.slice(0, 10);
+    if (!order && !payout) undatedLines++;
+    if (BACKDATED.includes(line.kind) || CORRECTION.test(line.description ?? '')) continue;
+    if (order) {
+      if (!orderFrom || order < orderFrom) orderFrom = order;
+      if (!orderTo || order > orderTo) orderTo = order;
+    }
+    if (payout) {
+      if (!payoutFrom || payout < payoutFrom) payoutFrom = payout;
+      if (!payoutTo || payout > payoutTo) payoutTo = payout;
+    }
+  }
+  return { periodFrom: orderFrom ?? payoutFrom, periodTo: orderTo ?? payoutTo, undatedLines };
+}
+
+export function statementPeriod(lines: StatementDatesRow[]): { periodFrom: string | null; periodTo: string | null } {
+  const { periodFrom, periodTo } = statementDates(lines);
+  return { periodFrom, periodTo };
 }
 
 /** Compatibility key for rows stored before placeholder references were read as empty. */
@@ -163,7 +293,8 @@ function sameRow(l: PayoutLine): string {
   const a = refKey(l.orderRef);
   const b = refKey(l.orderRef2);
   const description = a || b ? '' : (l.description ?? '').split(' — ').filter((part) => !isPlaceholder(part)).join(' — ');
-  return JSON.stringify([a, b, statementStoreRef(l.storeRef), l.net.toFixed(2), l.orderDate, isPlaceholder(l.payoutRef) ? null : l.payoutRef, description]);
+  return JSON.stringify([a, b, l.uberStoreUuid ? ['uber-store-uuid', l.uberStoreUuid] : statementStoreRef(l.storeRef), l.net.toFixed(2), l.orderDate, isPlaceholder(l.payoutRef) ? null : l.payoutRef, description,
+    l.channel === 'uber_eats' && !a && !b && !l.orderDate ? l.payoutDate : null]);
 }
 
 /** Imports a line belongs to (older lines only know their first import). */
@@ -195,6 +326,15 @@ export function refKey(ref: string | null | undefined): string | null {
 function lineAt(l: Pick<PayoutLine, 'orderDate' | 'payoutDate'>) {
   const d = l.orderDate ?? l.payoutDate;
   return d ? new Date(d.length === 10 ? `${d}T12:00:00Z` : d).toISOString() : nowIso();
+}
+
+/** Keep the row ID and import links even when its formerly accepted sentinel date is repaired on reimport. */
+function normalizeArchivedLine(doc: Doc<PayoutLine>): Doc<PayoutLine> {
+  const orderDate = withoutYearZero(doc.data.orderDate);
+  const payoutDate = withoutYearZero(doc.data.payoutDate);
+  if (orderDate === doc.data.orderDate && payoutDate === doc.data.payoutDate) return doc;
+  const data = { ...doc.data, orderDate, payoutDate };
+  return { ...doc, data, at: lineAt(data) };
 }
 
 // ---------------------------------------------------------------- reconcile
@@ -235,7 +375,7 @@ export interface OrderRecon {
   caseStatus: CaseStatus | null;
 }
 
-export interface UnmatchedLine { id: string; channel: ChannelKey; ref: string | null; alternateRef?: string | null; storeRef?: string | null; kind: string; description: string; orderDate: string | null; payoutDate: string | null; net: number }
+export interface UnmatchedLine { id: string; channel: ChannelKey; ref: string | null; alternateRef?: string | null; storeRef?: string | null; storeUuid?: string; kind: string; description: string; orderDate: string | null; payoutDate: string | null; net: number }
 
 export interface ChannelSummary {
   channel: ChannelKey;
@@ -268,7 +408,7 @@ export interface ReconResult {
 export async function listImports(): Promise<Doc<StatementImport>[]> {
   const repo = getRepo();
   const docs = await repo.listDocs<StatementImport>(COL.imports, {});
-  const stale = docs.filter((d) => d.data.periodRule !== PERIOD_RULE);
+  const stale = docs.filter((d) => d.data.periodRule !== PERIOD_RULE || d.data.undatedLines === undefined);
   if (stale.length) {
     // Imports saved by an older rule (period stretched to the last payout date or to a dispute credit's older order) are
     // worked out again, once, from their own lines: a stretched period calls orders "missing" that the next statement holds.
@@ -280,7 +420,7 @@ export async function listImports(): Promise<Doc<StatementImport>[]> {
     const fixed: Doc<StatementImport>[] = [];
     const removed = new Set<string>();
     for (const d of stale) {
-      d.data = { ...d.data, ...statementPeriod(byImport.get(d.id) ?? []), periodRule: PERIOD_RULE };
+      d.data = { ...d.data, ...statementDates(byImport.get(d.id) ?? []), periodRule: PERIOD_RULE };
       if (await repo.getDoc(COL.imports, d.id)) fixed.push(d); else removed.add(d.id); // never brings back a statement removed meanwhile
     }
     if (fixed.length) await repo.putDocs(COL.imports, fixed);
@@ -313,6 +453,7 @@ function localOrderKey(order: StoredOrder): boolean {
 function matchPayoutLines(lines: PayoutLine[], orders: StoredOrder[], stores: ChannelStore[], complete: boolean) {
   const key = (channel: ChannelKey, ref: string) => `${channel}|${ref}`;
   const storeAliases = new Map<string, Set<string>>();
+  const uberMerchantStores = new Map<string, Set<string>>();
   const recordAliases = (channel: ChannelKey, storeId: string, refs: (string | null | undefined)[]) => {
     const canonical = refKey(storeId);
     if (!canonical || canonical.startsWith('clover:')) return;
@@ -344,6 +485,19 @@ function matchPayoutLines(lines: PayoutLine[], orders: StoredOrder[], stores: Ch
   };
   for (const order of orders) {
     if (order.status === 'new') continue;
+    if (order.channel === 'uber_eats' && !localOrderKey(order)) {
+      const raw = order.raw as { store?: { id?: unknown; merchant_store_id?: unknown } } | null;
+      const canonical = refKey(order.channelStoreId);
+      const merchantId = raw?.store?.merchant_store_id;
+      if (canonical && typeof raw?.store?.id === 'string' && refKey(raw.store.id) === canonical && typeof merchantId === 'string') {
+        const alias = refKey(merchantId);
+        if (alias) {
+          const group = uberMerchantStores.get(alias) ?? new Set<string>();
+          group.add(canonical);
+          uberMerchantStores.set(alias, group);
+        }
+      }
+    }
     if (!order.channelStoreId.startsWith(RELAY_STORE_PREFIX)) recordAliases(order.channel, order.channelStoreId, [order.channelStoreId]);
     const full = refKey(order.externalOrderId);
     if (full && wanted.has(key(order.channel, full))) indexOrder(fullOrders, key(order.channel, full), order);
@@ -353,6 +507,18 @@ function matchPayoutLines(lines: PayoutLine[], orders: StoredOrder[], stores: Ch
     }
   }
 
+  // A known canonical UUID constrains both full-workflow and short-code matches, even if
+  // the catalog has not seen that UUID. A merchant ID can only corroborate an existing alias.
+  function eligibleStores(line: PayoutLine, legacyRef: string | null): Set<string> | undefined {
+    const external = refKey(line.uberExternalStoreId);
+    const externalAliases = external ? uberMerchantStores.get(external) : undefined;
+    if (!line.uberStoreUuid) {
+      if (external) return externalAliases;
+      return legacyRef ? storeAliases.get(key(line.channel, legacyRef)) : undefined;
+    }
+    if (externalAliases && (externalAliases.size !== 1 || !externalAliases.has(line.uberStoreUuid))) return new Set();
+    return new Set([line.uberStoreUuid]);
+  }
   const assigned = new Map<string, PayoutLine[]>();
   const known = new Set<string>();
   const held = new Set<string>();
@@ -378,8 +544,8 @@ function matchPayoutLines(lines: PayoutLine[], orders: StoredOrder[], stores: Ch
     if (platformOrders.length !== 1) { hold(full); continue; }
     const [order] = platformOrders;
     const canonical = refKey(order.channelStoreId);
-    const aliases = storeRef ? storeAliases.get(key(line.channel, storeRef)) : undefined;
-    if (aliases && (!canonical || !aliases.has(canonical))) { hold(platformOrders); continue; }
+    const aliases = eligibleStores(line, storeRef);
+    if (aliases && (!canonical || !aliases.has(canonical) || (line.uberExternalStoreId && aliases.size !== 1))) { hold(platformOrders); continue; }
     attach(order, line);
     known.add(line.id);
   }
@@ -389,14 +555,14 @@ function matchPayoutLines(lines: PayoutLine[], orders: StoredOrder[], stores: Ch
     const day = line.orderDate ? Date.parse(`${line.orderDate.slice(0, 10)}T00:00:00Z`) : NaN;
     if (!Number.isFinite(day)) continue;
     const days = [day - DAY, day, day + DAY].map((at) => new Date(at).toISOString().slice(0, 10));
-    const aliases = storeRef ? storeAliases.get(key(line.channel, storeRef)) : undefined;
+    const aliases = eligibleStores(line, storeRef);
     const possible = new Set<StoredOrder>();
     const candidates = new Set<StoredOrder>();
     for (const ref of keys) for (const date of days) for (const order of shortOrders.get(`${ref}|${date}`) ?? []) {
       const canonical = refKey(order.channelStoreId);
       if (aliases && (!canonical || !aliases.has(canonical))) continue;
       possible.add(order);
-      if (aliases || !storeRef || refKey(order.brandName) === storeRef) candidates.add(order);
+      if (aliases || !storeRef || (!line.uberExternalStoreId && refKey(order.brandName) === storeRef)) candidates.add(order);
     }
     if (!complete || candidates.size !== 1 || (aliases && aliases.size !== 1)) { hold(candidates.size ? candidates : possible); continue; }
     const [order] = candidates;
@@ -419,7 +585,11 @@ export async function reconcile(q: { from: string; to: string; channels?: Channe
     getFees(),
     repo.listOrders({ since: q.from, until: q.to, limit: 50_000, locationCodes: q.locationCodes }),
     repo.listOrders({ since: new Date(fromMs - 60 * DAY).toISOString(), until: new Date(toMs + 30 * DAY).toISOString(), limit: WIDE_ORDER_LIMIT }),
-    repo.listDocs<PayoutLine>(COL.lines, { since: new Date(fromMs - 60 * DAY).toISOString(), until: new Date(toMs + 120 * DAY).toISOString() }),
+    Promise.all([
+      repo.listDocs<PayoutLine>(COL.lines, { since: new Date(fromMs - 60 * DAY).toISOString(), until: new Date(toMs + 120 * DAY).toISOString() }),
+      // Before the sentinel was recognized, the sort key used the undated order's year 0000.
+      repo.listDocs<PayoutLine>(COL.lines, { until: '0001-01-01T00:00:00.000Z' }),
+    ]).then(([recent, historic]) => [...recent, ...historic].map(normalizeArchivedLine)),
     coverage(),
     repo.listStores(),
     repo.listDocs<ReconCase>(COL.cases, {}),
@@ -474,7 +644,7 @@ export async function reconcile(q: { from: string; to: string; channels?: Channe
 
   // A match outside the displayed range stays known. Conflicting or ambiguous evidence stays unmatched.
   const fromD = localDate(fromMs); const toD = localDate(toMs - 1);
-  const inRange = (l: PayoutLine) => { const d = (l.orderDate ?? l.payoutDate)?.slice(0, 10); return !d || (d >= fromD && d <= toD); };
+  const inRange = (l: PayoutLine) => { const d = (l.orderDate ?? l.payoutDate)?.slice(0, 10); return Boolean(d && d >= fromD && d <= toD); };
   const unmatched: UnmatchedLine[] = []; const other: UnmatchedLine[] = [];
   for (const l of lines) {
     if (restaurantScoped || known.has(l.id) || !inRange(l)) continue;
@@ -482,6 +652,7 @@ export async function reconcile(q: { from: string; to: string; channels?: Channe
     const alternate = refKey(l.orderRef2);
     const view: UnmatchedLine = { id: l.id, channel: l.channel, ref: primary ? l.orderRef : alternate ? l.orderRef2 : null,
       alternateRef: primary && alternate && primary !== alternate ? l.orderRef2 : null, storeRef: refKey(l.storeRef) ? l.storeRef : null,
+      ...(l.uberStoreUuid && { storeUuid: l.uberStoreUuid }),
       kind: l.kind, description: l.description, orderDate: l.orderDate, payoutDate: l.payoutDate, net: l.net };
     if (!view.ref) other.push(view);
     else if (l.kind === 'order' || l.kind === 'refund' || l.kind === 'adjustment' || l.kind === 'error_charge') unmatched.push(view);
@@ -690,7 +861,7 @@ export interface PayoutBatch {
 export async function payoutBatches(q: { from: string; to: string; channels?: ChannelKey[] }): Promise<PayoutBatch[]> {
   const repo = getRepo();
   const fromD = localDate(Date.parse(q.from)); const toD = localDate(Date.parse(q.to) - 1);
-  const lines = (await repo.listDocs<PayoutLine>(COL.lines, {})).map((d) => d.data)
+  const lines = (await repo.listDocs<PayoutLine>(COL.lines, {})).map((d) => normalizeArchivedLine(d).data)
     .filter((l) => (!q.channels?.length || q.channels.includes(l.channel)))
     .filter((l) => { const d = (l.payoutDate ?? l.orderDate ?? '').slice(0, 10); return d >= fromD && d <= toD; });
   const deposits = new Map((await repo.listDocs<PayoutBatch['deposit'] & { key: string }>(COL.deposits, {})).map((d) => [d.id, d.data]));

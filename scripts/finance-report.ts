@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dedupe, disputeRows, finalize, heldFromData, matchBank, payoutRecords, type HeldRow, type Params } from '../lib/foodhub/finance/analysis';
+import { dedupe, dedupeFinanceLines, disputeRows, finalize, heldFromData, matchBank, payoutRecords, type HeldRow, type Params } from '../lib/foodhub/finance/analysis';
 import { DEFAULT_RULES, EXPORTS_CHECKLIST } from '../lib/foodhub/finance/defaults';
 import { parseFinanceFile, type ParsedFile } from '../lib/foodhub/finance/formats';
 import { PLATFORM_LABEL, r2, type FinanceLine, type Platform } from '../lib/foodhub/finance/model';
@@ -120,7 +120,7 @@ const finLocations = [...locations, { code: 'SAINT_LEONARD', address_line_1: '58
 const stores: StoreEntry[] = existsSync(path.join(DIR, 'store-map.csv')) ? parseStoreMap(readFileSync(path.join(DIR, 'store-map.csv'), 'utf8')) : [];
 const resolver = new StoreResolver(stores, brands, finLocations);
 
-const { kept: rawLines, duplicates } = dedupe(files.flatMap((f) => f.lines));
+const { kept: rawLines, duplicates } = dedupeFinanceLines(files.map((f) => f.lines));
 const { kept: bank, duplicates: bankDup } = dedupe(files.flatMap((f) => f.bank));
 resolver.apply(rawLines);
 const lines: FinanceLine[] = finalize(rawLines);

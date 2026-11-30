@@ -185,7 +185,13 @@ function StatementList({ rows, empty }: { rows: Unmatched[]; empty: string }) {
       <thead><tr><Th>{t('Plateforme', 'Platform')}</Th><Th>{t('Date commande', 'Order date')}</Th><Th>{t('Date paiement', 'Payout date')}</Th><Th>{t('Magasin du relevé', 'Statement store')}</Th><Th>{t('Références du relevé', 'Statement references')}</Th><Th>{t('Type', 'Type')}</Th><Th>{t('Description', 'Description')}</Th><Th align="right">{t('Montant', 'Amount')}</Th></tr></thead>
       <tbody>
         {rows.map((l) => (
-          <Tr key={l.id}><Td><PlatformTag channel={l.channel} /></Td><Td className="text-ink-3">{l.orderDate ? dayOf(l.orderDate, loc) : '—'}</Td><Td className="text-ink-3">{l.payoutDate ? dayOf(l.payoutDate, loc) : '—'}</Td><Td className="max-w-48 break-all">{l.storeRef ?? '—'}</Td>
+          <Tr key={l.id}><Td><PlatformTag channel={l.channel} /></Td><Td className="text-ink-3">{l.orderDate ? dayOf(l.orderDate, loc) : '—'}</Td><Td className="text-ink-3">{l.payoutDate ? dayOf(l.payoutDate, loc) : '—'}</Td><Td className="max-w-52 [overflow-wrap:anywhere]">
+              {l.storeRef && l.storeRef.toLowerCase() !== l.storeUuid?.toLowerCase() ? l.storeRef : (!l.storeUuid && '—')}
+              {l.storeUuid && <div className="text-xs text-ink-2">
+                <span>{t('UUID du magasin Uber', 'Uber store UUID')}</span>{' '}
+                <span className="font-mono">{l.storeUuid}</span>
+              </div>}
+            </Td>
             <Td className="max-w-64 break-all font-mono text-xs"><div>{l.ref ?? '—'}</div>{l.alternateRef && <div>{l.alternateRef}</div>}</Td><Td>{kind(l.kind)}</Td><Td className="max-w-80 text-ink-2">{l.description || '—'}</Td><Td align="right" className={l.net < 0 ? 'text-stop' : ''}>{signed(l.net, loc)}</Td></Tr>
         ))}
         {rows.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-sm text-ink-3">{empty}</td></tr>}

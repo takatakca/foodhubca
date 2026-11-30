@@ -40,9 +40,20 @@ export function storeMapCsv(entries: StoreEntry[]): string {
 
 export interface Resolved { brand: string; location: string; kitchen: string; mappedBy: FinanceLine['mappedBy'] }
 
+// Two accounts may reuse a public name or an eight-character prefix. Keep the ambiguity visible.
+function indexStore(index: Map<string, StoreEntry | null>, key: string, entry: StoreEntry) {
+  const previous = index.get(key);
+  if (entry.platform === 'uber_eats' && previous !== undefined &&
+      (!previous || previous.storeId.toLowerCase() !== entry.storeId.toLowerCase() || previous.location !== entry.location || previous.brand !== entry.brand)) {
+    index.set(key, null);
+  } else {
+    index.set(key, entry);
+  }
+}
+
 export class StoreResolver {
-  private byId = new Map<string, StoreEntry>();
-  private byName = new Map<string, StoreEntry>();
+  private byId = new Map<string, StoreEntry | null>();
+  private byName = new Map<string, StoreEntry | null>();
   readonly unknown = new Map<string, { platform: Platform; storeId: string; storeName: string; lines: number }>();
   private entries: StoreEntry[];
   private brands: string[];
@@ -52,21 +63,31 @@ export class StoreResolver {
   constructor(entries: StoreEntry[], brands: string[], locations: LocationRef[]) {
     this.entries = entries; this.brands = brands; this.locations = locations;
     for (const e of entries) {
-      if (e.storeId) this.byId.set(`${e.platform}|${e.storeId.toLowerCase()}`, e);
+      if (e.storeId) indexStore(this.byId, `${e.platform}|${e.storeId.toLowerCase()}`, e);
       // Uber store UUIDs are often printed by their first 8 characters (payout lists).
-      if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(e.storeId)) this.byId.set(`${e.platform}|${e.storeId.slice(0, 8).toLowerCase()}`, e);
-      if (e.storeName) this.byName.set(`${e.platform}|${normName(e.storeName)}`, e);
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(e.storeId)) indexStore(this.byId, `${e.platform}|${e.storeId.slice(0, 8).toLowerCase()}`, e);
+      if (e.storeName) indexStore(this.byName, `${e.platform}|${normName(e.storeName)}`, e);
     }
   }
 
-  resolve(platform: Platform, storeId: string, storeName: string): Resolved {
-    const hit = (storeId && this.byId.get(`${platform}|${storeId.toLowerCase()}`)) || (storeName && this.byName.get(`${platform}|${normName(storeName)}`))
-      || (platform === 'clover' ? this.entries.find((e) => e.platform === 'clover') : undefined);
+  resolve(platform: Platform, storeId: string, storeName: string, storeUuid?: string): Resolved {
+    const ref = storeUuid || storeId;
+    const idHit = ref ? this.byId.get(`${platform}|${ref.toLowerCase()}`) : undefined;
+    const nameHit = storeName ? this.byName.get(`${platform}|${normName(storeName)}`) : undefined;
+    // An explicit Uber UUID cannot borrow another store's matching name or merchant-supplied ID.
+    const merchant = storeUuid && storeId ? this.byId.get(`${platform}|${storeId.toLowerCase()}`) : undefined;
+    const merchantDisagrees = merchant && merchant.storeId.toLowerCase() === storeId.toLowerCase() && idHit &&
+      (merchant.location !== idHit.location || merchant.brand !== idHit.brand);
+    const exact = storeUuid && (idHit?.storeId.toLowerCase() !== storeUuid.toLowerCase() || merchantDisagrees) ? undefined : idHit;
+    const conflicting = platform === 'uber_eats' &&
+      (idHit === null || nameHit === null || Boolean(storeUuid));
+    const fallback = conflicting ? undefined : nameHit || (platform === 'clover' ? this.entries.find((e) => e.platform === 'clover') : undefined);
+    const hit = exact || fallback;
     if (hit) return { brand: hit.brand, location: hit.location, kitchen: KITCHEN_OF[hit.location] ?? '', mappedBy: 'map' };
-    const k = `${platform}|${storeId}|${storeName}`;
-    if (!storeName && !storeId) return { brand: '', location: '', kitchen: '', mappedBy: 'none' };
-    const s = matchBrandLocation(storeName || storeId, '', this.brands, this.locations);
-    const u = this.unknown.get(k) ?? { platform, storeId, storeName, lines: 0 };
+    const k = `${platform}|${ref}|${storeName}`;
+    if (!storeName && !ref) return { brand: '', location: '', kitchen: '', mappedBy: 'none' };
+    const s = conflicting ? {} : matchBrandLocation(storeName || ref, '', this.brands, this.locations);
+    const u = this.unknown.get(k) ?? { platform, storeId: ref, storeName, lines: 0 };
     u.lines++; this.unknown.set(k, u);
     const location = s.suggestedLocation ?? '';
     return { brand: s.suggestedBrand ?? '', location, kitchen: KITCHEN_OF[location] ?? '', mappedBy: s.suggestedBrand || location ? 'name' : 'none' };
@@ -74,7 +95,7 @@ export class StoreResolver {
 
   apply(lines: FinanceLine[]): void {
     for (const l of lines) {
-      const r = this.resolve(l.platform, l.storeId, l.storeName);
+      const r = this.resolve(l.platform, l.storeId, l.storeName, l.storeUuid);
       l.brand = r.brand || (l.platform === 'clover' ? 'On2GO (Clover, all brands)' : '(unmapped store)');
       l.location = r.location || '(unknown)';
       l.kitchen = r.kitchen || '(unknown)';

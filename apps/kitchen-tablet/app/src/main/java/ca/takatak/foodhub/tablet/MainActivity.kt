@@ -54,14 +54,26 @@ class MainActivity : Activity() {
             ui.postDelayed(this, 500)
         }
     }
-    private var retryHttpUrl: String? = null
+    private sealed interface PageRetry {
+        data object Transport : PageRetry
+        data class HttpGet(val url: String, val kitchenUrl: String) : PageRetry
+    }
+
+    private var pageRetry: PageRetry? = null
+    private var resumed = false
     private val retryLoad = Runnable {
-        val target = retryHttpUrl
-        retryHttpUrl = null
-        if (target != null) {
-            if (trusted(target) != null) web.loadUrl(target)
-        } else if (web.url.isNullOrBlank()) web.loadUrl(prefs.kitchenUrl)
-        else web.reload()
+        val retry = pageRetry ?: return@Runnable
+        if (retry is PageRetry.HttpGet && !resumed) return@Runnable
+        clearRetryLoad()
+        if (prefs.kitchenUrl != loadedUrl) return@Runnable
+        when (retry) {
+            is PageRetry.HttpGet -> {
+                if (retry.kitchenUrl == prefs.kitchenUrl && trusted(retry.url) != null) web.loadUrl(retry.url)
+            }
+            PageRetry.Transport -> {
+                if (web.url.isNullOrBlank()) web.loadUrl(prefs.kitchenUrl) else web.reload()
+            }
+        }
     }
     private var mainFrameFailed = false
 
@@ -89,7 +101,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(24), dp(24), dp(24), dp(24))
             visibility = View.GONE
-            setOnClickListener { ui.removeCallbacks(retryLoad); retryLoad.run() }
+            setOnClickListener { retryLoad.run() }
         }
         root.addView(offline, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
@@ -124,13 +136,17 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         hideSystemBars()
         if (prefs.kitchenUrl != loadedUrl) loadKitchen() // changed in Settings
+        else if (pageRetry is PageRetry.HttpGet) scheduleRetryLoad()
         OrderWatchService.start(this)
         ui.post(bannerTick)
     }
 
     override fun onPause() {
+        resumed = false
+        if (pageRetry is PageRetry.HttpGet) ui.removeCallbacks(retryLoad)
         ui.removeCallbacks(bannerTick)
         CookieManager.getInstance().flush()
         super.onPause()
@@ -150,7 +166,10 @@ class MainActivity : Activity() {
 
     @Deprecated("Back goes back in the kitchen pages; it never closes the kitchen screen.")
     override fun onBackPressed() {
-        if (web.canGoBack()) web.goBack()
+        if (web.canGoBack()) {
+            clearRetryLoad()
+            web.goBack()
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -226,9 +245,11 @@ class MainActivity : Activity() {
                 val status = errorResponse.statusCode
                 if (status != 500 && status !in 502..504) return
                 val url = request.url.toString()
+                val kitchenUrl = loadedUrl ?: return
                 if (!request.isForMainFrame || request.method != "GET" || trusted(url) == null) return
+                if (kitchenUrl != prefs.kitchenUrl) return
                 mainFrameFailed = true
-                showOffline("HTTP $status", url)
+                showOffline("HTTP $status", PageRetry.HttpGet(url, kitchenUrl))
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -242,15 +263,20 @@ class MainActivity : Activity() {
 
     private fun clearRetryLoad() {
         ui.removeCallbacks(retryLoad)
-        retryHttpUrl = null
+        pageRetry = null
     }
 
-    private fun showOffline(detail: String, retryUrl: String? = null) {
+    private fun scheduleRetryLoad() {
+        ui.removeCallbacks(retryLoad)
+        if (pageRetry is PageRetry.HttpGet && !resumed) return
+        ui.postDelayed(retryLoad, 10_000)
+    }
+
+    private fun showOffline(detail: String, retry: PageRetry = PageRetry.Transport) {
         offline.text = getString(R.string.offline, detail)
         offline.visibility = View.VISIBLE
-        clearRetryLoad()
-        retryHttpUrl = retryUrl
-        ui.postDelayed(retryLoad, 10_000)
+        pageRetry = retry
+        scheduleRetryLoad()
     }
 
     private fun trusted(url: String?): String? {

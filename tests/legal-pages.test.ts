@@ -143,6 +143,28 @@ describe('privacy policy (FR then EN)', () => {
 });
 
 describe('terms and support', () => {
+  it('distinguishes the Clover test response from the kitchen ticket and the provider payout in both languages', () => {
+    const { fr, en } = halves(SupportPage);
+    for (const line of [
+      'Le résultat d’impression reflète la réponse de Clover à la demande.',
+      'Vérifiez que le ticket papier sort de l’imprimante de cuisine de la succursale et que la commande TEST est marquée « Payée » dans Clover.',
+      'sur votre caisse Clover, indépendamment de vos comptes de livraison.',
+      'suivez-la sur la tablette de la plateforme concernée en attendant notre réponse.',
+      'demande l’impression du billet de cuisine',
+      'Pour vérifier le versement, consultez votre portail marchand sur cette plateforme.',
+    ]) expect(fr).toContain(line);
+    for (const line of [
+      'The print result reflects Clover’s response to the request.',
+      'Check that the paper ticket comes out of that location’s kitchen printer and that the TEST order shows as paid in Clover.',
+      'on your Clover register independently of your delivery platform accounts.',
+      'follow the order on the platform’s tablet while you wait for our answer.',
+      'requests a kitchen ticket print',
+      'To check the payout, use your merchant portal on that platform.',
+    ]) expect(en).toContain(line);
+    expect(fr).not.toContain('s’imprime à la cuisine et se ferme payée');
+    expect(en).not.toContain('prints in the kitchen and closes as paid');
+  });
+
   it('terms §6 and the support FAQ: 14-day trial, then CAD $50 per month per app, billed only through Clover', () => {
     const t = halves(TermsPage);
     const s = halves(SupportPage);

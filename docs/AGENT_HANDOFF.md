@@ -1,3 +1,25 @@
+## 2026-11-30 — Actualiser les demandes dans la file propriétaire
+
+Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.
+
+La route d’actualisation lit les dossiers et les deux indicateurs de configuration. Le premier enregistrement de la demande reste le seul déclencheur des avis. Après la revue de la PR #275, vérifier l’aperçu hébergé protégé puis le suivi avec une boîte autorisée.
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Vérifier le jumelage, le ticket et le parcours clavier avant publication
+
+La PR #275 précise le rôle de la tablette de la plateforme avant la mise en service et en cas de commande manquante. Les consignes publiques FR/EN demandent de vérifier la caisse, l’écran et le billet de la cuisine prévue. L’en-tête des pages publiques laisse aussi voir le contrôle atteint avec Maj+Tab, même lorsque la navigation occupe plusieurs lignes. Après revue, vérifier ces parcours et l’inscription sur l’aperçu hébergé protégé. Le rapprochement des comptes, la réception sur appareils et les appels restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+## 2026-11-30 — Reprise d’une demande d’inscription
+
+Un essai Chromium sur PostgreSQL a reproduit le défaut de la réponse perdue. La première tentative était enregistrée et ses courriels acceptés. Le clic sur « Réessayer » créait alors un second dossier. La PR #275 réutilise maintenant un identifiant de demande et effectue une insertion atomique. Une reprise identique conserve les notes et le statut déjà saisis par le propriétaire. Le circuit ON2GO et les formulaires plus anciens gardent leur contrat. [Essai du suivi propriétaire](https://github.com/takatakca/foodhubca/pull/275#issuecomment-7275627602)
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-29 — Public merchant signup
+
+The French and English Food Hub landing and pricing pages link to a merchant signup form. Submissions enter the existing owner-only restaurant lead queue. A Food Hub signup requires durable storage in production. The public form confirms receipt of an application. Keep marketplace publication and provider activation behind the existing approval process. After the owner releases the change, check the exact deployed SHA, both locale routes and the approved merchant follow-up path. Physical order, screen and provider proof is tracked in [issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

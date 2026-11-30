@@ -1,3 +1,11 @@
+## 2026-11-30 — Notifications Clover Online pendant une lecture de catalogue incomplète
+
+Les notifications de commande réutilisent le contrôle du rattrapage périodique. Si un type de commande ou un moyen de paiement dépend d’un catalogue Clover illisible, la notification laisse cette commande en attente et poursuit le traitement des autres commandes. La prochaine notification peut relire la commande. Le rattrapage périodique conserve sa position jusqu’à la reprise. Une commande déjà reconnue comme créée par Food Hub ou issue d’une plateforme garde cette attribution. Les libellés déjà présents dans le détail permettent de poursuivre.
+
+Sur la base de #289, deux simulations reproduisent une commande web ignorée malgré le retour du catalogue, puis une commande de plateforme classée à tort comme commande web. Les essais couvrent aussi le traitement d’une autre commande de la même notification, les répétitions et l’absence d’écriture vers Clover. Les essais marchands et la preuve de réception en cuisine restent dans la [checklist #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30 07:38 UTC
+
 ## 2026-11-30 — Reprise des commandes web Clover après une lecture plafonnée
 
 Le miroir fixe la fin de la période et mémorise les intervalles qui restent à lire. Une réponse pleine déclenche une division de l’intervalle. Une réponse plus courte valide couvre cet intervalle. Le curseur historique avance après couverture de toute la période et conserve deux minutes de recouvrement. L’opération conditionnelle protège le point de reprise et le curseur si deux passages se chevauchent. Le rapport de synchronisation indique quand l’import continue au prochain passage. Les commandes déjà ouvertes sont relues quand une autre plage échoue.

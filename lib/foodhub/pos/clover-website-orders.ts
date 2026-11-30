@@ -228,6 +228,14 @@ export async function labelMaps(mid: string, token: string) {
   return { orderTypes: orderTypes.labels, tenders: tenders.labels, orderTypesReadable: orderTypes.readable, tendersReadable: tenders.readable };
 }
 
+/** An unreadable catalog matters only when an order still needs its labels to rule out a marketplace. */
+function unreadableClassificationCatalog(co: any, kind: CloverOrderKind, maps: Awaited<ReturnType<typeof labelMaps>>): 'order_types' | 'tenders' | null {
+  if (kind === 'foodhub' || kind === 'platform') return null;
+  if (!maps.orderTypesReadable && co.orderType?.id && co.orderType.label == null) return 'order_types';
+  if (!maps.tendersReadable && (co.payments?.elements ?? []).some((payment: any) => payment?.tender?.id && payment.tender.label == null)) return 'tenders';
+  return null;
+}
+
 /** Return the requested Clover order, null for a 404, or undefined when the answer cannot confirm either. */
 async function cloverOrder(mid: string, token: string, id: string): Promise<any | null | undefined> {
   const path = `orders/${encodeURIComponent(id)}`;
@@ -467,13 +475,8 @@ async function scanWebsiteOrders(mid: string, token: string, now: number, out: C
       } else {
         for (const co of rows) {
           const kind = classifyCloverOrder(co, { ...maps, known });
-          if (kind === 'foodhub' || kind === 'platform') continue;
-          if (!maps.orderTypesReadable && co.orderType?.id && co.orderType.label == null) {
-            throw new Error('Clover order_types could not be read. Import cursor retained.');
-          }
-          if (!maps.tendersReadable && (co.payments?.elements ?? []).some((payment: any) => payment?.tender?.id && payment.tender.label == null)) {
-            throw new Error('Clover tenders could not be read. Import cursor retained.');
-          }
+          const unavailable = unreadableClassificationCatalog(co, kind, maps);
+          if (unavailable) throw new Error(`Clover ${unavailable} could not be read. Import cursor retained.`);
           if (kind !== 'website') continue;
           const res = await upsertCloverOnlineOrder(mid, co, { now });
           if (res.created) out.imported++;
@@ -622,6 +625,8 @@ export async function handleCloverOrderEvents(body: any, now = Date.now()): Prom
       maps ??= await labelMaps(mid, token);
       known ??= await knownFoodHubCloverIds(now);
       const kind = classifyCloverOrder(co, { ...maps, known });
+      // Reconsider this order on a later event. A failed lookup must not fill the negative cache.
+      if (unreadableClassificationCatalog(co, kind, maps)) continue;
       if (kind !== 'website') {
         // Remember it only once Clover has finished building it (an order type set): a website order can start bare.
         if (kind !== 'other' || co?.orderType?.id) rememberNotWebsite(oid, now);

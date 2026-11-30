@@ -501,6 +501,55 @@ describe('poller: Clover → Food Hub kitchen screen', () => {
 describe('webhook: Clover Orders events', () => {
   const hook = (...events: Array<[string, string]>) => ({ appId: 'APP', merchants: { [MID]: events.map(([id, type]) => ({ objectId: `O:${id}`, type, ts: Date.now() })) } });
 
+  it('reads a website order again after the order-type catalog recovers', async () => {
+    const now = Date.now();
+    const order = webOrder('WH-TYPE-RECOVERY', now - 5_000);
+    cloverOrders = [order];
+    mockOrderRead = (url) => url.pathname.endsWith('/order_types') ? Response.json({ message: 'Unavailable catalog' }, { status: 403 }) : undefined;
+
+    expect(await handleCloverOrderEvents(hook([order.id, 'CREATE']), now)).toMatchObject({ imported: 0 });
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toBeNull();
+
+    mockOrderRead = undefined;
+    expect(await handleCloverOrderEvents(hook([order.id, 'UPDATE']), now + 1_000)).toMatchObject({ imported: 1 });
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toMatchObject({ status: 'in_kitchen' });
+    expect(await handleCloverOrderEvents(hook([order.id, 'UPDATE']), now + 2_000)).toMatchObject({ imported: 0 });
+    expect(posts()).toEqual([]);
+  });
+
+  it('waits for an unreadable tender before classifying an online type as a website order', async () => {
+    const now = Date.now();
+    const order = webOrder('WH-TENDER-RECOVERY', now - 5_000, {
+      payments: { elements: [{ amount: 2299, tender: { id: 'T-DD' } }] },
+    });
+    cloverOrders = [order];
+    mockOrderRead = (url) => url.pathname.endsWith('/tenders') ? Response.json({ missing: 'elements' }) : undefined;
+
+    expect(await handleCloverOrderEvents(hook([order.id, 'CREATE']), now)).toMatchObject({ imported: 0 });
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toBeNull();
+
+    mockOrderRead = undefined;
+    expect(await handleCloverOrderEvents(hook([order.id, 'UPDATE']), now + 1_000)).toMatchObject({ imported: 0 });
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toBeNull();
+    expect(posts()).toEqual([]);
+  });
+
+  it('uses explicit labels even when both catalogs are temporarily unreadable', async () => {
+    const now = Date.now();
+    const order = webOrder('WH-INLINE-LABELS', now - 5_000, {
+      orderType: { id: 'OT-OLP', label: 'Online Order Pick Up' },
+      payments: { elements: [{ amount: 2299, tender: { id: 'T-CARD', label: 'Credit Card' } }] },
+    });
+    const ambiguous = webOrder('WH-NEEDS-LABELS', now - 5_000);
+    cloverOrders = [ambiguous, order];
+    mockOrderRead = (url) => /\/(order_types|tenders)$/.test(url.pathname) ? Response.json({}, { status: 403 }) : undefined;
+
+    expect(await handleCloverOrderEvents(hook([ambiguous.id, 'CREATE'], [order.id, 'CREATE']), now)).toMatchObject({ imported: 1 });
+    expect(await getDirectOrder(websiteOrderDocId(ambiguous.id))).toBeNull();
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toMatchObject({ status: 'in_kitchen' });
+    expect(posts()).toEqual([]);
+  });
+
   it('a new website order shows at once; updates and deletes follow; other orders cost one read only', async () => {
     const now = Date.now();
     cloverOrders = [webOrder('WH1', now - 5_000), webOrder('INSTORE2', now - 5_000, { orderType: { id: 'OT-DINE' } })];

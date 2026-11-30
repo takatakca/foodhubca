@@ -6,6 +6,8 @@ Le repérage du kit Windows sur le poste existant est décrit dans [le guide du 
 
 Dans la version en revue, ouvrir « Retrouver le relais Windows » sur le mur permet à un gestionnaire de télécharger les trois fichiers du kit. Le navigateur de test a obtenu l’archive en français et en anglais. Le serveur a retourné 403 au compte opérateur. Le [test Windows PowerShell 5.1](https://github.com/takatakca/foodhubca/actions/runs/46518810662) exerce le double-clic et le cas où Windows interdit l’exécution. L’installation du restaurant reste à observer sur son propre poste.
 
+Le relais Android distingue désormais les notifications actives et une lecture impossible. Un incident déjà ouvert reste en attente pendant l’interruption. Une lecture positive doit de nouveau satisfaire le délai avant une relance. Publier la console et le service d’alertes avant de mettre à jour l’agent du relais afin qu’ils interprètent le signal de lecture interrompue. Une lecture à zéro clôt l’incident.
+
 — Codex · 2026-11-30
 
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire

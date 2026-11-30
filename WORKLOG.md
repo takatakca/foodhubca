@@ -1,3 +1,4 @@
+- 2026-11-30 | Codex @ cloud | feat/kitchen-alert-route-coverage → #307 | en revue | retrouver le résultat du fournisseur pour l’appel de la bonne alerte | vérifier la CI et le rechargement du reçu après publication
 - 2026-11-30 | Codex @ cloud | feat/kitchen-alert-route-coverage → #307 | en revue | distinguer le dernier signal de commande local et l’horaire des ventes et de l’ouverture constatées chez le marchand | observer le prochain cycle de l’incident après publication
 - 2026-11-30 | Codex @ cloud | feat/kitchen-alert-route-coverage → #307 | en revue | afficher le premier numéro utilisé par cuisine, les destinations manquantes et les règles actives | vérifier la vue avec le propriétaire après publication
 - 2026-11-30 | Codex @ cloud | feat/public-merchant-launch → #275 | en revue | actualiser les demandes propriétaire et indiquer si les courriels sont configurés | vérifier le suivi sur l’aperçu hébergé protégé. — signé : Codex @ cloud

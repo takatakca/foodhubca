@@ -2,10 +2,11 @@
 // Google Chat incoming webhook). Every attempt is written to the "messages" outbox (recipient masked),
 // so the owner can see what was sent, to whom and whether it worked. Nothing here ever throws.
 import crypto from 'node:crypto';
-import { getRepo } from '../repo';
+import { getRepo, type Doc } from '../repo';
+import { chunk } from '../adapters/common';
 import { dryRun, recordDry } from '../dry-run';
 import { neverSent, timedFetch } from '../env-utils';
-import { isCallStatus, isTwilioCallSid, watchtowerCallSid, type CallStatus } from './call-status';
+import { isCallStatus, isTerminalCallStatus, isTwilioCallSid, watchtowerCallSid, type CallStatus, type WatchtowerCallOutcome } from './call-status';
 import { emailConfigured, emailFrom, emailProvider, emailSetupMessage, sendMail } from './email';
 
 // The shared email helpers live in ./email; re-exported so existing imports from '../notify' keep working.
@@ -23,6 +24,7 @@ export interface OutboxEntry {
 }
 
 export const OUTBOX = 'messages';
+const CALL_OUTCOMES = 'watchtower_call_outcomes';
 const strip = (u: string) => u.replace(/\/+$/, '');
 
 export function smsConfigured(): boolean { return Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && (process.env.TWILIO_FROM || process.env.TWILIO_MESSAGING_SERVICE_SID)); }
@@ -199,23 +201,74 @@ export async function postToChat(input: { title: string; text?: string; severity
   return r;
 }
 
-/** Read the status of a call already recorded by Watchtower. Only the provider status leaves this module. */
-export async function lookupWatchtowerCall(id: string): Promise<{ status: CallStatus } | { error: 'not_found' | 'not_configured' | 'unavailable' }> {
-  const entry = await getRepo().getDoc<OutboxEntry>(OUTBOX, id);
-  const sid = entry ? watchtowerCallSid(entry.data) : null;
-  if (!sid) return { error: 'not_found' };
-  if (!process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_AUTH_TOKEN) return { error: 'not_configured' };
+function watchtowerCallBinding(entry: Doc<OutboxEntry> | null) {
+  if (!entry?.data || entry.id !== entry.data.id) return null;
+  const { data } = entry;
+  const sid = watchtowerCallSid(data);
+  if (!sid) return null;
+  const id = crypto.createHash('sha256').update(JSON.stringify([
+    entry.id, entry.key ?? null, entry.at ?? null, data.id, data.at, data.incidentId, data.purpose, data.to, sid,
+  ])).digest('hex');
+  return { id, sid };
+}
+
+function visibleOutcome(data?: WatchtowerCallOutcome | null): WatchtowerCallOutcome | undefined {
+  return data && isTerminalCallStatus(data.status) && typeof data.verifiedAt === 'string' && Number.isFinite(Date.parse(data.verifiedAt))
+    ? { status: data.status, verifiedAt: data.verifiedAt } : undefined;
+}
+
+/** Read the saved outcomes for these accepted receipts without contacting Twilio. */
+export async function listWatchtowerCallOutcomes(entries: Doc<OutboxEntry>[]): Promise<Map<string, WatchtowerCallOutcome>> {
+  const lookup = new Map<string, string>();
+  for (const entry of entries) {
+    const binding = watchtowerCallBinding(entry);
+    if (binding) lookup.set(binding.id, entry.id);
+  }
+  const outcomes = new Map<string, WatchtowerCallOutcome>();
+  // Limit the size of each PostgREST URL, including its list of SHA-256 identifiers.
+  for (const ids of chunk([...lookup.keys()], 64)) {
+    const rows = await getRepo().listDocs<WatchtowerCallOutcome>(CALL_OUTCOMES, { ids, limit: ids.length });
+    for (const { id, data } of rows) {
+      const receiptId = lookup.get(id);
+      const outcome = visibleOutcome(data);
+      if (receiptId && outcome) outcomes.set(receiptId, outcome);
+    }
+  }
+  return outcomes;
+}
+
+/** On owner request, verify one recorded call. Retain only provider-confirmed terminal outcomes. */
+export async function lookupWatchtowerCall(id: string, incidentId?: string): Promise<{ status: CallStatus; outcome?: WatchtowerCallOutcome } | { error: 'not_found' | 'not_configured' | 'unavailable' }> {
+  const repo = getRepo();
+  const entry = await repo.getDoc<OutboxEntry>(OUTBOX, id);
+  if (incidentId && (entry?.key !== incidentId || entry.data.incidentId !== incidentId)) return { error: 'not_found' };
+  const binding = watchtowerCallBinding(entry);
+  if (!binding) return { error: 'not_found' };
+  const { id: proofId, sid } = binding;
 
   try {
+    const stored = async () => visibleOutcome((await repo.getDoc<WatchtowerCallOutcome>(CALL_OUTCOMES, proofId))?.data);
+    const saved = await stored().catch(() => undefined);
+    if (saved) return { status: saved.status, outcome: saved };
+    if (!process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_AUTH_TOKEN) return { error: 'not_configured' };
     const response = await timedFetch(twilioUrl(`Calls/${sid}.json`), {
       method: 'GET',
       headers: { Authorization: twilioAuth() },
       redirect: 'error',
     });
-    if (response.ok) {
-      const call = await response.json();
-      if (call?.sid === sid && isCallStatus(call.status)) return { status: call.status };
-    }
+    if (!response.ok) return { error: 'unavailable' };
+    const call = await response.json();
+    if (call?.sid !== sid || !isCallStatus(call.status)) return { error: 'unavailable' };
+    if (watchtowerCallBinding(await repo.getDoc<OutboxEntry>(OUTBOX, id))?.id !== proofId) return { error: 'unavailable' };
+    if (!isTerminalCallStatus(call.status)) return { status: call.status };
+
+    const verifiedAt = new Date().toISOString();
+    const proof = { id: proofId, at: verifiedAt, data: { status: call.status, verifiedAt } };
+    const inserted = await repo.insertDocIfNew(CALL_OUTCOMES, proof).catch(() => false);
+    // A concurrent check or a lost write response can leave the one authoritative proof already stored.
+    const outcome = inserted ? proof.data : await stored().catch(() => undefined);
+    // A read-only proof store must not hide the provider's answer or label it as durably saved.
+    return outcome ? { status: outcome.status, outcome } : { status: call.status };
   } catch { /* Timeout, network errors and malformed responses all have the same public result. */ }
   return { error: 'unavailable' };
 }

@@ -15,7 +15,7 @@ export function ServicePhoto({ lang }: { lang: Lang }) {
       {/* eslint-disable-next-line @next/next/no-img-element -- pre-sized first-paint WebP variants */}
       <img
         src="/hub-media/service-pass-768.webp"
-        srcSet="/hub-media/service-pass-768.webp 768w, /hub-media/service-pass-1440.webp 1440w"
+        srcSet="/hub-media/service-pass-768.webp 768w, /hub-media/service-pass-864.webp 864w, /hub-media/service-pass-1440.webp 1440w"
         sizes="(min-width: 1440px) 900px, (min-width: 870px) 63vw, 100vw"
         width={1440}
         height={960}

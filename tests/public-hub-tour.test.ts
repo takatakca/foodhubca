@@ -30,7 +30,7 @@ describe('landing product tour (/hub, /en/hub)', () => {
       expect(statSync(file).size, file).toBeLessThan(150_000);
       expect(readFileSync(file).subarray(8, 12).toString('ascii'), file).toBe('WEBP');
     }
-    for (const [name, widths] of [['restaurant-onboarding', [768, 1200]], ['service-pass', [768, 1440]]] as const)
+    for (const [name, widths] of [['restaurant-onboarding', [768, 1200]], ['service-pass', [768, 864, 1440]]] as const)
       for (const width of widths) {
         const file = `public/hub-media/${name}-${width}.webp`;
         expect(statSync(file).size, file).toBeLessThan(150_000);
@@ -60,7 +60,8 @@ describe('landing product tour (/hub, /en/hub)', () => {
   });
   it('labels the product stills, skips the decorative photo, and gives only the hero loading priority', () => {
     for (const lang of LANGS) {
-      const list = imgs(render('landing', lang));
+      const html = render('landing', lang);
+      const list = imgs(html);
       const expected = 1 + TOUR[lang].sections.length + TOUR[lang].sections.filter((s) => s.inset).length;
       expect(list).toHaveLength(expected + 1);
       const photo = list.filter((tag) => tag.includes('/hub-media/restaurant-onboarding-'));
@@ -75,7 +76,9 @@ describe('landing product tour (/hub, /en/hub)', () => {
       }
       expect(list[0]).toContain('loading="eager"');
       expect(list[0]).toContain('fetchPriority="high"');
-      expect(list[0]).toContain('/hub-media/service-pass-768.webp 768w, /hub-media/service-pass-1440.webp 1440w');
+      const heroSources = '/hub-media/service-pass-768.webp 768w, /hub-media/service-pass-864.webp 864w, /hub-media/service-pass-1440.webp 1440w';
+      expect(list[0]).toContain(`srcSet="${heroSources}"`);
+      expect(html).toContain(`imageSrcSet="${heroSources}"`);
       for (const tag of list.slice(1)) expect(tag).toContain('loading="lazy"');
       // the console speaks the visitor's language
       for (const tag of list.slice(1)) if (tag !== photo[0] && !tag.includes('ordering-phone')) expect(tag).toContain(`-${lang}-`);

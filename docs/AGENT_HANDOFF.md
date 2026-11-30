@@ -12,6 +12,10 @@ Le relais Android distingue désormais les notifications actives et une lecture 
 
 ## 2026-11-30 — De la vitrine au service en cuisine
 
+## 30 novembre 2026 — Photo d’accueil sur téléphone
+
+La photo de la cuisine sur les accueils français et anglais existe en 768, 864 et 1 440 px. Le fichier de 864 px pèse 51 942 octets. L’image et son préchargement proposent les mêmes trois tailles afin que les téléphones de 390 à 430 px à double densité téléchargent une seule version appropriée. Après publication, confirmer la ressource choisie sur le site public.
+
 La vitrine FR/EN présente le produit, ses intégrations et les tarifs Clover. L’inscription enregistre les renseignements sur les marques et les plateformes et indique la prochaine étape. La page de connexion conserve les méthodes activées pour chaque installation. Dans la console, Aujourd’hui utilise le restaurant et la plateforme sélectionnés pour afficher la file de commandes et mener aux écrans de service.
 
 Les captures de la refonte proviennent d’une installation de démonstration avec un compte restreint et des commandes synthétiques. La revue de la branche `feat/merchant-service-experience` précède la fusion par le propriétaire et la publication Coolify. Après publication, comparer le SHA servi à la fusion approuvée. Les reçus des fournisseurs, les écrans physiques et la ligne commune relèvent toujours du [suivi marchand #46](https://github.com/takatakca/foodhubca/issues/46).

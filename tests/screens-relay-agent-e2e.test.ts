@@ -38,9 +38,9 @@ function fakeFoodHub() {
   return {
     beats, queue, server,
     listen: () => new Promise<number>((r) => server.listen(0, '127.0.0.1', () => r((server.address() as any).port))),
-    waitFor: async (pred: (b: Beat) => boolean, ms = 15_000) => {
+    waitFor: async (pred: (b: Beat) => boolean, ms = 15_000, from = 0) => {
       const t0 = Date.now();
-      while (Date.now() - t0 < ms) { const b = beats.find(pred); if (b) return b; await new Promise((r) => setTimeout(r, 100)); }
+      while (Date.now() - t0 < ms) { const b = beats.slice(from).find(pred); if (b) return b; await new Promise((r) => setTimeout(r, 100)); }
       throw new Error(`no heartbeat matched within ${ms} ms; got ${JSON.stringify(beats.map((b) => b.body.screens[0]))}`);
     },
   };
@@ -220,7 +220,7 @@ describe('android.mjs end to end with a fake adb', () => {
     const observe = async (front: string, polls: number) => {
       const after = hub.beats.length;
       setState({ online: true, front, notifs: 0 });
-      return (await hub.waitFor((x) => hub.beats.indexOf(x) >= after + polls - 1, (polls + 1) * 10_000)).body.screens[0];
+      return (await hub.waitFor(() => true, (polls + 1) * 10_000, after + polls - 1)).body.screens[0];
     };
     const launcher = 'com.android.launcher3/.Launcher';
     const merchant = `${PKG}/.ui.MainActivity`;
@@ -239,18 +239,22 @@ describe('android.mjs end to end with a fake adb', () => {
   }, 100_000);
 
   it('reports login when the sign-in activity is in front, blank when another app is', async () => {
+    const beforeLogin = hub.beats.length;
     setState({ online: true, front: `${PKG}/.auth.LoginActivity`, notifs: 0 });
-    const l = await hub.waitFor((x) => x.body.screens?.[0]?.state === 'login', 25_000);
+    const l = await hub.waitFor((x) => x.body.screens?.[0]?.state === 'login', 25_000, beforeLogin);
     expect(l.body.screens[0].app).toBe(PKG);
+    const beforeLauncher = hub.beats.length;
     setState({ online: true, front: 'com.android.launcher3/.Launcher', notifs: 0 });
-    const bl = await hub.waitFor((x) => x.body.screens?.[0]?.state === 'blank', 25_000);
+    const bl = await hub.waitFor((x) => x.body.screens?.[0]?.state === 'blank', 25_000, beforeLauncher);
     expect(bl.body.screens[0].app).toBe('com.android.launcher3');
   }, 60_000);
 
   it('"reload" from Food Hub brings the app back to the front and nothing else is ever tapped', async () => {
     setState({ online: true, front: 'com.android.launcher3/.Launcher', notifs: 0 });
+    const beforeReload = hub.beats.length;
+    const reloadCount = hub.beats.at(-1)?.body.screens[0].autoReloads ?? 0;
     hub.queue.push({ id: 'SCREEN_ID_DOORDASH_2', kind: 'reload' });
-    const ok = await hub.waitFor((x) => x.body.screens?.[0]?.state === 'ok' && x.body.screens[0].autoReloads >= 1, 40_000);
+    const ok = await hub.waitFor((x) => x.body.screens?.[0]?.state === 'ok' && x.body.screens[0].autoReloads > reloadCount, 40_000, beforeReload);
     expect(ok.body.screens[0].app).toBe(PKG);
     const { readFileSync } = await import('node:fs');
     const calls = readFileSync(callsFile, 'utf8');

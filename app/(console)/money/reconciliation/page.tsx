@@ -77,7 +77,7 @@ export default function ReconciliationPage() {
         { key: 'statement', label: t('Seulement sur les relevés', 'Only on statements'), count: data ? count('statement') : null },
       ]} />
 
-      {view === 'statement' ? <StatementOnly data={data} /> : (
+      {view === 'statement' ? (data ? <StatementOnly data={data} /> : !err && <p role="status">{t('Chargement du relevé…', 'Loading statement…')}</p>) : (
         <Card>
           <Table>
             <thead><tr><Th className="w-8" /><Th>Date</Th><Th>{t('Plateforme', 'Platform')}</Th><Th>{t('Commande', 'Order')}</Th><Th>{t('Marque · succursale', 'Brand · location')}</Th><Th align="right">{t('Client a payé', 'Customer paid')}</Th><Th align="right">{t('Attendu', 'Expected')}</Th><Th align="right">{t('Payé', 'Paid')}</Th><Th align="right">{t('Écart', 'Difference')}</Th><Th>{t('Statut', 'Status')}</Th></tr></thead>
@@ -192,17 +192,17 @@ function StatementList({ rows, empty }: { rows: Unmatched[]; empty: string }) {
   );
 }
 
-function StatementOnly({ data }: { data: Recon | null }) {
+function StatementOnly({ data }: { data: Recon }) {
   const { t } = useI18n();
   return (
     <div className="space-y-5">
       <Card>
-        <CardHeader title={t('Commandes payées que Food Hub n’a jamais reçues', 'Paid orders Food Hub never received')} subtitle={t('La plateforme a payé ces commandes mais Food Hub n’a aucune commande avec ce numéro : un webhook a été manqué, ou le magasin n’est pas encore branché. Vérifiez le jumelage des magasins.', 'The platform paid these orders but Food Hub has no order with that number: a webhook was missed, or the store is not connected yet. Check the store mapping.')} right={<Link href="/stores/mapping" className="text-[13px] font-bold underline-offset-4 hover:underline">{t('Jumelage', 'Mapping')} →</Link>} />
-        <StatementList rows={data?.unmatched ?? []} empty={t('Aucune — chaque commande payée est dans Food Hub.', 'None — every paid order on the statements is in Food Hub.')} />
+        <CardHeader title={t('Lignes de relevé à vérifier', 'Unmatched statement entries')} subtitle={t('Pour chaque ligne, comparez le magasin, la date et la référence complète de la plateforme avec la commande. Un même code court peut apparaître dans plusieurs cuisines.', 'For each entry, compare the store, date and full platform order reference with the order. Several kitchens can use the same short code.')} right={<Link href="/stores/mapping" className="text-[13px] font-bold underline-offset-4 hover:underline">{t('Jumelage', 'Mapping')} →</Link>} />
+        <StatementList rows={data.unmatched} empty={t('Aucune ligne à vérifier dans cette sélection.', 'No unmatched entries in this selection.')} />
       </Card>
       <Card>
         <CardHeader title={t('Frais et crédits sans commande', 'Charges and credits without an order')} subtitle={t('Publicités, frais de tablette, frais mensuels, ajustements et crédits qui ne sont pas liés à une commande. Ils vont au grand livre sous « Publicités et autres frais de plateforme ».', 'Ads, tablet fees, monthly fees, adjustments and credits not tied to one order. They go to the ledger under “Ads & other platform charges”.')} />
-        <StatementList rows={data?.other ?? []} empty={t('Aucun dans cette période.', 'None in this period.')} />
+        <StatementList rows={data.other} empty={t('Aucun dans cette période.', 'None in this period.')} />
       </Card>
     </div>
   );

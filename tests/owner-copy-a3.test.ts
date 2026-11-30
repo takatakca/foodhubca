@@ -31,6 +31,14 @@ describe('Money: the green « Tout est réglé » card only when every order was
     expect(settledCard(en, { imports: 1, orders: orders('not_covered', 'not_covered', 'pending') })).toEqual({ settled: false, title: 'Nothing to recover so far', body: '2 orders not covered by a statement yet. 1 order is waiting for its payout, not due yet.' });
   });
 
+  it('keeps the card open for unmatched statement entries even when all visible orders are paid', () => {
+    for (const visible of [orders('matched'), []]) {
+      const report = { imports: 1, orders: visible };
+      expect(settledCard(en, report, 2)).toMatchObject({ settled: false, body: '2 statement entries need matching orders.' });
+      expect(settledCard(fr, report, 1)).toMatchObject({ settled: false, body: '1 ligne de relevé attend une correspondance.' });
+    }
+  });
+
   it('no statement imported: not checked yet, whatever the orders say', () => {
     for (const o of [orders('matched'), orders('pending'), []]) {
       expect(settledCard(fr, { imports: 0, orders: o })).toEqual({ settled: false, title: 'Pas encore vérifié', body: 'Importez un relevé pour vérifier cette période.' });

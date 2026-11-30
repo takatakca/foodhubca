@@ -41,7 +41,7 @@ export default function MoneyOverview() {
   }
   const problems = useMemo(() => (data?.orders ?? []).filter((o) => PROBLEM.includes(o.status)).sort((a, b) => toRecover(b) - toRecover(a)), [data]);
   const unconfirmed = (data?.channels ?? []).filter((c) => c.orders > 0 && !c.planConfirmed);
-  const calm = data ? settledCard(t, data) : null;
+  const calm = data ? settledCard(t, data, data.unmatched.length) : null;
   const statusRows = useMemo(() => { const m = new Map<ReconStatus, number>(); for (const o of data?.orders ?? []) m.set(o.status, (m.get(o.status) ?? 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([s, n]) => ({ label: reconLabel(t, s), value: n })); }, [data, t]);
   const recoverRows = (data?.channels ?? []).filter((c) => c.orders || c.unknownOrders).map((c) => ({ label: c.label, value: c.missingMoney, detail: `${c.counts.missing} ${t('absentes', 'missing')} · ${c.counts.short_paid + c.counts.error_charge + c.counts.refunded} ${t('payées en moins', 'paid less')}` }));
   return (
@@ -67,7 +67,7 @@ export default function MoneyOverview() {
             <StatTile label={t('Payé par les plateformes', 'Paid by the platforms')} value={cad(data.totals.paid, loc)} />
             <StatTile label={t('Attendu pour ces commandes', 'Expected for those orders')} value={cad(data.totals.expected, loc)} />
             <Hint id="money.diff"><StatTile label={t('Écart', 'Difference')} value={signed(data.totals.diff, loc)} note={t('payé − attendu', 'paid − expected')} /></Hint>
-            <Hint id="money.unknown"><StatTile label={t('Payées mais inconnues', 'Paid but unknown')} value={fmtInt(data.totals.unknownOrders, loc)} note={t('webhook manqué ou magasin non branché', 'missed webhook or unmapped store')} /></Hint>
+            <Hint id="money.unknown"><StatTile label={t('Lignes de relevé à vérifier', 'Unmatched statement entries')} value={fmtInt(data.totals.unknownOrders, loc)} note={t('magasin et référence de commande à comparer', 'check the store and order reference')} /></Hint>
             <StatTile label={t('Autres frais et crédits', 'Other charges & credits')} value={signed(data.totals.otherCharges, loc)} note={t('pubs, tablettes, ajustements', 'ads, tablets, adjustments')} />
           </div>
           <Card className="mb-5">

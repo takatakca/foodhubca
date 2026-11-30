@@ -76,8 +76,13 @@ export function plural(t: T, n: number, fr: [string, string], en: [string, strin
  * statement imported, orders no statement covers yet, or orders whose payout is not due yet (status "pending": the
  * platform's payout delay, about 10 days for Uber Eats and DoorDash, 14 for Skip, so the last days of any period).
  */
-export function settledCard(t: T, r: Pick<Recon, 'orders' | 'imports'>): { settled: boolean; title: string; body: string } {
+export function settledCard(t: T, r: Pick<Recon, 'orders' | 'imports'>, unmatchedEntries = 0): { settled: boolean; title: string; body: string } {
   if (!r.imports) return { settled: false, title: t('Pas encore vérifié', 'Not checked yet'), body: t('Importez un relevé pour vérifier cette période.', 'Import a statement to check this period.') };
+  if (unmatchedEntries > 0) return {
+    settled: false,
+    title: t('Rapprochement à vérifier', 'Payout match to review'),
+    body: plural(t, unmatchedEntries, ['ligne de relevé attend une correspondance.', 'lignes de relevé attendent une correspondance.'], ['statement entry needs a matching order.', 'statement entries need matching orders.']),
+  };
   const notCovered = r.orders.filter((o) => o.status === 'not_covered').length;
   const pending = r.orders.filter((o) => o.status === 'pending').length;
   if (notCovered || pending) {

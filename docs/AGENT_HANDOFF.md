@@ -1,6 +1,8 @@
 ## 2026-11-30 — Essai de reprise Android sur branche de test
 
-La branche de test compare le code de la tablette sur `711b433` et `6199102`. L’émulateur utilise deux APK debug temporaires qui joignent uniquement une cuisine factice sur l’adresse de boucle de l’hôte. Chaque exécution crée une autorité temporaire pour ces APK. Les traces Actions indiquent les versions du WebView et des APK, les requêtes GET et l’état de l’écran. Les contrôles incluent la double pression sur le bouton de reprise, le passage par Réglages et le démarrage de la tablette. Le premier correctif `de2f9ddd` a reproduit le défaut et une compilation instrumentée en a identifié la cause. [Échec du premier correctif](https://github.com/takatakca/foodhubca/actions/runs/46490488366) · [Trace du WebView](https://github.com/takatakca/foodhubca/actions/runs/46491815289)
+La branche de test compare `711b433` et `6199102` sur Android 34 et WebView 113. Sur l’ancienne version, le 503 est resté sans relance. Le correctif reçoit le 200 après 10,516 secondes et affiche la cuisine. Le 401 et le 503 d’une image n’ont pas relancé la page principale. La double pression a déclenché une seule relance. Le passage par Réglages, le rétablissement de la connexion et le redémarrage du système ont aussi été vérifiés. Chaque exécution utilise une cuisine factice en HTTPS et une autorité temporaire propre à ses APK debug. [Essai complet](https://github.com/takatakca/foodhubca/actions/runs/46492834890) · [Échec du premier correctif](https://github.com/takatakca/foodhubca/actions/runs/46490488366) · [Trace du WebView](https://github.com/takatakca/foodhubca/actions/runs/46491815289)
+
+L’essai court suivant utilise le code exact de l’assemblage `b4913fe` et vérifie le 503 suivi du 200 ainsi que les lectures de file d’impression faites en parallèle par le service natif.
 
 — signé : Codex @ cloud · 2026-11-30
 

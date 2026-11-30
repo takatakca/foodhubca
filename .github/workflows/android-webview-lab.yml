@@ -16,8 +16,8 @@ jobs:
     timeout-minutes: 40
     env:
       BASELINE_SHA: 711b4339480d6df8f63918007ddefc43d1504c0b
-      CANDIDATE_SHA: 61991022d0eb763eb6cc39c2277c0fac038f1deb
-      LAB_PROFILE: standalone
+      CANDIDATE_SHA: b4913feacd78c58920ec2f57ae18dd1dd65c3929
+      LAB_PROFILE: combined
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,8 +32,14 @@ jobs:
       - name: Assemble both temporary debug APKs with confined test trust
         run: |
           git merge-base --is-ancestor "$BASELINE_SHA" "$CANDIDATE_SHA"
-          git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD
-          git diff "$CANDIDATE_SHA" HEAD --exit-code -- apps/kitchen-tablet
+          if [[ "$LAB_PROFILE" == combined ]]; then
+            git merge-base --is-ancestor 61991022d0eb763eb6cc39c2277c0fac038f1deb "$CANDIDATE_SHA"
+            git diff 61991022d0eb763eb6cc39c2277c0fac038f1deb "$CANDIDATE_SHA" --exit-code -- \
+              apps/kitchen-tablet/app/src/main/java/ca/takatak/foodhub/tablet/{MainActivity,PageRetry}.kt
+          else
+            git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD
+            git diff "$CANDIDATE_SHA" HEAD --exit-code -- apps/kitchen-tablet
+          fi
           bash scripts/qa/android-webview-lab/build.sh "$PWD" "$RUNNER_TEMP/foodhub-webview-fixture" "$BASELINE_SHA" "$CANDIDATE_SHA" "$LAB_PROFILE"
       - name: Run stock WebView against the local HTTPS fixture
         run: bash scripts/qa/android-webview-lab/run.sh "$RUNNER_TEMP/foodhub-webview-fixture" "$LAB_PROFILE"

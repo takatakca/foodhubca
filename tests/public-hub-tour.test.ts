@@ -30,11 +30,12 @@ describe('landing product tour (/hub, /en/hub)', () => {
       expect(statSync(file).size, file).toBeLessThan(150_000);
       expect(readFileSync(file).subarray(8, 12).toString('ascii'), file).toBe('WEBP');
     }
-    for (const width of [768, 1200]) {
-      const file = `public/hub-media/restaurant-onboarding-${width}.webp`;
-      expect(statSync(file).size, file).toBeLessThan(150_000);
-      expect(readFileSync(file).subarray(8, 12).toString('ascii'), file).toBe('WEBP');
-    }
+    for (const [name, widths] of [['restaurant-onboarding', [768, 1200]], ['service-pass', [768, 1440]]] as const)
+      for (const width of widths) {
+        const file = `public/hub-media/${name}-${width}.webp`;
+        expect(statSync(file).size, file).toBeLessThan(150_000);
+        expect(readFileSync(file).subarray(8, 12).toString('ascii'), file).toBe('WEBP');
+      }
   });
   it('renders the benefits, every section and the demo note on the landing only, with no script', () => {
     for (const lang of LANGS) {
@@ -74,10 +75,10 @@ describe('landing product tour (/hub, /en/hub)', () => {
       }
       expect(list[0]).toContain('loading="eager"');
       expect(list[0]).toContain('fetchPriority="high"');
-      expect(list[0]).toContain(`/hub-media/orders-${lang}-1280.webp`);
+      expect(list[0]).toContain('/hub-media/service-pass-768.webp 768w, /hub-media/service-pass-1440.webp 1440w');
       for (const tag of list.slice(1)) expect(tag).toContain('loading="lazy"');
       // the console speaks the visitor's language
-      for (const tag of list) if (tag !== photo[0] && !tag.includes('ordering-phone')) expect(tag).toContain(`-${lang}-`);
+      for (const tag of list.slice(1)) if (tag !== photo[0] && !tag.includes('ordering-phone')) expect(tag).toContain(`-${lang}-`);
     }
   });
   it('the words carry none of the banned claims or names, and every alt text is unique', () => {

@@ -19,8 +19,8 @@ type ApprovalHandler = (req: ApprovalRequest) => Promise<string | null>;
 let approvalHandler: ApprovalHandler | null = null;
 export function setApprovalHandler(h: ApprovalHandler | null) { approvalHandler = h; }
 
-export async function api<T = Record<string, unknown>>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
-  const { json, headers, ...rest } = init;
+export async function api<T = Record<string, unknown>>(path: string, init: RequestInit & { json?: unknown; reloadOnUnauthorized?: boolean } = {}): Promise<T> {
+  const { json, headers, reloadOnUnauthorized = true, ...rest } = init;
   let pin: string | null = null;
   const method = String(rest.method || 'GET').toUpperCase();
   const route = path.split('?')[0];
@@ -41,7 +41,7 @@ export async function api<T = Record<string, unknown>>(path: string, init: Reque
     }
     const body = (await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }))) as Record<string, unknown>;
     observe({ path: route, method, status: res.status, ok: res.ok && body.ok !== false, ms: elapsed(), error: res.ok ? undefined : String(body.error ?? '') });
-    if (res.status === 401 && typeof window !== 'undefined' && !path.startsWith('/api/foodhub/auth/')) {
+    if (res.status === 401 && reloadOnUnauthorized && typeof window !== 'undefined' && !path.startsWith('/api/foodhub/auth/')) {
       window.location.reload();
       throw new ApiError('Session expirée / Session expired', 401, body);
     }

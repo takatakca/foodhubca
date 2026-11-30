@@ -154,7 +154,8 @@ function coveredMinutes(spans: Array<[number, number]>): number {
   return total / 60000;
 }
 
-async function detect(s: WatchSettings, now: number): Promise<Detection[]> {
+async function detect(s: WatchSettings, now: number) {
+  const suspendedWaiting = new Map<string, string>();
   const repo = getRepo();
   const tz = foodhubTimeZone();
   const [catalog, hours, orders, stores, devices, jobs, sync, screens] = await Promise.all([
@@ -311,12 +312,16 @@ async function detect(s: WatchSettings, now: number): Promise<Detection[]> {
   // longer than the "order waiting" delay, during opening hours: nobody is answering that screen. Only an online screen
   // counts — a screen that is down rings as screen_down instead.
   for (const sc of screens) {
-    if (!on('screen_waiting') || screenStatus(sc, now) !== 'online' || !sc.titleCount || !sc.waitingSince) continue;
-    const waitedSec = (now - Date.parse(sc.waitingSince)) / 1000;
-    if (!(waitedSec >= s.unacceptedAfterSec)) continue;
+    if (!on('screen_waiting') || screenStatus(sc, now) !== 'online') continue;
+    const key = `screen_waiting:${sc.id}`;
+    const waitedSec = sc.waitingSince ? (now - Date.parse(sc.waitingSince)) / 1000 : 0;
+    const qualifies = !!sc.titleCount && waitedSec >= s.unacceptedAfterSec;
+    if (!qualifies && !sc.waitingReadInterrupted) continue;
     if (!locationOpen(hours, sc.locationCode, brandsAt(sc.locationCode), now, tz)) continue;
+    // A failed count neither closes a known incident nor justifies a call. A positive count must qualify again.
+    if (!qualifies) { suspendedWaiting.set(key, sc.locationCode); continue; }
     const min = Math.max(1, Math.round(waitedSec / 60));
-    out.push({ key: `screen_waiting:${sc.id}`, kind: 'screen_waiting', severity: 'critical', locationCode: sc.locationCode, deviceId: sc.id,
+    out.push({ key, kind: 'screen_waiting', severity: 'critical', locationCode: sc.locationCode, deviceId: sc.id,
       title: `${sc.titleCount} commande(s) en attente sur ${SCREEN_PLATFORM_LABEL[sc.platform]} « ${sc.name} » — ${loc(sc.locationCode)}`,
       titleEn: `${sc.titleCount} order(s) waiting on ${SCREEN_PLATFORM_LABEL[sc.platform]} “${sc.name}” — ${loc(sc.locationCode)}`,
       detail: `Personne n’a répondu depuis ${min} min`, detailEn: `Nobody has answered for ${min} min` });
@@ -401,7 +406,7 @@ async function detect(s: WatchSettings, now: number): Promise<Detection[]> {
         detail: `${j.lastError ?? j.wait ?? ''}`.slice(0, 200) || undefined, detailEn: `${j.lastError ?? j.wait ?? ''}`.slice(0, 200) || undefined });
     }
   }
-  return out;
+  return { detections: out, suspendedWaiting };
 }
 
 // ---------- escalation ----------
@@ -542,7 +547,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
   try {
     await repo.setKv(LAST_KEY, { at: new Date(now).toISOString() });
     const report = empty(true);
-    const detections = await detect(s, now);
+    const { detections, suspendedWaiting } = await detect(s, now);
     report.detections = detections.length;
     const all = (await repo.listDocs<Incident>(INCIDENTS, { since: new Date(now - 3 * 86400_000).toISOString(), limit: 2000 })).map((d) => d.data);
     const live = new Map(all.filter((i) => i.status !== 'resolved').map((i) => [i.key, i]));
@@ -591,7 +596,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     }
     // Problems that went away close by themselves.
     for (const i of live.values()) {
-      if (seen.has(i.key)) continue;
+      if (seen.has(i.key) || (i.locationCode != null && suspendedWaiting.get(i.key) === i.locationCode)) continue;
       Object.assign(i, { status: 'resolved', resolvedAt: iso, resolvedBy: 'auto', updatedAt: iso });
       i.steps.push({ at: iso, kind: 'resolved', by: 'auto', message: 'Réglé / Fixed' });
       dirty.set(i.id, i);
@@ -629,7 +634,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     const kitchenPhones = new Map((await getCatalog()).locations.filter((l) => l.phone).map((l) => [l.code, l.phone!] as const));
     for (const i of dirty.values()) if (await escalate(i, s, users, now, quiet, kitchenPhones)) report.escalated++;
     // Open incidents not touched this run can still need the next escalation step.
-    for (const i of live.values()) if (!dirty.has(i.id) && (await escalate(i, s, users, now, quiet, kitchenPhones))) dirty.set(i.id, i);
+    for (const i of live.values()) if (!dirty.has(i.id) && !suspendedWaiting.has(i.key) && (await escalate(i, s, users, now, quiet, kitchenPhones))) dirty.set(i.id, i);
 
     for (const i of dirty.values()) await saveIncident(i);
     for (const i of fresh.filter((x) => x.severity === 'critical')) {

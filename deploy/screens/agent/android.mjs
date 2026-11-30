@@ -45,7 +45,7 @@ const ADB_HOST = env('ADB_HOST', '127.0.0.1');
 const ADB_PORT = env('ADB_PORT', '5555');
 const EVERY_MS = Math.max(10, Number(env('HEARTBEAT_SECONDS', '20')) || 20) * 1000;
 const HANDOFF_GAP_MS = Math.max(60_000, 3 * EVERY_MS);
-const VERSION = 'agent-android-1.0.0';
+const VERSION = 'agent-android-1.1.0';
 
 if (!FOODHUB_URL || !TOKEN || !SCREEN_ID || !PACKAGE) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN, SCREEN_ID or ANDROID_PACKAGE.');
@@ -75,9 +75,9 @@ async function inspect() {
   let front = null, notifications = NaN;
   try { front = parseFrontActivity(await adb(ADB_COMMANDS.front)); }
   catch (e) { return { online: false, front: null, notifications: 0, error: e instanceof Error ? e.message : String(e) }; }
-  // A failed count alone never turns a fine device into "crashed": the report keeps front/online, waiting becomes 0.
+  // A failed count alone never turns a fine device into "crashed": the heartbeat keeps the foreground state and reports an unknown count.
   try { notifications = parseCount(await adb(ADB_COMMANDS.notificationCount(PACKAGE), 12_000)); }
-  catch (e) { console.error('notification count failed:', e instanceof Error ? e.message : e); }
+  catch { console.error('Could not read the Android notification count.'); }
   return { online: true, front, notifications };
 }
 

@@ -99,6 +99,11 @@ POST /api/foodhub/screens/heartbeat        Authorization: Bearer <FOODHUB_SCREEN
 
 - Android states: `ok` = order app in front and device online · `login` = the app's sign-in screen is in front ·
   `blank` = another app (or the home screen) is in front · `crashed` = device or adb not answering.
+- Android agent 1.1 reads Android's active notification keys on the relay device. Only the package count leaves
+  the device. A successful empty result sends `waiting: 0`. A failed read sends `waiting: null` while the foreground
+  app can still be online. The wall flags those screens. An existing waiting alert pauses through an unreadable
+  sample and resumes after fresh positive observations qualify again. A confirmed zero clears the alert.
+  Deploy the matching Food Hub web release before updating the Android relay.
 - `reload` for Android = bring the order app back to the front (`am start -a android.intent.action.MAIN -c
   android.intent.category.LAUNCHER -p <package>`: deterministic, no Monkey side effects). Nothing else is ever tapped.
 - Fields not in v1 are optional, so a v1 agent keeps working.

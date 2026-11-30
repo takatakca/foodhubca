@@ -155,6 +155,28 @@ describe('Screen relay alerts without a console open', () => {
     expect(updated?.steps.filter((step) => step.kind === 'sms')).toEqual(waitingSteps);
   });
 
+  it('keeps a waiting incident during unreadable Android counts and only calls after newly observed waiting', async () => {
+    const { incident } = await openScreenIncident({ platform: 'doordash', kind: 'screen_waiting', detectedAt: 2 });
+    await saveWatchSettings({ screenAlertPhone: SHARED_PHONE }, OWNER);
+    async function poll(minute: number, waiting: number | null) {
+      advanceTo(minute);
+      expect((await relayRequest({ id: incident.deviceId!, state: 'ok', mode: 'android', waiting })).status).toBe(200);
+      return runCron();
+    }
+    for (let minute = 3; minute <= 14; minute++) {
+      expect(await poll(minute, null)).toMatchObject({ opened: 0, resolved: 0, escalated: 0 });
+    }
+    expect(await getScreen(incident.deviceId!)).toMatchObject({ titleCount: null, waitingSince: null });
+    expect(await poll(15, 2)).toMatchObject({ opened: 0, resolved: 0, escalated: 0 });
+    expect(await getScreen(incident.deviceId!)).toMatchObject({ waitingSince: new Date(START + 15 * 60_000).toISOString() });
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+    expect(await poll(16, 2)).toMatchObject({ opened: 0, escalated: 1 });
+    expect(await readOutbox()).toMatchObject([{ incidentId: incident.id, purpose: 'alert_shared_screen' }]);
+    expect(await poll(17, 0)).toMatchObject({ resolved: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the first call completed at the kitchen number when a shared number is saved later', async () => {
     const { incident, tick } = await openScreenIncident(offlineScreen, KITCHEN_PHONE);
     fetchMock.mockResolvedValueOnce(Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));

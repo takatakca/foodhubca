@@ -426,7 +426,7 @@ const EVENT_TEXT: Record<string, [string, string]> = {
 };
 /** Names the automations write under (GUARD_ACTOR / BUSY_ACTOR in store-availability/common.ts), shown in the viewer's language. */
 const ACTOR_TEXT: Record<string, [string, string]> = { 'Garde tablette': ['Garde tablette', 'Tablet guard'], 'Calendrier occupé': ['Calendrier occupé', 'Busy schedule'] };
-const RESULT_TONE: Record<HistoryResult, Tone> = { ok: 'go', blocked: 'wait', failed: 'stop' };
+const RESULT_TONE: Record<HistoryResult, Tone> = { ok: 'go', queued: 'wait', blocked: 'wait', failed: 'stop' };
 
 function History() {
   const { t, loc } = useI18n();
@@ -448,7 +448,7 @@ function History() {
     setRows(null);
     api<{ rows: HistoryRow[]; total: number; truncated?: boolean; timeZone?: string }>(`/api/foodhub/store-availability/history?${query}`).then((r) => { setRows(r.rows); setTotal(r.total); setTruncated(Boolean(r.truncated)); setTz(r.timeZone); }).catch(() => setRows([]));
   }, [query]);
-  const resultText = (r: HistoryResult) => ({ ok: t('fait', 'done'), blocked: t('bloqué (non envoyé)', 'blocked (not sent)'), failed: t('échec', 'failed') })[r];
+  const resultText = (r: HistoryResult) => ({ ok: t('fait', 'done'), queued: t('En file, statut non confirmé', 'Queued, status unconfirmed'), blocked: t('bloqué (non envoyé)', 'blocked (not sent)'), failed: t('échec', 'failed') })[r];
 
   return (
     <Card>
@@ -473,7 +473,7 @@ function History() {
                   <Td>{r.channel ? CHANNEL_NAME[r.channel] : '—'}</Td>
                   <Td className="font-semibold" title={ev ? undefined : r.event}>{ev ? t(ev[0], ev[1]) : t('Autre', 'Other')}</Td>
                   <Td className="whitespace-nowrap">{r.until ? hubTime(r.until, loc, tz, true) : '—'}</Td>
-                  <Td className="max-w-56 truncate" title={r.summary}>{r.reason ?? '—'}</Td>
+                  <Td className="max-w-56 truncate" title={r.result === 'queued' ? resultText(r.result) : r.summary}>{r.reason ?? '—'}</Td>
                   <Td>{ACTOR_TEXT[r.by] ? t(ACTOR_TEXT[r.by][0], ACTOR_TEXT[r.by][1]) : r.by}</Td>
                   <Td><Badge tone={RESULT_TONE[r.result]}>{resultText(r.result)}</Badge></Td>
                 </Tr>

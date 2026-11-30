@@ -13,6 +13,7 @@ import { getRepo } from '../repo';
 import { foodhubTimeZone } from '../time';
 import type { ChannelKey, ChannelStore, HoursConfig } from '../types';
 import { AVAILABILITY_CHANNELS, BilingualError, GUARD_ACTOR, GUARD_REASON, isLockedStore, isStoreOnline, platformStatusOf } from './common';
+import { skipStatusHeld } from './skip-status-request';
 
 export const GUARD_KEY = 'downtime_guard_v1';
 export const GUARD_STATE_KEY = 'downtime_guard_state_v1';
@@ -95,7 +96,7 @@ export interface GuardTick { paused: string[]; extended: string[]; resumed: stri
 
 /** Still paused, still with the guard's reason: anything else means a person (or the platform) took over. */
 function guardPaused(s: ChannelStore): boolean {
-  return !isLockedStore(s) && !isStoreOnline(s) && platformStatusOf(s)?.detail === GUARD_REASON;
+  return !isLockedStore(s) && !skipStatusHeld(s) && !isStoreOnline(s) && platformStatusOf(s)?.detail === GUARD_REASON;
 }
 
 async function ownStores(loc: string, st: GuardState): Promise<ChannelStore[]> {
@@ -228,5 +229,5 @@ export async function tickDowntimeGuard(now = Date.now()): Promise<GuardTick> {
 
 /** Online stores of the chosen channels and of open brands at the kitchen — never relay, "do not touch" or forbidden stores. */
 async function candidates(loc: string, channels: ChannelKey[], brands: Set<string>): Promise<string[]> {
-  return (await storesFor({ locationCode: loc, channels })).filter((s) => brands.has(s.brandName) && !isLockedStore(s) && isStoreOnline(s)).map((s) => s.id);
+  return (await storesFor({ locationCode: loc, channels })).filter((s) => brands.has(s.brandName) && !isLockedStore(s) && !skipStatusHeld(s) && isStoreOnline(s)).map((s) => s.id);
 }

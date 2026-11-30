@@ -51,7 +51,7 @@ export default function OperationsQualityPage() {
     missingIncorrect: t('Commandes livrées ou ramassées avec un article manquant signalé par la cuisine ou des frais d’erreur facturés par la plateforme.', 'Delivered or picked-up orders with a missing item reported by the kitchen or an error charge billed by the platform.'),
     lateReady: t(`Prêtes plus de ${grace} min après l’heure promise.`, `Marked ready more than ${grace} min after the promised time.`),
     avoidableCancel: t('Annulées par le restaurant ou à cause de la caisse ou de la tablette.', 'Cancelled by the restaurant or because of the POS or tablet.'),
-    downtime: t('Part des heures d’ouverture où le magasin était en pause, fermé ou désactivé.', 'Share of opening hours the store was paused, closed or deactivated.'),
+    downtime: t('Part estimée des heures d’ouverture d’après les pauses, fermetures et désactivations enregistrées.', 'Estimated share of opening hours based on saved pause, closure and deactivation statuses.'),
   };
   const DOWN_CAUSE: Record<string, string> = {
     paused_by_staff: t('Pause par l’équipe', 'Paused by staff'), paused_auto: t('Pause automatique', 'Automatic pause'), platform_paused: t('Pause par la plateforme', 'Paused by the platform'),

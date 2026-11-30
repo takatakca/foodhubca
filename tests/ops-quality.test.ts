@@ -180,6 +180,26 @@ describe('downtime', () => {
     // An offline seed with no starting event → unknown.
     expect(ops.offlineSegments([], a, from, to, 'offline')).toEqual([{ start: from, end: to, cause: 'unknown' }]);
   });
+
+  it('does not count queued Skip pauses or resumes as measured downtime transitions', async () => {
+    const { ops } = await mods();
+    const { offlineIntervals, seedState } = await import('../lib/foodhub/analytics');
+    const s = await store('skip', 'queued-skip-fixture', 'Brand A');
+    const from = Date.parse('2026-09-14T15:00:00Z');
+    const to = Date.parse('2026-09-14T21:00:00Z');
+    const statuses: Array<Pick<ActivityEntry, 'action' | 'status' | 'source' | 'at'>> = [
+      { action: 'platform_paused', status: 'info', source: 'platform', at: '2026-09-14T16:00:00Z' },
+      { action: 'resume', status: 'queued', source: 'dashboard', at: '2026-09-14T16:30:00Z' },
+      { action: 'platform_online', status: 'success', source: 'platform', at: '2026-09-14T18:00:00Z' },
+      { action: 'pause', status: 'queued', source: 'automation', at: '2026-09-14T20:00:00Z' },
+    ];
+    const events: ActivityEntry[] = statuses.map((e) => ({ ...e, channel: 'skip', storeId: s.id, kind: 'store_status', actor: 'Fixture', summary: '' }));
+    expect(seedState([events[1]], s, from)).toBe('online');
+    const actualPause = Date.parse(events[0].at);
+    const actualResume = Date.parse(events[2].at);
+    expect(offlineIntervals(events, s.id, from, to)).toEqual([[actualPause, actualResume]]);
+    expect(ops.offlineSegments(events, s, from, to)).toEqual([{ start: actualPause, end: actualResume, cause: 'platform_paused' }]);
+  });
 });
 
 describe('status thresholds and the attention list', () => {

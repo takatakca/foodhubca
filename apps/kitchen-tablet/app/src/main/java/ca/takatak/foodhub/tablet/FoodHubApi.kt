@@ -46,7 +46,12 @@ class FoodHubApi(private val origin: String, private val cookie: () -> String?, 
         val body = JSONObject().put("deviceId", deviceId).put("source", item.source).put("kind", item.kind)
         if (location.isNotBlank()) body.put("location", location)
         val json = call("POST", "$origin/api/foodhub/kitchen/print-queue/${enc(item.orderId)}/printed", body.toString())
-        return Claim(json.optBoolean("claimed", false), json.optString("reason").ifBlank { null })
+        val claimed = json.opt("claimed")
+        val reason = (json.opt("reason") as? String)?.takeIf { it.isNotBlank() }
+        if (json.opt("ok") != true || claimed !is Boolean || json.opt("id") != item.id || (!claimed && reason == null)) {
+            throw ApiError(0, "Invalid print claim acknowledgement")
+        }
+        return Claim(claimed, reason)
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")

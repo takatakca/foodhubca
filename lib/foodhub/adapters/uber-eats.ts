@@ -19,8 +19,8 @@ export function uberTokenUrl() { return process.env.UBER_AUTH_URL || (sandbox() 
 export function uberAuthorizeUrl() { return process.env.UBER_LOGIN_URL || (sandbox() ? 'https://sandbox-login.uber.com/oauth/v2/authorize' : 'https://auth.uber.com/oauth/v2/authorize'); }
 const base = uberApiBase;
 
-// Client-credentials tokens, one per scope set: orders and store writes, reporting, missed-order polling, and manual
-// store inspection (eats.store). Uber allows 100 token requests per hour per app and invalidates the oldest token past
+// Client-credentials tokens, one per scope set: orders and store writes, reporting, missed-order polling, and read-only
+// store status and inspection (eats.store). Uber allows 100 token requests per hour per app and invalidates the oldest token past
 // 100. A token lives 30 days, so it is kept in memory AND
 // in the database (fh_kv, server-only), shared by every instance and restart, instead of one new token per cold start.
 // While a request is pending its promise is shared, so concurrent callers make ONE token call.
@@ -42,7 +42,7 @@ const fresh = (c: TokenCache, kind: TokenKind): c is NonNullable<TokenCache> => 
 async function fetchClientToken(kind: TokenKind): Promise<string> {
   const orderScope = process.env.UBER_OAUTH_SCOPE;
   if (kind === 'store-inspection' && orderScope && !orderScope.split(/\s+/).includes(STORE_INSPECTION_SCOPE)) {
-    throw new Error(`UBER_OAUTH_SCOPE does not include ${STORE_INSPECTION_SCOPE}, which Uber requires for store inspection.`);
+    throw new UberOAuthScopeRefusedError(`UBER_OAUTH_SCOPE does not include ${STORE_INSPECTION_SCOPE}, which Uber requires for store inspection.`);
   }
   const slot = tokens[kind];
   if (fresh(slot.cached, kind)) return slot.cached.value;
@@ -72,7 +72,9 @@ async function fetchClientToken(kind: TokenKind): Promise<string> {
       const payload = await res.json().catch(() => null);
       if (kind === 'store-inspection') {
         const hint = payload?.error === 'invalid_scope' ? ` (invalid_scope). Confirm Uber granted ${STORE_INSPECTION_SCOPE} to this app.` : '.';
-        throw new Error(`Uber store inspection token refused: HTTP ${res.status}${hint}`);
+        const message = `Uber store inspection token refused: HTTP ${res.status}${hint}`;
+        if (res.status === 400 && payload?.error === 'invalid_scope') throw new UberOAuthScopeRefusedError(message);
+        throw new Error(message);
       }
       // Uber answers { error, error_description } (invalid_scope, invalid_client…): that is what the owner needs to see.
       const detail = [payload?.error, payload?.error_description].filter(Boolean).join(' — ');
@@ -387,7 +389,7 @@ export function normalizeUberStatus(body: any): { state: PlatformState; detail?:
 export async function fetchUberStoreStatus(storeId: string): Promise<{ ok: boolean; state: PlatformState; detail?: string; until?: string | null; error?: string; oauthScopeRefused?: true }> {
   if (!readiness().configured) return { ok: false, state: 'unknown', error: 'Uber Eats credentials missing' };
   try {
-    const res = await uberFetch(`${base()}/v1/eats/store/${encodeURIComponent(storeId)}/status`);
+    const res = await uberFetch(`${base()}/v1/eats/store/${encodeURIComponent(storeId)}/status`, {}, 'store-inspection');
     // Any HTTP error (incl. 404) is 'unknown': the last good state is kept. Deactivation only comes from an explicit offlineReason.
     if (!res.ok) return { ok: false, state: 'unknown', error: `Uber status HTTP ${res.status}` };
     return { ok: true, ...normalizeUberStatus(await res.json()) };

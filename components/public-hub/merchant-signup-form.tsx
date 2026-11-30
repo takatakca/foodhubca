@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, CircleCheck } from 'lucide-react';
 import { FOOD_HUB_SIGNUP_SOURCE } from '@/lib/foodhub/public-merchant-signup';
 import type { Lang } from '@/lib/foodhub/pricing';
@@ -108,20 +108,21 @@ export function MerchantSignupForm({ lang, backPath, privacyPath, supportPath, l
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
   const [accepted, setAccepted] = useState(false);
-  const [problem, setProblem] = useState<Problem>();
+  const [problem, setProblem] = useState<{ kind: Problem }>();
   const [errors, setErrors] = useState<FieldErrors>({});
   const provinceLabels = provinces
     .map((province) => ({ province, name: PROVINCE_NAMES[province][lang === 'fr' ? 1 : 0] }))
     .sort((a, b) => a.name.localeCompare(b.name, lang));
 
-  function focus(target: typeof errorRef) {
-    window.requestAnimationFrame(() => target.current?.focus());
-  }
+  useEffect(() => {
+    // The feedback target must be mounted before moving focus.
+    if (accepted) successRef.current?.focus();
+    else if (problem) errorRef.current?.focus();
+  }, [accepted, problem]);
 
   function showProblem(kind: Problem, fieldErrors: FieldErrors = {}) {
-    setProblem(kind);
+    setProblem({ kind });
     setErrors(fieldErrors);
-    focus(errorRef);
   }
 
   function clearError(event: FormEvent<HTMLFormElement>) {
@@ -170,7 +171,6 @@ export function MerchantSignupForm({ lang, backPath, privacyPath, supportPath, l
       const result = await response.json();
       if (response.status === 202 && result?.ok === true) {
         setAccepted(true);
-        focus(successRef);
       } else if (response.status === 400 && result?.errors && typeof result.errors === 'object') {
         const fieldErrors: FieldErrors = {};
         for (const name of VALIDATED_FIELDS) {
@@ -220,7 +220,7 @@ export function MerchantSignupForm({ lang, backPath, privacyPath, supportPath, l
       <p className={styles.requiredNote}>{ui.requiredFields}</p>
       {problem ? (
         <div role="alert" tabIndex={-1} ref={errorRef} className={styles.problem}>
-          {ui[problem]} {problem === 'failed' ? <a href={supportPath}>{ui.help}</a> : null}
+          {ui[problem.kind]} {problem.kind === 'failed' ? <a href={supportPath}>{ui.help}</a> : null}
         </div>
       ) : null}
       <fieldset disabled={pending} className={styles.fields}>

@@ -29,6 +29,14 @@ Les essais couvrent les données fournisseur inconnues, les intentions locales, 
 
 — signé : Codex @ cloud · 2026-11-30 03:02 Montréal
 
+## 2026-11-30 — Libellés accessibles du code de connexion
+
+Les six champs du code de connexion utilisent la langue sélectionnée sur la page. Sur le build publié `42ab0a4`, les deux parcours anglais annonçaient encore « Chiffre » dans Chromium. Le même contrôle passe avec des comptes fictifs en français et en anglais, par courriel et par texto. Le test utilise les routes de connexion de l’application et les services simulés en boucle locale. Il vérifie aussi le retour au premier champ après un code invalide, puis l’ouverture de session du gérant de test.
+
+La branche `fix/bilingual-login-code` reste locale pour revue. Rejouer `FOODHUB_A11Y_PAGES='sign-in code' npm run verify:a11y` sur un build du commit exact avant publication. Le client Windows charge cette même page. Les essais sur le poste marchand et la distribution signée restent suivis dans [#155](https://github.com/takatakca/foodhubca/issues/155).
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 
 Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.

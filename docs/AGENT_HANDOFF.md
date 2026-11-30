@@ -1,3 +1,11 @@
+## 2026-11-30 — Résultat de la publication des horaires
+
+Dans Restaurants → Horaires, le bilan sépare les magasins confirmés, en attente, sans envoi, bloqués et en erreur. Il indique aussi les marques sans résultat ou laissées de côté quand la publication est interrompue. Les demandes d’API et les protections des magasins suivent le parcours existant.
+
+Sur `94ead38`, 18 scénarios Chromium FR/EN, 2 315 tests locaux, la compilation et les trois contrôles GitHub ont réussi. Un magasin protégé a été exercé avec l’API locale et n’a produit aucun envoi fournisseur. Vérifier la CI de la tête et rejouer les scénarios sur le candidat assemblé avant la revue propriétaire de [la PR #300](https://github.com/takatakca/foodhubca/pull/300). La réception d’horaires par les plateformes réelles reste à confirmer.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — État du relais dans le mur des écrans
 
 La grille compacte et les onglets associent une description accessible à chaque écran. Elle indique l’état du relais et la cuisine configurée. L’écran agrandi précise visuellement « Relais en ligne ». Une mise à jour du signal conserve le nom de l’onglet et le focus clavier.

@@ -157,6 +157,8 @@ describe('business day + command center matrix', () => {
       buildMatrix([mapped], [], [], undefined, now, { at: failedAt, stores: [failed] })
         .find((row) => row.brandName === binding.brandName)!.cells.uber_eats;
 
+    const legacy = buildMatrix([store], [], [], undefined, now, { at: ts });
+    expect(legacy.find((row) => row.brandName === binding.brandName)?.cells.uber_eats.presentation?.kind).toBe('reported');
     expect(matrixCell(store)).toMatchObject({
       state: 'online', presentation: { kind: 'unverified', readError: true, lastReported: { kind: 'reported', state: 'online', report: { at: ts } } },
     });

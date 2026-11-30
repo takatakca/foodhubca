@@ -107,9 +107,9 @@ function mappedCellPresentation(stores: ChannelStore[], now: number, failedReads
   });
   const reports = snapshots.filter((cell) => cell.kind === 'reported')
     .sort((a, b) => STATE_RANK[b.state] - STATE_RANK[a.state] || Date.parse(b.report.at) - Date.parse(a.report.at));
+  if (reports[0]?.state === 'online') return reports[0];
   const unverified = snapshots.filter((cell) => cell.kind === 'unverified');
-  return (reports[0]?.state === 'online' ? reports[0] : unverified.find((cell) => cell.readError) ?? unverified[0] ?? reports[0])
-    ?? { kind: 'unverified' };
+  return unverified.find((cell) => cell.readError) ?? unverified[0] ?? reports[0] ?? { kind: 'unverified' };
 }
 
 export function buildMatrix(
@@ -118,10 +118,10 @@ export function buildMatrix(
   scope?: string[],
   required: ChannelKey[] = REQUIRED_CHANNELS,
   now = Date.now(),
-  sync?: Pick<SyncReport, 'at' | 'stores'> | null,
+  sync?: { at: string; stores?: SyncReport['stores'] } | null,
 ): MatrixRow[] {
   const syncAt = sync ? Date.parse(sync.at) : NaN;
-  const failedReads = new Map(sync && syncAt <= now
+  const failedReads = new Map(Array.isArray(sync?.stores) && syncAt <= now
     ? sync.stores.filter((store) => store.polled && !store.ok).map((store) => [mappingKey(store.storeId, store), syncAt])
     : []);
   // The owner's DoorDash list only on the owner's own instance (never another merchant's brands).

@@ -5,7 +5,7 @@ import { parseSkipOrder } from '@/lib/foodhub/adapters/skip';
 import { logActivity } from '@/lib/foodhub/activity';
 import { withPerm } from '@/lib/foodhub/auth';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
-import { inboxSummary, inboxVisibleTo, receiveWebhook, replayInboxEntry, runInboxEntry, type InboxKind } from '@/lib/foodhub/inbox';
+import { inboxEntryForViewer, inboxSummary, inboxVisibleTo, receiveWebhook, replayInboxEntry, runInboxEntry, type InboxKind } from '@/lib/foodhub/inbox';
 import { getRepo } from '@/lib/foodhub/repo';
 import { can } from '@/lib/foodhub/session';
 import type { ChannelKey } from '@/lib/foodhub/types';
@@ -44,7 +44,7 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
   if (b.id) {
     const e = await replayInboxEntry(String(b.id), actor);
     if (!e) return fail('No inbox entry with that id.', 404);
-    return ok({ entry: { ...e, body: undefined } });
+    return ok({ entry: inboxEntryForViewer(e) });
   }
   if (b.jobId) {
     const repo = getRepo();
@@ -58,7 +58,7 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
     if (done?.status === 'done') await repo.updateJob(job.id, { status: 'done', result: { ...(job.result ?? {}), replayedAt: new Date().toISOString(), replayedBy: actor.name, outcome: done.result } });
     await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: 'unparsed_replayed', status: done?.status === 'done' ? 'success' : 'failed', channel: job.channel,
       summary: `Kept ${job.channel} payload replayed: ${done?.status === 'done' ? done.result : done?.lastError ?? 'failed'}` });
-    return ok({ entry: done ? { ...done, body: undefined } : null });
+    return ok({ entry: done ? inboxEntryForViewer(done) : null });
   }
   return fail('id or jobId is required');
 });

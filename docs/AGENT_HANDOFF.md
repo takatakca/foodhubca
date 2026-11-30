@@ -1,3 +1,11 @@
+## 2026-11-30 — Reprise concurrente du même reçu webhook
+
+Deux demandes simultanées peuvent viser le même reçu. Food Hub réserve une tentative en comparant l’état lu et conserve le résultat de la tentative qui détient le reçu. Une reprise d’un traitement interrompu obtient sa propre identité. Une réponse tardive ne peut plus remplacer son résultat. Les reprises autorisées, les délais des commandes et les périmètres de cuisine restent en vigueur. Le nettoyage et le refus après échec d’écriture vérifient aussi la version du reçu.
+
+Le contrôle s’applique au même reçu. La relance de deux lignes distinctes dans les avis non interprétés crée toujours deux reçus. Si une réception concurrente observe une écriture encore au stade « reçu » avant que son auteur ne la marque refusée, la course de confirmation fournisseur existe toujours. Le changement ne crée pas de transaction avec le fournisseur et ne retire pas un appel déjà envoyé par une ancienne tentative. Les essais isolés n’utilisent aucune plateforme marchande.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

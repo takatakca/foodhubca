@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { createServiceClient, hasSupabaseEnv } from '../supabase/server';
 import { nowIso } from './config';
+import type { InboxEntry } from './inbox';
 import type { ActivityEntry, ActivityKind, ChannelKey, ChannelStore, FoodHubJob, FoodHubUser, MasterMenu, NormalizedOrder, OrderEvent, OrderStatus, OrderTimeline, StoredOrder } from './types';
 
 export interface OrderFilter { limit?: number; statuses?: OrderStatus[]; since?: string; until?: string; locationCodes?: string[] }
@@ -9,6 +10,8 @@ export interface ActivityFilter { limit?: number; since?: string; until?: string
 /** Generic document store (payout lines, statement imports, reconciliation cases, ledger approvals…). */
 export interface Doc<T = Record<string, unknown>> { id: string; key?: string | null; at?: string | null; data: T }
 export interface DocFilter { since?: string; until?: string; keys?: string[]; limit?: number }
+
+type InboxSnapshot = Pick<InboxEntry, 'status' | 'receivedAt' | 'updatedAt' | 'attempts' | 'attemptId' | 'deliveryId'>;
 
 type StoreSnapshot = Pick<ChannelStore, 'channel' | 'channelStoreId' | 'locationCode' | 'updatedAt' | 'meta' | 'cloverMerchantId'>
   & Partial<Pick<ChannelStore, 'brandName'>>;
@@ -61,7 +64,28 @@ export interface FoodHubRepo {
   putDocs<T>(collection: string, docs: Doc<T>[]): Promise<void>;
   listDocs<T>(collection: string, filter?: DocFilter): Promise<Doc<T>[]>;
   getDoc<T>(collection: string, id: string): Promise<Doc<T> | null>;
+  writeInboxEntry(collection: string, entry: InboxEntry, expected?: InboxSnapshot): Promise<boolean>;
+  deleteInboxEntry(collection: string, id: string, expected: InboxSnapshot): Promise<void>;
   deleteDocs(collection: string, ids: string[]): Promise<void>;
+}
+
+function inboxDoc(entry: InboxEntry): Doc<InboxEntry> {
+  return { id: entry.id, key: entry.status, at: entry.receivedAt, data: entry };
+}
+
+function matchesInboxSnapshot(current: InboxEntry | undefined, expected: InboxSnapshot): boolean {
+  return Boolean(current && current.status === expected.status && current.receivedAt === expected.receivedAt &&
+    current.updatedAt === expected.updatedAt && current.attempts === expected.attempts &&
+    current.attemptId === expected.attemptId && current.deliveryId === expected.deliveryId);
+}
+
+function inboxSnapshotFields(expected: InboxSnapshot): Record<string, string> {
+  return {
+    'data->>status': expected.status,
+    'data->>receivedAt': expected.receivedAt,
+    'data->>updatedAt': expected.updatedAt,
+    'data->>attempts': String(expected.attempts),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -219,6 +243,16 @@ const memoryRepo: FoodHubRepo = {
     return list.slice(0, filter.limit ?? 100_000);
   },
   async getDoc<T>(collection: string, id: string) { return (memState().docs?.get(collection)?.get(id) as Doc<T> | undefined) ?? null; },
+  async writeInboxEntry(collection, entry, expected) {
+    const current: InboxEntry | undefined = memState().docs.get(collection)?.get(entry.id)?.data;
+    if (expected ? !matchesInboxSnapshot(current, expected) : current !== undefined) return false;
+    await memoryRepo.putDocs(collection, [inboxDoc(entry)]);
+    return true;
+  },
+  async deleteInboxEntry(collection, id, expected) {
+    const docs = memState().docs.get(collection);
+    if (matchesInboxSnapshot(docs?.get(id)?.data, expected)) docs?.delete(id);
+  },
   async deleteDocs(collection, ids) { const col = memState().docs?.get(collection); for (const id of ids) col?.delete(id); },
   async getUser(username) { return memState().users.get(username.toLowerCase()) ?? null; },
   async saveUser(user) {
@@ -546,6 +580,28 @@ function supabaseRepo(): FoodHubRepo {
     async getDoc<T>(collection: string, id: string) {
       const r = must(await db.from('fh_docs').select('id,key,at,data').eq('collection', collection).eq('id', id).maybeSingle());
       return r ? { id: r.id, key: r.key, at: r.at, data: r.data as T } : null;
+    },
+    async writeInboxEntry(collection, entry, expected) {
+      const row = { ...inboxDoc(entry), collection, updated_at: nowIso() };
+      if (!expected) {
+        const result = await db.from('fh_docs').insert(row);
+        if (result.error?.code === '23505') return false;
+        must(result);
+        return true;
+      }
+      // Store conditions describe only the attempt and receipt. The payload stays in the update body.
+      let query = db.from('fh_docs').update(row).eq('collection', collection).eq('id', entry.id)
+        .match(inboxSnapshotFields(expected));
+      query = expected.attemptId ? query.eq('data->>attemptId', expected.attemptId) : query.is('data->>attemptId', null);
+      query = expected.deliveryId ? query.eq('data->>deliveryId', expected.deliveryId) : query.is('data->>deliveryId', null);
+      return Boolean(must(await query.select('id').maybeSingle()));
+    },
+    async deleteInboxEntry(collection, id, expected) {
+      let query = db.from('fh_docs').delete().eq('collection', collection).eq('id', id)
+        .match(inboxSnapshotFields(expected));
+      query = expected.attemptId ? query.eq('data->>attemptId', expected.attemptId) : query.is('data->>attemptId', null);
+      query = expected.deliveryId ? query.eq('data->>deliveryId', expected.deliveryId) : query.is('data->>deliveryId', null);
+      must(await query);
     },
     async deleteDocs(collection, ids) {
       for (let i = 0; i < ids.length; i += 500) must(await db.from('fh_docs').delete().eq('collection', collection).in('id', ids.slice(i, i + 500)));

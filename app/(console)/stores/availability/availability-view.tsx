@@ -125,7 +125,7 @@ function StatusNow() {
   if (!board) return failed
     ? <Banner tone="stop">{t('Impossible de lire le statut pour l’instant : on réessaie toutes les 30 secondes.', 'Cannot read the status right now: it retries every 30 seconds.')}</Banner>
     : <div className="space-y-3">{[0, 1].map((i) => <Skeleton key={i} className="h-48" />)}</div>;
-  const refreshError = failed && <Banner tone="wait">{t('Actualisation impossible. Dernier relevé affiché.', 'Could not refresh. Showing the last loaded status.')}</Banner>;
+  const refreshError = failed && <Banner tone="warn">{t('Actualisation impossible. Dernier relevé affiché.', 'Could not refresh. Showing the last loaded status.')}</Banner>;
   if (!board.kitchens.length) return (
     <div className="space-y-3">
       {refreshError}

@@ -52,7 +52,7 @@ export default function ReconciliationPage() {
 
   function exportCsv() {
     downloadCsv(`commandes-vs-paiements-${filters.from}-${filters.to}`, [
-      [t('Date', 'Date'), t('Plateforme', 'Platform'), t('Commande', 'Order'), t('No plateforme', 'Platform order id'), t('Marque', 'Brand'), t('Succursale', 'Location'), t('Mode', 'Fulfillment'), t('Payé par le client', 'Customer paid'), t('Ventes nourriture', 'Food sales'), t('Taxes', 'Tax'), t('Commission %', 'Commission %'), t('Commission', 'Commission'), t('Taxes sur commission', 'Tax on commission'), t('Frais fixes', 'Fixed fee'), t('Paiement attendu', 'Expected payout'), t('Payé', 'Paid'), t('Écart', 'Difference'), t('À récupérer', 'To recover'), t('Statut', 'Status'), t('Date du paiement', 'Payout date')],
+      [t('Date', 'Date'), t('Plateforme', 'Platform'), t('Commande', 'Order'), t('Référence enregistrée', 'Recorded order reference'), t('Marque', 'Brand'), t('Succursale', 'Location'), t('Mode', 'Fulfillment'), t('Payé par le client', 'Customer paid'), t('Ventes nourriture', 'Food sales'), t('Taxes', 'Tax'), t('Commission %', 'Commission %'), t('Commission', 'Commission'), t('Taxes sur commission', 'Tax on commission'), t('Frais fixes', 'Fixed fee'), t('Paiement attendu', 'Expected payout'), t('Payé', 'Paid'), t('Écart', 'Difference'), t('À récupérer', 'To recover'), t('Statut', 'Status'), t('Date du paiement', 'Payout date')],
       ...rows.map((o) => [dayOf(o.date, loc), CH_NAME[o.channel] ?? o.channel, o.displayId, o.ref, o.brandName ?? '', o.locationCode ?? '', o.fulfillment, o.total.toFixed(2), o.expected.sales.toFixed(2), o.expected.tax.toFixed(2), o.expected.ratePct, o.expected.commission.toFixed(2), o.expected.commissionTax.toFixed(2), o.expected.fixedFee.toFixed(2), o.expected.net.toFixed(2), o.actual?.toFixed(2) ?? '', o.diff?.toFixed(2) ?? '', toRecover(o).toFixed(2), reconLabel(t, o.status), o.payoutDate ?? '']),
     ]);
   }
@@ -148,7 +148,7 @@ function Detail({ o }: { o: OrderRecon }) {
       </div>
       <div className="rounded-lg border border-line bg-surface p-4">
         <div className="mb-2 text-xs font-bold tracking-wide text-ink-3 uppercase">{t('Commande', 'Order')}</div>
-        <Line label={t('No plateforme', 'Platform id')} value={o.ref.length > 18 ? `${o.ref.slice(0, 16)}…` : o.ref} />
+        <div className="flex flex-wrap justify-between gap-x-2 py-1 text-sm"><span className="text-ink-2">{t('Référence enregistrée', 'Recorded order reference')}</span><span className="min-w-0 break-all font-mono">{o.ref}</span></div>
         <Line label={t('Statut', 'Status')} value={statusLabel(t, o.orderStatus)} />
         <Line label={t('Client a payé', 'Customer paid')} value={cad(o.total, loc)} />
         {o.caseStatus && <div className="flex items-center justify-between py-1 text-[13px]"><span className="text-ink-2">{t('Litige', 'Dispute')}</span><CaseBadge status={o.caseStatus} /></div>}
@@ -182,12 +182,13 @@ function StatementList({ rows, empty }: { rows: Unmatched[]; empty: string }) {
   const kind = (k: string) => ({ order: t('Commande', 'Order'), refund: t('Remboursement', 'Refund'), adjustment: t('Ajustement', 'Adjustment'), error_charge: t('Frais d’erreur', 'Error charge'), promotion: t('Promotion', 'Promotion'), ads: t('Publicité', 'Ads'), fee: t('Frais', 'Fee'), other: t('Autre', 'Other') } as Record<string, string>)[k] ?? k;
   return (
     <Table>
-      <thead><tr><Th>{t('Plateforme', 'Platform')}</Th><Th>{t('Date commande', 'Order date')}</Th><Th>{t('Date paiement', 'Payout date')}</Th><Th>{t('Référence', 'Reference')}</Th><Th>{t('Type', 'Type')}</Th><Th>{t('Description', 'Description')}</Th><Th align="right">{t('Montant', 'Amount')}</Th></tr></thead>
+      <thead><tr><Th>{t('Plateforme', 'Platform')}</Th><Th>{t('Date commande', 'Order date')}</Th><Th>{t('Date paiement', 'Payout date')}</Th><Th>{t('Magasin du relevé', 'Statement store')}</Th><Th>{t('Références du relevé', 'Statement references')}</Th><Th>{t('Type', 'Type')}</Th><Th>{t('Description', 'Description')}</Th><Th align="right">{t('Montant', 'Amount')}</Th></tr></thead>
       <tbody>
         {rows.map((l) => (
-          <Tr key={l.id}><Td><PlatformTag channel={l.channel} /></Td><Td className="text-ink-3">{l.orderDate ? dayOf(l.orderDate, loc) : '—'}</Td><Td className="text-ink-3">{l.payoutDate ? dayOf(l.payoutDate, loc) : '—'}</Td><Td className="font-mono text-xs">{l.ref ?? '—'}</Td><Td>{kind(l.kind)}</Td><Td className="max-w-80 text-ink-2">{l.description || '—'}</Td><Td align="right" className={l.net < 0 ? 'text-stop' : ''}>{signed(l.net, loc)}</Td></Tr>
+          <Tr key={l.id}><Td><PlatformTag channel={l.channel} /></Td><Td className="text-ink-3">{l.orderDate ? dayOf(l.orderDate, loc) : '—'}</Td><Td className="text-ink-3">{l.payoutDate ? dayOf(l.payoutDate, loc) : '—'}</Td><Td className="max-w-48 break-all">{l.storeRef ?? '—'}</Td>
+            <Td className="max-w-64 break-all font-mono text-xs"><div>{l.ref ?? '—'}</div>{l.alternateRef && <div>{l.alternateRef}</div>}</Td><Td>{kind(l.kind)}</Td><Td className="max-w-80 text-ink-2">{l.description || '—'}</Td><Td align="right" className={l.net < 0 ? 'text-stop' : ''}>{signed(l.net, loc)}</Td></Tr>
         ))}
-        {rows.length === 0 && <tr><td colSpan={7} className="px-4 py-8 text-center text-sm text-ink-3">{empty}</td></tr>}
+        {rows.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-sm text-ink-3">{empty}</td></tr>}
       </tbody>
     </Table>
   );

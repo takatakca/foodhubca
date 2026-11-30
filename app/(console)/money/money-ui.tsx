@@ -62,7 +62,7 @@ export type OrderRecon = {
   orderId: string; channel: string; ref: string; displayId: string; brandName: string | null; locationCode: string | null; date: string; fulfillment: string; orderStatus: string;
   total: number; expected: Expected; actual: number | null; diff: number | null; status: ReconStatus; lines: number; payoutDate: string | null; refunds: number; errorCharges: number; adjustments: number; planConfirmed: boolean; caseStatus: CaseStatus | null;
 };
-export type Unmatched = { id: string; channel: string; ref: string | null; kind: string; description: string; orderDate: string | null; payoutDate: string | null; net: number };
+export type Unmatched = { id: string; channel: string; ref: string | null; storeRef?: string | null; alternateRef?: string | null; kind: string; description: string; orderDate: string | null; payoutDate: string | null; net: number };
 export type ChannelSummary = { channel: string; label: string; orders: number; sales: number; expected: number; paid: number; diff: number; missingMoney: number; counts: Record<ReconStatus, number>; otherCharges: number; unknownOrders: number; coveredUntil: string | null; planConfirmed: boolean };
 export type Recon = { orders: OrderRecon[]; unmatched: Unmatched[]; other: Unmatched[]; channels: ChannelSummary[]; totals: { orders: number; expected: number; paid: number; diff: number; missingMoney: number; unknownOrders: number; otherCharges: number }; imports: number; generatedAt: string };
 

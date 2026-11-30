@@ -70,6 +70,8 @@ export const ADB_COMMANDS = Object.freeze({
     "case $user in ''|*[!0-9-]*) exit 1;; esac;",
     "case $id in ''|*[!0-9-]*) exit 1;; esac;",
     "case $uid in '') exit 1;; esac;",
+    // Android creates a synthetic group header alongside the actual notifications (NotificationManagerService).
+    "case $id:$tag:$uid in '2147483647:ranker_group:'*'|ranker_group') continue;; esac;",
     `case $app in '') exit 1;; '${pkg}') count=$((count + 1));; esac;`,
     'done; echo $count; }) && echo $total',
   ].join(' ')],

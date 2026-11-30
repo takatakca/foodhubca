@@ -274,6 +274,16 @@ describe('page content', () => {
       expect(render('landing', lang)).toContain('id="integrations"');
     }
   });
+  it('offers a localized signup link on the landing and pricing pages alongside the approved App Market link', () => {
+    const marketplace = 'https://www.clover.com/appmarket/apps/ABC123';
+    for (const [lang, signup] of [['fr', '/hub/inscription'], ['en', '/en/hub/signup']] as const) {
+      expect(render('landing', lang)).toContain(`href="${signup}"`);
+      expect(render('pricing', lang)).toContain(`href="${signup}"`);
+      const live = render('landing', lang, ctx({ appMarketUrl: marketplace, marketStatus: 'live' }));
+      expect(live).toContain(`href="${signup}"`);
+      expect(live).toContain(`href="${marketplace}"`);
+    }
+  });
   it('the legal name comes from the context, not the words', () => {
     const fr = visibleText(render('landing', 'fr', ctx({ company: 'Société Test inc.' })));
     expect(fr).toContain('conçu à Montréal par Société Test inc.');

@@ -8,6 +8,14 @@ The “Join ON2GO / get listed” form on the static on2go.ca site (separate rep
 lead, emails the owner, auto-replies to the restaurant (FR or EN) and lists everything under **Settings → Restaurant
 leads** (owner only): status `new → contacted → won / lost` plus private notes.
 
+Les formulaires Food Hub de `/hub/inscription` et `/en/hub/signup` utilisent le même service sur leur propre domaine.
+Ils portent la source `foodhub.on2go.ca` et entrent dans la même file de demandes. En production, ces formulaires
+requièrent le stockage durable Supabase. La confirmation décrit une demande de configuration marchande en attente d’examen.
+
+Food Hub signup at `/hub/inscription` and `/en/hub/signup` uses the same endpoint on its own domain. These applications
+use the `foodhub.on2go.ca` source and enter the same lead queue. Production signup requires durable Supabase storage.
+The acknowledgment confirms receipt for merchant setup review.
+
 | What | Detail |
 |---|---|
 | Public endpoint | `POST /api/public/restaurant-leads` (no sign-in: this exact path is listed in `PUBLIC_PATHS` of `proxy.ts`; other `/api/public/*` paths stay protected) |
@@ -72,6 +80,7 @@ Nothing is ever HTML-rendered from the request.
 | `413` | `{ "ok": false, "error": "Too large." }` | body over 16 000 bytes |
 | `415` | `{ "ok": false, "error": "…" }` | `Content-Type` is not `application/json` |
 | `429` | `{ "ok": false, "error": "Too many requests…" }` + `Retry-After` | quota spent for this IP |
+| `503` | `{ "ok": false }` | durable storage is unavailable for a Food Hub signup in production |
 
 Every answer carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and, for an allowed origin,
 `Access-Control-Allow-Origin` + `Vary: Origin`.

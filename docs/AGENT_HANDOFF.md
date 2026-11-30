@@ -1,3 +1,11 @@
+## 2026-11-30 — Billets de commande dans ON2GO Hub Desktop 0.1.2
+
+Le client ouvre le billet marketplace, direct ou de miroir Clover dans une fenêtre attachée à la console et garde la session active. Il conserve le mode d’aperçu et le choix de copie fiscale. Une seconde ouverture du même billet sélectionne la fenêtre existante. La page de billet reste responsable de l’impression et des protections fiscales.
+
+Un essai sur Electron Linux 45.4.1 a reproduit le clic bloqué sur l’ancienne version en français et en anglais. Sur le correctif, la fenêtre partage la session de commandes, garde le filtre des commandes planifiées, refuse les autres ouvertures et revient à la commande après fermeture. Une redirection non permise affiche un avertissement dans la langue choisie. Les données et la navigation étaient simulées, sur un réseau isolé. Les factures électroniques et les autres liens externes s’ouvrent à partir du navigateur système. La validation du paquet Windows et celle du vrai poste marchand suivent les étapes de la [liste maîtresse](https://github.com/takatakca/foodhubca/issues/155).
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

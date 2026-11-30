@@ -5,7 +5,8 @@ runtime=$1
 lab=$(cd "$(dirname "$0")" && pwd)
 pkg=ca.takatak.foodhub.tablet.httpfixture
 activity="$pkg/ca.takatak.foodhub.tablet.MainActivity"
-data="system-images;android-34;google_apis;x86_64"
+google_image="system-images;android-34;google_apis;x86_64"
+aosp_image="system-images;android-34;default;x86_64"
 sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 test -d "$sdk_root"
 sdk_manager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
@@ -43,9 +44,43 @@ cleanup() {
 }
 trap cleanup EXIT
 
-set +o pipefail
-yes | "$sdk_manager" --sdk_root="$sdk_root" emulator platform-tools "$data"
-set -o pipefail
+df -h "$runtime" "$sdk_root"
+if [[ -d "$sdk_root/system-images" ]]; then
+  find "$sdk_root/system-images" -maxdepth 4 -name system.img -printf 'Preinstalled system image: %P\n'
+fi
+
+install_sdk_package() {
+  local package=$1
+  local attempt
+  for attempt in 1 2; do
+    printf 'SDK package %s (attempt %s)\n' "$package" "$attempt"
+    if timeout 240 "$sdk_manager" --sdk_root="$sdk_root" "$package" < <(yes 2>/dev/null); then
+      return
+    fi
+    df -h "$runtime" "$sdk_root"
+    if [[ $package == system-images* && -d "$sdk_root/.temp" ]]; then
+      # Delete only an incomplete SDK system image download from this workflow.
+      find "$sdk_root/.temp" -maxdepth 3 -type f -name '*x86_64-34*.zip' -print -delete
+    fi
+  done
+  return 1
+}
+
+if [[ ! -x "$sdk_root/emulator/emulator" ]]; then install_sdk_package emulator; fi
+if [[ ! -x "$sdk_root/platform-tools/adb" ]]; then install_sdk_package platform-tools; fi
+if [[ -s "$sdk_root/system-images/android-34/google_apis/x86_64/system.img" ]]; then
+  data=$google_image
+else
+  data=$aosp_image
+  # Official Android system-image metadata gives 720,747,116 bytes for AOSP API 34 r04,
+  # compared with 1,563,721,130 bytes for Google APIs API 34 r14.
+  if [[ ! -s "$sdk_root/system-images/android-34/default/x86_64/system.img" ]]; then
+    install_sdk_package "$data"
+  fi
+fi
+emulator -version | sed -n '1p'
+printf 'Selected system image: %s\n' "$data"
+df -h "$runtime" "$sdk_root"
 printf 'no\n' | "$avd_manager" create avd --force --name foodhub_fixture --package "$data" \
   --path "$ANDROID_AVD_HOME/foodhub_fixture.avd"
 test -f "$ANDROID_AVD_HOME/foodhub_fixture.avd/config.ini"

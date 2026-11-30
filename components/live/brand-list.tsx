@@ -19,8 +19,10 @@ export const PLATFORM_ORDER = ['uber_eats', 'doordash', 'skip', 'tgtg'] as const
 
 const MISSING = { kind: 'missing' } as const;
 const DOT: Record<CellPresentation['kind'], string> = {
-  reported: 'bg-info', unverified: 'bg-ink-4', archive: 'border border-ink-4 bg-transparent', missing: 'bg-transparent',
+  reported: 'bg-info', unverified: 'bg-ink-3', archive: 'border border-ink-3 bg-transparent', missing: 'bg-transparent',
 };
+
+const MISSING_MARK = 'border border-dashed border-ink-3 bg-surface text-ink-2';
 
 export function openStateText(t: T, s: BrandOpenState) {
   return {
@@ -59,7 +61,7 @@ export function PlatformStateDot({ channel, cell = MISSING }: { channel: string;
   ].filter(Boolean).join(' · ');
   return (
     <span className="inline-flex items-center gap-1" title={summary} aria-label={summary} role="img">
-      <PlatformMark channel={channel} size="xs" className={cn(cell.kind === 'missing' && 'opacity-25 grayscale', cell.kind === 'archive' && 'opacity-60 grayscale')} />
+      <PlatformMark channel={channel} size="xs" className={cn(cell.kind === 'missing' && MISSING_MARK, cell.kind === 'archive' && 'grayscale')} />
       <span className={cn('size-1.5 shrink-0 rounded-full', DOT[cell.kind])} aria-hidden />
     </span>
   );
@@ -138,7 +140,7 @@ export function PlatformLegend() {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-small text-ink-3">
       {items.map(([c, l]) => <span key={l} className="flex items-center gap-1.5"><span className={cn('size-2.5 rounded-full', c)} />{l}</span>)}
-      <span className="flex items-center gap-1.5"><PlatformMark channel="uber_eats" size="xs" className="opacity-25 grayscale" />{t('pâle = pas branché', 'faded = not connected')}</span>
+      <span className="flex items-center gap-1.5"><PlatformMark channel="uber_eats" size="xs" className={MISSING_MARK} />{openStateText(t, 'not_connected')}</span>
     </div>
   );
 }

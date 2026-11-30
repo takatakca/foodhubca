@@ -2,6 +2,10 @@
 
 Le client ouvre le billet marketplace, direct ou de miroir Clover dans une fenêtre attachée à la console et garde la session active. Il conserve le mode d’aperçu et le choix de copie fiscale. Une seconde ouverture du même billet sélectionne la fenêtre existante. La page de billet reste responsable de l’impression et des protections fiscales.
 
+Dans les articles d’une commande directe ordinaire, « Billet 80 mm » ouvre le billet de cette commande. Une commande en attente de paiement reste retenue. Lorsqu’une facture relève du MEV, le panneau fiscal propose les actions applicables.
+
+Pour une remise de sac Too Good To Go, si le navigateur bloque ou ferme la fenêtre initiale, un lien permet de rouvrir le billet de la vente déjà enregistrée. Le restaurateur peut ainsi remettre la facture après impression sans saisir la vente une seconde fois.
+
 Un essai sur Electron Linux 45.4.1 a reproduit le clic bloqué sur l’ancienne version en français et en anglais. Sur le correctif, la fenêtre partage la session de commandes, garde le filtre des commandes planifiées, refuse les autres ouvertures et revient à la commande après fermeture. Une redirection non permise affiche un avertissement dans la langue choisie. Les données et la navigation étaient simulées, sur un réseau isolé. Les factures électroniques et les autres liens externes s’ouvrent à partir du navigateur système. La validation du paquet Windows et celle du vrai poste marchand suivent les étapes de la [liste maîtresse](https://github.com/takatakca/foodhubca/issues/155).
 
 — signé : Codex @ cloud · 2026-11-30

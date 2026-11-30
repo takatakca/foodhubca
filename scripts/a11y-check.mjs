@@ -5,6 +5,7 @@
 // (375×812) and desktop (1280×800) size. Rules: WCAG 2.0 / 2.1, levels A and AA.
 //   - any serious or critical violation → exit 1 (each one printed with the elements it was found on);
 //   - moderate and minor ones are printed, they do not fail the run.
+// Both public pricing pages also check that the header cannot hide Tab or Shift+Tab focus.
 // Then reduced motion, asked for both ways (the system's prefers-reduced-motion: reduce, and the console's own
 // "Moins d'animations" setting with system motion left normal), each at phone and desktop size: no CSS animation may
 // still be running on those pages, except the new-order alert's ring (keyframes `ring` on data-motion="alarm",
@@ -249,6 +250,60 @@ try {
     await ctx.close();
   }
   }
+  // Sweep one native focus cycle in both directions. The DOM defines the traversal bound, not a fixed list of stops.
+  async function checkPricingKeyboard() {
+    const pages = [
+      { name: 'Public pricing keyboard (FR)', path: '/hub/tarifs', locale: 'fr-CA', width: 640 },
+      { name: 'Public pricing keyboard (EN)', path: '/en/hub/pricing', locale: 'en-CA', width: 768 },
+    ];
+    const selector = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]';
+    for (const pg of picked(pages)) {
+      const label = `${pg.name} · ${pg.width}×740`;
+      const ctx = await newContext('anon', { locale: pg.locale, viewport: { width: pg.width, height: 740 }, reducedMotion: 'reduce' });
+      try {
+        const page = await open(ctx, pg);
+        const limit = await page.locator(selector).count() + 2; // allow the focus stop outside the document and the first repeat
+        const failures = [];
+        const checked = [];
+        for (const key of ['Tab', 'Shift+Tab']) {
+          const visited = new Set();
+          let contentStops = 0;
+          for (let i = 0; i < limit; i++) {
+            await page.keyboard.press(key);
+            const stop = await page.evaluate((targets) => {
+              const focus = document.activeElement;
+              const index = [...document.querySelectorAll(targets)].indexOf(focus);
+              if (index < 0) return null;
+              if (!focus.closest('main, footer')) return { index };
+              const box = focus.getBoundingClientRect();
+              const header = document.querySelector('header');
+              const mask = header?.getBoundingClientRect();
+              const left = Math.max(0, box.left);
+              const top = Math.max(0, box.top);
+              const right = Math.min(innerWidth, box.right);
+              const bottom = Math.min(innerHeight, box.bottom);
+              const covered = mask && right > left && bottom > top &&
+                mask.left <= left && mask.top <= top && mask.right >= right && mask.bottom >= bottom &&
+                [0.2, 0.5, 0.8].every((f) => header.contains(document.elementFromPoint(left + (right - left) * f, top + (bottom - top) * f)));
+              const description = covered ? `${focus.tagName.toLowerCase()} "${focus.innerText.trim().slice(0, 90)}" (y=${Math.round(box.top)}–${Math.round(box.bottom)}, header bottom=${Math.round(mask.bottom)})` : '';
+              return { index, content: true, description };
+            }, selector);
+            if (!stop) continue;
+            if (visited.has(stop.index)) break;
+            visited.add(stop.index);
+            if (stop.content) contentStops++;
+            if (stop.description) failures.push(`${key}: header completely covers focus on ${stop.description}`);
+          }
+          if (!contentStops) failures.push(`${key}: no keyboard focus reached the pricing content`);
+          checked.push(`${key} ${contentStops}`);
+        }
+        problems.push(...failures.map((failure) => `${label} · ${failure}`));
+        console.log(`  ${failures.length ? 'FAIL' : 'PASS'}  ${label} · content stops ${checked.join(', ')}`);
+      } finally {
+        await ctx.close();
+      }
+    }
+  }
   // ---------------- reduced motion ----------------
   // Less motion can be asked for two ways: the system setting (prefers-reduced-motion: reduce) and the console's own
   // "Moins d'animations" switch (html[data-motion="reduce"], system motion left normal). Each one is checked at phone and
@@ -293,6 +348,7 @@ try {
 
   await scanAll(picked(PAGES));
   await motionPass(picked(PAGES), false);
+  await checkPricingKeyboard();
 
   // ---------------- a new platform order: the alert pops up over the console ----------------
   // A made-up DoorDash store of the test brand (never a real store id), then one order on it. Clover is the local

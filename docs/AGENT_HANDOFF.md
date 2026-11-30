@@ -1,3 +1,11 @@
+## 2026-11-29 — Réservation du premier appel Watchtower
+
+Sur `cab173a`, un essai signé avec PostgreSQL isolé a enregistré la réservation, puis perdu sa réponse avant le premier appel. La version déployée a ensuite fermé l’attente sans appel ni reçu. Le correctif donne un identifiant unique à chaque réservation. Si la réponse se perd avant l’envoi, Watchtower tente de supprimer uniquement la réservation exacte de cette tentative, puis réessaie au prochain passage. Les 44 essais ciblés couvrent la reprise, la conservation des anciennes réservations ou des réservations concurrentes, l’échec du nettoyage et une réponse téléphonique incertaine après envoi. L’attribution reste liée à la cuisine de l’incident et au numéro partagé configuré.
+
+La reprise dépend de l’accès à la base pendant le nettoyage. Un arrêt du processus entre la réservation et l’envoi, ou un échec du nettoyage avec une réservation persistante, peut encore exiger une vérification manuelle. Les essais locaux utilisent des données fictives. L’origine du cas en cuisine et la réception réelle de l’appel restent à établir dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-29
+
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 
 Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.

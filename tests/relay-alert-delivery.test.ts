@@ -205,6 +205,86 @@ describe('Screen relay alerts without a console open', () => {
     }
   });
 
+  it('retries once when the first call reservation was saved but its reply was lost before dispatch', async () => {
+    const { incident, tick } = await openScreenIncident(offlineScreen);
+    await saveWatchSettings({ screenAlertPhone: SHARED_PHONE }, OWNER);
+    const repo = getRepo();
+    const key = `watch:first-screen-call:${incident.id}`;
+    const claimKv = repo.claimKv.bind(repo);
+    const claim = vi.spyOn(repo, 'claimKv').mockImplementationOnce(async (key, value) => {
+      expect(await claimKv(key, value)).toBe(true);
+      throw new Error('Database acknowledgement was lost');
+    });
+    try {
+      expect(await tick(1)).toMatchObject({ escalated: 1 });
+      expect(await getIncident(incident.id)).toMatchObject({ level: 1, screenFirstCallPending: true });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(await repo.getKv(key)).toBeNull();
+
+      fetchMock.mockResolvedValueOnce(Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+      expect(await tick(2)).toMatchObject({ escalated: 1 });
+      await tick(3);
+
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${CALLS}.json`, expect.objectContaining({ method: 'POST' }));
+      expect(new URLSearchParams(String(fetchMock.mock.calls[0][1]?.body)).get('To')).toBe(SHARED_PHONE);
+      expect((await getIncident(incident.id))?.screenFirstCallPending).toBeUndefined();
+      expect(await readOutbox()).toMatchObject([{ incidentId: incident.id, purpose: 'alert_shared_screen', ok: true, ref: CALL_SID }]);
+    } finally {
+      claim.mockRestore();
+    }
+  });
+
+  it.each([
+    { at: new Date(START + 7 * 60_000).toISOString() },
+    { at: new Date(START + 7 * 60_000).toISOString(), id: 'another-reservation' },
+  ])('keeps an existing first call reservation after a lost database reply (%j)', async (reservation) => {
+    const { incident, tick } = await openScreenIncident(offlineScreen);
+    await saveWatchSettings({ screenAlertPhone: SHARED_PHONE }, OWNER);
+    const repo = getRepo();
+    const key = `watch:first-screen-call:${incident.id}`;
+    await repo.setKv(key, reservation);
+    const claim = vi.spyOn(repo, 'claimKv').mockRejectedValueOnce(new Error('Database acknowledgement was lost'));
+    try {
+      await tick(1);
+      expect(await getIncident(incident.id)).toMatchObject({ screenFirstCallPending: true });
+      expect(await repo.getKv(key)).toEqual(reservation);
+      await tick(2);
+      expect(await repo.getKv(key)).toEqual(reservation);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(await readOutbox()).toEqual([]);
+    } finally {
+      claim.mockRestore();
+    }
+  });
+
+  it('keeps the first call reserved when database cleanup also fails', async () => {
+    const { incident, tick } = await openScreenIncident(offlineScreen);
+    await saveWatchSettings({ screenAlertPhone: SHARED_PHONE }, OWNER);
+    const repo = getRepo();
+    const key = `watch:first-screen-call:${incident.id}`;
+    const claimKv = repo.claimKv.bind(repo);
+    const claim = vi.spyOn(repo, 'claimKv').mockImplementationOnce(async (key, value) => {
+      expect(await claimKv(key, value)).toBe(true);
+      throw new Error('Database acknowledgement was lost');
+    });
+    const release = vi.spyOn(repo, 'releaseKvIf').mockRejectedValueOnce(new Error('Database unavailable'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await tick(1);
+      expect(await getIncident(incident.id)).toMatchObject({ screenFirstCallPending: true });
+      expect(await repo.getKv(key)).toMatchObject({ id: expect.any(String) });
+      expect(warn).toHaveBeenCalledWith('[Watchtower] Could not confirm cleanup of a first screen call reservation.');
+      await tick(2);
+      expect(await repo.getKv(key)).toMatchObject({ id: expect.any(String) });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(await readOutbox()).toEqual([]);
+    } finally {
+      warn.mockRestore();
+      release.mockRestore();
+      claim.mockRestore();
+    }
+  });
+
   it.each([
     { ...offlineScreen, phone: SHARED_PHONE, purpose: 'alert_shared_screen' },
     { platform: 'doordash' as const, kind: 'screen_waiting', detectedAt: 2, phone: KITCHEN_PHONE, purpose: 'alert_kitchen' },
@@ -246,21 +326,15 @@ describe('Screen relay alerts without a console open', () => {
   });
 
   it('keeps an unconfirmed provider response without retrying the same stage', async () => {
-    await saveLocation({ code: KITCHEN, name: 'Test kitchen', address: '', active: true, phone: KITCHEN_PHONE });
-    await saveHours({ locations: { [KITCHEN]: allDayWeek() }, brands: {}, holidays: [] });
-    await saveWatchSettings({ enabled: true, screenAlertPhone: SHARED_PHONE, smsAfterMin: 1, postToChat: false, aiExplain: false }, OWNER);
-    const screen = await addScreen({ name: 'Test platform screen', platform: 'skip', locationCode: KITCHEN, viewUrl: 'https://relay.example.test/s01/' }, OWNER);
-    if ('error' in screen) throw new Error(screen.error);
-    await reportScreen(screen.id, 'skip', 0);
+    const { incident, tick } = await openScreenIncident(offlineScreen);
+    await tick(1);
+    const pending = structuredClone(await getIncident(incident.id));
+    if (!pending) throw new Error('Expected an open screen incident');
+    expect(pending.screenFirstCallPending).toBe(true);
+    await saveWatchSettings({ screenAlertPhone: SHARED_PHONE }, OWNER);
 
-    advanceTo(6);
-    expect(await runCron()).toMatchObject({ opened: 1, escalated: 0 });
-    const [incident] = await listIncidents({ status: ['open'] });
-    expect(incident).toMatchObject({ kind: 'screen_down' });
-
-    advanceTo(7);
     fetchMock.mockResolvedValueOnce(Response.json({ status: 'queued' }, { status: 201 }));
-    expect(await runCron()).toMatchObject({ escalated: 1 });
+    expect(await tick(2)).toMatchObject({ escalated: 1 });
     const entries = await readOutbox();
     expect(entries).toHaveLength(1);
     const [entry] = entries;
@@ -270,9 +344,15 @@ describe('Screen relay alerts without a console open', () => {
     const status = await callStatus(ownerRequest(`messages/call-status?id=${entry.id}`), undefined);
     expect(status.status).toBe(404);
 
-    advanceTo(8);
-    expect(await runCron()).toMatchObject({ escalated: 0 });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const key = `watch:first-screen-call:${incident.id}`;
+    const reservation = await getRepo().getKv(key);
+    expect(reservation).not.toBeNull();
+    await getRepo().putDocs(INCIDENTS, [{ id: pending.id, key: pending.key, at: pending.openedAt, data: pending }]);
+    await tick(3);
+    await tick(4);
+    expect(await getRepo().getKv(key)).toEqual(reservation);
+    expect(await readOutbox()).toEqual(entries);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${CALLS}.json`, expect.objectContaining({ method: 'POST' }));
   });
 
   it.each(scenarios)('routes $platform $kind to the shared phone and reads its recorded call status', async ({ platform, kind, detectedAt }) => {

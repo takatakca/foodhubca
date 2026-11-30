@@ -439,6 +439,21 @@ export function firstAlertCallTarget(kind: IncidentKind, sharedPhone: string | n
   return to ? { to, purpose: shared ? 'alert_shared_screen' : 'alert_kitchen' } : null;
 }
 
+async function claimFirstScreenCall(incidentId: string, now: number): Promise<boolean | null> {
+  const key = `watch:first-screen-call:${incidentId}`;
+  const reservation = { at: new Date(now).toISOString(), id: crypto.randomUUID() };
+  const repo = getRepo();
+  try {
+    return await repo.claimKv(key, reservation);
+  } catch {
+    // The insert may have committed before its reply was lost. Dispatch has yet to start.
+    await repo.releaseKvIf(key, reservation).catch(() => {
+      console.warn('[Watchtower] Could not confirm cleanup of a first screen call reservation.');
+    });
+    return null;
+  }
+}
+
 async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now: number, quiet: boolean, kitchenPhones: Map<string, string> = new Map()): Promise<boolean> {
   if (i.status !== 'open') return false;
   const rule = s.rules[i.kind] ?? { enabled: true, escalate: false };
@@ -471,9 +486,7 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
     const waitingForVoice = screenAlert && Boolean(target) && !callConfigured();
     if (target && !waitingForVoice) {
       // Keep the claim across ticks and restarts, including when Twilio's reply is uncertain.
-      const claimed = screenAlert
-        ? await getRepo().claimKv(`watch:first-screen-call:${i.id}`, { at: new Date(now).toISOString() }).catch(() => null)
-        : true;
+      const claimed = screenAlert ? await claimFirstScreenCall(i.id, now) : true;
       if (claimed === null) {
         if (!i.screenFirstCallPending) { i.screenFirstCallPending = true; changed = true; }
       } else {

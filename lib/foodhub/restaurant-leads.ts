@@ -114,7 +114,7 @@ const line = (v: unknown, max: number) => str(v, max).replace(/\s+/g, ' ').trim(
 const LINK_LIKE = /https?:|:\/\/|www\./i;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export function parseLead(body: unknown): LeadParse {
+export function parseLead(body: unknown, channel: 'directory' | 'foodhub' = 'directory'): LeadParse {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   // Honeypot: real visitors never see the "company" field; anything in it is a bot.
   if (b.company !== undefined && b.company !== null && String(b.company).trim() !== '') return { kind: 'honeypot' };
@@ -179,7 +179,7 @@ export function parseLead(body: unknown): LeadParse {
 
   const lang: LeadLang = b.lang === 'en' ? 'en' : 'fr';
   if (b.lang !== undefined && b.lang !== 'fr' && b.lang !== 'en') errors.lang = 'invalid';
-  const source = line(b.source, LEAD_LIMITS.source) || 'on2go.ca';
+  const source = channel === 'foodhub' ? FOOD_HUB_SIGNUP_SOURCE : line(b.source, LEAD_LIMITS.source) || 'on2go.ca';
   if (source.length > LEAD_LIMITS.source) errors.source = 'too_long';
   let requestId: string | undefined;
   if (source === FOOD_HUB_SIGNUP_SOURCE && b.requestId !== undefined) {

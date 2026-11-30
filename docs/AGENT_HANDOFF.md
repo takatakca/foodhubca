@@ -1,6 +1,6 @@
 ## 2026-11-30 — Demande d’étiquettes Clover et couverture vérifiée
 
-Connexions conserve la réponse de la demande d’étiquettes et recharge la couverture du même marchand après la réponse de Clover, y compris après une erreur partielle. Si la lecture échoue, les anciennes données et le bouton d’attribution sont masqués jusqu’à une nouvelle lecture. Le journal d’activité consigne les demandes acceptées par Clover. La sortie du ticket reste à observer pendant un essai autorisé dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+Connexions conserve la réponse de la demande d’étiquettes et recharge la couverture du même marchand après la réponse de Clover, y compris après une erreur partielle. L’étiquette choisie reste sélectionnée tant qu’elle est disponible pour ce marchand. Si la lecture échoue, les anciennes données et le bouton d’attribution sont masqués jusqu’à une nouvelle lecture. Le journal d’activité consigne les demandes acceptées par Clover. La sortie du ticket reste à observer pendant un essai autorisé dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
 
 Les scénarios simulent notamment une réponse HTTP 200 sans nouvelle couverture, un deuxième lot refusé après 100 articles et une relecture indisponible. Le parcours d’écriture et l’autorisation du propriétaire sont conservés.
 

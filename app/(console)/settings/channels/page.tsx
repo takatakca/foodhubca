@@ -66,7 +66,12 @@ function CloverPrinting() {
   const readReport = async (m: string) => {
     try {
       const d = await api<{ merchants: string[]; report: LabelReport | null; taxes?: TaxCheck }>(`/api/foodhub/clover-labels${m ? `?merchantId=${encodeURIComponent(m)}` : ''}`);
-      setData(d); setMid(d.report?.merchantId ?? ''); setTag(d.report?.kitchenLabels[0]?.id ?? '');
+      const nextMerchant = d.report?.merchantId ?? '';
+      const labels = d.report?.kitchenLabels ?? [];
+      const selectedLabel = data?.report?.merchantId === nextMerchant ? labels.find((label) => label.id === tag) : undefined;
+      setData(d);
+      setMid(nextMerchant);
+      setTag(selectedLabel?.id ?? labels[0]?.id ?? '');
       setCheckError(null);
     } catch (e) {
       const detail = e instanceof Error ? e.message : String(e);

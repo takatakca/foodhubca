@@ -6,6 +6,8 @@ Une reprise d’import conserve les liens avec les relevés d’origine. Face à
 
 Dans les anciens exports, une date de commande à l’année zéro signifie que la date manque. Le rapport utilise alors le mois du versement. Si cette date manque aussi, la ligne reste sans date. Argent → Relevés indique combien de lignes sont sans date et les inclut dans le net du fichier. Un versement en juillet pour une commande datée du 30 juin reste associé à juin.
 
+Un compte limité à une cuisine qui ouvre directement les relevés ou le rapprochement peut revenir à ses commandes. L’écran explique en français et en anglais les droits requis pour les versements.
+
 Ces vérifications couvrent la lecture des relevés. La remise à la cuisine et le reçu de la tablette relèvent du [suivi de mise en service](https://github.com/takatakca/foodhubca/issues/46).
 
 ## 2026-11-30 — Rapprocher un versement sur la référence et le magasin

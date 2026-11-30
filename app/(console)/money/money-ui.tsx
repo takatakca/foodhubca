@@ -1,15 +1,32 @@
 'use client';
 
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Badge, type Tone } from '@/components/ui/badge';
 import { PageHeader } from '@/components/ui/card';
 import { LinkTabs } from '@/components/ui/tabs';
 import { useI18n } from '@/lib/i18n/client';
+import { useViewer } from '@/components/shell/viewer';
 import { usePulse } from '@/components/live/pulse';
 import type { T } from '@/lib/i18n';
 import type { ReconStatus } from '@/lib/foodhub/recon/engine';
 
 export const CH_NAME: Record<string, string> = { uber_eats: 'Uber Eats', doordash: 'DoorDash', skip: 'SkipTheDishes', tgtg: 'Too Good To Go' };
+
+export function StatementAccess({ title, children }: { title: string; children: ReactNode }) {
+  const { allLocations, can } = useViewer();
+  const { t } = useI18n();
+  if (allLocations && can('analytics:view')) return children;
+  return (
+    <div>
+      <PageHeader title={title} subtitle={t(
+        'Pour consulter les versements, votre compte doit avoir accès aux rapports de toutes les succursales.',
+        'To view payouts, your account needs access to reports for all locations.',
+      )} />
+      <Link href="/orders" className="font-semibold text-brand underline">{t('Voir les commandes', 'View orders')}</Link>
+    </div>
+  );
+}
 
 export function MoneyHead({ title, intro, right }: { title: string; intro: ReactNode; right?: ReactNode }) {
   const { t } = useI18n();

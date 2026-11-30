@@ -14,7 +14,7 @@ import { Table, TableSkeleton, Td, Th, Tr } from '@/components/ui/table';
 import { statusLabel } from '@/components/live/order-drawer';
 import { shortLoc, useViewer } from '@/components/shell/viewer';
 import { usePulse } from '@/components/live/pulse';
-import { CH_NAME, CaseBadge, MoneyHead, PROBLEM, ReconBadge, cad, reconLabel, signed, toRecover, type OrderRecon, type Recon, type ReconStatus, type Unmatched } from '../money-ui';
+import { CH_NAME, StatementAccess, CaseBadge, MoneyHead, PROBLEM, ReconBadge, cad, reconLabel, signed, toRecover, type OrderRecon, type Recon, type ReconStatus, type Unmatched } from '../money-ui';
 import { api, dayOf, downloadCsv } from '@/lib/ui/api';
 import { useFinanceRead } from '@/lib/ui/use-finance-read';
 import { useFilters } from '@/lib/ui/range';
@@ -27,6 +27,11 @@ const inView = (v: View, s: ReconStatus) => v === 'all' || (v === 'problems' && 
 const PAGE = 300;
 
 export default function ReconciliationPage() {
+  const { t } = useI18n();
+  return <StatementAccess title={t('Commandes vs paiements', 'Orders vs payouts')}><ReconciliationPageContent /></StatementAccess>;
+}
+
+function ReconciliationPageContent() {
   const { t, loc } = useI18n();
   const { locations, locName } = useViewer();
   const { scope, brands, channels, site } = usePulse();

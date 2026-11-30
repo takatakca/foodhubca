@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET, POST } from '../app/api/foodhub/watch/test/route';
 import type { Actor } from '../lib/foodhub/activity';
 import { hashPassword, sessionCookieFor } from '../lib/foodhub/auth';
+import { seedCatalog } from '../lib/foodhub/catalog';
 import { enrollDevice } from '../lib/foodhub/identity/devices';
-import { listOutbox } from '../lib/foodhub/notify';
+import * as notifications from '../lib/foodhub/notify';
 import { getRepo } from '../lib/foodhub/repo';
 import { getWatchSettings, listIncidents, saveWatchSettings } from '../lib/foodhub/watch/engine';
 
@@ -24,6 +25,19 @@ async function preview(headers: HeadersInit = basic('owner')) {
   return response;
 }
 
+async function fourKitchens(phones: (string | null)[] = [SHARED, '(514) 555-0124', null, null]) {
+  const kitchens = [
+    { code: 'A1', name: 'Kitchen A' }, { code: 'B2', name: 'Kitchen B' },
+    { code: 'C3', name: 'Kitchen C' }, { code: 'D4', name: 'Kitchen D' },
+  ];
+  await getRepo().setKv('catalog', { locations: [
+    ...seedCatalog().locations.map(({ code }) => ({ code, active: false })),
+    ...kitchens.map((kitchen, i) => ({ ...kitchen, phone: phones[i], active: true })),
+    { code: 'E5', name: 'Retired', active: false, phone: PROFILE },
+  ] });
+  return kitchens;
+}
+
 beforeEach(() => {
   vi.stubEnv('FOODHUB_FORCE_MEMORY', 'true');
   vi.stubEnv('DASHBOARD_PASSWORD', PASSWORD);
@@ -39,6 +53,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -46,20 +61,25 @@ afterEach(() => {
 describe('Shared screen call preview', () => {
   it('uses the saved shared number for both checks and leaves Watchtower records untouched', async () => {
     await saveWatchSettings({ screenAlertPhone: '514 555-0124' }, OWNER);
+    const calls = vi.spyOn(notifications, 'placeCall');
     const before = await getWatchSettings();
     const activity = await getRepo().listActivity();
     const response = await preview();
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
+    expect(await response.json()).toMatchObject({
       ok: true, callConfigured: true, checks: [
         { kind: 'screen_down', state: 'simulated', destination: '+1••••••0124' },
         { kind: 'screen_waiting', state: 'simulated', destination: '+1••••••0124' },
       ],
     });
+    expect(calls).toHaveBeenCalledTimes(2);
+    for (const call of calls.mock.results) {
+      await expect(call.value).resolves.toMatchObject({ channel: 'call', ok: true, ref: 'simulated' });
+    }
     expect(await getWatchSettings()).toEqual(before);
     expect(await getRepo().listActivity()).toEqual(activity);
     expect(await getRepo().getKv('watch:last')).toBeNull();
-    expect(await listOutbox()).toEqual([]);
+    expect(await notifications.listOutbox()).toEqual([]);
     expect(await listIncidents()).toEqual([]);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -67,7 +87,7 @@ describe('Shared screen call preview', () => {
   it('shows missing shared configuration instead of choosing a phone from the request', async () => {
     const response = await preview();
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
+    expect(await response.json()).toMatchObject({
       ok: true, callConfigured: true, checks: [
         { kind: 'screen_down', state: 'missing-number', destination: null },
         { kind: 'screen_waiting', state: 'missing-number', destination: null },
@@ -116,6 +136,81 @@ describe('Shared screen call preview', () => {
     expect((await preview({ cookie })).status).toBe(403);
     expect((await preview(basic('test-owner'))).status).toBe(200);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('compares effective destinations across four active kitchens without sending a call or disclosing numbers', async () => {
+    const kitchens = await fourKitchens();
+    const result = await (await preview()).json();
+    expect(result.coverage).toEqual({
+      watchEnabled: true, rules: { device_offline: true, screen_down: true, screen_waiting: true },
+      kitchens: kitchens.map((kitchen, i) => ({ ...kitchen, route: i < 2 ? 'kitchen' : 'missing' })),
+      distinctDestinations: 1,
+    });
+    await saveWatchSettings({ screenAlertPhone: PROFILE }, OWNER);
+    const shared = await (await preview()).json();
+    expect(shared.coverage).toEqual({
+      ...result.coverage, kitchens: kitchens.map((kitchen) => ({ ...kitchen, route: 'shared' })),
+    });
+    for (const body of [result, shared]) {
+      for (const value of [SHARED, PROFILE, '(514) 555-0124', 'Retired']) {
+        expect(JSON.stringify(body)).not.toContain(value);
+      }
+      expect(JSON.stringify(body.coverage)).not.toContain('••');
+    }
+    expect(await notifications.listOutbox()).toEqual([]);
+    expect(await listIncidents()).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('uses full normalized numbers to distinguish kitchens and reports invalid legacy numbers', async () => {
+    const kitchens = await fourKitchens([SHARED, '+14165550124', 'legacy-invalid', null]);
+    const rules = (await getWatchSettings()).rules;
+    rules.device_offline = { enabled: false, escalate: true };
+    rules.screen_waiting = { enabled: true, escalate: false };
+    await saveWatchSettings({ rules, enabled: false }, OWNER);
+    vi.stubEnv('TWILIO_AUTH_TOKEN', undefined);
+    const result = await (await preview()).json();
+    expect(result.callConfigured).toBe(false);
+    expect(result.coverage).toEqual({
+      watchEnabled: false, rules: { device_offline: false, screen_down: true, screen_waiting: false },
+      kitchens: kitchens.map((kitchen, i) => ({ ...kitchen, route: ['kitchen', 'kitchen', 'invalid', 'missing'][i] })),
+      distinctDestinations: 2,
+    });
+    expect(await notifications.listOutbox()).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('reports an empty active catalog separately from an unreadable catalog', async () => {
+    await getRepo().setKv('catalog', { locations: seedCatalog().locations.map(({ code }) => ({ code, active: false })) });
+    expect((await (await preview()).json()).coverage).toMatchObject({ kitchens: [], distinctDestinations: 0 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['catalog', 'watch:settings'])('shows unknown coverage when %s fails while preserving available facts', async (failedKey) => {
+    const kitchens = await fourKitchens();
+    await saveWatchSettings({ screenAlertPhone: SHARED }, OWNER);
+    const repo = getRepo();
+    const read = repo.getKv.bind(repo);
+    const lookup = vi.spyOn(repo, 'getKv').mockImplementation(async (key) => {
+      if (key === failedKey) throw new Error('Synthetic read failure');
+      return read(key);
+    });
+    try {
+      const result = await (await preview()).json();
+      expect(result.coverage.distinctDestinations).toBeNull();
+      if (failedKey === 'catalog') {
+        expect(result.coverage).toMatchObject({ kitchens: null, watchEnabled: true, rules: { device_offline: true } });
+        expect(result.checks).toHaveLength(2);
+      } else {
+        expect(result.coverage).toMatchObject({
+          watchEnabled: null, rules: null, kitchens: kitchens.map((kitchen) => ({ ...kitchen, route: 'unknown' })),
+        });
+        expect(result.checks).toEqual([]);
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
   });
 
   it('keeps the existing POST call test on the signed-in profile phone', async () => {

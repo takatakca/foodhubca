@@ -616,7 +616,7 @@ describe('Watchtower', () => {
     await runWatch({ force: true });
     const silent = (await listIncidents({ status: ['open'] })).filter((i) => i.kind === 'platform_silent');
     expect(silent.map((i) => i.channel)).toEqual(['uber_eats']);
-    expect(silent[0].detailEn).toMatch(/of opening hours without an order/);
+    expect(silent[0].detailEn).toMatch(/scheduled to be open now/);
   });
 });
 

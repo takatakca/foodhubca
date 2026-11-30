@@ -125,10 +125,10 @@ export const PLAYBOOK: Record<IncidentKind, { fr: string; en: string; doFr: stri
     doEn: ['Open the order: the reason is under “Invoice (MEV)”', 'If Takatak MEV is down, restart it now: the sale goes out by itself', 'Keep the bag until the invoice is out, then “Print the invoice” and put it in the bag', 'If a person must decide: fix it, then “Send again”'],
   },
   platform_silent: {
-    fr: 'Aucune commande de cette plateforme depuis des heures alors que ses magasins sont ouverts : le branchement (webhook, clés, magasin désactivé) est peut-être cassé.',
-    en: 'No order from this platform for hours while its stores are open: the connection (webhook, keys, deactivated store) may be broken.',
-    doFr: ['Vérifier la tablette de la plateforme : des commandes y arrivent-elles ?', 'Voir Réglages → Plateformes et Clover → Boîte de réception des webhooks', 'Vérifier que les magasins sont actifs chez la plateforme'],
-    doEn: ['Check the platform tablet: are orders arriving there?', 'See Settings → Platforms & Clover → Webhook inbox', 'Check the stores are active on the platform'],
+    fr: 'Cette activité peut provenir d’une commande de plateforme, d’une saisie sur écran, d’un import Clover ou d’un essai. Pour confirmer les ventes et l’état des magasins, consultez le portail marchand.',
+    en: 'This activity can come from a platform order, a screen entry, a Clover import or a test. Check the merchant portal to confirm sales and store status.',
+    doFr: ['Comparer les commandes récentes du portail marchand avec celles de Food Hub', 'Si une commande manque, vérifier la réception dans Clover ou dans la boîte de réception des webhooks, puis sur la tablette de la cuisine concernée'],
+    doEn: ['Compare recent orders in the merchant portal with those in Food Hub', 'If an order is missing, check Clover or the webhook inbox, then the tablet in the intended kitchen'],
   },
   menu_failed: {
     fr: 'Une publication de menu, un 86 ou une pause n’a pas été acceptée par une plateforme.',

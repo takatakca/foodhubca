@@ -8,7 +8,7 @@ import { getRepo } from '../lib/foodhub/repo';
 
 const url = 'http://localhost/api/foodhub/screens/windows-locator';
 const password = 'local-locator-test-only';
-const filenames = ['Find-Screens.cmd', 'Find-Screens.ps1', 'Screens-Common.ps1'];
+const filenames = ['Check-Screens.cmd', 'Check-Screens.ps1', 'Find-Screens.cmd', 'Find-Screens.ps1', 'Screens-Common.ps1', 'Status-Screens.ps1'];
 
 function download(username?: string) {
   const headers = username ? { Authorization: 'Basic ' + Buffer.from(username + ':' + password).toString('base64') } : undefined;
@@ -25,7 +25,7 @@ describe('Windows locator download on the tablet wall', () => {
   });
   afterAll(() => vi.unstubAllEnvs());
 
-  it('downloads only the three matching launch files for an authorized manager', async () => {
+  it('downloads the complete portable locator and local snapshot kit for an authorized manager', async () => {
     const response = await download('locator-manager');
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('application/zip');

@@ -31,6 +31,40 @@ $script:KnownFields   = @('id', 'platform', 'name', 'mode', 'startUrl', 'package
 
 # ---------------------------------------------------------------- paths and files
 
+function Get-LocatorPath {
+  param([string]$Path)
+  $windowsPath = [IO.Path]::DirectorySeparatorChar -eq '\'
+  if ($windowsPath) {
+    if ($Path -notmatch '^[a-z]:[\\/]') { throw 'Expected a local absolute path.' }
+    $pathBody = $Path.Substring(2)
+  } else {
+    if ($Path -notmatch '^/(?!/)') { throw 'Expected a local absolute path.' }
+    $pathBody = $Path
+  }
+  if ($pathBody -match '[\x00-\x1f<>:"|?*]') { throw 'Unsupported path.' }
+  $full = [IO.Path]::GetFullPath($Path)
+  $base = [IO.Path]::GetPathRoot($full)
+  if ($windowsPath -and [IO.DriveInfo]::new($base).DriveType -notin @('Fixed', 'Removable', 'Ram')) {
+    throw 'Expected a local drive.'
+  }
+  if ($full.Length -eq $base.Length) { return $full }
+  return $full.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+}
+
+function Get-LocatorItem {
+  # Inspect each component before entering it, so an offline share or junction is never followed.
+  param([string]$Path)
+  $full = Get-LocatorPath $Path
+  $itemPath = [IO.Path]::GetPathRoot($full)
+  $parts = @('') + @($full.Substring($itemPath.Length) -split '[\\/]' | Where-Object { $_ })
+  foreach ($part in $parts) {
+    if ($part) { $itemPath = Join-Path $itemPath $part }
+    try { $item = Get-Item -LiteralPath $itemPath -Force } catch [System.Management.Automation.ItemNotFoundException] { return $null }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected path.' }
+  }
+  return $item
+}
+
 function Get-ScreensRoot {
   # Where profiles, configs, state and logs live: -Root, else FOODHUB_SCREENS_ROOT, else %LOCALAPPDATA%\FoodHubScreens.
   param([string]$Root)

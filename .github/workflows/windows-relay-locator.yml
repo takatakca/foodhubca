@@ -4,6 +4,11 @@ on:
   pull_request:
     paths:
       - 'deploy/screens/windows/Find-Screens.*'
+      - 'deploy/screens/windows/Check-Screens.*'
+      - 'deploy/screens/windows/Status-Screens.ps1'
+      - 'deploy/screens/windows/locator-files.json'
+      - 'app/api/foodhub/screens/windows-locator/route.ts'
+      - 'tests/screens-relay-download.test.ts'
       - 'deploy/screens/windows/Screens-Common.ps1'
       - 'tests/screens-relay-locator.test.ts'
       - '.github/workflows/windows-relay-locator.yml'
@@ -11,6 +16,11 @@ on:
     branches: ['test/**']
     paths:
       - 'deploy/screens/windows/Find-Screens.*'
+      - 'deploy/screens/windows/Check-Screens.*'
+      - 'deploy/screens/windows/Status-Screens.ps1'
+      - 'deploy/screens/windows/locator-files.json'
+      - 'app/api/foodhub/screens/windows-locator/route.ts'
+      - 'tests/screens-relay-download.test.ts'
       - 'deploy/screens/windows/Screens-Common.ps1'
       - 'tests/screens-relay-locator.test.ts'
       - '.github/workflows/windows-relay-locator.yml'
@@ -23,6 +33,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
+      - name: Keep the same source bytes as the server download
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -37,13 +49,22 @@ jobs:
           if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
             throw 'The locator must be tested with Windows PowerShell 5.1.'
           }
-          npm exec -- vitest run tests/screens-relay-locator.test.ts
+          npm exec -- vitest run tests/screens-relay-locator.test.ts tests/screens-relay-download.test.ts
+      - name: Stage the same files served by the authorized download
+        shell: powershell
+        run: |
+          $kit = 'deploy/screens/windows'
+          $files = Get-Content -Raw -LiteralPath (Join-Path $kit 'locator-files.json') | ConvertFrom-Json
+          $out = New-Item -ItemType Directory -Path 'portable-windows-relay'
+          foreach ($file in $files) {
+            Copy-Item -LiteralPath (Join-Path $kit $file) -Destination $out.FullName -ErrorAction Stop
+            $expected = git rev-parse "HEAD:${kit}/${file}"
+            $actual = git hash-object --no-filters (Join-Path $out.FullName $file)
+            if ($LASTEXITCODE -ne 0 -or $expected -ne $actual) { throw "Unexpected archive contents: $file" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: FoodHub-Find-Screens
-          path: |
-            deploy/screens/windows/Find-Screens.cmd
-            deploy/screens/windows/Find-Screens.ps1
-            deploy/screens/windows/Screens-Common.ps1
+          path: portable-windows-relay/
           if-no-files-found: error
           retention-days: 14

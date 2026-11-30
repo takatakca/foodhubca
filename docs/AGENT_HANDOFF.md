@@ -1,3 +1,11 @@
+## 2026-11-30 — Statut marchand ou tablette à vérifier
+
+Dans Restaurants → Statut maintenant, les magasins sans confirmation fournisseur portent une indication distincte. La cuisine affiche « Statut à vérifier » quand les heures locales ne suffisent pas à conclure à une fermeture et que des états fournisseur manquent. Une fermeture signalée par la plateforme garde son attribution. Les heures inscrites donnent une réouverture prévue. Une lecture de la liste de tablettes qui échoue affiche un état à vérifier. L’écran garde le dernier relevé en signalant un échec d’actualisation.
+
+Les essais couvrent les données fournisseur inconnues, les intentions locales, les fermetures, l’absence de liaison, les tablettes et les protections de magasin. La preuve marchande des trois fournisseurs et le rapprochement des écrans de relais restent suivis dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30 03:02 Montréal
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

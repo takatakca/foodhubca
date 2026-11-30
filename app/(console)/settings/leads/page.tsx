@@ -65,7 +65,7 @@ export default function LeadsPage() {
 
   return (
     <div>
-      <SettingsHead title={t('Demandes de restaurants', 'Restaurant leads')} intro={t('Les restaurants qui remplissent le formulaire « Rejoindre ON2GO » sur on2go.ca arrivent ici, la plus récente en premier. Changez le statut au fil des appels et gardez vos notes : rien de tout cela n’est visible du restaurant.', 'Restaurants that fill the “Join ON2GO” form on on2go.ca land here, newest first. Move the status as you call them and keep your notes: none of this is visible to the restaurant.')} />
+      <SettingsHead title={t('Demandes de restaurants', 'Restaurant leads')} intro={t('Les demandes envoyées à TAKATAK Food Hub et à ON2GO s’affichent ici, de la plus récente à la plus ancienne. Mettez leur statut à jour et ajoutez vos notes de suivi privées.', 'Requests from TAKATAK Food Hub and ON2GO appear here, newest first. Update their status and keep private follow-up notes.')} />
       {err && <Banner tone="stop" className="mb-4">{err}</Banner>}
       {loaded && !supportEmail && <Banner tone="warn" className="mb-4">{t('Aucune adresse courriel de soutien n’est réglée : pas d’alerte par courriel à l’arrivée d’une demande (la liste ici reste complète).', 'No support email address is set: no email alert when a lead arrives (this list is still complete).')}<TechDetails>FOODHUB_SUPPORT_EMAIL</TechDetails></Banner>}
 
@@ -120,7 +120,7 @@ export default function LeadsPage() {
             );
           })}
         </ul>
-        {rows.length === 0 && <EmptyState title={loaded ? t('Aucune demande ici', 'No leads here') : t('Chargement…', 'Loading…')} body={loaded && filter === 'open' && !q ? t('Les demandes envoyées depuis on2go.ca apparaîtront ici dès leur arrivée.', 'Requests sent from on2go.ca will show up here as soon as they arrive.') : undefined} />}
+        {rows.length === 0 && <EmptyState title={loaded ? t('Aucune demande ici', 'No leads here') : t('Chargement…', 'Loading…')} body={loaded && filter === 'open' && !q ? t('Les demandes envoyées à Food Hub et à ON2GO apparaîtront ici dès leur arrivée.', 'Requests sent to Food Hub and ON2GO will appear here as soon as they arrive.') : undefined} />}
       </Card>
     </div>
   );

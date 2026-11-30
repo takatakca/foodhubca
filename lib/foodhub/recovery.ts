@@ -14,7 +14,7 @@ import { deadlineFor } from './deadline';
 import { armRetryTimer, CLOVER_RETRY_WINDOW_MS, cloverRetryDelaysS, cloverRetryOpen } from './order-retry';
 import { autoAcceptAfterClover, isSendingToClover, resendToClover } from './pipeline';
 import type { StoredOrder } from './types';
-import { getRepo } from './repo';
+import { cloverRetryDate, getRepo } from './repo';
 
 const CLAIM_TTL_MS = 90_000;
 
@@ -33,13 +33,14 @@ export async function runCloverRetries(opts: { now?: number; trigger?: string } 
   const repo = getRepo();
   const out: CloverRetryReport = { due: 0, recovered: 0, failed: 0, gaveUp: 0 };
   const delays = cloverRetryDelaysS();
-  // Waiting, or accepted on the platform's side (the kitchen still needs it) — never one a person accepted here.
-  const waiting = (await repo.listOrders({ statuses: ['new', 'accepted'], limit: 500 })).filter((o) => !o.posOrderId && o.timeline?.posRetry?.nextAt && Date.parse(o.timeline.posRetry.nextAt) <= now);
+  // Select due rows before limiting the batch. The fresh checks below still own send eligibility.
+  const waiting = await repo.listDueCloverRetries(now, 500);
   for (const o of waiting) {
     if (await isSendingToClover(o.id)) continue; // a person's "Send to Clover" (or another run, on any server) is on it right now
     const fresh = await repo.getOrder(o.id);
     const pr = fresh?.timeline?.posRetry;
-    if (!fresh || !pr?.nextAt || Date.parse(pr.nextAt) > now) continue;
+    const retryAt = cloverRetryDate(pr?.nextAt);
+    if (!fresh || !pr || !retryAt || Date.parse(retryAt) > now) continue;
     if (!cloverRetryOpen(fresh)) { await repo.patchOrder(fresh.id, { posRetry: { ...pr, nextAt: null } }); continue; }
     if (pr.claimedAt && now - Date.parse(pr.claimedAt) < CLAIM_TTL_MS) continue;
     const late = cloverRetryTooLate(fresh, now);

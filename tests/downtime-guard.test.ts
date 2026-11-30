@@ -1,6 +1,6 @@
 // Store availability center — "Garde tablette éteinte": off by default, acts only when every tablet of an open kitchen is
 // off past the grace time, pauses only the chosen channels, never touches locked stores, resumes only its own pauses.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChannelAdapter, ChannelKey, ChannelResult, ChannelStore } from '../lib/foodhub/types';
 
 const h = vi.hoisted(() => ({
@@ -22,7 +22,7 @@ vi.mock('../lib/foodhub/adapters', async (orig) => {
 });
 
 import { GUARD_REASON } from '../lib/foodhub/store-availability/common';
-import { DEFAULT_GUARD, getGuardConfigs, getGuardState, saveGuardConfig, tickDowntimeGuard } from '../lib/foodhub/store-availability/downtime-guard';
+import { DEFAULT_GUARD, GUARD_KEY, GUARD_STATE_KEY, getGuardConfigs, getGuardState, saveGuardConfig, tickDowntimeGuard } from '../lib/foodhub/store-availability/downtime-guard';
 import { statusHistory } from '../lib/foodhub/store-availability/history';
 import { saveHours } from '../lib/foodhub/hours';
 import { setStoresOnline } from '../lib/foodhub/ops';
@@ -36,6 +36,7 @@ const FORBIDDEN_ID = [...FORBIDDEN_STORE_IDS][0];
 
 const TZ = 'America/Toronto';
 const LOC = 'NDG_MAIN';
+const OTHER_LOC = 'FIXTURE_OTHER_KITCHEN';
 const DAYS: DayKey[] = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 const week = (open: string, close: string): WeeklyHours => Object.fromEntries(DAYS.map((d) => [d, [{ open, close }]])) as unknown as WeeklyHours;
 const OPEN = localWallToUtcMs(2026, 10, 16, 18, 0, TZ); // Friday 18:00
@@ -44,16 +45,25 @@ const MIN = 60_000;
 const PERSON = { username: 'mona', name: 'Mona', source: 'dashboard' as const };
 const ids: Record<string, string> = {};
 
-async function store(key: string, brandName: string, channel: ChannelKey, channelStoreId: string, meta: Record<string, unknown> = {}) {
-  const s = await getRepo().upsertStore({ channel, channelStoreId, brandName, locationCode: LOC, autoAccept: true, online: true, pausedUntil: null, meta });
+async function store(key: string, brandName: string, channel: ChannelKey, channelStoreId: string, meta: Record<string, unknown> = {}, locationCode = LOC) {
+  const s = await getRepo().upsertStore({ channel, channelStoreId, brandName, locationCode, autoAccept: true, online: true, pausedUntil: null, meta });
   ids[key] = s.id;
 }
-async function tablet(lastSeenMs: number | null, id = 'd1') {
-  await getRepo().putDocs('devices', [{ id, key: LOC, at: 'x', data: { id, name: id, locationCode: LOC, enrolledBy: 'x', enrolledAt: new Date(OPEN - 86400_000).toISOString(), lastSeenAt: lastSeenMs ? new Date(lastSeenMs).toISOString() : null } }]);
+async function tablet(lastSeenMs: number | null, id = 'd1', locationCode = LOC) {
+  await getRepo().putDocs('devices', [{ id, key: locationCode, at: 'x', data: { id, name: id, locationCode, enrolledBy: 'x', enrolledAt: new Date(OPEN - 86400_000).toISOString(), lastSeenAt: lastSeenMs ? new Date(lastSeenMs).toISOString() : null } }]);
 }
 const get = async (key: string) => (await getRepo().getStore(ids[key]))!;
 const detail = async (key: string) => ((await get(key)).meta.platformStatus as PlatformStatus | undefined)?.detail;
 const on = (cfg: Partial<typeof DEFAULT_GUARD> = {}) => saveGuardConfig(LOC, { ...DEFAULT_GUARD, enabled: true, ...cfg }, PERSON);
+
+function failKvRead(key: string) {
+  const repo = getRepo();
+  const read = repo.getKv.bind(repo);
+  return vi.spyOn(repo, 'getKv').mockImplementation(async (requestedKey) => {
+    if (requestedKey === key) throw new Error('Fixture storage read failed');
+    return read(requestedKey);
+  });
+}
 
 beforeEach(async () => {
   process.env.FOODHUB_FORCE_MEMORY = 'true';
@@ -71,10 +81,12 @@ beforeEach(async () => {
   await store('betaTgtg', 'Beta', 'tgtg', 'tg-1');
   await store('relay', 'Beta', 'doordash', 'relay:abc');
 });
+afterEach(() => vi.restoreAllMocks());
 
 describe('tablet-off guard', () => {
   it('is OFF by default: nothing happens', async () => {
     expect(await getGuardConfigs()).toEqual({});
+    expect(await getGuardState()).toEqual({});
     await tablet(OPEN - 60 * MIN);
     const r = await tickDowntimeGuard(OPEN);
     expect(r.paused).toEqual([]);
@@ -146,8 +158,123 @@ describe('tablet-off guard', () => {
     await tablet(OPEN - 10 * MIN);
     await tickDowntimeGuard(OPEN);
     await saveGuardConfig(LOC, { ...DEFAULT_GUARD, enabled: false }, PERSON);
+    h.calls.length = 0;
     const r = await tickDowntimeGuard(OPEN + MIN);
     expect(r.resumed).toEqual([ids.alphaUber]);
+    expect(h.calls.map((call) => [call.id, call.online])).toEqual([[ids.alphaUber, true]]);
+    expect((await getGuardState())[LOC]).toBeUndefined();
+  });
+
+  it('keeps its episode and leaves stores alone when guard rules cannot be read', async () => {
+    await on({ channels: ['uber_eats'] });
+    await tablet(OPEN - 10 * MIN);
+    expect((await tickDowntimeGuard(OPEN)).paused).toEqual([ids.alphaUber]);
+    const episode = structuredClone(await getGuardState());
+    h.calls.length = 0;
+
+    const read = failKvRead(GUARD_KEY);
+    const skipped = await tickDowntimeGuard(OPEN + 16 * MIN);
+    read.mockRestore();
+
+    expect(skipped.resumed).toEqual([]);
+    expect(h.calls).toEqual([]);
+    expect(await getGuardState()).toEqual(episode);
+    expect((await get('alphaUber')).online).toBe(false);
+    expect((await tickDowntimeGuard(OPEN + 17 * MIN)).extended).toEqual([ids.alphaUber]);
+  });
+
+  it('keeps the episode and a manual reopening when guard state cannot be read', async () => {
+    await on({ channels: ['uber_eats', 'skip'] });
+    await tablet(OPEN - 10 * MIN);
+    h.statusById[ids.betaSkip] = 'blocked';
+    expect((await tickDowntimeGuard(OPEN)).paused).toEqual([ids.alphaUber]);
+    await setStoresOnline([ids.alphaUber], true, { actor: PERSON });
+    const episode = structuredClone(await getGuardState());
+    h.calls.length = 0;
+
+    const read = failKvRead(GUARD_STATE_KEY);
+    const skipped = await tickDowntimeGuard(OPEN + 16 * MIN);
+    read.mockRestore();
+
+    expect(skipped.paused).toEqual([]);
+    expect(h.calls).toEqual([]);
+    expect(await getGuardState()).toEqual(episode);
+    expect((await get('alphaUber')).online).toBe(true);
+    await tickDowntimeGuard(OPEN + 17 * MIN);
+    expect(h.calls.map((call) => call.id)).toEqual([ids.betaSkip]);
+    expect((await get('alphaUber')).online).toBe(true);
+  });
+
+  it('does not forget manual reopenings after a pause expires while hours are unreadable', async () => {
+    await on({ channels: ['uber_eats'] });
+    await tablet(OPEN - 10 * MIN);
+    expect((await tickDowntimeGuard(OPEN)).paused).toEqual([ids.alphaUber]);
+    await setStoresOnline([ids.alphaUber], true, { actor: PERSON });
+    const episode = structuredClone(await getGuardState());
+    h.calls.length = 0;
+
+    const read = failKvRead('hours');
+    await tickDowntimeGuard(OPEN + 31 * MIN);
+    read.mockRestore();
+
+    expect(h.calls).toEqual([]);
+    expect(await getGuardState()).toEqual(episode);
+    expect((await tickDowntimeGuard(OPEN + 32 * MIN)).paused).toEqual([]);
+    expect(h.calls).toEqual([]);
+    expect((await get('alphaUber')).online).toBe(true);
+  });
+
+  it.each(['heartbeat', 'explicit disable'] as const)('resumes its own pauses after %s even while hours are unreadable', async (event) => {
+    await on({ channels: ['uber_eats'] });
+    await tablet(OPEN - 10 * MIN);
+    expect((await tickDowntimeGuard(OPEN)).paused).toEqual([ids.alphaUber]);
+    if (event === 'heartbeat') await tablet(OPEN + MIN);
+    else await saveGuardConfig(LOC, { ...DEFAULT_GUARD, enabled: false }, PERSON);
+    h.calls.length = 0;
+
+    const read = failKvRead('hours');
+    const resumed = await tickDowntimeGuard(OPEN + MIN + 1000);
+    read.mockRestore();
+
+    expect(resumed.resumed).toEqual([ids.alphaUber]);
+    expect(h.calls.map((call) => [call.id, call.online])).toEqual([[ids.alphaUber, true]]);
+    expect((await getGuardState())[LOC]).toBeUndefined();
+  });
+
+  it('skips a malformed kitchen’s rule while processing a valid kitchen independently', async () => {
+    await saveHours({ locations: { [LOC]: week('16:00', '03:00'), [OTHER_LOC]: week('16:00', '03:00') }, brands: {}, holidays: [] });
+    await store('gammaUber', 'Gamma', 'uber_eats', 'fixture-ue-other', {}, OTHER_LOC);
+    await on({ channels: ['uber_eats'] });
+    await saveGuardConfig(OTHER_LOC, { enabled: true, channels: ['uber_eats'] }, PERSON);
+    await tablet(OPEN - 10 * MIN);
+    await tablet(OPEN - 10 * MIN, 'd2', OTHER_LOC);
+    expect((await tickDowntimeGuard(OPEN)).paused.sort()).toEqual([ids.alphaUber, ids.gammaUber].sort());
+    const episode = structuredClone((await getGuardState())[LOC]);
+    const rules = await getGuardConfigs();
+    await getRepo().setKv(GUARD_KEY, { ...rules, [LOC]: { ...rules[LOC], pauseMin: 0 } });
+    h.calls.length = 0;
+
+    const tick = await tickDowntimeGuard(OPEN + 16 * MIN);
+
+    expect(tick.resumed).toEqual([]);
+    expect(tick.extended).toEqual([ids.gammaUber]);
+    expect(h.calls.map((call) => [call.id, call.online])).toEqual([[ids.gammaUber, false]]);
+    expect((await getGuardState())[LOC]).toEqual(episode);
+    expect((await get('alphaUber')).online).toBe(false);
+  });
+
+  it('does not overwrite another kitchen’s rules when the read before saving fails', async () => {
+    const current = await on({ graceMin: 6, channels: ['uber_eats'] });
+    const otherRules = await saveGuardConfig(OTHER_LOC, { enabled: true, pauseMin: 45, channels: ['skip'] }, PERSON);
+    const changed = { ...current, pauseMin: 60 };
+
+    const read = failKvRead(GUARD_KEY);
+    await expect(saveGuardConfig(LOC, changed, PERSON)).rejects.toThrow();
+    read.mockRestore();
+
+    expect(await getGuardConfigs()).toEqual({ [LOC]: current, [OTHER_LOC]: otherRules });
+    expect(await saveGuardConfig(LOC, changed, PERSON)).toEqual(changed);
+    expect(await getGuardConfigs()).toEqual({ [LOC]: changed, [OTHER_LOC]: otherRules });
   });
 
   it('blocked results (live connector off) are not counted as paused and are logged as not sent', async () => {

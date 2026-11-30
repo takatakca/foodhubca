@@ -8,7 +8,7 @@ type Ctx = { params: Promise<{ orderId: string }> };
 
 // The tablet app claims a ticket BEFORE printing it: { deviceId, source?: 'platform'|'direct', kind?: 'order'|'cancel' }.
 // { claimed: true } = print it now; { claimed: false, reason } = do not print (already printed on this device,
-// cancelled, …). Written once and read back (lib/foodhub/kitchen/print-queue.ts claimTabletPrint): never twice.
+// cancelled, …). A conflicting confirmation is retryable so the tablet can read the latest queue state.
 export async function POST(req: Request, ctx: Ctx) {
   try {
     const b = await readJson(req);
@@ -23,6 +23,7 @@ export async function POST(req: Request, ctx: Ctx) {
     const kind = b.kind === 'cancel' ? 'cancel' : 'order';
     const result = await claimTabletPrint({ orderId: id, deviceId: b.deviceId, location: caller.location, by: caller.label, source, kind });
     if (!result.claimed && (result.reason === 'not_found' || result.reason === 'other_kitchen')) return fail('Order not found in this kitchen.', 404, { claimed: false, reason: result.reason });
+    if (!result.claimed && result.reason === 'conflict') return fail('Print reservation changed. Refresh the queue and retry.', 503, result);
     return ok({ ...result });
   } catch (error) {
     return errorResponse(error, 'POST /api/foodhub/kitchen/print-queue/[orderId]/printed');

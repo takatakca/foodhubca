@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CalendarDays, Download, Flame, Lock, Plus, ShieldAlert, Tablet, Trash2 } from 'lucide-react';
 import { Badge, PlatformTag, type Tone } from '@/components/ui/badge';
 import { Button, ButtonLink } from '@/components/ui/button';
@@ -43,11 +43,11 @@ const Group = ({ label, className, children }: { label: string; className?: stri
 );
 const cancelled = (e: unknown) => e instanceof ApiError && e.status === 499;
 
-function stateText(t: T, s: ChannelRow['state']): { text: string; tone: Tone } {
-  switch (s) {
+function stateText(t: T, row: ChannelRow): { text: string; tone: Tone } {
+  switch (row.state) {
     case 'online': return { text: t('En ligne', 'Online'), tone: 'go' };
     case 'paused': return { text: t('En pause', 'Paused'), tone: 'wait' };
-    case 'closed': return { text: t('Fermé (heures)', 'Closed (hours)'), tone: 'neutral' };
+    case 'closed': return { text: row.by === 'horaire' ? t('Fermé (heures)', 'Closed (hours)') : t('Fermé', 'Closed'), tone: 'neutral' };
     case 'deactivated': return { text: t('Désactivé', 'Deactivated'), tone: 'stop' };
     case 'manuel': return { text: t('À faire dans Clover', 'Do it in Clover'), tone: 'info' };
     default: return { text: t('Inconnu', 'Unknown'), tone: 'neutral' };
@@ -125,9 +125,16 @@ function StatusNow() {
   if (!board) return failed
     ? <Banner tone="stop">{t('Impossible de lire le statut pour l’instant : on réessaie toutes les 30 secondes.', 'Cannot read the status right now: it retries every 30 seconds.')}</Banner>
     : <div className="space-y-3">{[0, 1].map((i) => <Skeleton key={i} className="h-48" />)}</div>;
-  if (!board.kitchens.length) return <Card><EmptyState icon={<Tablet />} title={t('Aucune cuisine', 'No kitchen')} body={t('Les cuisines apparaissent ici dès qu’un magasin y est branché.', 'Kitchens show up here as soon as a store is connected to them.')} action={can('stores:map') ? <ButtonLink href="/stores/mapping" variant="outline">{t('Brancher un magasin', 'Connect a store')}</ButtonLink> : undefined} /></Card>;
+  const refreshError = failed && <Banner tone="warn">{t('Actualisation impossible. Dernier relevé affiché.', 'Could not refresh. Showing the last loaded status.')}</Banner>;
+  if (!board.kitchens.length) return (
+    <div className="space-y-3">
+      {refreshError}
+      <Card><EmptyState icon={<Tablet />} title={t('Aucune cuisine', 'No kitchen')} body={t('Les cuisines apparaissent ici dès qu’un magasin y est branché.', 'Kitchens show up here as soon as a store is connected to them.')} action={can('stores:map') ? <ButtonLink href="/stores/mapping" variant="outline">{t('Brancher un magasin', 'Connect a store')}</ButtonLink> : undefined} /></Card>
+    </div>
+  );
   return (
     <div className="space-y-5">
+      {refreshError}
       <p className="text-body text-ink-3">{t('Pour mettre en pause ou rouvrir, utilisez', 'To pause or resume, use')} <Link href="/stores" className="font-semibold text-brand hover:underline">{t('Statut et pauses', 'Status & pauses')}</Link>.</p>
       {board.kitchens.map((k) => <KitchenCard key={k.code} k={k} tz={board.timeZone} />)}
     </div>
@@ -139,6 +146,9 @@ function KitchenCard({ k, tz }: { k: KitchenBoard; tz?: string }) {
   const { can } = useViewer();
   const tone: Tone = k.summary.kind === 'open' ? 'go' : k.summary.kind === 'paused' ? 'wait' : 'neutral';
   const tabletsOff = k.devices.total > 0 && k.devices.online === 0;
+  const tabletStatus = k.devices.unverified
+    ? t('Statut des tablettes à vérifier', 'Tablet status unverified')
+    : k.devices.total ? t(`Tablettes ${k.devices.online}/${k.devices.total} en ligne`, `Tablets ${k.devices.online}/${k.devices.total} online`) : t('Aucune tablette', 'No tablet');
   return (
     <Card>
       <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-4">
@@ -147,9 +157,9 @@ function KitchenCard({ k, tz }: { k: KitchenBoard; tz?: string }) {
           <h2 className="text-heading text-ink">{shortLoc(k.name)}</h2>
           <div className="text-small text-ink-3">{pick(t, k.nextOpening.label)}</div>
         </div>
-        <Badge tone={tone} className="text-body">{pick(t, k.summary.label)}</Badge>
+        {k.summary.kind !== 'empty' && <Badge tone={tone} className="text-body">{pick(t, k.summary.label)}</Badge>}
         <Badge tone={tabletsOff ? 'stop' : k.devices.total ? 'go' : 'neutral'} icon={<Tablet className="size-3.5" />}>
-          {k.devices.total ? t(`Tablettes ${k.devices.online}/${k.devices.total} en ligne`, `Tablets ${k.devices.online}/${k.devices.total} online`) : t('Aucune tablette', 'No tablet')}
+          {tabletStatus}
         </Badge>
         {k.prep.isBusy && <Badge tone="stop" icon={<Flame className="size-3.5" />}>{t(`Occupé · ${k.prep.minutes} min`, `Busy · ${k.prep.minutes} min`)}</Badge>}
       </div>
@@ -160,7 +170,7 @@ function KitchenCard({ k, tz }: { k: KitchenBoard; tz?: string }) {
               <div className="mb-2 flex flex-wrap items-baseline gap-x-3"><span className="text-body font-bold">{b.name}</span><span className="text-small text-ink-3">{pick(t, b.nextOpening.label)}</span></div>
               <div className="space-y-1.5">
                 {b.channels.map((c, i) => {
-                  const st = stateText(t, c.state);
+                  const st = stateText(t, c);
                   const by = byText(t, c.by);
                   // Two stores of one brand on the same platform (e.g. two Too Good To Go stores) read « magasin 2 », not a twin row.
                   const twin = b.channels.filter((x) => x.channel === c.channel).length > 1 ? b.channels.slice(0, i + 1).filter((x) => x.channel === c.channel).length : 0;
@@ -168,11 +178,12 @@ function KitchenCard({ k, tz }: { k: KitchenBoard; tz?: string }) {
                   return (
                     <div key={c.storeId ?? `${b.name}-${c.channel}`} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-raised px-3 py-2">
                       <span className="text-body flex w-48 items-center gap-2 font-semibold">{c.channel === 'clover_online' ? CHANNEL_NAME.clover_online : <PlatformTag channel={c.channel} />}{twin > 0 && <span className="text-small font-normal text-ink-3">{t(`magasin ${twin}`, `store ${twin}`)}</span>}</span>
-                      <Badge tone={st.tone}>{st.text}</Badge>
+                      <Badge tone={c.unverified ? 'neutral' : st.tone}>{st.text}</Badge>
+                      {c.unverified && <span className="text-small font-semibold text-wait-2">{t('Statut fournisseur à vérifier', 'Provider status unverified')}</span>}
                       {c.text && <span className="text-body font-semibold text-ink">{pick(t, c.text)}</span>}
                       {by && <span className={c.by === 'plateforme' || c.by === 'garde' ? 'text-small font-semibold text-wait-2' : 'text-small text-ink-3'}>{by}</span>}
-                      {c.reopensAt && <span className="text-body font-semibold text-ink">{t('rouvre', 'reopens')} {whenText(c.reopensAt, loc, tz)}</span>}
-                      {c.state === 'paused' && !c.reopensAt && <span className="text-small text-ink-3">{t('jusqu’à réouverture manuelle', 'until resumed by hand')}</span>}
+                      {c.reopensAt && <span className="text-body font-semibold text-ink">{t('Réouverture prévue', 'Expected reopening')} {whenText(c.reopensAt, loc, tz)}</span>}
+                      {c.state === 'paused' && !c.reopensAt && <span className="text-small text-ink-3">{t('Aucune heure de réouverture confirmée', 'No reopening time confirmed')}</span>}
                       {detail && <span className="truncate text-small text-ink-3" title={detail}>{detail}</span>}
                       {c.locked && <Badge tone="dark" icon={<Lock className="size-3" />} title={t('Jamais touché par les automatismes', 'Never touched by automations')}>{t('ne pas toucher', 'do not touch')}</Badge>}
                     </div>
@@ -289,36 +300,64 @@ function WeekGrid({ windows }: { windows: DraftWindow[] }) {
 
 // ---------------------------------------------------------------- Garde tablette éteinte
 
+type GuardEditor =
+  | { status: 'loading' | 'unavailable' | 'retrying' }
+  | { status: 'ready'; cfg: GuardConfig; state: GuardState | null; tz?: string };
+
 function GuardSettings({ code }: { code: string }) {
   const { t, loc } = useI18n();
   const { can } = useViewer();
   const toast = useToast();
   const editable = can('stores:map');
-  const [cfg, setCfg] = useState<GuardConfig | null>(null);
-  const [state, setState] = useState<GuardState | null>(null);
-  const [tz, setTz] = useState<string | undefined>();
+  const [editor, setEditor] = useState<GuardEditor>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  const recoveredSettings = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    api<{ guard: Record<string, GuardConfig>; state: Record<string, GuardState>; timeZone?: string }>('/api/foodhub/store-availability/guard')
-      .then((r) => { setCfg(r.guard[code] ?? { enabled: false, graceMin: 5, pauseMin: 30, channels: [...CHANNELS] }); setState(r.state[code] ?? null); setTz(r.timeZone); })
-      .catch(() => setCfg({ enabled: false, graceMin: 5, pauseMin: 30, channels: [...CHANNELS] }));
-  }, [code]);
+    const controller = new AbortController();
+    api<{ guard: Record<string, GuardConfig>; state: Record<string, GuardState>; timeZone?: string }>('/api/foodhub/store-availability/guard', { signal: controller.signal })
+      .then((r) => {
+        if (controller.signal.aborted) return;
+        const cfg = r.guard[code];
+        setEditor(cfg ? { status: 'ready', cfg, state: r.state[code] ?? null, tz: r.timeZone } : { status: 'unavailable' });
+      })
+      .catch(() => { if (!controller.signal.aborted) setEditor({ status: 'unavailable' }); });
+    return () => controller.abort();
+  }, [code, attempt]);
+
+  const ready = editor.status === 'ready';
+  useEffect(() => {
+    if (ready && attempt > 0 && document.activeElement === document.body) recoveredSettings.current?.focus();
+  }, [ready, attempt]);
 
   async function save(next: GuardConfig) {
     setSaving(true);
     try {
       const r = await api<{ guard: GuardConfig }>('/api/foodhub/store-availability/guard', { method: 'PUT', json: { locationCode: code, config: next } });
-      setCfg(r.guard);
+      setEditor((current) => current.status === 'ready' ? { ...current, cfg: r.guard } : current);
       toast.success(r.guard.enabled ? t('Garde tablette activée', 'Tablet guard on') : t('Garde tablette arrêtée', 'Tablet guard off'));
     } catch (e) { if (!cancelled(e)) toast.error(errText(t, e)); } finally { setSaving(false); }
   }
-  if (!cfg) return <Skeleton className="h-64" />;
-  const set = (p: Partial<GuardConfig>) => setCfg({ ...cfg, ...p });
+  const header = <CardHeader icon={<ShieldAlert className="size-4" />} title={t('Garde tablette éteinte', 'Tablet-off guard')}
+    subtitle={t('Si toutes les tablettes de la cuisine sont éteintes pendant les heures d’ouverture, les commandes arrivent sans que personne les voie.', 'If every kitchen tablet is off during opening hours, orders arrive and nobody sees them.')} />;
+  if (editor.status !== 'ready') return (
+    <Card>
+      {header}
+      <div className="space-y-3 px-5 pb-5">
+        {editor.status === 'loading' ? <div role="status"><span className="sr-only">{t('Chargement des réglages de la garde tablette…', 'Loading tablet guard settings…')}</span><Skeleton className="h-64" /></div> : <>
+          <Banner tone="stop">{t('Impossible de charger les réglages de la garde tablette.', 'Could not load the tablet guard settings.')}</Banner>
+          <Button variant="outline" loading={editor.status === 'retrying'} onClick={() => { setEditor({ status: 'retrying' }); setAttempt((n) => n + 1); }}>{t('Réessayer', 'Try again')}</Button>
+        </>}
+      </div>
+    </Card>
+  );
+
+  const { cfg, state, tz } = editor;
+  const set = (p: Partial<GuardConfig>) => setEditor({ ...editor, cfg: { ...cfg, ...p } });
   return (
     <Card>
-      <CardHeader icon={<ShieldAlert className="size-4" />} title={t('Garde tablette éteinte', 'Tablet-off guard')}
-        subtitle={t('Si toutes les tablettes de la cuisine sont éteintes pendant les heures d’ouverture, les commandes arrivent sans que personne les voie.', 'If every kitchen tablet is off during opening hours, orders arrive and nobody sees them.')} />
-      <div className="space-y-5 px-5 pb-5">
+      {header}
+      <div ref={recoveredSettings} tabIndex={-1} role="group" aria-label={t('Réglages de la garde tablette', 'Tablet guard settings')} className="space-y-5 px-5 pb-5">
         <Banner tone="warn">{t('Attention : une fois activée, la garde met vos magasins en pause automatiquement, pour une durée limitée. Elle rouvre seulement ce qu’elle a mis en pause, dès qu’une tablette revient. Les magasins « ne pas toucher » ne sont jamais touchés.', 'Careful: once on, the guard pauses your stores automatically, for a limited time. It reopens only what it paused, as soon as a tablet is back. “Do not touch” stores are never touched.')}</Banner>
         <Switch checked={cfg.enabled} disabled={!editable} onChange={(v) => set({ enabled: v })} label={t('Activer la garde pour cette cuisine', 'Turn on the guard for this kitchen')} description={t('Éteinte par défaut.', 'Off by default.')} />
         <div><div className="mb-2 text-body font-semibold text-ink-2">{t('Tablettes éteintes depuis', 'Tablets off for')}</div>

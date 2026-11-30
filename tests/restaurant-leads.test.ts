@@ -2,11 +2,12 @@
 // Validation, honeypot, CORS (on2go.ca only), per-IP quota, storage + listing (newest first, status, notes), emails
 // skipped without a provider, owner-only console route.
 import { NextRequest } from 'next/server';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   allowLead, LEAD_RATE_MAX, leadAutoReplyText, leadCorsHeaders, leadNotificationText, leadOrigin, listLeads, notifyLead, parseLead,
   resetLeadRateLimit, saveLead, updateLead,
 } from '../lib/foodhub/restaurant-leads';
+import { FOOD_HUB_SIGNUP_SOURCE } from '../lib/foodhub/public-merchant-signup';
 import { getRepo } from '../lib/foodhub/repo';
 import { resetThrottle } from '../lib/foodhub/session';
 
@@ -157,6 +158,45 @@ describe('POST /api/public/restaurant-leads', () => {
     expect(pre.headers.get('access-control-allow-origin')).toBe('https://www.on2go.ca');
     const other = await OPTIONS(new Request(URL_, { method: 'OPTIONS', headers: { origin: 'https://evil.example' } }));
     expect(other.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
+  it.each(['fr', 'en'] as const)('accepts a %s Food Hub signup from the same site and stores the source', async (lang) => {
+    const { POST } = await import('../app/api/public/restaurant-leads/route');
+    const res = await POST(post({
+      ...valid(), lang, source: FOOD_HUB_SIGNUP_SOURCE, province: 'QC', platforms: ['uber', 'skip'],
+    }, { origin: `https://${FOOD_HUB_SIGNUP_SOURCE}` }));
+
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(res.headers.get('access-control-allow-origin')).toBeNull();
+    const [lead] = await listLeads();
+    expect(lead).toMatchObject({
+      source: FOOD_HUB_SIGNUP_SOURCE, lang, email: 'mimi@example.com',
+      province: 'QC', platforms: ['uber', 'skip'], status: 'new',
+    });
+    expect(leadNotificationText(lead).subject).toContain('[TAKATAK Food Hub]');
+    const reply = leadAutoReplyText(lead);
+    expect(reply.text).toContain('Clover');
+    expect(reply.text).not.toMatch(/ON2GO|deux jours|two business days/);
+    expect(reply.text).toContain(lang === 'fr' ? 'Bonjour Mimi Tremblay' : 'Hello Mimi Tremblay');
+  });
+
+  it('never accepts a production Food Hub signup into memory, while legacy directory intake keeps its contract', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('FOODHUB_FORCE_MEMORY', 'true');
+    try {
+      const { POST } = await import('../app/api/public/restaurant-leads/route');
+      const signup = await POST(post({ ...valid(), source: FOOD_HUB_SIGNUP_SOURCE }));
+      expect(signup.status).toBe(503);
+      expect(await signup.json()).toEqual({ ok: false });
+      expect(await listLeads()).toHaveLength(0);
+
+      const directory = await POST(post(valid()));
+      expect(directory.status).toBe(202);
+      expect((await listLeads())[0].source).toBe('on2go.ca');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('honeypot: silent 202 and nothing stored; invalid: 400 with field errors; wrong content type: 415; bad JSON: 400', async () => {

@@ -72,14 +72,14 @@ export interface HubPageContent {
 
 const STEPS: Record<Lang, Card[]> = {
   fr: [
-    { title: 'Installez l’application', text: 'Depuis le Clover App Market, sur le compte marchand Clover de votre restaurant. L’essai gratuit commence à l’installation.' },
-    { title: 'Branchez vos plateformes', text: 'Reliez vos propres comptes marchands Uber Eats, DoorDash ou SkipTheDishes, puis choisissez quelle marque et quel établissement chaque magasin représente.' },
-    { title: 'Nous approuvons votre restaurant', text: 'Notre équipe vérifie chaque nouveau restaurant avant que la première commande soit envoyée à sa caisse. Ensuite, les commandes arrivent seules.' },
+    { title: 'Présentez votre restaurant', text: 'Indiquez vos coordonnées et les plateformes que vous souhaitez connecter.' },
+    { title: 'Validez vos connexions', text: 'Avec notre équipe, confirmez les plateformes disponibles et associez chaque marque et succursale au bon établissement Clover.' },
+    { title: 'Vérifiez votre cuisine', text: 'Nous validons avec vous le trajet d’une commande jusqu’à la caisse et à l’écran de cuisine avant l’activation.' },
   ],
   en: [
-    { title: 'Install the app', text: 'From the Clover App Market, on your restaurant’s Clover merchant account. The free trial starts at install.' },
-    { title: 'Connect your platforms', text: 'Link your own Uber Eats, DoorDash or SkipTheDishes merchant accounts, then pick which brand and which location each store is.' },
-    { title: 'We approve your restaurant', text: 'Our team checks each new restaurant before the first order is sent to its register. After that, orders arrive on their own.' },
+    { title: 'Tell us about your restaurant', text: 'Share your contact details and the platforms you want to connect.' },
+    { title: 'Confirm your connections', text: 'Work with us to confirm platform availability and match each brand and branch to the right Clover location.' },
+    { title: 'Verify your kitchen setup', text: 'We verify the order path to your register and kitchen screen with you before activation.' },
   ],
 };
 
@@ -101,12 +101,12 @@ const PHONE_PRICE_TEXT: Record<Lang, string> = {
 
 const MONTREAL: Record<Lang, string[]> = {
   fr: [
-    'TAKATAK Food Hub est conçu à Montréal par {company} et sert chaque jour dans nos propres cuisines, à Notre-Dame-de-Grâce et à Saint-Léonard. Chaque fonction est née d’un vrai problème de cuisine : trop de tablettes, des menus qui ne concordent plus, des versements difficiles à vérifier.',
+    'TAKATAK Food Hub est conçu à Montréal par {company} pour aider les restaurateurs à gérer leurs tablettes, leurs menus et le suivi de leurs versements.',
     'Food Hub se connecte à On2GO, l’annuaire local de restaurants : chaque restaurant inscrit y a sa page et sa visibilité. Les deux projets sont distincts et se présentent ensemble.',
     'Le service et l’interface sont en français et en anglais.',
   ],
   en: [
-    'TAKATAK Food Hub is built in Montréal by {company} and runs every day in our own kitchens, in Notre-Dame-de-Grâce and Saint-Léonard. Each feature comes from a real kitchen problem: too many tablets, menus that drift apart, payouts that are hard to check.',
+    'TAKATAK Food Hub is built in Montréal by {company} to help restaurants manage delivery tablets, menus and payout reconciliation.',
     'Food Hub connects to On2GO, the local restaurant directory: every listed restaurant gets its own page and visibility there. The two projects are separate and are presented together.',
     'Service and interface are in French and English.',
   ],
@@ -141,9 +141,9 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
       label: 'Accueil',
       eyebrow: 'Pour les restaurants qui utilisent Clover, au Canada',
       h1: 'Vos commandes de livraison, réunies dans Clover',
-      lead: 'Centralisez les commandes de livraison, synchronisez vos menus et vérifiez vos versements. Conçu à Montréal et utilisé chaque jour dans nos cuisines.',
+      lead: 'Suivez les commandes de livraison, vos menus et vos versements au même endroit. Vérifiez avec nous les connexions disponibles pour votre restaurant.',
       blocks: [
-        { kind: 'steps', id: 'comment', title: 'En service en trois étapes', steps: STEPS.fr },
+        { kind: 'steps', id: 'comment', title: 'De la demande à l’activation', steps: STEPS.fr },
         { kind: 'features', id: 'fonctions', title: 'Toutes les fonctions', intro: 'Les mêmes fonctions que dans notre fiche du Clover App Market, sans agrégateur entre vous et les plateformes.', extra: [MULTI_BRAND.fr, PHONE_CARD.fr] },
         { kind: 'links', id: 'integrations', title: 'Intégrations et outils', pages: ['uber', 'doordash', 'skip', 'kitchen', 'phone'] },
         { kind: 'requirements', id: 'prealables', title: 'Ce qu’il vous faut' },
@@ -166,9 +166,9 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
       label: 'Home',
       eyebrow: 'For restaurants on Clover, in Canada',
       h1: 'Your delivery orders, together in Clover',
-      lead: 'Manage delivery orders in one place, sync your menus, and check your payouts. Built in Montréal and used daily in our own kitchens.',
+      lead: 'Track delivery orders, menus and payouts in one place. Check which connections are available for your restaurant.',
       blocks: [
-        { kind: 'steps', id: 'how', title: 'Up and running in three steps', steps: STEPS.en },
+        { kind: 'steps', id: 'how', title: 'From application to activation', steps: STEPS.en },
         { kind: 'features', id: 'features', title: 'Every feature', intro: 'The same features as our Clover App Market listing, with no aggregator between you and the platforms.', extra: [MULTI_BRAND.en, PHONE_CARD.en] },
         { kind: 'links', id: 'integrations', title: 'Integrations and tools', pages: ['uber', 'doordash', 'skip', 'kitchen', 'phone'] },
         { kind: 'requirements', id: 'requirements', title: 'What you need' },
@@ -194,7 +194,7 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
       label: 'Tarifs',
       eyebrow: 'Tarifs',
       h1: 'Un prix simple, facturé par Clover',
-      lead: 'Une seule application pour toutes vos plateformes de livraison. Vous payez pour les marques que vous branchez, rien d’autre.',
+      lead: 'La première marque est incluse dans le forfait. Le tarif de chaque marque supplémentaire dépend des plateformes auxquelles elle est connectée.',
       blocks: [
         { kind: 'pricing', id: 'forfait', title: 'Le forfait' },
         { kind: 'cards', id: 'exemples', title: 'Exemples', cards: [
@@ -223,7 +223,7 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
       label: 'Pricing',
       eyebrow: 'Pricing',
       h1: 'Simple pricing, billed by Clover',
-      lead: 'One app for all your delivery platforms. You pay for the brands you connect, nothing else.',
+      lead: 'The plan includes your first brand. Pricing for additional brands depends on which platforms each brand connects to.',
       blocks: [
         { kind: 'pricing', id: 'plan', title: 'The plan' },
         { kind: 'cards', id: 'examples', title: 'Examples', cards: [
@@ -565,9 +565,11 @@ export const HUB_UI: Record<Lang, Record<string, string>> = {
     breadcrumb: 'Fil d’Ariane',
     nav: 'Navigation principale',
     ctaTitle: 'Toutes vos plateformes de livraison, une seule caisse Clover',
-    ctaLead: 'Montrez-nous votre cuisine : nous vous montrons vos commandes dans Clover, avec vos marques et vos succursales.',
-    demoCta: 'Demander une démo',
-    demoSubject: 'Démo TAKATAK Food Hub',
+    ctaLead: 'Indiquez vos marques et succursales pour que notre équipe puisse vérifier votre configuration.',
+    signupNav: 'Inscription',
+    signupCta: 'Commencer l’inscription',
+    onboardingTitle: 'Reliez vos plateformes à votre cuisine',
+    onboardingLead: 'Envoyez une demande. Notre équipe vérifie quels comptes de livraison et établissements Clover peuvent être associés, puis organise la vérification en cuisine.',
   },
   en: {
     skip: 'Skip to content',
@@ -606,9 +608,11 @@ export const HUB_UI: Record<Lang, Record<string, string>> = {
     breadcrumb: 'Breadcrumb',
     nav: 'Main navigation',
     ctaTitle: 'All your delivery platforms, one Clover register',
-    ctaLead: 'Tell us about your kitchen: we show you your orders in Clover, with your brands and your locations.',
-    demoCta: 'Ask for a demo',
-    demoSubject: 'TAKATAK Food Hub demo',
+    ctaLead: 'Share your brands and locations so our team can review your setup.',
+    signupNav: 'Sign up',
+    signupCta: 'Start signup',
+    onboardingTitle: 'Connect your delivery platforms to your kitchen',
+    onboardingLead: 'Send an application. Our team checks which delivery accounts and Clover locations can be connected, then coordinates your kitchen verification.',
   },
 };
 

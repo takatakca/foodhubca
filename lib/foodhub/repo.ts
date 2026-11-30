@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { createServiceClient, hasSupabaseEnv } from '../supabase/server';
 import { nowIso } from './config';
+import type { InboxEntry } from './inbox';
 import type { ActivityEntry, ActivityKind, ChannelKey, ChannelStore, FoodHubJob, FoodHubUser, MasterMenu, NormalizedOrder, OrderEvent, OrderStatus, OrderTimeline, StoredOrder } from './types';
 
 export interface OrderFilter { limit?: number; statuses?: OrderStatus[]; since?: string; until?: string; locationCodes?: string[] }
@@ -9,6 +10,8 @@ export interface ActivityFilter { limit?: number; since?: string; until?: string
 /** Generic document store (payout lines, statement imports, reconciliation cases, ledger approvals…). */
 export interface Doc<T = Record<string, unknown>> { id: string; key?: string | null; at?: string | null; data: T }
 export interface DocFilter { since?: string; until?: string; keys?: string[]; limit?: number }
+
+type InboxSnapshot = Pick<InboxEntry, 'status' | 'receivedAt' | 'updatedAt' | 'attempts' | 'attemptId' | 'deliveryId'>;
 
 type StoreSnapshot = Pick<ChannelStore, 'channel' | 'channelStoreId' | 'locationCode' | 'updatedAt' | 'meta' | 'cloverMerchantId'>
   & Partial<Pick<ChannelStore, 'brandName'>>;
@@ -26,6 +29,7 @@ export interface FoodHubRepo {
    */
   patchOrder(id: string, timeline: OrderTimeline, extra?: Partial<StoredOrder>): Promise<StoredOrder | null>;
   listOrders(filter?: OrderFilter): Promise<StoredOrder[]>;
+  listDueCloverRetries(now: number, limit: number): Promise<StoredOrder[]>;
   addEvent(orderId: string, type: string, detail?: Record<string, unknown>): Promise<void>;
   listEvents(orderId: string): Promise<OrderEvent[]>;
   listStores(channel?: ChannelKey): Promise<ChannelStore[]>;
@@ -45,6 +49,8 @@ export interface FoodHubRepo {
   /** Small key/value store (last sync report, Clover sales cache). */
   getKv<T = unknown>(key: string): Promise<T | null>;
   setKv(key: string, value: unknown): Promise<void>;
+  /** Atomically replace an existing value that still matches the caller's snapshot. */
+  replaceKvIf(key: string, expected: unknown, value: unknown): Promise<boolean>;
   /**
    * Write `key` only if it does not exist yet, in one atomic step (Supabase: INSERT on the primary key; the database
    * refuses a duplicate). True = this caller claimed it; false = it was already there (another run or container).
@@ -53,6 +59,8 @@ export interface FoodHubRepo {
   claimKv(key: string, value: unknown): Promise<boolean>;
   /** Gives a claimKv key back (the step it guarded definitely failed), so a later run can claim it again. */
   releaseKv(key: string): Promise<void>;
+  /** Gives a claim back only if its stored value still matches the caller's reservation. */
+  releaseKvIf(key: string, expected: object): Promise<void>;
   addActivity(entry: ActivityEntry): Promise<void>;
   listActivity(filter?: ActivityFilter): Promise<ActivityEntry[]>;
   listUsers(): Promise<FoodHubUser[]>;
@@ -61,7 +69,29 @@ export interface FoodHubRepo {
   putDocs<T>(collection: string, docs: Doc<T>[]): Promise<void>;
   listDocs<T>(collection: string, filter?: DocFilter): Promise<Doc<T>[]>;
   getDoc<T>(collection: string, id: string): Promise<Doc<T> | null>;
+  writeInboxEntry(collection: string, entry: InboxEntry, expected?: InboxSnapshot): Promise<boolean>;
+  deleteInboxEntry(collection: string, id: string, expected: InboxSnapshot): Promise<void>;
+  deleteExpiredInboxEntries(collection: string, ids: string[], until: string): Promise<void>;
   deleteDocs(collection: string, ids: string[]): Promise<void>;
+}
+
+function inboxDoc(entry: InboxEntry): Doc<InboxEntry> {
+  return { id: entry.id, key: entry.status, at: entry.receivedAt, data: entry };
+}
+
+function matchesInboxSnapshot(current: InboxEntry | undefined, expected: InboxSnapshot): boolean {
+  return Boolean(current && current.status === expected.status && current.receivedAt === expected.receivedAt &&
+    current.updatedAt === expected.updatedAt && current.attempts === expected.attempts &&
+    current.attemptId === expected.attemptId && current.deliveryId === expected.deliveryId);
+}
+
+function inboxSnapshotFields(expected: InboxSnapshot): Record<string, string> {
+  return {
+    'data->>status': expected.status,
+    'data->>receivedAt': expected.receivedAt,
+    'data->>updatedAt': expected.updatedAt,
+    'data->>attempts': String(expected.attempts),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -87,6 +117,16 @@ function memState(): MemState {
     g.__foodhubMem = { orders: new Map(), events: [], stores: new Map(), menus: new Map(), jobs: new Map(), kv: new Map(), activity: [], users: new Map(), docs: new Map() };
   }
   return g.__foodhubMem;
+}
+
+const CLOVER_RETRY_STATUSES: OrderStatus[] = ['new', 'accepted'];
+const CLOVER_RETRY_DATE = 'timeline->posRetry->>nextAt';
+const CLOVER_RETRY_DATE_PATTERN = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$';
+
+export function cloverRetryDate(date: unknown): string | null {
+  if (typeof date !== 'string') return null;
+  const ms = Date.parse(date);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === date ? date : null;
 }
 
 const memoryRepo: FoodHubRepo = {
@@ -125,6 +165,17 @@ const memoryRepo: FoodHubRepo = {
     if (filter.until) list = list.filter((o) => o.createdAt < filter.until!);
     if (filter.locationCodes?.length) list = list.filter((o) => o.locationCode && filter.locationCodes!.includes(o.locationCode));
     return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, filter.limit ?? 200);
+  },
+  async listDueCloverRetries(now, limit) {
+    if (limit <= 0) return [];
+    const cutoff = new Date(now).toISOString();
+    const due = [...memState().orders.values()].flatMap((order) => {
+      if (order.posOrderId || !CLOVER_RETRY_STATUSES.includes(order.status)) return [];
+      const date = cloverRetryDate(order.timeline?.posRetry?.nextAt);
+      return date && date <= cutoff ? [{ order, date }] : [];
+    });
+    return due.sort((a, b) => a.date.localeCompare(b.date) || a.order.createdAt.localeCompare(b.order.createdAt) || a.order.id.localeCompare(b.order.id))
+      .slice(0, limit).map(({ order }) => order);
   },
   async addEvent(orderId, type, detail = {}) {
     memState().events.push({ id: crypto.randomUUID(), orderId, type, detail, at: nowIso() });
@@ -185,6 +236,12 @@ const memoryRepo: FoodHubRepo = {
   },
   async getKv<T>(key: string) { return (memState().kv.get(key) as T) ?? null; },
   async setKv(key, value) { memState().kv.set(key, JSON.parse(JSON.stringify(value))); },
+  async replaceKvIf(key, expected, value) {
+    const kv = memState().kv;
+    if (!isDeepStrictEqual(kv.get(key), expected)) return false;
+    kv.set(key, JSON.parse(JSON.stringify(value)));
+    return true;
+  },
   async claimKv(key, value) {
     const kv = memState().kv;
     if (kv.has(key)) return false;
@@ -192,6 +249,10 @@ const memoryRepo: FoodHubRepo = {
     return true;
   },
   async releaseKv(key) { memState().kv.delete(key); },
+  async releaseKvIf(key, expected) {
+    const kv = memState().kv;
+    if (isDeepStrictEqual(kv.get(key), expected)) kv.delete(key);
+  },
   async addActivity(entry) { memState().activity.push({ ...entry, id: entry.id ?? crypto.randomUUID() }); },
   async listActivity(filter = {}) {
     let list = [...memState().activity];
@@ -219,6 +280,23 @@ const memoryRepo: FoodHubRepo = {
     return list.slice(0, filter.limit ?? 100_000);
   },
   async getDoc<T>(collection: string, id: string) { return (memState().docs?.get(collection)?.get(id) as Doc<T> | undefined) ?? null; },
+  async writeInboxEntry(collection, entry, expected) {
+    const current: InboxEntry | undefined = memState().docs.get(collection)?.get(entry.id)?.data;
+    if (expected ? !matchesInboxSnapshot(current, expected) : current !== undefined) return false;
+    await memoryRepo.putDocs(collection, [inboxDoc(entry)]);
+    return true;
+  },
+  async deleteInboxEntry(collection, id, expected) {
+    const docs = memState().docs.get(collection);
+    if (matchesInboxSnapshot(docs?.get(id)?.data, expected)) docs?.delete(id);
+  },
+  async deleteExpiredInboxEntries(collection, ids, until) {
+    const docs = memState().docs.get(collection);
+    for (const id of ids) {
+      const doc = docs?.get(id);
+      if (doc?.at && doc.at < until && (doc.key === 'done' || doc.key === 'refused') && doc.key === doc.data?.status) docs?.delete(id);
+    }
+  },
   async deleteDocs(collection, ids) { const col = memState().docs?.get(collection); for (const id of ids) col?.delete(id); },
   async getUser(username) { return memState().users.get(username.toLowerCase()) ?? null; },
   async saveUser(user) {
@@ -407,6 +485,22 @@ function supabaseRepo(): FoodHubRepo {
       }
       return out;
     },
+    async listDueCloverRetries(now, limit) {
+      if (limit <= 0) return [];
+      const cutoff = new Date(now).toISOString();
+      const pageSize = Math.min(limit, 1000);
+      const due: StoredOrder[] = [];
+      for (let from = 0; due.length < limit; from += pageSize) {
+        const rows = (must(await db.from('fh_orders').select('*')
+          .in('status', CLOVER_RETRY_STATUSES).or('pos_order_id.is.null,pos_order_id.eq.')
+          .filter(CLOVER_RETRY_DATE, 'match', CLOVER_RETRY_DATE_PATTERN).lte(CLOVER_RETRY_DATE, cutoff)
+          .order(CLOVER_RETRY_DATE).order('created_at').order('id').range(from, from + pageSize - 1)) ?? []) as Row[];
+        // A calendar-invalid value can fit the SQL shape. Skip it without displacing a due order.
+        due.push(...rows.map(rowToOrder).filter((row) => cloverRetryDate(row.timeline?.posRetry?.nextAt) !== null));
+        if (rows.length < pageSize) break;
+      }
+      return due.slice(0, limit);
+    },
     async addEvent(orderId, type, detail = {}) {
       must(await db.from('fh_order_events').insert({ order_id: orderId, type, detail }));
     },
@@ -487,6 +581,11 @@ function supabaseRepo(): FoodHubRepo {
     async setKv(key, value) {
       must(await db.from('fh_kv').upsert({ key, value, updated_at: nowIso() }, { onConflict: 'key' }));
     },
+    async replaceKvIf(key, expected, value) {
+      const updated = must(await db.from('fh_kv').update({ value, updated_at: nowIso() }).eq('key', key)
+        .eq('value', JSON.stringify(expected)).select('key').maybeSingle());
+      return updated !== null;
+    },
     async claimKv(key, value) {
       const res = await db.from('fh_kv').insert({ key, value, updated_at: nowIso() });
       if (!res.error) return true;
@@ -495,6 +594,9 @@ function supabaseRepo(): FoodHubRepo {
     },
     async releaseKv(key) {
       must(await db.from('fh_kv').delete().eq('key', key));
+    },
+    async releaseKvIf(key, expected) {
+      must(await db.from('fh_kv').delete().eq('key', key).eq('value', JSON.stringify(expected)));
     },
     async addActivity(e) {
       must(await db.from('fh_activity').insert({
@@ -546,6 +648,32 @@ function supabaseRepo(): FoodHubRepo {
     async getDoc<T>(collection: string, id: string) {
       const r = must(await db.from('fh_docs').select('id,key,at,data').eq('collection', collection).eq('id', id).maybeSingle());
       return r ? { id: r.id, key: r.key, at: r.at, data: r.data as T } : null;
+    },
+    async writeInboxEntry(collection, entry, expected) {
+      const row = { ...inboxDoc(entry), collection, updated_at: nowIso() };
+      if (!expected) {
+        const result = await db.from('fh_docs').insert(row);
+        if (result.error?.code === '23505') return false;
+        must(result);
+        return true;
+      }
+      // Store conditions describe only the attempt and receipt. The payload stays in the update body.
+      let query = db.from('fh_docs').update(row).eq('collection', collection).eq('id', entry.id)
+        .match(inboxSnapshotFields(expected));
+      query = expected.attemptId ? query.eq('data->>attemptId', expected.attemptId) : query.is('data->>attemptId', null);
+      query = expected.deliveryId ? query.eq('data->>deliveryId', expected.deliveryId) : query.is('data->>deliveryId', null);
+      return Boolean(must(await query.select('id').maybeSingle()));
+    },
+    async deleteInboxEntry(collection, id, expected) {
+      let query = db.from('fh_docs').delete().eq('collection', collection).eq('id', id)
+        .match(inboxSnapshotFields(expected));
+      query = expected.attemptId ? query.eq('data->>attemptId', expected.attemptId) : query.is('data->>attemptId', null);
+      query = expected.deliveryId ? query.eq('data->>deliveryId', expected.deliveryId) : query.is('data->>deliveryId', null);
+      must(await query);
+    },
+    async deleteExpiredInboxEntries(collection, ids, until) {
+      must(await db.from('fh_docs').delete().eq('collection', collection).in('id', ids)
+        .in('key', ['done', 'refused']).in('data->>status', ['done', 'refused']).lt('at', until));
     },
     async deleteDocs(collection, ids) {
       for (let i = 0; i < ids.length; i += 500) must(await db.from('fh_docs').delete().eq('collection', collection).in('id', ids.slice(i, i + 500)));

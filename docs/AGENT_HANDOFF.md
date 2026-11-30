@@ -1,8 +1,152 @@
+## 2026-11-30 — Relevé du PC existant et des tablettes
+
+Le mode de relevé Windows et le comparateur local documentés dans [la relève du poste](EXISTING_PC_RELAY.md#verify-the-16-observed-screen-and-tablet-pairs) rapprochent les paires observées, les deux inventaires de console et les signaux récents. Le relevé se fait sur le poste et dans le compte qui héberge déjà les écrans. Les essais de régression emploient des données fictives. Le relevé du PC réel, la réception en cuisine et l’appel restent à vérifier dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Garde des tablettes hors ligne
+
+Une lecture interrompue des réglages pouvait rouvrir un magasin pendant une panne de tablette. La garde conserve désormais les pauses et décisions manuelles pendant cette interruption. Si les horaires sont indisponibles, un signal de retour de la tablette ou une désactivation explicite permet toujours de reprendre. Si les réglages sont illisibles, le formulaire propose de réessayer avant toute édition. Quatre cas reproduisaient le défaut sur la version en production. Les essais utilisent des cuisines et des connecteurs simulés. Le contrôle de la tablette, de la cuisine et de la ligne téléphonique réelle reste suivi dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Statut marchand ou tablette à vérifier
+
+Dans Restaurants → Statut maintenant, les magasins sans confirmation fournisseur portent une indication distincte. La cuisine affiche « Statut à vérifier » quand les heures locales ne suffisent pas à conclure à une fermeture et que des états fournisseur manquent. Une fermeture signalée par la plateforme garde son attribution. Les heures inscrites donnent une réouverture prévue. Une lecture de la liste de tablettes qui échoue affiche un état à vérifier. L’écran garde le dernier relevé en signalant un échec d’actualisation.
+
+Les essais couvrent les données fournisseur inconnues, les intentions locales, les fermetures, l’absence de liaison, les tablettes et les protections de magasin. La preuve marchande des trois fournisseurs et le rapprochement des écrans de relais restent suivis dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30 03:02 Montréal
+
+## 2026-11-30 — Délai de lecture des commandes web Clover
+
+Le délai réseau du miroir web couvre la lecture du JSON après les en-têtes. Un corps expiré conserve le point de reprise. Le miroir peut encore relire une commande déjà ouverte, puis récupérer une commande en attente au prochain passage. Si le détail indique HTTP 404 et que la liste n’a pas confirmé l’accès, la réponse de vérification du jeton doit maintenant contenir un tableau valide. Les clients du lecteur Clover standard, dont le parcours MEV, conservent leur comportement. Les réponses HTTP 429 continuent de suivre le délai Clover et le nombre maximal de tentatives existants.
+
+Les tests utilisent des réponses synthétiques différées et vérifient le délai, le curseur, la confirmation d’un remboursement, la protection contre une suppression non vérifiée et la reprise après un HTTP 429. La réception marchande et la sortie du ticket restent dans la [checklist #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30 07:49 UTC
+
+## 2026-11-30 — Notifications Clover Online pendant une lecture de catalogue incomplète
+
+Les notifications de commande réutilisent le contrôle du rattrapage périodique. Si un type de commande ou un moyen de paiement dépend d’un catalogue Clover illisible, la notification laisse cette commande en attente et poursuit le traitement des autres commandes. La prochaine notification peut relire la commande. Le rattrapage périodique conserve sa position jusqu’à la reprise. Une commande déjà reconnue comme créée par Food Hub ou issue d’une plateforme garde cette attribution. Les libellés déjà présents dans le détail permettent de poursuivre.
+
+Sur la base de #289, deux simulations reproduisent une commande web ignorée malgré le retour du catalogue, puis une commande de plateforme classée à tort comme commande web. Les essais couvrent aussi le traitement d’une autre commande de la même notification, les répétitions et l’absence d’écriture vers Clover. Les essais marchands et la preuve de réception en cuisine restent dans la [checklist #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30 07:38 UTC
+
+## 2026-11-30 — Reprise des commandes web Clover après une lecture plafonnée
+
+Le miroir fixe la fin de la période et mémorise les intervalles qui restent à lire. Une réponse pleine déclenche une division de l’intervalle. Une réponse plus courte valide couvre cet intervalle. Le curseur historique avance après couverture de toute la période et conserve deux minutes de recouvrement. L’opération conditionnelle protège le point de reprise et le curseur si deux passages se chevauchent. Le rapport de synchronisation indique quand l’import continue au prochain passage. Les commandes déjà ouvertes sont relues quand une autre plage échoue.
+
+Les essais simulent la 501e commande, la reprise après un échec de lecture, le catalogue indisponible, l’écriture concurrente du point de reprise, les doublons et l’horodatage unique à pleine capacité. Clover documente les filtres de date répétés et la limite v3 de 1 000. Si une milliseconde remplit encore cette limite, le miroir garde son curseur et signale le cas. Le rapprochement des commandes qui précèdent un ancien curseur et la preuve d’un ticket en cuisine restent suivis dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46). [Filtres Clover](https://docs.clover.com/dev/docs/applying-filters) · [Limites de pagination](https://docs.clover.com/dev/docs/paginating-elements)
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Lectures incomplètes dans le miroir Clover web
+
+Le miroir conserve une commande ouverte quand un détail Clover retourne un corps illisible ou une référence différente. La vérification de référence s’applique également après le repli d’expansion. Un HTTP 404, un événement DELETE et un remboursement de la commande correspondante continuent de mettre à jour le miroir. Une page de liste sans tableau de commandes produit une erreur et garde le curseur pour la prochaine lecture.
+
+Les essais simulés couvrent les deux chemins, interrogation périodique et notification, ainsi que les annulations et remboursements explicitement confirmés. Une cinquième page complète peut toujours laisser des commandes anciennes hors de la zone de recouvrement. La reprise paginée demande une validation du tri fournisseur et de la progression durable. La preuve marchande reste suivie dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Réservation du ticket Android et état de la commande
+
+La tablette peut reprendre une réservation provisoire après un délai réseau ou une interruption. Food Hub relit la commande, son état et sa cuisine avant de confirmer le ticket. La file et un éventuel repli continuent à lire la marque de confirmation existante. Une annulation détectée à la relecture ne provoque ni ticket principal ni ticket d’annulation pour cette tentative. Si deux demandes atteignent la confirmation, une seule obtient la marque et l’autre relit la file.
+
+Les essais simulés couvrent les commandes de plateforme et les commandes directes, l’interruption, le conflit, l’échec de lecture et les marques de confirmation antérieures. Le ticket et les annulations qui suivent l’envoi à l’imprimante restent à vérifier avec la tablette physique dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Livraison native Coolify et preuves de publication
+
+Le guide de publication distingue la CI du commit, l’image GHCR épinglée et le conteneur construit par Coolify. La procédure GitHub Actions de déploiement d’octobre reste historique. Le propriétaire conserve la fusion, la publication et le rollback par la ressource native existante. [Guide de publication](RELEASE_GHCR_COOLIFY.md)
+
+Le contrôle public a confirmé `42ab0a4e477c99bf4ae53a3cfa1dc496f97ca439`. Le rollback d’image a été répété sur PostgreSQL jetable. La preuve de la ressource native, de la sauvegarde restaurable et des opérations marchandes reste suivie dans #46. [Checklist marchande](https://github.com/takatakca/foodhubca/issues/46)
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Demande d’étiquettes Clover et couverture vérifiée
+
+Connexions conserve la réponse de la demande d’étiquettes et recharge la couverture du même marchand après la réponse de Clover, y compris après une erreur partielle. L’étiquette choisie reste sélectionnée tant qu’elle est disponible pour ce marchand. Si la lecture échoue, les anciennes données et le bouton d’attribution sont masqués jusqu’à une nouvelle lecture. Le journal d’activité consigne les demandes acceptées par Clover. La sortie du ticket reste à observer pendant un essai autorisé dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+Les scénarios simulent notamment une réponse HTTP 200 sans nouvelle couverture, un deuxième lot refusé après 100 articles et une relecture indisponible. Le parcours d’écriture et l’autorisation du propriétaire sont conservés.
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-29 — Public merchant signup
+
+The French and English Food Hub landing and pricing pages link to a merchant signup form. Submissions enter the existing owner-only restaurant lead queue. A Food Hub signup requires durable storage in production. The public form confirms receipt of an application. Keep marketplace publication and provider activation behind the existing approval process. After the owner releases the change, check the exact deployed SHA, both locale routes and the approved merchant follow-up path. Physical order, screen and provider proof is tracked in [issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+## 2026-11-30 — Parcours des commandes sur téléphone
+
+Dans Écrans des plateformes, les états DoorDash, Uber Eats et Skip sont regroupés dans une liste qui se replie sur les petits écrans. Le nom de variable dans l’avertissement du serveur relais peut aussi passer à la ligne à 320 px. La vérification Chromium couvre la page à cette largeur et aux tailles téléphone et ordinateur habituelles. Les données de vérification sont fictives.
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Montréal midnight in the end-to-end fixtures
+
+When the simulated Clover report rolls into a new day, the mock excludes dated payments before the requested `createdTime` bound. The synthetic payment without a tender is dated from its injected order, so the same-day checks still verify exclusion by order ID. Both Too Good To Go bag dates come from the accepted webhook order's persisted timestamp, even when the date changes before later tests run.
+
+The first verification attempt for #278 returned the prior-day Clover fixture after midnight. The first image attempt for #275 showed the same Clover mismatch and a duplicate bag date. Both boundary checks failed against the original fixture and pass with the correction, including the spring daylight-saving case. The exact compiled verification result belongs in the review record. [#278 verification](https://github.com/takatakca/foodhubca/actions/runs/46356110168) · [#275 image](https://github.com/takatakca/foodhubca/actions/runs/46356239401)
+
+This branch changes the mock, test scenarios and continuity notes. Merchant data, connector behavior and the deployed application are outside this change.
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Sélection des reprises automatiques Clover
+
+Le balayage sélectionne au plus 500 reprises dues, de la plus ancienne échéance à la plus récente. Les commandes déjà reçues par Clover, sans échéance valide ou dont l’échéance est future ne prennent pas de place dans ce lot. La reprise relit la commande avant de travailler et conserve les contrôles de confirmation, de liaison et de date limite. Une reprise expirée conserve le signal de revue existant.
+
+Le test reproduit le problème sur le SHA de production `42ab0a4e` avec des fournisseurs fictifs. La configuration marchande, les données de production et le schéma restent inchangés. Si le travail archivé de #265 est repris, inclure sa propre échéance DoorDash protégée dans la sélection sans exposer cette échéance aux anciennes versions.
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Demandes d’impression Clover dans les commandes en cours
+
+Le message après saisie d’une commande depuis un écran et le détail d’une commande payée par lien indiquent que la demande d’impression a été envoyée à Clover. Les champs historiques et la déduplication de l’envoi sont conservés. Le libellé de l’historique des commandes est déjà proposé dans le correctif archivé `2b5cc8a`. La preuve du ticket à la cuisine est suivie dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Reprise concurrente du même reçu webhook
+
+Deux demandes simultanées peuvent viser le même reçu. Food Hub réserve une tentative en comparant l’état lu et conserve le résultat de la tentative qui détient le reçu. Une reprise d’un traitement interrompu obtient sa propre identité. Une réponse tardive ne peut plus remplacer son résultat. Les reprises autorisées, les délais des commandes et les périmètres de cuisine restent en vigueur. Le refus après échec d’écriture vérifie la version du reçu. Le nettoyage vérifie l’état terminal et l’âge au moment de supprimer le lot.
+
+Le contrôle s’applique au même reçu. La relance de deux lignes distinctes dans les avis non interprétés crée toujours deux reçus. Si une réception concurrente observe une écriture encore au stade « reçu » avant que son auteur ne la marque refusée, la course de confirmation fournisseur existe toujours. Le changement ne crée pas de transaction avec le fournisseur et ne retire pas un appel déjà envoyé par une ancienne tentative. Les essais isolés n’utilisent aucune plateforme marchande.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)
 
 Les 114 essais ciblés couvrent le refus au niveau de l’application une fois par passage, la conservation des derniers statuts, le jeton statique, les portées explicitement omises et la continuité de DoorDash et des magasins relayés. Les essais utilisent des fournisseurs fictifs. Les permissions accordées au compte, l’identité des cuisines et la réception de commandes restent à vérifier dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-29
+
+## 2026-11-29 — Démarrage de la passerelle des écrans
+
+La passerelle Docker peut lire ses deux fichiers JavaScript en tant qu’utilisateur `node` même si les fichiers sources sont en mode `0600`. L’image de base échouait avec `EACCES` dans ce cas. L’image corrigée a démarré avec les mêmes modes et a acheminé les seize routes simulées en réseau isolé. L’accès anonyme et un identifiant absent ont été refusés. L’intégration réelle des plateformes, les tablettes physiques et l’installation sur le serveur restent à vérifier dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
+L’agent Web a reproduit le même refus. Avec les scripts appartenant à `node`, le conteneur a démarré et a transmis un signal signé au service de test local. L’essai a installé hors ligne l’archive officielle de Playwright Core 1.56.1, dont l’empreinte SHA‑512 correspond au fichier de verrouillage. Le registre npm en ligne a été bloqué par la chaîne de certificats du bac à sable. La commande npm existante reste en place. Les 36 essais ciblés sont passés.
+
+— signé : Codex @ cloud · 2026-11-29
+
+## 2026-11-29 — Réservation du premier appel Watchtower
+
+Sur `cab173a`, un essai signé avec PostgreSQL isolé a enregistré la réservation, puis perdu sa réponse avant le premier appel. La version déployée a ensuite fermé l’attente sans appel ni reçu. Le correctif donne un identifiant unique à chaque réservation. Si la réponse se perd avant l’envoi, Watchtower tente de supprimer uniquement la réservation exacte de cette tentative, puis réessaie au prochain passage. Les 44 essais ciblés couvrent la reprise, la conservation des anciennes réservations ou des réservations concurrentes, l’échec du nettoyage et une réponse téléphonique incertaine après envoi. L’attribution reste liée à la cuisine de l’incident et au numéro partagé configuré.
+
+La reprise dépend de l’accès à la base pendant le nettoyage. Un arrêt du processus entre la réservation et l’envoi, ou un échec du nettoyage avec une réservation persistante, peut encore exiger une vérification manuelle. Les essais locaux utilisent des données fictives. L’origine du cas en cuisine et la réception réelle de l’appel restent à établir dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-29
+
+## 2026-11-29 — Dernier avis de statut Skip daté
+
+Sur `cab173a`, un essai signé avec un magasin fictif a montré qu’un avis d’ouverture retardé pouvait effacer une mise hors ligne plus récente. Un second essai a reçu HTTP 400 pour le format JET Connect publié avec `restaurantID`, `status`, `reason` et `happenedAt`. Le changement accepte ce format et les avis historiques par service. Il confirme les avis valides en renvoyant le contenu reçu. Les avis documentés incomplets et les formats mélangés sont refusés avant toute mise à jour. [Schéma JET Connect](https://uk.api.just-eat.io/docs/openapi.yaml)
+
+Food Hub compare l’heure des deux formats en tenant compte du fuseau et de toutes les fractions de seconde. Lorsque l’avis enregistré porte une date reconnue, il conserve son statut si un avis valide porte une date plus ancienne, égale ou absente. La comparaison des avis historiques enregistrés utilise leur date d’origine même s’ils contiennent des champs supplémentaires. Les avis historiques sans date reconnue restent applicables avant la première date reconnue.
+
+La mise à jour conditionnelle conserve les changements concurrents sur le même magasin et abandonne l’avis si la liaison change. Elle conserve les indicateurs de protection du menu. Les 100 essais ciblés utilisent des avis signés et des comptes fictifs. Ils couvrent les deux formats, les écritures concurrentes et les changements de cuisine, de marque ou de caisse. Le rapprochement de la liaison Skip, le format envoyé par le compte marchand et le parcours réel restent suivis dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé : Codex @ cloud · 2026-11-29
 

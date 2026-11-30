@@ -40,6 +40,9 @@ export interface InboxEntry {
   receivedAt: string;
   updatedAt: string;
   attempts: number;
+  /** Internal identities for a saved delivery and its current processing attempt. */
+  deliveryId?: string;
+  attemptId?: string;
   /** Next automatic try for a failed entry (null = waits for a person). */
   nextAt?: string | null;
   lastError?: string | null;
@@ -140,8 +143,13 @@ async function handlerFor(kind: InboxKind, sandbox?: string | null): Promise<Han
   };
 }
 
-async function save(e: InboxEntry) {
-  await getRepo().putDocs<InboxEntry>(INBOX, [{ id: e.id, key: e.status, at: e.receivedAt, data: e }]);
+function save(entry: InboxEntry, expected?: InboxEntry): Promise<boolean> {
+  return getRepo().writeInboxEntry(INBOX, entry, expected);
+}
+
+export function inboxEntryForViewer(entry: InboxEntry, withBody = false): InboxEntry {
+  const { attemptId: _attemptId, deliveryId: _deliveryId, ...rest } = entry;
+  return withBody ? rest : { ...rest, body: undefined };
 }
 
 export async function getInboxEntry(id: string): Promise<InboxEntry | null> {
@@ -152,12 +160,14 @@ export async function getInboxEntry(id: string): Promise<InboxEntry | null> {
  * Saves a webhook before the platform gets its answer. Throws when it cannot be saved: the route answers 503, after
  * refuseInboxEntry with the same id and receivedAt (the write may have landed with only its answer lost).
  */
-export async function receiveWebhook(input: { channel: ChannelKey; kind: InboxKind; body: unknown; reference?: string | null; id?: string; receivedAt?: string; sandbox?: string | null }): Promise<InboxEntry> {
+export async function receiveWebhook(input: { channel: ChannelKey; kind: InboxKind; body: unknown; reference?: string | null; id?: string; receivedAt?: string; sandbox?: string | null; deliveryId?: string }, replaceRefused?: InboxEntry): Promise<InboxEntry> {
   const at = input.receivedAt ?? nowIso();
   // `id`: the platform's own event id when it has one (Uber event_id — adapters/uber-inbox.ts), so a re-delivery is recognised.
-  const entry: InboxEntry = { id: input.id || crypto.randomUUID(), channel: input.channel, kind: input.kind, reference: input.reference ? String(input.reference).slice(0, 200) : null, status: 'received', receivedAt: at, updatedAt: at, attempts: 0, ...(input.kind === 'doordash' && input.sandbox ? { sandbox: input.sandbox } : {}), body: input.body };
-  await save(entry);
-  return entry;
+  const entry: InboxEntry = { id: input.id || crypto.randomUUID(), channel: input.channel, kind: input.kind, reference: input.reference ? String(input.reference).slice(0, 200) : null, status: 'received', receivedAt: at, updatedAt: at, attempts: 0, ...(input.deliveryId ? { deliveryId: input.deliveryId } : {}), ...(input.kind === 'doordash' && input.sandbox ? { sandbox: input.sandbox } : {}), body: input.body };
+  if (await save(entry, replaceRefused)) return entry;
+  const current = await getInboxEntry(entry.id);
+  if (current) return current;
+  throw new Error('The webhook receipt could not be confirmed');
 }
 
 /**
@@ -165,20 +175,25 @@ export async function receiveWebhook(input: { channel: ChannelKey; kind: InboxKi
  * answer lost. The platform keeps that message (it retries, or its tablet takes the order), so the entry this delivery
  * tried to write is marked refused (never swept), or removed when even that fails. Never throws.
  */
-export async function refuseInboxEntry(id: string, receivedAt: string, why: string): Promise<void> {
+export async function refuseInboxEntry(id: string, receivedAt: string, why: string, deliveryId?: string): Promise<void> {
   try {
     const e = await getInboxEntry(id);
-    if (!e || e.receivedAt !== receivedAt || (e.status !== 'received' && e.status !== 'processing')) return;
-    await save({ ...e, status: 'refused', nextAt: null, lastError: `Food Hub answered 503 (${why.slice(0, 200)}): the platform kept this message — not processed here.`, updatedAt: nowIso() });
+    if (!e || e.receivedAt !== receivedAt || e.deliveryId !== deliveryId || e.status !== 'received' || e.attempts !== 0) return;
+    await save({ ...e, status: 'refused', nextAt: null, lastError: `Food Hub answered 503 (${why.slice(0, 200)}): the platform kept this message — not processed here.`, updatedAt: nowIso() }, e);
   } catch {
-    await getRepo().deleteDocs(INBOX, [id]).catch((err) => console.error(`[foodhub] inbox ${id}: answered 503 but could not mark or remove an entry that may have been saved —`, err));
+    await getRepo().deleteInboxEntry(INBOX, id, { status: 'received', receivedAt, updatedAt: receivedAt, attempts: 0, deliveryId })
+      .catch((err) => console.error(`[foodhub] inbox ${id}: answered 503 but could not mark or remove an entry that may have been saved —`, err));
   }
 }
 
 /** Hands an entry to a person: failed, no automatic retry, the reason on the entry and in the activity log (Watchtower). */
-async function handToPerson(entry: InboxEntry, reason: string): Promise<InboxEntry> {
+async function handToPerson(entry: InboxEntry, reason: string): Promise<InboxEntry | null> {
   const failed: InboxEntry = { ...entry, status: 'failed', nextAt: null, lastError: reason.slice(0, 500), updatedAt: nowIso() };
-  await save(failed).catch((e) => console.error('[foodhub] could not save the inbox entry for a person', e));
+  const saved = await save(failed, entry).catch((error) => {
+    console.error('[foodhub] could not save the inbox entry for a person', error);
+    return false;
+  });
+  if (!saved) return getInboxEntry(entry.id);
   console.warn(`[foodhub] ${entry.channel} webhook ${entry.reference ?? entry.id} kept in the inbox for a person: ${reason}`);
   await logActivity({ actor: CHANNEL_LABELS[entry.channel], source: 'platform', kind: entry.kind === 'order' || entry.kind === 'uber' ? 'order' : 'settings', action: 'webhook_failed', status: 'failed', channel: entry.channel,
     summary: `${CHANNEL_LABELS[entry.channel]} webhook${entry.reference ? ` ${entry.reference}` : ''} not processed automatically: ${reason} — kept in the webhook inbox (Settings → Platforms → Replay)`,
@@ -194,11 +209,17 @@ function uberOrderIntakeUsesClover(entry: InboxEntry): boolean {
   return entry.kind === 'order' && body.viaPos !== 'clover' && body.viaHub !== 'screen';
 }
 
-/** Processes one entry (live, retry or Replay). Never throws: the outcome is written on the entry. */
-export async function runInboxEntry(id: string, opts: { now?: number; replayBy?: string } = {}): Promise<InboxEntry | null> {
-  const now = opts.now ?? Date.now();
+type InboxRunOptions = { now?: number; replayBy?: string };
+
+/** Processes one entry (live, retry or Replay). The attempt must own the receipt before it can write its result. */
+export async function runInboxEntry(id: string, opts: InboxRunOptions = {}): Promise<InboxEntry | null> {
   const entry = await getInboxEntry(id);
-  if (!entry) return null;
+  return entry ? runInboxAttempt(entry, opts) : null;
+}
+
+async function runInboxAttempt(entry: InboxEntry, opts: InboxRunOptions): Promise<InboxEntry | null> {
+  const now = opts.now ?? Date.now();
+  if (entry.status === 'processing' && now - Date.parse(entry.updatedAt) < stuckMs()) return entry;
   const terminal = entry.status === 'done' || entry.status === 'refused';
   if (terminal && !opts.replayBy) return entry;
   if (uberOrderIntakeUsesClover(entry)) {
@@ -216,8 +237,10 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
         : `not processed within ${Math.round(noDeadlineMaxMs() / 60_000)} minutes — check with ${label} that the order still stands before replaying`);
     }
   }
-  const started: InboxEntry = { ...entry, status: 'processing', attempts: entry.attempts + 1, updatedAt: new Date(now).toISOString() };
-  await save(started);
+  const started: InboxEntry = {
+    ...entry, status: 'processing', attempts: entry.attempts + 1, attemptId: crypto.randomUUID(), updatedAt: new Date(now).toISOString(),
+  };
+  if (!(await save(started, entry))) return getInboxEntry(entry.id);
   // TEST-ONLY (npm run verify:crash): hold here so the check can kill the server mid-processing. 0 everywhere else —
   // e2e-hooks.ts refuses it outside FOODHUB_E2E=1 + NODE_ENV test/development.
   const holdMs = e2eHookMs('FOODHUB_E2E_PROCESS_DELAY_MS', { max: 120_000 });
@@ -225,7 +248,7 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
   try {
     const out = await (await handlerFor(entry.kind, entry.sandbox))(entry.body);
     const done: InboxEntry = { ...started, status: 'done', nextAt: null, lastError: null, result: out.result, orderId: out.orderId ?? entry.orderId ?? null, updatedAt: nowIso() };
-    await save(done);
+    if (!(await save(done, started))) return getInboxEntry(entry.id);
     if (opts.replayBy) {
       await logActivity({ actor: opts.replayBy, source: 'dashboard', kind: 'settings', action: 'webhook_replayed', status: 'success', channel: entry.channel, orderId: done.orderId ?? null,
         summary: `${CHANNEL_LABELS[entry.channel]} webhook replayed${entry.reference ? ` (${entry.reference})` : ''}: ${out.result}` });
@@ -235,7 +258,11 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
     const reason = error instanceof Error ? error.message : String(error);
     const nextS = retryDelaysS()[started.attempts - 1];
     const failed: InboxEntry = { ...started, status: 'failed', lastError: reason.slice(0, 500), nextAt: nextS !== undefined && !opts.replayBy ? new Date(Date.now() + nextS * 1000).toISOString() : null, updatedAt: nowIso() };
-    await save(failed).catch((e) => console.error('[foodhub] could not save the failed inbox entry', e));
+    const saved = await save(failed, started).catch((error) => {
+      console.error('[foodhub] could not save the failed inbox entry', error);
+      return false;
+    });
+    if (!saved) return getInboxEntry(entry.id);
     // Handled, not a crash: the webhook stays in the inbox (retried by itself, or Replay).
     console.warn(`[foodhub] ${entry.channel} webhook ${entry.reference ?? entry.id} kept in the inbox (try ${failed.attempts}${failed.nextAt ? `, next at ${failed.nextAt}` : ', waits for Replay'}): ${reason}`);
     // Logged once per entry when it stops retrying by itself (or on a failed Replay): the Watchtower picks it up.
@@ -263,16 +290,18 @@ export async function sweepInbox(opts: { now?: number; limit?: number } = {}): P
   for (const e of due) {
     // Interrupted again and again (e.g. a payload that stops the server each time): a person looks at it.
     if (e.status !== 'failed' && e.attempts >= MAX_RECOVERY_ATTEMPTS) {
-      await handToPerson(e, `still not processed after ${e.attempts} tries (the last one was interrupted: the server stopped)`);
-      out.failed++;
+      const held = await handToPerson(e, `still not processed after ${e.attempts} tries (the last one was interrupted: the server stopped)`);
+      if (held?.status === 'failed') out.failed++;
       continue;
     }
-    const r = await runInboxEntry(e.id, { now });
-    if (r?.status === 'done') out.processed++; else out.failed++;
+    const r = await runInboxAttempt(e, { now });
+    if (r?.status === 'done') out.processed++;
+    else if (r?.status === 'failed') out.failed++;
   }
   // Housekeeping: processed and refused entries are kept two weeks (proof of what each platform sent), then removed.
-  const old = await repo.listDocs<InboxEntry>(INBOX, { keys: ['done', 'refused'], until: new Date(now - KEEP_DONE_DAYS * 86400_000).toISOString(), limit: 500 }).catch(() => []);
-  if (old.length) await repo.deleteDocs(INBOX, old.map((d) => d.id)).catch(() => undefined);
+  const until = new Date(now - KEEP_DONE_DAYS * 86400_000).toISOString();
+  const old = await repo.listDocs<InboxEntry>(INBOX, { keys: ['done', 'refused'], until, limit: 500 }).catch(() => []);
+  if (old.length) await repo.deleteExpiredInboxEntries(INBOX, old.map(({ id }) => id), until).catch(() => undefined);
   return out;
 }
 
@@ -300,7 +329,7 @@ export async function inboxSummary(opts: { now?: number; withBodies?: boolean; l
     failed: failed.filter((e) => !e.nextAt).length,
     waiting: failed.filter((e) => e.nextAt).length,
     lastAt: recent[0]?.receivedAt ?? null,
-    entries: open.sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)).slice(0, 50).map((e) => (opts.withBodies ? e : { ...e, body: undefined })),
+    entries: open.sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)).slice(0, 50).map((e) => inboxEntryForViewer(e, opts.withBodies)),
   };
 }
 
@@ -315,6 +344,7 @@ export async function replayInboxEntry(id: string, actor: Actor & { locations?: 
   if (!e) return null;
   // A manager limited to some locations replays only their locations' entries (same rule as the list).
   if (!(await inboxVisibleTo(e, actor.locations))) return null;
-  if (e.status === 'processing' && Date.now() - Date.parse(e.updatedAt) < stuckMs()) return e;
-  return runInboxEntry(id, { replayBy: actor.name });
+  const result = await runInboxAttempt(e, { replayBy: actor.name });
+  if (!result || !(await inboxVisibleTo(result, actor.locations))) return null;
+  return result;
 }

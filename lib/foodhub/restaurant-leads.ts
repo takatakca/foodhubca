@@ -1,4 +1,4 @@
-// Restaurant leads: the "Join / get listed" form on ON2GO.ca (static site, separate repo) posts here.
+// Restaurant leads from the ON2GO.ca directory and the TAKATAK Food Hub signup form.
 //
 //   POST /api/public/restaurant-leads  (app/api/public/restaurant-leads/route.ts) — no sign-in, CORS for on2go.ca only
 //   GET/POST /api/foodhub/restaurant-leads (owner only) — the list in Settings → Restaurant leads
@@ -12,6 +12,7 @@
 import crypto from 'node:crypto';
 import { normalizeEmail, normalizePhone, sendEmail } from './notify';
 import { getRepo, type Doc } from './repo';
+import { FOOD_HUB_SIGNUP_SOURCE } from './public-merchant-signup';
 
 export const LEADS = 'restaurant_leads';
 export const LEAD_PLATFORMS = ['uber', 'doordash', 'skip', 'tgtg', 'direct', 'phone'] as const;
@@ -238,8 +239,11 @@ export function supportEmail(): string | null {
 
 export function leadNotificationText(lead: RestaurantLead): { subject: string; text: string } {
   const platforms = lead.platforms.length ? lead.platforms.map((p) => PLATFORM_LABELS[p].fr).join(', ') : '—';
+  const fromFoodHub = lead.source === FOOD_HUB_SIGNUP_SOURCE;
+  const heading = fromFoodHub ? 'Demande d’inscription Food Hub' : 'Demande de restaurant';
+  const brand = fromFoodHub ? 'TAKATAK Food Hub' : 'ON2GO';
   const lines = [
-    `Nouvelle demande de restaurant (${lead.source}) — ${lead.restaurant}`,
+    `${fromFoodHub ? heading : 'Nouvelle demande de restaurant'} (${lead.source}) — ${lead.restaurant}`,
     '',
     `Restaurant : ${lead.restaurant}`,
     `Contact : ${lead.contact}`,
@@ -255,10 +259,38 @@ export function leadNotificationText(lead: RestaurantLead): { subject: string; t
     '',
     `Reçue le ${lead.at} — à suivre dans Food Hub → Réglages → Demandes de restaurants.`,
   ].filter((l): l is string => l !== null);
-  return { subject: `[ON2GO] Demande de restaurant — ${lead.restaurant} (${lead.city})`, text: lines.join('\n') };
+  return { subject: `[${brand}] ${heading} — ${lead.restaurant} (${lead.city})`, text: lines.join('\n') };
+}
+
+function foodHubSignupReply(lead: RestaurantLead): { subject: string; text: string } {
+  if (lead.lang === 'en') {
+    return {
+      subject: 'TAKATAK Food Hub signup request received',
+      text: [
+        `Hello ${lead.contact},`,
+        '',
+        `We received your Food Hub signup request for ${lead.restaurant} (${lead.city}).`,
+        'Our team will contact you to review your Clover POS and delivery platform setup and explain the next steps.',
+        '',
+        'TAKATAK Food Hub',
+      ].join('\n'),
+    };
+  }
+  return {
+    subject: 'TAKATAK Food Hub a reçu votre demande d’inscription',
+    text: [
+      `Bonjour ${lead.contact},`,
+      '',
+      `Nous avons reçu votre demande d’inscription à Food Hub pour ${lead.restaurant} (${lead.city}).`,
+      'Notre équipe vous contactera pour examiner votre configuration Clover et vos plateformes de livraison, puis vous guidera pour la suite.',
+      '',
+      'TAKATAK Food Hub',
+    ].join('\n'),
+  };
 }
 
 export function leadAutoReplyText(lead: RestaurantLead): { subject: string; text: string } {
+  if (lead.source === FOOD_HUB_SIGNUP_SOURCE) return foodHubSignupReply(lead);
   if (lead.lang === 'en') {
     return {
       subject: `ON2GO — we received your request for ${lead.restaurant}`,
@@ -294,11 +326,12 @@ export interface LeadMailResult { support: { ok: boolean; skipped?: boolean; mes
 /** Sends both emails; never throws, never slows the public answer when email is not configured. */
 export async function notifyLead(lead: RestaurantLead): Promise<LeadMailResult> {
   const to = supportEmail();
+  const by = lead.source === FOOD_HUB_SIGNUP_SOURCE ? FOOD_HUB_SIGNUP_SOURCE : 'on2go.ca';
   const notification = leadNotificationText(lead);
   const reply = leadAutoReplyText(lead);
   const send = async (toAddress: string, m: { subject: string; text: string }, purpose: string): Promise<{ ok: boolean; skipped?: boolean; message: string }> => {
     try {
-      const r = await sendEmail({ to: toAddress, ...m }, { purpose, by: 'on2go.ca' });
+      const r = await sendEmail({ to: toAddress, ...m }, { purpose, by });
       return { ok: r.ok, skipped: r.skipped, message: r.message };
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) };

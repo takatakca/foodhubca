@@ -1,5 +1,5 @@
 // Store availability center — the "Statut maintenant" board: states, who paused, reopens-at, Clover row, locked stores.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { availabilityBoard } from '../lib/foodhub/store-availability/board';
 import { GUARD_REASON } from '../lib/foodhub/store-availability/common';
 import { saveHours } from '../lib/foodhub/hours';
@@ -43,7 +43,7 @@ describe('availability board', () => {
   it('states, who paused, and when it reopens', async () => {
     process.env.FOODHUB_CLOVER_WEBSITE_ORDERS = 'off';
     const until = new Date(OPEN + 30 * 60_000).toISOString();
-    const online = await store('Alpha', 'uber_eats', 'ue-1', {}, { state: 'online' });
+    const online = await store('Alpha', 'uber_eats', 'ue-1', {}, { state: 'online', source: 'sync' });
     const mine = await store('Alpha', 'doordash', 'dd-1', { online: false, pausedUntil: until }, { state: 'paused', source: 'dashboard', detail: 'Kitchen too busy', until });
     const platform = await store('Alpha', 'skip', 'sk-1', { online: false }, { state: 'paused', source: 'sync', detail: 'OUT_OF_STOCK' });
     const guard = await store('Beta', 'uber_eats', 'ue-2', { online: false, pausedUntil: until }, { state: 'paused', source: 'dashboard', detail: GUARD_REASON });
@@ -58,7 +58,7 @@ describe('availability board', () => {
     expect(row(holiday.id)).toMatchObject({ by: 'horaire' });
     expect(k.brands.flatMap((b) => b.channels).some((c) => c.channel === 'doordash' && c.storeId && !c.locked && c.state === 'online' && c.storeId !== online.id)).toBe(false);
     expect(k.brands.map((b) => b.channels.length)).toEqual([3, 2]);
-    expect(k.summary).toMatchObject({ kind: 'paused', count: 4, label: { fr: '4 en pause', en: '4 paused' } });
+    expect(k.summary).toMatchObject({ kind: 'unknown', count: 3 });
   });
 
   it('outside the hours: closed by the hours, reopens at the next opening (after midnight too)', async () => {
@@ -81,9 +81,76 @@ describe('availability board', () => {
     expect(k.brands[0].channels[0].reopensAt).toBe(new Date(at(2026, 10, 17, 16, 0)).toISOString());
   });
 
+  it('does not report all stores open when provider data is missing or unreadable', async () => {
+    process.env.FOODHUB_CLOVER_WEBSITE_ORDERS = 'off';
+    const previous = await store('Alpha', 'uber_eats', 'ue-1', {}, { state: 'online', source: 'sync', error: 'Status unavailable' });
+    const empty = await store('Alpha', 'skip', 'sk-1');
+    const unknown = await store('Alpha', 'doordash', 'dd-1', {}, { state: 'unknown', source: 'sync' });
+    const current = await store('Alpha', 'doordash', 'dd-2', {}, { state: 'online', source: 'sync' });
+    const local = await store('Alpha', 'skip', 'sk-2', {}, { state: 'online', source: 'dashboard' });
+    const k = await rowsOf(OPEN);
+    const row = (id: string) => k.brands[0].channels.find((c) => c.storeId === id);
+
+    expect(k.summary).toMatchObject({ kind: 'unknown', count: 4, label: { fr: 'Statut à vérifier', en: 'Status unverified' } });
+    expect(row(previous.id)).toMatchObject({ state: 'online', unverified: true });
+    expect(row(empty.id)).toMatchObject({ unverified: true });
+    expect(row(unknown.id)).toMatchObject({ state: 'unknown', by: null, unverified: true });
+    expect(row(local.id)).toMatchObject({ state: 'online', unverified: true });
+    expect(row(current.id)?.unverified).toBeUndefined();
+  });
+
+  it('keeps a scheduled reopening while marking the provider status unverified', async () => {
+    process.env.FOODHUB_CLOVER_WEBSITE_ORDERS = 'off';
+    await store('Alpha', 'uber_eats', 'ue-1', {}, { state: 'online', source: 'sync', error: 'Status unavailable' });
+    const k = await rowsOf(CLOSED);
+
+    expect(k.brands[0].channels[0]).toMatchObject({
+      state: 'closed', by: 'horaire', unverified: true, reopensAt: new Date(at(2026, 10, 16, 16, 0)).toISOString(),
+    });
+    expect(k.summary.kind).toBe('closed');
+  });
+
+  it('counts reported closed stores separately when other stores are open', async () => {
+    process.env.FOODHUB_CLOVER_WEBSITE_ORDERS = 'off';
+    await store('Alpha', 'uber_eats', 'ue-1', {}, { state: 'online', source: 'sync' });
+    const closed = await store('Alpha', 'doordash', 'dd-1', {}, { state: 'closed', source: 'sync' });
+
+    const kitchen = await rowsOf(OPEN);
+    expect(kitchen.summary).toMatchObject({ kind: 'closed', count: 1, label: { fr: '1 fermé', en: '1 closed' } });
+    expect(kitchen.brands[0].channels.find((row) => row.storeId === closed.id)).toMatchObject({
+      state: 'closed', by: 'plateforme', reopensAt: null,
+    });
+  });
+
+  it('does not infer a store state for a kitchen with no linked store', async () => {
+    expect((await rowsOf(OPEN)).summary.kind).toBe('empty');
+    expect((await rowsOf(CLOSED)).summary.kind).toBe('empty');
+  });
+
+  it('summarizes reported pauses and deactivations separately', async () => {
+    await store('Alpha', 'uber_eats', 'ue-1', {}, { state: 'paused', source: 'sync' });
+    await store('Alpha', 'doordash', 'dd-1', {}, { state: 'deactivated', source: 'sync' });
+    expect((await rowsOf(OPEN)).summary).toEqual({
+      kind: 'paused', count: 2, label: { fr: '1 en pause · 1 désactivé', en: '1 paused · 1 deactivated' },
+    });
+  });
+
+  it('marks a device read failure separately from an empty device inventory', async () => {
+    const repo = getRepo();
+    const list = repo.listDocs.bind(repo);
+    const reads = vi.spyOn(repo, 'listDocs').mockImplementation((collection, opts) =>
+      collection === 'devices' ? Promise.reject(new Error('Unavailable device inventory')) : list(collection, opts));
+    try {
+      expect((await rowsOf(OPEN)).devices).toMatchObject({ unverified: true });
+    } finally {
+      reads.mockRestore();
+    }
+    expect((await rowsOf(OPEN)).devices).toEqual({ online: 0, total: 0, lastSeenAt: null });
+  });
+
   it('all open, tablets counted, prep shown', async () => {
     process.env.FOODHUB_CLOVER_WEBSITE_ORDERS = 'off';
-    await store('Alpha', 'uber_eats', 'ue-1', {}, { state: 'online' });
+    await store('Alpha', 'uber_eats', 'ue-1', {}, { state: 'online', source: 'sync' });
     const now = OPEN;
     await getRepo().putDocs('devices', [
       { id: 'd1', key: LOC, at: 'x', data: { id: 'd1', name: 'Tab 1', locationCode: LOC, enrolledBy: 'x', enrolledAt: new Date(now - 86400_000).toISOString(), lastSeenAt: new Date(now - 10_000).toISOString() } },
@@ -124,8 +191,8 @@ describe('availability board', () => {
   });
 
   it('Clover Online Ordering row: only for the website brand, only when website orders are on, no Clover call', async () => {
-    await store('Alpha', 'uber_eats', 'ue-1', {}, { state: 'online' });
-    await store('Beta', 'uber_eats', 'ue-2', {}, { state: 'online' });
+    await store('Alpha', 'uber_eats', 'ue-1', {}, { state: 'online', source: 'sync' });
+    await store('Beta', 'uber_eats', 'ue-2', {}, { state: 'online', source: 'sync' });
     process.env.FOODHUB_CLOVER_WEBSITE_BRAND = 'Beta';
     let k = await rowsOf(OPEN);
     const clover = (name: string) => k.brands.find((b) => b.name === name)!.channels.find((c) => c.channel === 'clover_online');

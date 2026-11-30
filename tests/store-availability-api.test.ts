@@ -5,6 +5,7 @@ import { logActivity } from '../lib/foodhub/activity';
 import { hashPassword } from '../lib/foodhub/auth';
 import { hashPin } from '../lib/foodhub/identity/pin';
 import { getRepo } from '../lib/foodhub/repo';
+import { GUARD_KEY, GUARD_STATE_KEY } from '../lib/foodhub/store-availability/downtime-guard';
 import { HISTORY_READ_LIMIT, statusHistory, statusHistoryPage, toCsv } from '../lib/foodhub/store-availability/history';
 import { tickAvailability } from '../lib/foodhub/store-availability/tick';
 import type { FoodHubUser } from '../lib/foodhub/types';
@@ -96,10 +97,11 @@ describe('busy schedule API', () => {
 });
 
 describe('guard API', () => {
+  const put = (who: string, locationCode: string, config: unknown) => guardPut(req('/x', who, { method: 'PUT', json: { locationCode, config } }), {});
+
   it('OFF by default; stores:map needed; scope; validation', async () => {
     const g = await (await guardGet(req('/x', OPERATOR), {})).json();
     expect(g.guard).toEqual({ NDG_MAIN: { enabled: false, graceMin: 5, pauseMin: 30, channels: ['uber_eats', 'doordash', 'skip', 'tgtg'] } });
-    const put = (who: string, locationCode: string, config: unknown) => guardPut(req('/x', who, { method: 'PUT', json: { locationCode, config } }), {});
     expect((await put(OPERATOR, 'NDG_MAIN', { enabled: true })).status).toBe(403);
     expect((await put(MANAGER, 'HOCHELAGA', { enabled: true })).status).toBe(403);
     const bad = await put(MANAGER, 'NDG_MAIN', { enabled: true, graceMin: 1 });
@@ -108,6 +110,54 @@ describe('guard API', () => {
     const ok = await put(MANAGER, 'NDG_MAIN', { enabled: true, graceMin: 10, pauseMin: 60, channels: ['uber_eats'] });
     expect(ok.status).toBe(200);
     expect((await ok.json()).guard).toEqual({ enabled: true, graceMin: 10, pauseMin: 60, channels: ['uber_eats'] });
+  });
+
+  it.each([GUARD_KEY, GUARD_STATE_KEY])('returns a bilingual unavailable response when %s cannot be read', async (failedKey) => {
+    const repo = getRepo();
+    const saved = { enabled: true, graceMin: 10, pauseMin: 60, channels: ['skip'] };
+    await repo.setKv(GUARD_KEY, { NDG_MAIN: saved });
+    const read = repo.getKv.bind(repo);
+    const rejected = vi.spyOn(repo, 'getKv').mockImplementation((key) => key === failedKey
+      ? Promise.reject(new Error('private storage diagnostics')) : read(key));
+    try {
+      const response = await guardGet(req('/x', OPERATOR), {});
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        ok: false, error: 'Could not load the tablet guard settings.', errorFr: 'Impossible de charger les réglages de la garde tablette.',
+      });
+    } finally {
+      rejected.mockRestore();
+    }
+    const recovered = await guardGet(req('/x', OPERATOR), {});
+    expect(recovered.status).toBe(200);
+    expect(await recovered.json()).toMatchObject({ guard: { NDG_MAIN: saved }, state: {} });
+  });
+
+  it('preserves every saved kitchen when a config read fails during PUT', async () => {
+    const repo = getRepo();
+    const saved = {
+      NDG_MAIN: { enabled: true, graceMin: 15, pauseMin: 90, channels: ['skip'] },
+      HOCHELAGA: { enabled: true, graceMin: 10, pauseMin: 60, channels: ['uber_eats'] },
+    };
+    await repo.setKv(GUARD_KEY, saved);
+    const read = repo.getKv.bind(repo);
+    const rejected = vi.spyOn(repo, 'getKv').mockImplementation((key) => key === GUARD_KEY
+      ? Promise.reject(new Error('private storage diagnostics')) : read(key));
+    const write = vi.spyOn(repo, 'setKv');
+    try {
+      const response = await put(MANAGER, 'NDG_MAIN', { enabled: false });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        ok: false,
+        error: 'Could not confirm that the tablet guard settings were saved. Try again.',
+        errorFr: 'Impossible de confirmer l’enregistrement des réglages de la garde tablette. Réessayez.',
+      });
+      expect(write.mock.calls.some(([key]) => key === GUARD_KEY)).toBe(false);
+    } finally {
+      rejected.mockRestore();
+      write.mockRestore();
+    }
+    expect(await repo.getKv(GUARD_KEY)).toEqual(saved);
   });
 });
 

@@ -1,3 +1,11 @@
+## 2026-11-30 — Reprendre un accusé perdu pour un billet d’annulation Android
+
+Le nouveau client enregistre un identifiant aléatoire avant de réclamer un billet d’annulation. Le serveur confirme à nouveau le même identifiant pendant 24 heures, pour la même commande, la même source et la même installation. Le signataire de la demande doit toujours avoir accès à cette cuisine. Une demande enregistrée sous l’inscription d’une tablette ne se reprend que sous cette inscription encore active. Une session individuelle seule reprend uniquement sa propre demande. La commande doit toujours être annulée et la tablette doit avoir réclamé le billet initial. La file GET reste compatible avec les anciennes versions et continue d’omettre les annulations déjà réclamées.
+
+La réservation temporaire de #287 et les anciens reçus sans identifiant restent distincts de cette confirmation. Une reprise ne rejoue ni le marquage cuisine ni l’événement historique. Le texte des nouveaux événements indique que la tablette a réclamé le billet. La sortie physique exige toujours une observation séparée. Un ancien serveur conserve ses réponses de réclamation ordinaires et ne confirme pas de nouveau une annulation déjà réclamée. Aucun changement de schéma.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

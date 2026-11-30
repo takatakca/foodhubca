@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 from collections import Counter
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -23,6 +24,7 @@ class Kitchen(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         status = 404
         message = ""
+        title = ""
         html = False
         scenario, mode = (runtime / "scenario").read_text().strip().split()
         with ledger_lock:
@@ -39,7 +41,10 @@ class Kitchen(BaseHTTPRequestHandler):
                 elif mode == "subresource":
                     status, message = 200, 'Synthetic kitchen with image<img src="/status.png" alt="Fixture">'
                 else:
-                    status, message = 200, "Synthetic kitchen ready"
+                    status, title = 200, "Synthetic kitchen ready"
+            elif path == "/kitchen/new":
+                html = True
+                status, title = 200, "Synthetic replacement ready"
             elif path == "/status.png":
                 status = 503
             elif path == "/api/foodhub/kitchen/print-queue":
@@ -50,7 +55,8 @@ class Kitchen(BaseHTTPRequestHandler):
             self.connection.shutdown(socket.SHUT_RDWR)
             return
         if html:
-            message = f"<!doctype html><html><h1>{message}</h1></html>"
+            display_name = escape(title)
+            message = f"<!doctype html><html><title>{display_name}</title><h1>{display_name or message}</h1></html>"
         encoded = message.encode()
         self.send_response(status)
         self.send_header("Cache-Control", "no-store")

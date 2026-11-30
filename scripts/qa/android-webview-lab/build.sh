@@ -5,6 +5,7 @@ root=$1
 runtime=$2
 before=$3
 after=$4
+lab=$(cd "$(dirname "$0")" && pwd)
 
 mkdir -p "$runtime"
 chmod 700 "$runtime"
@@ -35,6 +36,7 @@ for version in baseline fixed; do
   git -C "$root" archive "$revision:apps/kitchen-tablet" | tar -x -C "$source_dir"
   # No copied environment files or trust from the hosting repository.
   test ! -e "$source_dir/app/src/debug"
+  test ! -e "$source_dir/app/src/androidTest"
   MAIN_PATH=app/src/main/java/ca/takatak/foodhub/tablet/MainActivity.kt
   printf 'app=%s source=%s MainActivity=%s\n' "$version" "$revision" "$(sha256sum "$source_dir/$MAIN_PATH" | cut -d' ' -f1)"
   mkdir -p "$source_dir/app/src/debug/res/raw" "$source_dir/app/src/debug/res/xml"
@@ -68,11 +70,20 @@ debug = '''        getByName("debug") {
 assert original.count(build_types) == 1
 path.write_text(original.replace(build_types, build_types + debug))
 PY
+  if [[ $version == fixed ]]; then
+    test_root="$source_dir/app/src/androidTest/java/ca/takatak/foodhub/tablet"
+    mkdir -p "$test_root"
+    cp "$lab/FixtureInstrumentation.kt" "$test_root/"
+    sed -i '/^    defaultConfig {/ a\        testInstrumentationRunner = "ca.takatak.foodhub.tablet.FixtureInstrumentation"' "$source_dir/app/build.gradle.kts"
+    assemble=(:app:assembleDebug :app:assembleDebugAndroidTest)
+  else
+    assemble=(:app:assembleDebug)
+  fi
   source_hash="$(git -C "$root" show "$revision:apps/kitchen-tablet/$MAIN_PATH" | sha256sum | cut -d' ' -f1)"
   test "$(sha256sum "$source_dir/$MAIN_PATH" | cut -d' ' -f1)" = "$source_hash"
   # This version is installed temporarily on the emulator. No release APK/signing or upload is used.
   version_label="lab-${version}-${revision:0:7}"
-  (cd "$source_dir" && FOODHUB_TABLET_VERSION="$version_label" bash ./gradlew --no-daemon --stacktrace :app:assembleDebug)
+  (cd "$source_dir" && FOODHUB_TABLET_VERSION="$version_label" bash ./gradlew --no-daemon --stacktrace "${assemble[@]}")
   test "$(sha256sum "$source_dir/$MAIN_PATH" | cut -d' ' -f1)" = "$source_hash"
   apk="$source_dir/app/build/outputs/apk/debug/app-debug.apk"
   sha256sum "$apk"

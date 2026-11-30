@@ -11,6 +11,7 @@ parser.add_argument("scenario", nargs="?")
 parser.add_argument("path", nargs="?")
 parser.add_argument("statuses", nargs="?", default="")
 parser.add_argument("--minimum-delay", type=float, default=0)
+parser.add_argument("--maximum-delay", type=float, default=float("inf"))
 parser.add_argument("--timeout", type=float, default=60)
 args = parser.parse_args()
 expected = [int(status) for status in args.statuses.split(",") if status]
@@ -28,9 +29,9 @@ while True:
         label = f"{args.scenario} {args.path} {args.assertion}"
         print(f"{label}: {statuses} (expected {expected})")
         assert actual == expected, f"{label}: expected {expected}, got {actual}"
-        if args.minimum_delay and len(events) >= 2:
+        if len(events) >= 2 and (args.minimum_delay or args.maximum_delay != float("inf")):
             seconds = events[1]["at"] - events[0]["at"]
             print(f"{label}: delay between first two requests {seconds:.3f}s")
-            assert seconds >= args.minimum_delay, "Unexpected immediate request rather than delayed app retry"
+            assert args.minimum_delay <= seconds <= args.maximum_delay, "Retry delay outside the expected window"
         break
     time.sleep(0.25)

@@ -6,11 +6,21 @@ lab=$(cd "$(dirname "$0")" && pwd)
 pkg=ca.takatak.foodhub.tablet.httpfixture
 activity="$pkg/ca.takatak.foodhub.tablet.MainActivity"
 data="system-images;android-34;google_apis;x86_64"
+sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+test -d "$sdk_root"
+sdk_manager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+if [[ ! -x $sdk_manager ]]; then
+  sdk_manager="$(find "$sdk_root/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
+fi
+test -x "$sdk_manager"
+avd_manager="$(dirname "$sdk_manager")/avdmanager"
+test -x "$avd_manager"
+export PATH="$sdk_root/emulator:$sdk_root/platform-tools:$PATH"
 
 set +o pipefail
-yes | sdkmanager "$data"
+yes | "$sdk_manager" --sdk_root="$sdk_root" emulator platform-tools "$data"
 set -o pipefail
-printf 'no\n' | avdmanager create avd --force --name foodhub_fixture --package "$data"
+printf 'no\n' | "$avd_manager" create avd --force --name foodhub_fixture --package "$data"
 accel=off
 if [[ -r /dev/kvm && -w /dev/kvm ]] && emulator -accel-check; then
   accel=on
@@ -84,10 +94,12 @@ install() {
 
 wait_for_ui() {
   local wanted=$1
+  local alternate=${2:-}
   local tries=12
   until (( tries == 0 )); do
     if adb shell uiautomator dump /sdcard/foodhub-fixture.xml >/dev/null 2>&1 \
-      && adb exec-out cat /sdcard/foodhub-fixture.xml | grep -Fq "$wanted"; then
+      && { adb exec-out cat /sdcard/foodhub-fixture.xml | grep -Fq "$wanted" \
+        || { [[ -n $alternate ]] && adb exec-out cat /sdcard/foodhub-fixture.xml | grep -Fq "$alternate"; }; }; then
       printf 'Visible via UI Automator: %s\n' "$wanted"
       return
     fi
@@ -125,9 +137,30 @@ sleep 13
 ledger exact after-image-503 /kitchen 200
 ledger exact after-image-503 /status.png 503
 
+adb install "$runtime/fixed/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+instrument() {
+  adb shell am force-stop "$pkg"
+  set_scenario "$1" retry
+  output=$(adb shell am instrument -w -e probe "$2" "$pkg.test/ca.takatak.foodhub.tablet.FixtureInstrumentation")
+  printf '%s\n' "$output"
+  grep -Fq "fixture-pass:$2" <<<"$output"
+}
+instrument after-double-tap double-tap
+ledger exact after-double-tap /kitchen 503,200 --maximum-delay 8
+instrument after-new-page new-page
+ledger exact after-new-page /kitchen 503
+ledger exact after-new-page /kitchen/new 200
+instrument after-resume settings-resume
+ledger exact after-resume /kitchen 503,200 --minimum-delay 12
+instrument after-settings settings
+ledger exact after-settings /kitchen 503
+ledger exact after-settings /kitchen/new 200
+
+# The Settings probe saves a different URL intentionally; reinstall to cold/test boot default URL.
+install fixed
 launch after-cold-disconnect offline
 ledger wait after-cold-disconnect /kitchen 0
-wait_for_ui 'Nouvel essai dans 10 secondes'
+wait_for_ui 'Nouvel essai dans 10 secondes' 'Trying again in 10 seconds'
 set_scenario after-cold-restored success
 ledger wait after-cold-restored /kitchen 200
 wait_for_ui 'Synthetic kitchen ready'

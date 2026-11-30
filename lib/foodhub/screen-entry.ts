@@ -191,7 +191,7 @@ export type ScreenEntryResult =
   | { ok: true; order: StoredOrder; inClover: boolean; paid: boolean; printed: boolean; message: string }
   | { ok: false; error: string; status: number };
 
-/** Enters one order typed from a platform screen: Clover order, paid with the platform tender, printed. */
+/** Enters one order typed from a platform screen, records its platform payment and requests a Clover kitchen print. */
 export async function enterScreenOrder(screen: PlatformScreen, body: unknown, actor: Actor, now = Date.now()): Promise<ScreenEntryResult> {
   const parsed = screenEntrySchema.safeParse(body);
   if (!parsed.success) return { ok: false, status: 400, error: 'Commande incomplète : numéro, magasin et au moins un plat. / Incomplete order: number, store and at least one dish.' };
@@ -227,11 +227,12 @@ export async function enterScreenOrder(screen: PlatformScreen, body: unknown, ac
 
   const inClover = Boolean(order.posOrderId);
   const paid = Boolean(order.timeline?.posPaymentId);
+  // Keep the historical API flag for callers. It records a print request, without a physical ticket receipt.
   const printed = Boolean(order.timeline?.printedAt);
   const tag = `${CHANNEL_LABELS[channel]} #${code}`;
   const message = !inClover
     ? `${tag} gardée dans Food Hub, PAS dans Clover : ${out.pos?.error ?? '—'} / kept in Food Hub, NOT in Clover.`
-    : `${tag} dans Clover${paid ? ', payée' : ', PAIEMENT NON ENREGISTRÉ'}${printed ? ', billet imprimé' : ''}. / in Clover${paid ? ', paid' : ', PAYMENT NOT RECORDED'}${printed ? ', ticket printed' : ''}.`;
+    : `${tag} dans Clover${paid ? ', payée' : ', PAIEMENT NON ENREGISTRÉ'}${printed ? '. Demande d’impression envoyée à Clover' : ''}. / in Clover${paid ? ', paid' : ', PAYMENT NOT RECORDED'}${printed ? '. Print request sent to Clover' : ''}.`;
   await logActivity({ actor: actor.name, source: actor.source, kind: 'order', action: 'screen_entry', status: inClover && paid ? 'success' : 'failed', channel, brandName: order.brandName, locationCode: order.locationCode, orderId: order.id,
     summary: `${tag} entered by hand from the screen "${screen.name}": ${order.lines.length} line(s), ${order.total.toFixed(2)} $${inClover ? ', in Clover' : `, not in Clover (${out.pos?.error ?? '—'})`}${inClover ? (paid ? ', paid' : `, payment not recorded${order.timeline?.posPaymentError ? ` (${order.timeline.posPaymentError})` : ''}`) : ''}` });
   return { ok: true, order, inClover, paid, printed, message };

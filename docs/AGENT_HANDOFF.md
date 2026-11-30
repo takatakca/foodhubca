@@ -1,3 +1,9 @@
+## 2026-11-30 — Demandes d’impression Clover dans les commandes en cours
+
+Le message après saisie d’une commande depuis un écran et le détail d’une commande payée par lien indiquent que la demande d’impression a été envoyée à Clover. Les champs historiques et la déduplication de l’envoi sont conservés. Le libellé de l’historique des commandes est déjà proposé dans le correctif archivé `2b5cc8a`. La preuve du ticket à la cuisine est suivie dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

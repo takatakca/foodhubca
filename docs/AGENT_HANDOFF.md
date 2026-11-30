@@ -64,6 +64,10 @@ Le scénario Chromium de `npm run verify:a11y` exerce 16 écrans fictifs dans de
 
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 
+## 30 novembre 2026 — Retrouver le reçu d’un appel de cuisine
+
+Dans Alertes, le propriétaire peut ouvrir un incident, consulter ses reçus d’appel et vérifier le statut d’une demande déjà acceptée par le fournisseur. Le résultat final et l’heure de sa vérification restent associés au reçu exact. Une ligne occupée, un appel sans réponse et un appel terminé apparaissent distinctement. L’acquittement de l’incident par une personne reste une observation séparée. Après publication, consulter un reçu de la cuisine concernée et comparer le résultat avec l’observation de l’équipe selon [#46](https://github.com/takatakca/foodhubca/issues/46).
+
 ## 30 novembre 2026 — Premier appel par cuisine
 
 Dans Réglages → Alertes, le propriétaire peut simuler la relève de toutes les cuisines actives. La vue indique la ligne commune, le numéro de la cuisine ou l’absence de destination utilisable. Elle compte les numéros distincts après normalisation et présente séparément les trois règles de relève et l’état de configuration du service vocal. Une erreur de lecture apparaît comme inconnue. Le contrôle respecte les restrictions de compte et ne transmet aucun appel.

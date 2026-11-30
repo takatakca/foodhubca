@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BellOff, Bot, Check, CheckCheck, ChevronDown, Hand, MessageSquareText, RefreshCw, Send, Settings2, ShieldCheck, Sparkles } from 'lucide-react';
 import { Hint } from '@/components/help/hint';
 import { Badge } from '@/components/ui/badge';
@@ -22,7 +22,7 @@ import { api, ApiError, ago, timeOf } from '@/lib/ui/api';
 import { useI18n, useProduct } from '@/lib/i18n/client';
 import type { Incident } from '@/lib/foodhub/watch/types';
 import type { OutboxEntry } from '@/lib/foodhub/notify';
-import { watchtowerCallSid, type CallStatus } from '@/lib/foodhub/notify/call-status';
+import { watchtowerCallSid, type CallStatus, type WatchtowerCallOutcome, type WatchtowerCallReceipt } from '@/lib/foodhub/notify/call-status';
 import { cn } from '@/lib/ui/cn';
 
 type Channels = AlertChannels;
@@ -93,7 +93,7 @@ export function AlertsView() {
                   <span className="text-small text-ink-3">{m.purpose}</span>
                   <span className="min-w-0 flex-1 truncate text-ink-2">{m.preview ?? '—'}</span>
                   <Badge tone={status.tone} title={status.tone === 'wait' ? undefined : m.message}>{status.word}</Badge>
-                  {canCheckCalls && watchtowerCallSid(m) && <CallStatusCheck id={m.id} />}
+                  {canCheckCalls && watchtowerCallSid(m) && <CallStatusCheck key={m.ref} id={m.id} />}
                 </div>
               );
             })}
@@ -116,18 +116,24 @@ const CALL_STATUS_LABELS: Record<CallStatus, [fr: string, en: string]> = {
   canceled: ['Appel annulé', 'Call canceled'],
 };
 
-function CallStatusCheck({ id }: { id: string }) {
-  const { t } = useI18n();
-  const [status, setStatus] = useState<CallStatus | 'unavailable' | null>(null);
+function CallStatusCheck({ id, incidentId, outcome }: { id: string; incidentId?: string; outcome?: WatchtowerCallOutcome }) {
+  const { t, loc } = useI18n();
+  const [observation, setObservation] = useState<{ status: CallStatus | 'unavailable'; outcome?: WatchtowerCallOutcome } | null>(null);
   const [busy, setBusy] = useState(false);
+  const verified = outcome ?? observation?.outcome;
+  const status = verified?.status ?? observation?.status;
+  const resultText = useRef<HTMLSpanElement>(null);
 
   async function check() {
     setBusy(true);
     try {
-      const result = await api<{ status: CallStatus }>(`/api/foodhub/messages/call-status?id=${encodeURIComponent(id)}`);
-      setStatus(result.status);
+      const query = new URLSearchParams({ id, includeOutcome: '1' });
+      if (incidentId) query.set('incidentId', incidentId);
+      const result = await api<{ status: CallStatus; outcome?: WatchtowerCallOutcome }>(`/api/foodhub/messages/call-status?${query}`);
+      setObservation(result);
+      if (result.outcome) resultText.current?.focus();
     } catch {
-      setStatus('unavailable');
+      setObservation({ status: 'unavailable' });
     } finally {
       setBusy(false);
     }
@@ -135,9 +141,10 @@ function CallStatusCheck({ id }: { id: string }) {
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button variant="outline" size="sm" loading={busy} onClick={check}>{t('Vérifier l’appel', 'Check call status')}</Button>
-      <span role="status" className="text-small text-ink-3">
+      {!verified && <Button variant="outline" size="sm" loading={busy} onClick={check}>{t('Vérifier l’appel', 'Check call status')}</Button>}
+      <span ref={resultText} tabIndex={-1} role="status" aria-atomic="true" className="text-small rounded-sm text-ink-2 focus-visible:outline-2 focus-visible:outline-brand">
         {status === 'unavailable' ? t('État indisponible', 'Status unavailable') : status ? t(...CALL_STATUS_LABELS[status]) : null}
+        {verified && <time dateTime={verified.verifiedAt} className="mt-0.5 block text-ink-3">{t('Vérifié le', 'Verified on')} {timeOf(verified.verifiedAt, loc, true)}</time>}
       </span>
     </div>
   );
@@ -145,7 +152,7 @@ function CallStatusCheck({ id }: { id: string }) {
 
 function IncidentCard({ i, focus, defaultOpen, onChanged }: { i: Incident; focus: boolean; defaultOpen: boolean; onChanged: () => void }) {
   const { t, lang, loc } = useI18n();
-  const { can, locName } = useViewer();
+  const { can, locName, allLocations, viewer } = useViewer();
   const toast = useToast();
   // Only the first alert (or the one a link points to) opens by itself: the others show their title and open on a tap.
   const [open, setOpen] = useState(defaultOpen);
@@ -203,6 +210,7 @@ function IncidentCard({ i, focus, defaultOpen, onChanged }: { i: Incident; focus
                     </div>
                   )}
                   {i.status === 'resolved' && can('orders:act') && <Button variant="ghost" className="mt-3" onClick={() => act('reopen')}>{t('Rouvrir', 'Reopen')}</Button>}
+                  {allLocations && can('admin') && !viewer.device && <IncidentCallReceipts incidentId={i.id} />}
                 </div>
                 <ol className="text-small space-y-2 border-l border-line pl-4">
                   {i.steps.slice(-10).map((s, k) => (
@@ -220,6 +228,51 @@ function IncidentCard({ i, focus, defaultOpen, onChanged }: { i: Incident; focus
       </div>
       {texting && <TextDialog i={i} onClose={() => setTexting(false)} onSent={() => { setTexting(false); onChanged(); }} />}
     </Card>
+  );
+}
+
+function IncidentCallReceipts({ incidentId }: { incidentId: string }) {
+  const { t, loc } = useI18n();
+  const [receipts, setReceipts] = useState<WatchtowerCallReceipt[] | 'unavailable' | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function loadReceipts() {
+    setBusy(true);
+    setReceipts(null);
+    try {
+      const result = await api<{ receipts: WatchtowerCallReceipt[] }>(`/api/foodhub/messages/call-receipts?incidentId=${encodeURIComponent(incidentId)}`);
+      setReceipts(result.receipts);
+    } catch {
+      setReceipts('unavailable');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-4 space-y-2">
+      <Button variant="outline" size="sm" loading={busy} onClick={loadReceipts}>
+        {receipts === null ? t('Voir les reçus d’appel', 'Show call receipts') : t('Actualiser les reçus d’appel', 'Refresh call receipts')}
+      </Button>
+      <p role="status" aria-atomic="true" className="text-small text-ink-2">
+        {receipts === 'unavailable' ? t('Les reçus sont indisponibles. Réessayez.', 'Call receipts are unavailable. Try again.')
+          : receipts?.length === 0 ? t('Aucun reçu d’appel enregistré pour cette alerte.', 'No call receipts recorded for this alert.')
+          : receipts?.length ? t('Demandes d’appel acceptées par le fournisseur', 'Call requests accepted by the provider') : ''}
+      </p>
+      {Array.isArray(receipts) && receipts.length > 0 && (
+        <ul className="divide-y divide-line rounded-lg border border-line bg-raised px-3">
+          {receipts.map((receipt) => (
+            <li key={receipt.id} className="space-y-1 py-2">
+              <div className="text-small flex flex-wrap items-baseline justify-between gap-x-3">
+                <span className="font-mono font-semibold text-ink">{receipt.to}</span>
+                <time dateTime={receipt.at} className="num text-ink-3">{timeOf(receipt.at, loc, true)}</time>
+              </div>
+              <CallStatusCheck id={receipt.id} incidentId={incidentId} outcome={receipt.outcome} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

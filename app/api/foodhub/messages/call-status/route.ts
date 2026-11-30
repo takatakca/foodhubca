@@ -1,22 +1,31 @@
 import { withPerm } from '@/lib/foodhub/auth';
 import { fail, ok } from '@/lib/foodhub/http';
+import { CALL_HISTORY_ID } from '@/lib/foodhub/notify/call-status';
 import { lookupWatchtowerCall } from '@/lib/foodhub/notify';
 
 export const dynamic = 'force-dynamic';
 
 // The messages outbox spans the account. Only an account-wide administrator may query Twilio for a recorded alert.
-export const GET = withPerm('admin', async (req, _ctx, actor) => {
+const lookup = withPerm('admin', async (req, _ctx, actor) => {
   if (actor.locations.length || actor.deviceId) return fail('This check requires account-wide access.', 403);
-  const id = new URL(req.url).searchParams.get('id');
-  if (!id || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return fail('A valid message ID is required.');
+  const { searchParams } = new URL(req.url);
+  const id = searchParams.get('id');
+  if (!id || !CALL_HISTORY_ID.test(id)) return fail('A valid message ID is required.');
 
-  const result = await lookupWatchtowerCall(id);
+  const incidentId = searchParams.get('incidentId');
+  if (incidentId !== null && !CALL_HISTORY_ID.test(incidentId)) return fail('A valid incident ID is required.');
+  const result = await lookupWatchtowerCall(id, incidentId ?? undefined);
   if ('status' in result) {
-    const response = ok({ status: result.status });
-    response.headers.set('Cache-Control', 'private, no-store');
-    return response;
+    const outcome = searchParams.get('includeOutcome') === '1' ? result.outcome : undefined;
+    return ok({ status: result.status, ...(outcome ? { outcome } : {}) });
   }
   if (result.error === 'not_found') return fail('No recorded alert call is available for this message.', 404);
   if (result.error === 'not_configured') return fail('Twilio call status is not configured.', 503);
   return fail('Twilio call status is unavailable.', 502);
 });
+
+export async function GET(req: Request, ctx: unknown) {
+  const response = await lookup(req, ctx);
+  response.headers.set('Cache-Control', 'private, no-store');
+  return response;
+}

@@ -18,6 +18,7 @@ vi.mock('../lib/foodhub/adapters', async (original) => {
 
 import { GET as list } from '../app/api/foodhub/devices/route';
 import { POST as signal } from '../app/api/foodhub/devices/heartbeat/route';
+import { PATCH as edit } from '../app/api/foodhub/devices/[id]/route';
 import { saveHours } from '../lib/foodhub/hours';
 import { DEVICES, deviceStatus, enrollDevice, getDevice, revokeDevice, type Device } from '../lib/foodhub/identity/devices';
 import { buildPulse } from '../lib/foodhub/pulse';
@@ -46,11 +47,22 @@ async function fixtureDevice(fields: Partial<Device> = {}) {
   return device;
 }
 
-async function signedHeartbeat(cookie: string) {
-  return signal(new Request('http://127.0.0.1/api/foodhub/devices/heartbeat', {
+function heartbeatRequest(cookie: string) {
+  return new Request('http://127.0.0.1/api/foodhub/devices/heartbeat', {
     method: 'POST', headers: { 'content-type': 'application/json', cookie: cookie.split(';')[0] },
-    body: JSON.stringify({}),
-  }));
+    body: JSON.stringify({ visible: true, soundOn: true }),
+  });
+}
+
+async function signedHeartbeat(cookie: string) {
+  return signal(heartbeatRequest(cookie));
+}
+
+async function editTablet(id: string, input: { name?: string; locationCode?: string }) {
+  return edit(new Request('http://127.0.0.1/api/foodhub/devices/' + id, {
+    method: 'PATCH', headers: { ...basic, 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  }), { params: Promise.resolve({ id }) });
 }
 
 beforeEach(async () => {
@@ -139,6 +151,120 @@ describe('observed tablet heartbeat', () => {
     await runWatch({ force: true, now: started + 124_000 });
     expect(await listIncidents()).toMatchObject([{ id: open[0].id, status: 'resolved' }]);
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+  });
+
+  it('requires a fresh signal after moving a tablet to another kitchen, and protects that kitchen’s pause', async () => {
+    await fixtureDevice({
+      locationCode: differentKitchen, enrolledAt: iso(-86_400_000), lastSeenAt: iso(-600_000), soundOn: null, visible: null,
+    });
+    await saveGuardConfig(differentKitchen, { ...DEFAULT_GUARD, enabled: true, channels: ['uber_eats'] }, actor);
+    const target = await getRepo().upsertStore({
+      channel: 'uber_eats', channelStoreId: 'guard-other-kitchen-fixture', brandName: 'Fixture', locationCode: differentKitchen,
+      autoAccept: false, online: true, pausedUntil: null, meta: {},
+    });
+    expect(await tickDowntimeGuard(started)).toMatchObject({ paused: [target.id] });
+    provider.setOnline.mockClear();
+    const source = await enrollDevice({ name: 'Moving fixture', locationCode: location }, actor);
+    expect((await signedHeartbeat(source.cookie)).status).toBe(200);
+    expect((await editTablet(source.device.id, { name: 'Renamed fixture' })).status).toBe(200);
+    expect(deviceStatus((await getDevice(source.device.id))!)).toBe('online');
+
+    const moved = await editTablet(source.device.id, { locationCode: differentKitchen });
+    expect(moved.status).toBe(200);
+    expect((await moved.json()).device).toMatchObject({ locationCode: differentKitchen, status: 'never', lastSeenAt: null });
+    expect(await getDevice(source.device.id)).toMatchObject({ lastSeenAt: null, assignment: { previousHeartbeatAt: iso() } });
+    expect(await tickDowntimeGuard(started)).toMatchObject({ resumed: [] });
+    expect((await getGuardState())[differentKitchen]?.storeIds).toContain(target.id);
+    expect(provider.setOnline).not.toHaveBeenCalled();
+
+    expect((await signedHeartbeat(source.cookie)).status).toBe(200);
+    expect(await tickDowntimeGuard(started)).toMatchObject({ resumed: [target.id] });
+    expect(provider.setOnline).toHaveBeenCalledExactlyOnceWith(target.id, true);
+  });
+
+  it('moves an ongoing outage to the new kitchen without presenting a previous signal as recovery', async () => {
+    const rules = Object.fromEntries(INCIDENT_KINDS.map((kind) => [kind, { ...DEFAULT_RULES[kind], enabled: kind === 'device_offline', escalate: false }])) as typeof DEFAULT_RULES;
+    await saveWatchSettings({ enabled: true, postToChat: false, aiExplain: false, rules }, actor);
+    const source = await enrollDevice({ name: 'Offline relocation fixture', locationCode: location }, actor);
+    expect((await signedHeartbeat(source.cookie)).status).toBe(200);
+    vi.setSystemTime(started + 360_000);
+    expect(await runWatch({ force: true })).toMatchObject({ opened: 1, resolved: 0 });
+
+    const moved = await editTablet(source.device.id, { locationCode: differentKitchen });
+    expect((await moved.json()).device).toMatchObject({ locationCode: differentKitchen, status: 'never', lastSeenAt: null });
+    expect(await runWatch({ force: true })).toMatchObject({ opened: 1, resolved: 1 });
+    expect(await listIncidents()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ locationCode: location, deviceId: source.device.id, status: 'resolved' }),
+      expect.objectContaining({ locationCode: differentKitchen, deviceId: source.device.id, status: 'open', severity: 'critical' }),
+    ]));
+
+    vi.setSystemTime(started + 361_000);
+    expect((await signedHeartbeat(source.cookie)).status).toBe(200);
+    expect(await runWatch({ force: true })).toMatchObject({ opened: 0, resolved: 1 });
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+  });
+
+  it('does not apply an in-progress signal across a same-millisecond kitchen round trip', async () => {
+    const source = await enrollDevice({ name: 'Round-trip fixture', locationCode: location }, actor);
+    expect((await signedHeartbeat(source.cookie)).status).toBe(200);
+
+    let bodyStarted!: () => void;
+    const reading = new Promise<void>((resolve) => { bodyStarted = resolve; });
+    let resumeBody!: () => void;
+    const paused = new Promise<void>((resolve) => { resumeBody = resolve; });
+    const req = heartbeatRequest(source.cookie);
+    const body = req.body!;
+    const reader = body.getReader();
+    const originalRead = reader.read.bind(reader);
+    vi.spyOn(body, 'getReader').mockReturnValueOnce(reader);
+    vi.spyOn(reader, 'read').mockImplementationOnce(async () => {
+      bodyStarted();
+      await paused;
+      return originalRead();
+    });
+    const stale = signal(req);
+    try {
+      await reading;
+      expect((await editTablet(source.device.id, { locationCode: differentKitchen })).status).toBe(200);
+      expect((await editTablet(source.device.id, { locationCode: location })).status).toBe(200);
+    } finally {
+      resumeBody();
+    }
+
+    expect((await stale).status).toBe(409);
+    expect(deviceStatus((await getDevice(source.device.id))!)).toBe('never');
+    expect((await signedHeartbeat(source.cookie)).status).toBe(200);
+    expect(deviceStatus((await getDevice(source.device.id))!)).toBe('online');
+  });
+
+  it('does not let a late write restore an old kitchen assignment', async () => {
+    const source = await enrollDevice({ name: 'Concurrent fixture', locationCode: location }, actor);
+    expect((await signedHeartbeat(source.cookie)).status).toBe(200);
+
+    const repo = getRepo();
+    const replace = repo.replaceDocIfUnchanged.bind(repo);
+    let writeEntered!: () => void;
+    const entered = new Promise<void>((resolve) => { writeEntered = resolve; });
+    let resumeWrite!: () => void;
+    const paused = new Promise<void>((resolve) => { resumeWrite = resolve; });
+    const pauseReplacement = vi.spyOn(repo, 'replaceDocIfUnchanged').mockImplementationOnce(async (collection, doc, expected) => {
+      writeEntered();
+      await paused;
+      return replace(collection, doc, expected);
+    });
+    const stale = signedHeartbeat(source.cookie);
+    try {
+      await entered;
+      expect((await editTablet(source.device.id, { locationCode: differentKitchen })).status).toBe(200);
+    } finally {
+      resumeWrite();
+      pauseReplacement.mockRestore();
+    }
+
+    expect((await stale).status).toBe(409);
+    expect(await getDevice(source.device.id)).toMatchObject({ locationCode: differentKitchen, lastSeenAt: null });
+    expect((await signedHeartbeat(source.cookie)).status).toBe(200);
+    expect(deviceStatus((await getDevice(source.device.id))!)).toBe('online');
   });
 
   it('preserves the configured guard grace for a newly enrolled tablet and refuses revoked telemetry', async () => {

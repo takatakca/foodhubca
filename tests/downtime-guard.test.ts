@@ -50,7 +50,12 @@ async function store(key: string, brandName: string, channel: ChannelKey, channe
   ids[key] = s.id;
 }
 async function tablet(lastSeenMs: number | null, id = 'd1', locationCode = LOC) {
-  await getRepo().putDocs('devices', [{ id, key: locationCode, at: 'x', data: { id, name: id, locationCode, enrolledBy: 'x', enrolledAt: new Date(OPEN - 86400_000).toISOString(), lastSeenAt: lastSeenMs ? new Date(lastSeenMs).toISOString() : null } }]);
+  const enrolledAt = new Date(OPEN - 86400_000).toISOString();
+  const lastSeenAt = lastSeenMs === null ? null : new Date(lastSeenMs).toISOString();
+  const telemetry = lastSeenAt === null ? {} : { soundOn: null, visible: null };
+  await getRepo().putDocs('devices', [{ id, key: locationCode, at: 'x', data: {
+    id, name: id, locationCode, enrolledBy: 'x', enrolledAt, lastSeenAt, ...telemetry,
+  } }]);
 }
 const get = async (key: string) => (await getRepo().getStore(ids[key]))!;
 const detail = async (key: string) => ((await get(key)).meta.platformStatus as PlatformStatus | undefined)?.detail;

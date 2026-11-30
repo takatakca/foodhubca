@@ -1,3 +1,19 @@
+## 2026-11-30 — Assemblage de test des correctifs de connectivité tablette
+
+Le candidat `5a31fc9` reprend le `main` de revue `711b433` et les correctifs des 24 branches déjà assemblées. La branche de test ajoute #302 (`de2f9dd`) et #303 (`5721627`). Les deux résolutions conservent l’état non vérifié lorsque la lecture des tablettes échoue et les scénarios de garde pour plusieurs cuisines. Les 90 tests ciblés de l’assemblage ont réussi.
+
+La CI de la branche test couvre la compilation, les scénarios simulés, la reprise PostgreSQL, l’accessibilité et l’image. L’APK est construit en mode test. La preuve de réception sur le matériel de cuisine et l’appel réel restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Confirmer le premier signal des tablettes de cuisine
+
+L’enregistrement d’une tablette la laisse en attente tant que Food Hub n’a pas reçu son signal signé. Les anciens enregistrements sans télémétrie restent en attente, même si leurs dates d’inscription et de dernière activité diffèrent. Les anciens signaux avec télémétrie restent reconnus. La surveillance conserve les délais actuels. Elle ne lève une pause liée à la panne qu’après un signal observé. Le réglage des tablettes, la mise en service et l’état des cuisines utilisent ce même signal.
+
+Les régressions utilisent une tablette, des liaisons et un fournisseur simulés. La réception sur le matériel de cuisine et l’appel de relève restent à vérifier selon [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Reprendre la page de cuisine Android après une erreur HTTP temporaire
 
 La tablette utilisait déjà un rappel de dix secondes lorsque le WebView signalait une erreur de transport. Une réponse HTTP 503 à l’ouverture de la page suivait un autre rappel Android et pouvait laisser la page de cuisine sans nouveau chargement après le rétablissement du serveur. Le service natif interroge séparément la file d’impression. Le signal d’écran de la tablette reprend lorsque la page de cuisine est à nouveau chargée.

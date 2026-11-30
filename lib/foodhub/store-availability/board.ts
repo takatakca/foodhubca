@@ -4,7 +4,7 @@ import { storePauseDeadline, storeStatusEvidence, type StoreStatusEvidence, type
 import { isRelayStore } from '../adapters/relay';
 import { getCatalog } from '../catalog';
 import { effectiveHours, getHours, holidaysFor, isOpenAt, localDate } from '../hours';
-import { deviceStatus, listDevices } from '../identity/devices';
+import { deviceHeartbeatAt, deviceStatus, listDevices } from '../identity/devices';
 import { HOLIDAY_REASON } from '../ops';
 import { cloverWebsiteOrdersEnabled } from '../pos/clover-website-orders';
 import { prepFor } from '../prep';
@@ -152,7 +152,7 @@ export async function availabilityBoard(filter: { locationCodes?: string[]; bran
     });
     const prep = await prepFor(loc.code);
     const kitchenDevices = devices?.filter((d) => d.locationCode === loc.code && !d.revoked) ?? [];
-    const lastSeen = kitchenDevices.map((d) => d.lastSeenAt).filter((x): x is string => Boolean(x)).sort().pop() ?? null;
+    const lastSeen = kitchenDevices.map((d) => deviceHeartbeatAt(d, now)).filter((x): x is string => Boolean(x)).sort().pop() ?? null;
     kitchens.push({
       code: loc.code, name: loc.name,
       prep: { normal: prep.normal, busy: prep.busy, isBusy: prep.isBusy, minutes: prep.minutes },

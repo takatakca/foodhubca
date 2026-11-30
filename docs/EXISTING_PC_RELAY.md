@@ -27,7 +27,7 @@ The installer does not delete existing profile contents (`New-Item -Force` creat
 
 ## Retrouver le dossier sur le PC Windows
 
-Dans PowerShell, depuis `deploy/screens/windows`, lancez `.\Find-Screens.ps1` sur le compte Windows qui utilisait les écrans. Le script vérifie la tâche **FoodHub Screens**, son raccourci de démarrage, le dossier local par défaut et tout dossier indiqué par `FOODHUB_SCREENS_ROOT` ou `-Root`. Il affiche les dossiers avec un `kit.json` reconnu, les sources et le nombre d’écrans configurés. L’option `-AsJson` fournit le même résultat structuré.
+Sur le PC qui servait aux écrans, ouvrez le dossier `deploy/screens/windows` et double-cliquez sur `Find-Screens.cmd`. La fenêtre conserve le résultat. Dans PowerShell, vous pouvez aussi lancer `.\Find-Screens.ps1` sur le compte Windows qui utilisait les écrans. Le script vérifie la tâche **FoodHub Screens**, son raccourci de démarrage, le dossier local par défaut et tout dossier indiqué par `FOODHUB_SCREENS_ROOT` ou `-Root`. Il affiche les dossiers avec un `kit.json` reconnu, les sources et le nombre d’écrans configurés. L’option `-AsJson` fournit le même résultat structuré.
 
 `found` confirme l’emplacement d’une configuration. `not_found` signifie qu’aucune configuration n’a été trouvée aux emplacements vérifiés. `inconclusive` indique qu’une source n’a pas pu être vérifiée, par exemple un ancien raccourci sans chemin explicite. Le localisateur ne lance aucun script trouvé et ne lit ni profils, ni journaux, ni fichiers de configuration confidentiels. Gardez les chemins complets dans les notes privées. Une installation trouvée peut ensuite être vérifiée avec la procédure ci-dessous.
 

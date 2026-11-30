@@ -30,7 +30,7 @@ export default function SupportPage() {
           <li>Courriel : {email ? <a className="underline" href={`mailto:${email}`}>{email}</a> : '[à compléter — FOODHUB_SUPPORT_EMAIL]'}</li>
           <li>Téléphone : {phone && tel ? <a className="underline" href={tel}>{phone}</a> : '[à compléter — FOODHUB_SUPPORT_PHONE]'}</li>
           <li>Heures : {i.supportHours.fr}. Réponse en français ou en anglais, en général le jour ouvrable même.</li>
-          <li>Pour une commande en cours, utilisez la tablette de la plateforme en attendant notre réponse.</li>
+          <li>En cas de problème avec une commande en cours, suivez-la sur la tablette de la plateforme concernée en attendant notre réponse.</li>
         </UL>
         <H2>Ce qu’il faut nous dire</H2>
         <UL>
@@ -45,14 +45,14 @@ export default function SupportPage() {
         <Faq q="De quel forfait et de quel matériel Clover ai-je besoin ?">
           Un forfait Clover qui comprend l’inventaire et les commandes, et un appareil Clover relié à une imprimante de commandes pour les billets de cuisine. Vous gardez vos propres comptes marchands Uber Eats, DoorDash ou SkipTheDishes.
         </Faq>
-        <Faq q="Comment vérifier que tout fonctionne ?">
-          Une fois approuvé, appuyez sur « Envoyer une commande test » dans la page d’accueil de l’application : une commande TEST est créée dans Clover, s’imprime à la cuisine et se ferme payée. Rien n’est envoyé aux plateformes.
+        <Faq q="Comment vérifier ma caisse et mon imprimante Clover ?">
+          Après l’approbation de votre caisse, appuyez sur « Envoyer une commande test » sur la page d’accueil de l’application. Consultez le résultat de chaque étape dans Food Hub. Le résultat d’impression reflète la réponse de Clover à la demande. Vérifiez que le ticket papier sort de l’imprimante de cuisine de la succursale et que la commande TEST est marquée « Payée » dans Clover. Food Hub lance cet essai sur votre caisse Clover, indépendamment de vos comptes de livraison.
         </Faq>
         <Faq q="Qu’est-ce que Food Hub écrit dans ma caisse ?">
-          Les commandes de livraison (avec un type de commande par plateforme), leurs billets de cuisine, et leur paiement avec un mode de paiement au nom de la plateforme. Sur votre demande seulement : une étiquette d’imprimante de cuisine sur des articles. Food Hub ne traite aucun paiement par carte.
+          Pour les commandes qu’il envoie à Clover, Food Hub utilise un type de commande par plateforme, demande l’impression du billet de cuisine et enregistre le paiement sous le mode de paiement de la plateforme. Sur votre demande seulement, Food Hub ajoute une étiquette d’imprimante de cuisine aux articles concernés. Food Hub ne traite aucun paiement par carte.
         </Faq>
-        <Faq q="Les commandes de livraison faussent-elles mes ventes en magasin ?">
-          Non. Elles sont payées avec le mode de paiement de leur plateforme : votre fermeture de caisse les sépare des ventes en magasin.
+        <Faq q="Où vérifier les paiements des plateformes ?">
+          Dans la fermeture de caisse Clover, repérez le mode de paiement au nom de la plateforme pour retrouver les paiements de livraison enregistrés. Pour vérifier le versement, consultez votre portail marchand sur cette plateforme.
         </Faq>
         <Faq q="Combien ça coûte ?">
           <b>{i.appName}.</b> {fees.fr} <b>{i.phoneAppName}.</b> {phoneFees.fr}
@@ -72,7 +72,7 @@ export default function SupportPage() {
           <li>Email: {email ? <a className="underline" href={`mailto:${email}`}>{email}</a> : '[to be completed — FOODHUB_SUPPORT_EMAIL]'}</li>
           <li>Phone: {phone && tel ? <a className="underline" href={tel}>{phone}</a> : '[to be completed — FOODHUB_SUPPORT_PHONE]'}</li>
           <li>Hours: {i.supportHours.en}. We answer in French or English, usually the same business day.</li>
-          <li>For an order in progress, use the platform’s tablet while you wait for our answer.</li>
+          <li>If you have trouble with an order in progress, follow the order on the platform’s tablet while you wait for our answer.</li>
         </UL>
         <H2>What to tell us</H2>
         <UL>
@@ -87,14 +87,14 @@ export default function SupportPage() {
         <Faq q="Which Clover plan and hardware do I need?">
           A Clover plan that includes Inventory and Orders, and a Clover device connected to an order printer for kitchen tickets. You keep your own Uber Eats, DoorDash or SkipTheDishes merchant accounts.
         </Faq>
-        <Faq q="How do I check that everything works?">
-          Once approved, press “Send a test order” on the app’s welcome page: a TEST order is created in Clover, prints in the kitchen and closes as paid. Nothing is sent to the platforms.
+        <Faq q="How do I check my Clover register and printer?">
+          Once your register is approved, press “Send a test order” on the app’s welcome page. Review the result of each step in Food Hub. The print result reflects Clover’s response to the request. Check that the paper ticket comes out of that location’s kitchen printer and that the TEST order shows as paid in Clover. Food Hub runs this test on your Clover register independently of your delivery platform accounts.
         </Faq>
         <Faq q="What does Food Hub write to my register?">
-          Delivery orders (with an order type per platform), their kitchen tickets, and their payment with a tender named after the platform. Only when you ask: a kitchen printer label on items. Food Hub never processes card payments.
+          For orders it sends to Clover, Food Hub uses an order type per platform, requests a kitchen ticket print and records payment under the platform’s tender. Food Hub adds a kitchen printer label to the relevant items when you ask. Food Hub never processes card payments.
         </Faq>
-        <Faq q="Do delivery orders distort my in-store sales?">
-          No. They are paid with their platform’s tender, so your closeout keeps them apart from in-store sales.
+        <Faq q="Where can I check platform payments?">
+          In the Clover closeout, look for the tender named after the platform to find the recorded delivery payments. To check the payout, use your merchant portal on that platform.
         </Faq>
         <Faq q="How much does it cost?">
           <b>{i.appName}.</b> {fees.en} <b>{i.phoneAppName}.</b> {phoneFees.en}

@@ -20,7 +20,7 @@ export const LISTING_TAGLINE: Bilingual = {
 };
 
 export const LISTING_BENEFITS: Bilingual[] = [
-  { fr: 'Chaque commande de livraison arrive dans Clover et à l’imprimante, sans jongler entre tablettes.', en: 'Every delivery order lands in Clover and on the kitchen printer — no more juggling tablets.' },
+  { fr: 'Envoyez les commandes des magasins reliés à leur caisse Clover et demandez le billet de cuisine.', en: 'Send orders from connected stores to their Clover register and request a kitchen ticket.' },
   { fr: 'Un menu maître publié sur Uber Eats, DoorDash et Skip, avec majoration par plateforme.', en: 'One master menu published to Uber Eats, DoorDash and Skip, with a markup per platform.' },
   { fr: 'Rupture dans Clover = article retiré de toutes les plateformes en quelques secondes.', en: 'Out of stock in Clover = item off every platform within seconds.' },
   { fr: 'Chaque paiement des plateformes comparé aux commandes : l’argent manquant est signalé.', en: 'Every platform payout checked against your orders: missing money is flagged.' },
@@ -31,7 +31,7 @@ export const LISTING_DESCRIPTION: Bilingual = {
   fr: [
     'TAKATAK Food Hub réunit toutes vos plateformes de livraison sur un seul écran et les relie directement à votre caisse Clover — sans agrégateur.',
     '',
-    '• Commandes : les commandes Uber Eats, DoorDash et SkipTheDishes (et Too Good To Go lorsque votre compte offre un flux de commandes) arrivent avec une alerte sonore, s’acceptent en un geste, sont créées dans Clover avec un type de commande par plateforme et s’impriment à la cuisine. Une fois sorties, elles sont enregistrées payées avec un mode de paiement par plateforme, pour que la fermeture de caisse soit juste.',
+    '• Commandes : les commandes Uber Eats, DoorDash et SkipTheDishes (et Too Good To Go lorsque votre compte offre un flux de commandes) arrivent avec une alerte sonore, s’acceptent en un geste, sont créées dans la caisse Clover associée avec un type de commande par plateforme, puis font l’objet d’une demande d’impression. Une fois sorties, elles sont enregistrées payées avec un mode de paiement par plateforme, pour que la fermeture de caisse soit juste.',
     '• Écran de cuisine : à préparer, prêtes, livreur en route ; allergies et notes en rouge ; minuteries.',
     '• Menus : importez votre inventaire Clover, vérifiez-le, puis publiez un menu maître sur chaque plateforme avec les heures, les jours fériés, les catégories à horaire et une majoration en % par plateforme.',
     '• Ruptures (86) : un article en rupture dans Clover est retiré de toutes les plateformes ; remis en vente partout d’un clic.',
@@ -48,7 +48,7 @@ export const LISTING_DESCRIPTION: Bilingual = {
   en: [
     'TAKATAK Food Hub brings all your delivery platforms onto one screen and connects them straight to your Clover register — no aggregator.',
     '',
-    '• Orders: Uber Eats, DoorDash and SkipTheDishes orders (and Too Good To Go when your account offers an order feed) arrive with a sound alert, are accepted in one tap, created in Clover with an order type per platform and printed in the kitchen. Once they leave, they are recorded as paid with a tender per platform, so your Clover closeout is right.',
+    '• Orders: Uber Eats, DoorDash and SkipTheDishes orders (and Too Good To Go when your account offers an order feed) arrive with a sound alert, are accepted in one tap, created in the linked Clover register with an order type per platform and sent to Clover for printing. Once they leave, they are recorded as paid with a tender per platform, so your Clover closeout is right.',
     '• Kitchen screen: to cook, ready, courier arriving; allergies and notes in red; timers.',
     '• Menus: import your Clover inventory, check it, then publish one master menu to every platform with hours, holidays, scheduled categories and a % markup per platform.',
     '• Sold out (86): an item out of stock in Clover is taken off every platform; back on sale everywhere in one click.',

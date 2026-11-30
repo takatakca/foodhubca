@@ -5,7 +5,8 @@ import { publicBaseUrl } from '@/lib/foodhub/config';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
 import { hashPin, pinProblem, pinTakenByOther } from '@/lib/foodhub/identity/pin';
 import { normalizeEmail, normalizePhone, sendEmail, sendSms } from '@/lib/foodhub/notify';
-import { getRepo } from '@/lib/foodhub/repo';
+import { getRepo, UserScopeChangedError } from '@/lib/foodhub/repo';
+import { canManageTeamMember } from '@/lib/foodhub/team-scope';
 import { ROLE_LABELS, ROLE_LABELS_FR } from '@/lib/foodhub/session';
 import type { FoodHubUser, Role } from '@/lib/foodhub/types';
 
@@ -50,8 +51,23 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
   if (!ROLES.includes(role)) return fail(`role must be one of ${ROLES.join(', ')}`);
   if (!isOwner && (SENIOR.includes(role) || (existing && SENIOR.includes(existing.role)))) return fail('Seul le propriétaire gère les gérants. / Only the owner manages managers.', 403);
 
-  const catalog = await getCatalog();
-  let locations: string[] = Array.isArray(b.locations) ? b.locations.map(String).filter((c: string) => catalog.locations.some((l) => l.code === c)) : existing?.locations ?? [];
+  if (existing && !canManageTeamMember(actor, existing)) return fail('Cette personne relève de plusieurs cuisines ou d’une autre équipe. / This person is outside your management scope.', 403);
+
+  let locations = existing?.locations ?? [];
+  if (b.locations !== undefined) {
+    const selected: unknown = b.locations;
+    if (!Array.isArray(selected) || !selected.every((code): code is string => typeof code === 'string' && code.trim().length > 0)) {
+      return fail('Sélection de cuisines invalide. / Invalid kitchen selection.');
+    }
+    if (selected.length) {
+      const catalog = await getCatalog({ strict: true });
+      const available = new Set(catalog.locations.filter(l => l.active).map(l => l.code));
+      if (selected.some(code => !available.has(code))) {
+        return fail('Une cuisine sélectionnée est indisponible. Actualisez la liste et vérifiez votre sélection. / A selected kitchen is unavailable. Refresh the list and review your selection.');
+      }
+    }
+    locations = [...new Set(selected)];
+  }
   if (!isOwner && actor.locations.length) {
     if (!locations.length) locations = [...actor.locations];
     if (locations.some((l) => !actor.locations.includes(l))) return fail('Only your own locations.', 403);
@@ -85,11 +101,17 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
   const gate = await approvalGate(req, actor, 'team.manage', locations[0] ?? null, `${existing ? 'update' : 'add'} ${name}`);
   if (gate) return gate;
 
-  const user = await repo.saveUser({
-    username, name, role, locations, email, phone, pinHash, passwordHash,
-    prefs: { ...(existing?.prefs ?? { lang: 'fr', alertSms: SENIOR.includes(role), alertCall: SENIOR.includes(role), onDuty: SENIOR.includes(role) }), ...(b.prefs && typeof b.prefs === 'object' ? b.prefs : {}) },
-    active: b.active === undefined ? existing?.active ?? true : Boolean(b.active), lastLoginAt: existing?.lastLoginAt ?? null,
-  });
+  let user: FoodHubUser;
+  try {
+    user = await repo.saveUser({
+      username, name, role, locations, email, phone, pinHash, passwordHash,
+      prefs: { ...(existing?.prefs ?? { lang: 'fr', alertSms: SENIOR.includes(role), alertCall: SENIOR.includes(role), onDuty: SENIOR.includes(role) }), ...(b.prefs && typeof b.prefs === 'object' ? b.prefs : {}) },
+      active: b.active === undefined ? existing?.active ?? true : Boolean(b.active), lastLoginAt: existing?.lastLoginAt ?? null,
+    }, existing);
+  } catch (error) {
+    if (error instanceof UserScopeChangedError) return fail('La fiche a changé. Actualisez la liste avant de réessayer. / The team member changed. Refresh the list and try again.', 409);
+    throw error;
+  }
   await logActivity({ actor: actor.name, source: actor.source, kind: 'users', action: existing ? 'update_user' : 'create_user', status: 'success',
     summary: `${existing ? 'Updated' : 'Added'} ${name} (${role}${locations.length ? `, ${locations.join('/')}` : ', all locations'})${b.pin ? ', PIN set' : ''}${user.active ? '' : ', deactivated'}` });
 

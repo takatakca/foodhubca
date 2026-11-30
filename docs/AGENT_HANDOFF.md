@@ -1,3 +1,11 @@
+## 2026-11-30 — Enregistrer les cuisines d’un membre de l’équipe
+
+Dans Réglages → Équipe, modifier le profil conserve les cuisines existantes. Le formulaire indique les affectations devenues indisponibles. Une sélection invalide laisse la fiche intacte. Si une autre personne a changé les cuisines pendant l’enregistrement, actualiser la liste avant de reprendre. Un gérant limité peut modifier les membres dont toutes les cuisines relèvent de son équipe.
+
+Les vérifications locales utilisent des membres et des cuisines fictifs. Reprendre par la CI et la revue du propriétaire sur la branche `fix/validate-team-kitchens`.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 
 Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.

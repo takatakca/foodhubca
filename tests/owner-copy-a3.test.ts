@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { translator } from '@/lib/i18n';
-import { settledCard, type OrderRecon, type ReconStatus } from '@/app/(console)/money/money-ui';
+import { settledCard, type OrderRecon, type ReconStatus, type Unmatched } from '@/app/(console)/money/money-ui';
 import { alertSteps, cloverAppSteps, stepBadge, stepTally, stepText, tallyLine, type Step } from '@/app/(console)/settings/go-live/steps';
 import { cloverAppSetupText, meteringTech, webhookKeyBadge } from '@/app/(console)/settings/clover-app/apps-text';
 import { Section } from '@/app/(console)/settings/settings-ui';
@@ -33,10 +33,16 @@ describe('Money: the green « Tout est réglé » card only when every order was
 
   it('keeps the card open for unmatched statement entries even when all visible orders are paid', () => {
     for (const visible of [orders('matched'), []]) {
-      const report = { imports: 1, orders: visible };
-      expect(settledCard(en, report, 2)).toMatchObject({ settled: false, body: '2 statement entries need matching orders.' });
-      expect(settledCard(fr, report, 1)).toMatchObject({ settled: false, body: '1 ligne de relevé attend une correspondance.' });
+      const entry = { id: 'statement-entry' } as Unmatched;
+      const report = { imports: 1, orders: visible, unmatched: [entry] };
+      expect(settledCard(en, { ...report, unmatched: [entry, { ...entry, id: 'second-entry' }] })).toMatchObject({ settled: false, body: '2 statement entries need matching orders.' });
+      expect(settledCard(fr, report)).toMatchObject({ settled: false, body: '1 ligne de relevé attend une correspondance.' });
     }
+  });
+
+  it('keeps a filtered order under review when the statement entry is hidden in that view', () => {
+    expect(settledCard(en, { imports: 1, orders: orders('review'), unmatched: [] }))
+      .toMatchObject({ settled: false, title: 'Payout match to review' });
   });
 
   it('no statement imported: not checked yet, whatever the orders say', () => {

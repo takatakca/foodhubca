@@ -7,6 +7,7 @@ import { LinkTabs } from '@/components/ui/tabs';
 import { useI18n } from '@/lib/i18n/client';
 import { usePulse } from '@/components/live/pulse';
 import type { T } from '@/lib/i18n';
+import type { ReconStatus } from '@/lib/foodhub/recon/engine';
 
 export const CH_NAME: Record<string, string> = { uber_eats: 'Uber Eats', doordash: 'DoorDash', skip: 'SkipTheDishes', tgtg: 'Too Good To Go' };
 
@@ -33,17 +34,17 @@ export function MoneyHead({ title, intro, right }: { title: string; intro: React
 export const cad = (n: number | null | undefined, loc = 'fr-CA') => (n === null || n === undefined ? '—' : new Intl.NumberFormat(loc, { style: 'currency', currency: 'CAD' }).format(n));
 export const signed = (n: number | null | undefined, loc = 'fr-CA') => (n === null || n === undefined ? '—' : `${n > 0 ? '+' : n < 0 ? '−' : ''}${cad(Math.abs(n), loc)}`);
 
-export type ReconStatus = 'matched' | 'short_paid' | 'over_paid' | 'refunded' | 'error_charge' | 'missing' | 'pending' | 'cancelled' | 'not_covered';
+export type { ReconStatus };
 export function reconLabel(t: T, s: ReconStatus) {
-  return ({ matched: t('Payée comme prévu', 'Paid as expected'), short_paid: t('Payée en moins', 'Paid less'), over_paid: t('Payée en plus', 'Paid more'), refunded: t('Remboursement', 'Refund / chargeback'), error_charge: t('Frais d’erreur', 'Error charge'), missing: t('Absente du paiement', 'Missing from payout'), pending: t('Pas encore due', 'Not due yet'), cancelled: t('Annulée', 'Cancelled'), not_covered: t('Pas de relevé', 'No statement yet') })[s] ?? s;
+  return ({ matched: t('Payée comme prévu', 'Paid as expected'), short_paid: t('Payée en moins', 'Paid less'), over_paid: t('Payée en plus', 'Paid more'), refunded: t('Remboursement', 'Refund / chargeback'), error_charge: t('Frais d’erreur', 'Error charge'), review: t('À rapprocher', 'Needs review'), missing: t('Absente du paiement', 'Missing from payout'), pending: t('Pas encore due', 'Not due yet'), cancelled: t('Annulée', 'Cancelled'), not_covered: t('Pas de relevé', 'No statement yet') })[s] ?? s;
 }
-const RT: Record<ReconStatus, [Tone, string]> = { matched: ['go', '✓'], short_paid: ['stop', '▼'], over_paid: ['info', '▲'], refunded: ['stop', '↩'], error_charge: ['stop', '!'], missing: ['stop', '✕'], pending: ['wait', '◷'], cancelled: ['neutral', '–'], not_covered: ['wait', '?'] };
+const RT: Record<ReconStatus, [Tone, string]> = { matched: ['go', '✓'], short_paid: ['stop', '▼'], over_paid: ['info', '▲'], refunded: ['stop', '↩'], error_charge: ['stop', '!'], missing: ['stop', '✕'], pending: ['wait', '◷'], review: ['wait', '?'], cancelled: ['neutral', '–'], not_covered: ['wait', '?'] };
 export function ReconBadge({ status }: { status: ReconStatus }) {
   const { t } = useI18n();
   const [tone, icon] = RT[status] ?? ['neutral', '·'];
   return <Badge tone={tone}><span aria-hidden>{icon}</span>{reconLabel(t, status)}</Badge>;
 }
-export const PROBLEM: ReconStatus[] = ['missing', 'short_paid', 'error_charge', 'refunded', 'over_paid'];
+export const PROBLEM: ReconStatus[] = ['missing', 'short_paid', 'error_charge', 'refunded', 'over_paid', 'review'];
 
 export type CaseStatus = 'open' | 'disputed' | 'recovered' | 'written_off' | 'resolved' | 'ignored';
 export const RECOVERABLE = ['short_paid', 'missing', 'error_charge', 'refunded'];
@@ -76,12 +77,18 @@ export function plural(t: T, n: number, fr: [string, string], en: [string, strin
  * statement imported, orders no statement covers yet, or orders whose payout is not due yet (status "pending": the
  * platform's payout delay, about 10 days for Uber Eats and DoorDash, 14 for Skip, so the last days of any period).
  */
-export function settledCard(t: T, r: Pick<Recon, 'orders' | 'imports'>, unmatchedEntries = 0): { settled: boolean; title: string; body: string } {
+export function settledCard(t: T, r: Pick<Recon, 'orders' | 'imports'> & { unmatched?: Recon['unmatched'] }): { settled: boolean; title: string; body: string } {
   if (!r.imports) return { settled: false, title: t('Pas encore vérifié', 'Not checked yet'), body: t('Importez un relevé pour vérifier cette période.', 'Import a statement to check this period.') };
+  const unmatchedEntries = r.unmatched?.length ?? 0;
   if (unmatchedEntries > 0) return {
     settled: false,
     title: t('Rapprochement à vérifier', 'Payout match to review'),
     body: plural(t, unmatchedEntries, ['ligne de relevé attend une correspondance.', 'lignes de relevé attendent une correspondance.'], ['statement entry needs a matching order.', 'statement entries need matching orders.']),
+  };
+  if (r.orders.some((order) => order.status === 'review')) return {
+    settled: false,
+    title: t('Rapprochement à vérifier', 'Payout match to review'),
+    body: t('Vérifiez le magasin et la référence complète des commandes à rapprocher.', 'Check the store and full reference for orders marked for review.'),
   };
   const notCovered = r.orders.filter((o) => o.status === 'not_covered').length;
   const pending = r.orders.filter((o) => o.status === 'pending').length;

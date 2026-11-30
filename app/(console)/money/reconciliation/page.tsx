@@ -164,6 +164,7 @@ function Detail({ o }: { o: OrderRecon }) {
 function explain(t: T, o: OrderRecon) {
   switch (o.status) {
     case 'matched': return t('La plateforme a payé ce que votre plan prévoit.', 'The platform paid what your plan says it should.');
+    case 'review': return t('Vérifiez le magasin, la date et la référence complète sur le relevé avant de contester le paiement.', 'Check the store, date and full order reference on the statement before disputing the payout.');
     case 'missing': return t('Cette commande est dans une période couverte par un relevé importé, mais aucune ligne ne la paie. Contestez-la auprès de la plateforme.', 'This order is inside a period covered by an imported statement, but no line pays it. Dispute it with the platform.');
     case 'short_paid': return t('Payée moins que prévu — vérifiez d’abord le plan de commission, puis contestez la différence.', 'Paid less than expected — check the commission plan first, then dispute the difference.');
     case 'over_paid': return t('Payée plus que prévu — souvent une promo payée par la plateforme, ou un taux différent sur ce magasin.', 'Paid more than expected — often a promotion the platform funded, or a different commission rate on this store.');

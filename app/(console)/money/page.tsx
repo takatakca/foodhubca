@@ -41,7 +41,7 @@ export default function MoneyOverview() {
   }
   const problems = useMemo(() => (data?.orders ?? []).filter((o) => PROBLEM.includes(o.status)).sort((a, b) => toRecover(b) - toRecover(a)), [data]);
   const unconfirmed = (data?.channels ?? []).filter((c) => c.orders > 0 && !c.planConfirmed);
-  const calm = data ? settledCard(t, data, data.unmatched.length) : null;
+  const calm = data ? settledCard(t, data) : null;
   const statusRows = useMemo(() => { const m = new Map<ReconStatus, number>(); for (const o of data?.orders ?? []) m.set(o.status, (m.get(o.status) ?? 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([s, n]) => ({ label: reconLabel(t, s), value: n })); }, [data, t]);
   const recoverRows = (data?.channels ?? []).filter((c) => c.orders || c.unknownOrders).map((c) => ({ label: c.label, value: c.missingMoney, detail: `${c.counts.missing} ${t('absentes', 'missing')} · ${c.counts.short_paid + c.counts.error_charge + c.counts.refunded} ${t('payées en moins', 'paid less')}` }));
   return (
@@ -90,7 +90,7 @@ export default function MoneyOverview() {
           </div>
           <Card>
             <CardHeader title={t('Plus gros problèmes', 'Biggest problems')} right={<><ButtonLink href="/money/reconciliation" variant="ghost" size="sm">{t('Toutes les commandes', 'All orders')} →</ButtonLink><ButtonLink href="/money/disputes" variant="ghost" size="sm">{t('Litiges', 'Disputes')}{cases ? ` (${cases.count})` : ''} →</ButtonLink></>} />
-            {problems.length === 0 ? <EmptyState compact icon={<CheckCircle2 className="size-6" />} title={t('Aucun problème', 'No problem')} body={t('Aucune commande absente ou payée en moins pour cette période.', 'No missing or short-paid order in this period.')} action={<ButtonLink href="/money/statements" variant="outline" icon={<FileUp className="size-4" />}>{t('Importer un relevé', 'Import a statement')}</ButtonLink>} /> : (
+            {problems.length === 0 ? <EmptyState compact icon={<CheckCircle2 className="size-6" />} title={t('Aucune commande signalée', 'No flagged orders')} body={t('Les lignes du relevé à vérifier sont visibles dans Commandes vs paiements.', 'See Orders vs payouts for statement entries that need review.')} action={<ButtonLink href="/money/statements" variant="outline" icon={<FileUp className="size-4" />}>{t('Importer un relevé', 'Import a statement')}</ButtonLink>} /> : (
               <Table>
                 <thead><tr><Th>Date</Th><Th>{t('Plateforme', 'Platform')}</Th><Th>{t('Commande', 'Order')}</Th><Th>{t('Marque · succursale', 'Brand · location')}</Th><Th align="right">{t('Attendu', 'Expected')}</Th><Th align="right">{t('Payé', 'Paid')}</Th><Th align="right">{t('À récupérer', 'To recover')}</Th><Th>{t('Statut', 'Status')}</Th><Th>{t('Litige', 'Dispute')}</Th></tr></thead>
                 <tbody>{problems.slice(0, 10).map((o) => (

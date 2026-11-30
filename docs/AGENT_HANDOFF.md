@@ -1,3 +1,11 @@
+## 2026-11-30 — Délai de lecture des commandes web Clover
+
+Le délai réseau du miroir web couvre la lecture du JSON après les en-têtes. Un corps expiré conserve le point de reprise. Le miroir peut encore relire une commande déjà ouverte, puis récupérer une commande en attente au prochain passage. Si le détail indique HTTP 404 et que la liste n’a pas confirmé l’accès, la réponse de vérification du jeton doit maintenant contenir un tableau valide. Les clients du lecteur Clover standard, dont le parcours MEV, conservent leur comportement. Les réponses HTTP 429 continuent de suivre le délai Clover et le nombre maximal de tentatives existants.
+
+Les tests utilisent des réponses synthétiques différées et vérifient le délai, le curseur, la confirmation d’un remboursement, la protection contre une suppression non vérifiée et la reprise après un HTTP 429. La réception marchande et la sortie du ticket restent dans la [checklist #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30 07:49 UTC
+
 ## 2026-11-30 — Notifications Clover Online pendant une lecture de catalogue incomplète
 
 Les notifications de commande réutilisent le contrôle du rattrapage périodique. Si un type de commande ou un moyen de paiement dépend d’un catalogue Clover illisible, la notification laisse cette commande en attente et poursuit le traitement des autres commandes. La prochaine notification peut relire la commande. Le rattrapage périodique conserve sa position jusqu’à la reprise. Une commande déjà reconnue comme créée par Food Hub ou issue d’une plateforme garde cette attribution. Les libellés déjà présents dans le détail permettent de poursuivre.

@@ -31,7 +31,7 @@ import { getRepo } from '../repo';
 import { addDirectEvent, getDirectOrder, listDirectOrders, nextOrderNumber, saveDirectOrder } from '../delivery/store';
 import type { DirectEvent, DirectLine, DirectOrder, PaymentState } from '../delivery/types';
 import { allCloverMerchants, cloverBaseUrl, cloverToken } from './clover';
-import { cloverFetch } from './clover-http';
+import { cloverFetch, cloverFetchJson } from './clover-http';
 import { normName } from './clover-order';
 import { detectPlatform, platformFromLabel } from './clover-platform-orders';
 
@@ -207,19 +207,32 @@ export function cloverLines(co: any): DirectLine[] {
 
 // ---------------------------------------------------------------- Clover reads
 
-export async function cloverGet(mid: string, token: string, path: string, qs: URLSearchParams | Record<string, string> = {}): Promise<{ status: number; json: any }> {
+type CloverQuery = URLSearchParams | Record<string, string>;
+
+function cloverReadRequest(mid: string, token: string, path: string, qs: CloverQuery) {
   const q = new URLSearchParams(qs);
-  const res = await cloverFetch(`${cloverBaseUrl()}/v3/merchants/${encodeURIComponent(mid)}/${path}${q.toString() ? `?${q}` : ''}`, {
+  return {
+    url: `${cloverBaseUrl()}/v3/merchants/${encodeURIComponent(mid)}/${path}${q.toString() ? `?${q}` : ''}`,
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-  });
+  };
+}
+
+export async function cloverGet(mid: string, token: string, path: string, qs: CloverQuery = {}): Promise<{ status: number; json: any }> {
+  const { url, headers } = cloverReadRequest(mid, token, path, qs);
+  const res = await cloverFetch(url, { headers });
   const json = await res.json().catch(() => null);
   return { status: res.status, json };
 }
 
-export async function labelMaps(mid: string, token: string) {
+function readWebsiteClover(mid: string, token: string, path: string, qs: CloverQuery = {}) {
+  const { url, headers } = cloverReadRequest(mid, token, path, qs);
+  return cloverFetchJson(url, { headers });
+}
+
+export async function labelMaps(mid: string, token: string, get = cloverGet) {
   const read = async (path: 'order_types' | 'tenders') => {
     const labels = new Map<string, string>();
-    const r = await cloverGet(mid, token, path, { limit: '200' }).catch(() => null);
+    const r = await get(mid, token, path, { limit: '200' }).catch(() => null);
     const rows = r && r.status >= 200 && r.status < 300 && Array.isArray(r.json?.elements) ? r.json.elements : null;
     for (const e of rows ?? []) if (e?.id) labels.set(String(e.id), String(e.label ?? e.labelKey ?? ''));
     return { labels, readable: rows !== null };
@@ -239,10 +252,10 @@ function unreadableClassificationCatalog(co: any, kind: CloverOrderKind, maps: A
 /** Return the requested Clover order, null for a 404, or undefined when the answer cannot confirm either. */
 async function cloverOrder(mid: string, token: string, id: string): Promise<any | null | undefined> {
   const path = `orders/${encodeURIComponent(id)}`;
-  let r = await cloverGet(mid, token, path, { expand: `${EXPAND},refunds` }).catch(() => null);
+  let r = await readWebsiteClover(mid, token, path, { expand: `${EXPAND},refunds` }).catch(() => null);
   if (r?.status === 400) {
     // Clover refused the nested expansion. Read the essentials before interpreting the answer.
-    r = await cloverGet(mid, token, path, { expand: 'lineItems,payments,orderType,refunds' }).catch(() => null);
+    r = await readWebsiteClover(mid, token, path, { expand: 'lineItems,payments,orderType,refunds' }).catch(() => null);
   }
   if (!r) return undefined;
   if (r.status === 404) return null;
@@ -416,8 +429,8 @@ async function readOrderRange(mid: string, token: string, [from, until]: OrderRa
   const query = (expand: string) => new URLSearchParams([
     ['expand', expand], ['limit', String(limit)], ['filter', `createdTime>=${from}`], ['filter', `createdTime<${until}`],
   ]);
-  let r = await cloverGet(mid, token, 'orders', query(EXPAND));
-  if (r.status === 400) r = await cloverGet(mid, token, 'orders', query('lineItems,payments,orderType'));
+  let r = await readWebsiteClover(mid, token, 'orders', query(EXPAND));
+  if (r.status === 400) r = await readWebsiteClover(mid, token, 'orders', query('lineItems,payments,orderType'));
   if (r.status < 200 || r.status >= 300) throw new Error(`Clover orders HTTP ${r.status}`);
   if (!Array.isArray(r.json?.elements)) throw new Error('Clover orders response is missing an elements array.');
   const rows: any[] = r.json.elements;
@@ -460,7 +473,7 @@ async function scanWebsiteOrders(mid: string, token: string, now: number, out: C
 
   let listed = false;
   if (scan.remaining.length) {
-    const maps = await labelMaps(mid, token);
+    const maps = await labelMaps(mid, token, readWebsiteClover);
     const known = await knownFoodHubCloverIds(scan.remaining[0][0]);
     for (let read = 0; read < MAX_PROBES && scan.remaining.length; read++) {
       const [range, ...rest] = scan.remaining;
@@ -529,8 +542,8 @@ export async function importCloverWebsiteOrders(mid: string, opts: { now?: numbe
       if (co === undefined) continue;
       if (co === null && !listed) {
         // Make sure the token still works before calling the order deleted.
-        const probe = await cloverGet(mid, token, 'order_types', { limit: '1' }).catch(() => null);
-        if (!probe || probe.status < 200 || probe.status >= 300) continue;
+        const probe = await readWebsiteClover(mid, token, 'order_types', { limit: '1' }).catch(() => null);
+        if (!probe || probe.status < 200 || probe.status >= 300 || !Array.isArray(probe.json?.elements)) continue;
         listed = true;
       }
       const r = await applyCloverState(o, readCloverOrderState(co));
@@ -622,7 +635,7 @@ export async function handleCloverOrderEvents(body: any, now = Date.now()): Prom
         if ((await applyCloverState(existing, readCloverOrderState(co))).changed) out.updated++;
         continue;
       }
-      maps ??= await labelMaps(mid, token);
+      maps ??= await labelMaps(mid, token, readWebsiteClover);
       known ??= await knownFoodHubCloverIds(now);
       const kind = classifyCloverOrder(co, { ...maps, known });
       // Reconsider this order on a later event. A failed lookup must not fill the negative cache.

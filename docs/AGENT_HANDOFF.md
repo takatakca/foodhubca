@@ -1,3 +1,11 @@
+## 2026-11-30 — Résultat de la publication des horaires
+
+Dans Restaurants → Horaires, le bilan sépare les magasins confirmés, en attente, sans envoi, bloqués et en erreur. Il indique aussi les marques sans résultat ou laissées de côté quand la publication est interrompue. Les demandes d’API et les protections des magasins suivent le parcours existant.
+
+Sur `94ead38`, 18 scénarios Chromium FR/EN, 2 315 tests locaux, la compilation et les trois contrôles GitHub ont réussi. Un magasin protégé a été exercé avec l’API locale et n’a produit aucun envoi fournisseur. Vérifier la CI de la tête et rejouer les scénarios sur le candidat assemblé avant la revue propriétaire de [la PR #300](https://github.com/takatakca/foodhubca/pull/300). La réception d’horaires par les plateformes réelles reste à confirmer.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

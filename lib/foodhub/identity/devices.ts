@@ -18,7 +18,7 @@ export interface Device {
   enrolledAt: string;
   lastSeenAt?: string | null;
   /** Identifies this kitchen assignment, including a move back to the same kitchen. */
-  assignment?: { id: string; at: string; previousHeartbeatAt?: string; signal?: { at: string; locationCode: string } };
+  assignment?: { id: string; at: string; previousHeartbeatAt?: string; silentSince?: string; signal?: { at: string; locationCode: string } };
   /** Last heartbeat details */
   soundOn?: boolean | null;
   visible?: boolean | null;
@@ -54,7 +54,7 @@ export function deviceHeartbeatAt(d: Device, now = Date.now()): string | null {
 
 /** A newly enrolled tablet gets the existing setup grace while waiting for its first signal. */
 export function deviceSilentSince(d: Device, now = Date.now()): number | null {
-  const since = deviceTime(deviceHeartbeatAt(d, now) ?? d.assignment?.at ?? d.enrolledAt);
+  const since = deviceTime(deviceHeartbeatAt(d, now) ?? d.assignment?.silentSince ?? d.assignment?.at ?? d.enrolledAt);
   return since !== null && since <= now ? since : null;
 }
 
@@ -125,10 +125,17 @@ export async function updateDevice(id: string, patch: Partial<Pick<Device, 'name
     if (!patch.locationCode || patch.locationCode === current.locationCode) return edited;
     const now = Date.now();
     const previousHeartbeatAt = deviceHeartbeatAt(current, now) ?? current.assignment?.previousHeartbeatAt;
+    const silentSince = deviceSilentSince(current, now);
+    const ongoingSilence = silentSince !== null && now - silentSince > DEVICE_OFFLINE_AFTER_MS;
     return {
       ...edited, locationCode: patch.locationCode, lastSeenAt: null, signedIn: null,
       soundOn: null, visible: null, battery: null, charging: null, screen: null, userAgent: null,
-      assignment: { id: crypto.randomUUID(), at: new Date(now).toISOString(), ...(previousHeartbeatAt ? { previousHeartbeatAt } : {}) },
+      assignment: {
+        id: crypto.randomUUID(), at: new Date(now).toISOString(),
+        ...(previousHeartbeatAt ? { previousHeartbeatAt } : {}),
+        // Moving a tablet that is already down continues the outage timer without confirming a new signal.
+        ...(ongoingSilence ? { silentSince: new Date(silentSince).toISOString() } : {}),
+      },
     };
   });
   if (next) await logActivity({ actor: actor.name, source: actor.source, kind: 'device', action: 'device_updated', status: 'success', locationCode: next.locationCode, summary: `Kitchen tablet "${next.name}" updated` });

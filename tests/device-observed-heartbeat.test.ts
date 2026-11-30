@@ -182,6 +182,28 @@ describe('observed tablet heartbeat', () => {
     expect(provider.setOnline).toHaveBeenCalledExactlyOnceWith(target.id, true);
   });
 
+  it('moves an ongoing outage to the new kitchen without presenting a previous signal as recovery', async () => {
+    const rules = Object.fromEntries(INCIDENT_KINDS.map((kind) => [kind, { ...DEFAULT_RULES[kind], enabled: kind === 'device_offline', escalate: false }])) as typeof DEFAULT_RULES;
+    await saveWatchSettings({ enabled: true, postToChat: false, aiExplain: false, rules }, actor);
+    const source = await enrollDevice({ name: 'Offline relocation fixture', locationCode: location }, actor);
+    expect((await signedHeartbeat(source.cookie)).status).toBe(200);
+    vi.setSystemTime(started + 360_000);
+    expect(await runWatch({ force: true })).toMatchObject({ opened: 1, resolved: 0 });
+
+    const moved = await editTablet(source.device.id, { locationCode: differentKitchen });
+    expect((await moved.json()).device).toMatchObject({ locationCode: differentKitchen, status: 'never', lastSeenAt: null });
+    expect(await runWatch({ force: true })).toMatchObject({ opened: 1, resolved: 1 });
+    expect(await listIncidents()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ locationCode: location, deviceId: source.device.id, status: 'resolved' }),
+      expect.objectContaining({ locationCode: differentKitchen, deviceId: source.device.id, status: 'open', severity: 'critical' }),
+    ]));
+
+    vi.setSystemTime(started + 361_000);
+    expect((await signedHeartbeat(source.cookie)).status).toBe(200);
+    expect(await runWatch({ force: true })).toMatchObject({ opened: 0, resolved: 1 });
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+  });
+
   it('does not apply an in-progress signal across a same-millisecond kitchen round trip', async () => {
     const source = await enrollDevice({ name: 'Round-trip fixture', locationCode: location }, actor);
     expect((await signedHeartbeat(source.cookie)).status).toBe(200);

@@ -16,45 +16,74 @@ test -x "$sdk_manager"
 avd_manager="$(dirname "$sdk_manager")/avdmanager"
 test -x "$avd_manager"
 export PATH="$sdk_root/emulator:$sdk_root/platform-tools:$PATH"
+export ANDROID_USER_HOME="$runtime/android-user"
+export ANDROID_AVD_HOME="$runtime/avd"
+mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
 
-set +o pipefail
-yes | "$sdk_manager" --sdk_root="$sdk_root" emulator platform-tools "$data"
-set -o pipefail
-printf 'no\n' | "$avd_manager" create avd --force --name foodhub_fixture --package "$data"
-accel=off
-if [[ -r /dev/kvm && -w /dev/kvm ]] && emulator -accel-check; then
-  accel=on
-fi
-printf 'Emulator acceleration: %s\n' "$accel"
-emulator @foodhub_fixture -accel "$accel" -no-window -noaudio -no-snapshot -no-boot-anim \
-  -gpu swiftshader_indirect -memory 2048 -cores 2 >"$runtime/emulator.log" 2>&1 &
-emulator_pid=$!
+emulator_pid=
 fixture_pid=
+kvm_acl_changed=
 cleanup() {
   result=$?
   if [[ $result != 0 ]]; then
-    tail -n 45 "$runtime/emulator.log" || true
-    adb shell dumpsys webviewupdate | head -n 15 || true
+    if [[ -f "$runtime/emulator.log" ]]; then tail -n 45 "$runtime/emulator.log"; fi
+    timeout 8 adb devices || true
+    timeout 8 adb shell getprop sys.boot_completed || true
+    timeout 8 adb shell dumpsys webviewupdate | head -n 15 || true
   fi
   if [[ -n $fixture_pid ]]; then
     kill "$fixture_pid" 2>/dev/null || true
   fi
-  kill "$emulator_pid" 2>/dev/null || true
+  if [[ -n $emulator_pid ]]; then
+    kill "$emulator_pid" 2>/dev/null || true
+  fi
+  if [[ -n $kvm_acl_changed ]]; then
+    sudo -n setfacl --restore="$runtime/kvm-original.acl"
+  fi
 }
 trap cleanup EXIT
 
+set +o pipefail
+yes | "$sdk_manager" --sdk_root="$sdk_root" emulator platform-tools "$data"
+set -o pipefail
+printf 'no\n' | "$avd_manager" create avd --force --name foodhub_fixture --package "$data" \
+  --path "$ANDROID_AVD_HOME/foodhub_fixture.avd"
+test -f "$ANDROID_AVD_HOME/foodhub_fixture.avd/config.ini"
+if [[ ! -f "$ANDROID_AVD_HOME/foodhub_fixture.ini" ]]; then
+  # Driver versions have used different defaults for the name index; both paths are throwaway runner state.
+  printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-34\n' "$ANDROID_AVD_HOME/foodhub_fixture.avd" \
+    > "$ANDROID_AVD_HOME/foodhub_fixture.ini"
+fi
+emulator -list-avds | grep -Fx foodhub_fixture
+
+if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+  # Limit the exception to this one runner UID and hardware device on a disposable GitHub-hosted VM.
+  test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+  test "${GITHUB_ACTIONS:-}" = true
+  test -c /dev/kvm
+  if ! command -v setfacl >/dev/null; then sudo -n apt-get install -y acl; fi
+  getfacl --absolute-names /dev/kvm >"$runtime/kvm-original.acl"
+  sudo -n setfacl -m "u:$(id -u):rw" /dev/kvm
+  kvm_acl_changed=1
+fi
+timeout 15 emulator -accel-check
+emulator @foodhub_fixture -accel on -no-window -noaudio -no-snapshot -no-boot-anim \
+  -gpu swiftshader_indirect -memory 2048 -cores 2 >"$runtime/emulator.log" 2>&1 &
+emulator_pid=$!
+
 wait_for_boot() {
   local previous=${1:-}
-  timeout 650 bash -c '
+  timeout 360 bash -c '
     while true; do
-      booted=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")
-      boot_id=$(adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d "\r")
-      if [[ "$booted" == 1 && "$boot_id" != "$1" && -n "$boot_id" ]]; then
-        adb shell cmd package list packages android >/dev/null 2>&1 && exit
+      kill -0 "$2" || exit 1
+      booted=$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")
+      boot_id=$(timeout 5 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d "\r")
+      if [[ "$booted" == 1 && ( -z "$1" || ( -n "$boot_id" && "$boot_id" != "$1" ) ) ]]; then
+        timeout 5 adb shell cmd package list packages android >/dev/null 2>&1 && exit
       fi
       sleep 5
     done
-  ' wait "$previous"
+  ' wait "$previous" "$emulator_pid"
   adb shell input keyevent KEYCODE_WAKEUP
   adb shell wm dismiss-keyguard
 }
@@ -165,9 +194,10 @@ set_scenario after-cold-restored success
 ledger wait after-cold-restored /kitchen 200
 wait_for_ui 'Synthetic kitchen ready'
 
-boot_before=$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')
+boot_before=$(timeout 8 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r' || true)
 set_scenario after-reboot success
-adb reboot
+timeout 8 adb reboot
+if [[ -z $boot_before ]]; then timeout 35 adb wait-for-disconnect; fi
 wait_for_boot "$boot_before"
 # Wait for BOOT_COMPLETED to start the real print-queue listener, before starting UI ourselves.
 ledger wait after-reboot /api/foodhub/kitchen/print-queue 401 --timeout 65

@@ -60,6 +60,8 @@ export interface FoodHubRepo {
   getUser(username: string): Promise<FoodHubUser | null>;
   saveUser(user: Omit<FoodHubUser, 'id' | 'createdAt'> & { id?: string; createdAt?: string }): Promise<FoodHubUser>;
   putDocs<T>(collection: string, docs: Doc<T>[]): Promise<void>;
+  /** Insert atomically and return whether this caller created the document. */
+  insertDocIfNew<T>(collection: string, doc: Doc<T>): Promise<boolean>;
   listDocs<T>(collection: string, filter?: DocFilter): Promise<Doc<T>[]>;
   getDoc<T>(collection: string, id: string): Promise<Doc<T> | null>;
   deleteDocs(collection: string, ids: string[]): Promise<void>;
@@ -230,6 +232,15 @@ const memoryRepo: FoodHubRepo = {
     const col = st.docs.get(collection) ?? new Map();
     for (const d of docs) col.set(d.id, JSON.parse(JSON.stringify(d)));
     st.docs.set(collection, col);
+  },
+  async insertDocIfNew(collection, doc) {
+    const st = memState();
+    if (!st.docs) st.docs = new Map();
+    const col = st.docs.get(collection) ?? new Map();
+    if (col.has(doc.id)) return false;
+    col.set(doc.id, JSON.parse(JSON.stringify(doc)));
+    st.docs.set(collection, col);
+    return true;
   },
   async listDocs<T>(collection: string, filter: DocFilter = {}) {
     const col = memState().docs?.get(collection);
@@ -564,6 +575,14 @@ function supabaseRepo(): FoodHubRepo {
         const rows = docs.slice(i, i + 500).map((d) => ({ collection, id: d.id, key: d.key ?? null, at: d.at ?? null, data: d.data, updated_at: nowIso() }));
         must(await db.from('fh_docs').upsert(rows, { onConflict: 'collection,id' }));
       }
+    },
+    async insertDocIfNew(collection, doc) {
+      const res = await db.from('fh_docs').insert({
+        collection, id: doc.id, key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso(),
+      });
+      if (res.error?.code === '23505') return false;
+      must(res);
+      return true;
     },
     async listDocs<T>(collection: string, filter: DocFilter = {}) {
       const limit = filter.limit ?? 100_000;

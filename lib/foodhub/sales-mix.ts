@@ -256,8 +256,8 @@ export async function buildSalesMix(q: SalesMixQuery, now = Date.now(), cap = RO
   // once, and the facts are then cut by their real order time below.
   const [catalog, platCur, platPrev, dirCur, dirPrev] = await Promise.all([
     getCatalog(),
-    repo.listOrders({ since: iso(from), until: iso(to), limit: cap, locationCodes: locs }),
-    repo.listOrders({ since: iso(prevFrom), until: iso(from), limit: cap, locationCodes: locs }),
+    repo.listOrders({ since: iso(from), until: iso(to), limit: cap, locationCodes: locs, excludeCloverOperatorTests: true }),
+    repo.listOrders({ since: iso(prevFrom), until: iso(from), limit: cap, locationCodes: locs, excludeCloverOperatorTests: true }),
     repo.listDocs<DirectOrder>(DIRECT_ORDERS, { since: iso(from), until: iso(to + DIRECT_IMPORT_SLACK_MS), limit: cap }),
     repo.listDocs<DirectOrder>(DIRECT_ORDERS, { since: iso(prevFrom), until: iso(from), limit: cap }),
   ]);
@@ -270,7 +270,8 @@ export async function buildSalesMix(q: SalesMixQuery, now = Date.now(), cap = RO
   const comparable = !truncated && !previousIncomplete;
   const direct = [...dirCur, ...dirPrev].map((d) => d.data).filter(isDirectSale).filter((o) => !locs || locs.includes(o.locationCode));
 
-  const facts = [...platCur.map(platformFact), ...platPrev.map(platformFact), ...direct.flatMap(directFacts)].filter((f) => keepFact(f, q, mode, sources));
+  const platform = [...platCur, ...platPrev];
+  const facts = [...platform.map(platformFact), ...direct.flatMap(directFacts)].filter((f) => keepFact(f, q, mode, sources));
   const at = (f: SalesFact) => Date.parse(f.createdAt);
   const cur = facts.filter((f) => at(f) >= from && at(f) < to);
   const prev = facts.filter((f) => at(f) >= prevFrom && at(f) < from);

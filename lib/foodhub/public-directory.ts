@@ -359,7 +359,7 @@ async function loadLive(now: number): Promise<PublicDirectory> {
   const [hours, menus, orders, pages] = await Promise.all([
     readPublicDirectoryWithin(repo.getKv<HoursConfig>('hours')),
     readPublicDirectoryWithin(repo.listMenus()),
-    readPublicDirectoryWithin(repo.listOrders({ since: new Date(now - 7 * 86400_000).toISOString(), limit: 5000 })),
+    readPublicDirectoryWithin(repo.listOrders({ since: new Date(now - 7 * 86400_000).toISOString(), limit: 5000, excludeCloverOperatorTests: true })),
     readPublicDirectoryWithin(import('./storefront/settings').then(async (m) => m.livePublicPages(await m.getStorefrontSettings()))),
   ]);
   const live = Boolean(hours || (menus && menus.length));

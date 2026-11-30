@@ -210,6 +210,8 @@ export function orderSourceLabel(source?: string | null): string | null {
 export interface StoredOrder extends NormalizedOrder {
   id: string;
   status: OrderStatus;
+  /** Order-list projection determined by the server before removing raw Clover provenance. */
+  cloverOperatorTest?: boolean;
   locationCode?: string;
   posOrderId?: string;
   posError?: string;

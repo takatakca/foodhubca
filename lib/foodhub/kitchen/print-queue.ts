@@ -20,6 +20,7 @@ import { KITCHEN_SOURCES } from '../delivery/kitchen';
 import type { DirectOrder } from '../delivery/types';
 import { fail } from '../http';
 import { deviceFromRequest, getDevice } from '../identity/devices';
+import { isStoredCloverOperatorTest } from '../pos/clover-test-markers';
 import { getRepo } from '../repo';
 import { isWaitingScheduled } from '../scheduling';
 import { can } from '../session';
@@ -186,7 +187,10 @@ export async function buildPrintQueue(opts: QueueOptions): Promise<{ items: Prin
   const repo = getRepo();
 
   const [platform, direct] = await Promise.all([
-    repo.listOrders({ since: new Date(now - PLATFORM_WINDOW_MS).toISOString(), statuses: ['new', 'accepted', 'cancelled'], locationCodes: [opts.location], limit: 500 }),
+    repo.listOrders({
+      since: new Date(now - PLATFORM_WINDOW_MS).toISOString(), statuses: ['new', 'accepted', 'cancelled'], locationCodes: [opts.location], limit: 500,
+      excludeCloverOperatorTests: true,
+    }),
     listDirectOrders({ since: new Date(now - DIRECT_WINDOW_MS).toISOString(), limit: 1000, locationCodes: [opts.location] }),
   ]);
 
@@ -244,7 +248,7 @@ type Found = { source: 'platform'; order: StoredOrder } | { source: 'direct'; or
 async function findOrder(orderId: string, source?: PrintSource | null): Promise<Found | null> {
   if (source !== 'direct') {
     const o = await getRepo().getOrder(orderId);
-    if (o) return { source: 'platform', order: o };
+    if (o) return isStoredCloverOperatorTest(o) ? null : { source: 'platform', order: o };
   }
   if (source !== 'platform') {
     const d = await getDirectOrder(orderId);

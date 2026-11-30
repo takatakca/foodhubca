@@ -16,7 +16,7 @@ import type { ChannelKey, OrderStatus, StoredOrder } from './types';
 export type ReportKey = 'order_transactions' | 'order_status_transitions' | 'item_wise' | 'option_wise' | 'items_summary' | 'menu_snapshot' | 'store_actions';
 
 export const REPORTS: Record<ReportKey, { title: string; description: string }> = {
-  order_transactions: { title: 'Order Transactions', description: 'Every order with platform ids, brand, store, status, fulfilment, amounts (subtotal, tax, fees, tip, discount, total), customer and Clover id.' },
+  order_transactions: { title: 'Order Transactions', description: 'Merchant orders with platform ids, brand, store, status, fulfilment, amounts (subtotal, tax, fees, tip, discount, total), customer and Clover id.' },
   order_status_transitions: { title: 'Order Status Transitions', description: 'When each order was placed, accepted (auto or by whom), ready, handed to the courier, completed or cancelled — with who cancelled, why, and the minutes between steps.' },
   item_wise: { title: 'Item-wise Order Transactions', description: 'One line per item sold: order, date, brand, platform, store, quantity, unit price, modifiers and line total.' },
   option_wise: { title: 'Option-wise Order Transactions', description: 'One line per modifier/option sold (sauces, sizes, extras) with its parent item.' },
@@ -60,8 +60,11 @@ function local(iso?: string | null): string {
 const mins = (a?: string | null, b?: string | null) => (a && b ? Math.round((new Date(b).getTime() - new Date(a).getTime()) / 6000) / 10 : null);
 const money = (n: number | undefined | null) => Math.round((Number(n) || 0) * 100) / 100;
 
-async function ordersFor(f: ReportFilter): Promise<{ orders: StoredOrder[]; truncated: boolean }> {
-  let orders = await getRepo().listOrders({ since: f.from, until: f.to, limit: ROW_CAP, locationCodes: f.locationCodes?.length ? f.locationCodes : undefined, statuses: f.statuses });
+async function ordersFor(f: ReportFilter, excludeCloverOperatorTests: boolean): Promise<{ orders: StoredOrder[]; truncated: boolean }> {
+  let orders = await getRepo().listOrders({
+    since: f.from, until: f.to, limit: ROW_CAP, locationCodes: f.locationCodes?.length ? f.locationCodes : undefined,
+    statuses: f.statuses, excludeCloverOperatorTests,
+  });
   const truncated = orders.length >= ROW_CAP;
   if (f.channels?.length) orders = orders.filter((o) => f.channels!.includes(o.channel));
   if (f.brands?.length) orders = orders.filter((o) => o.brandName && f.brands!.includes(o.brandName));
@@ -109,7 +112,7 @@ export async function buildReport(key: ReportKey, f: ReportFilter): Promise<Repo
     return out(['Brand', 'Store', 'Platform', 'Platform store id', 'Category', 'Item id', 'Item', 'In stock', 'Base price', 'Platform price', 'Clover item id'], rows);
   }
 
-  const { orders, truncated: cut } = await ordersFor(f);
+  const { orders, truncated: cut } = await ordersFor(f, key !== 'order_status_transitions');
   truncated = cut;
 
   if (key === 'order_transactions') {

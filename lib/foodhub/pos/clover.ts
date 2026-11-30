@@ -6,6 +6,7 @@
 //    managed once and pushed to every channel.
 import { fromCents, missingEnv, stripSlash, toCents, MARKETPLACE_LABELS } from '../config';
 import { cloverFetch } from './clover-http';
+import { isCloverOperatorTestPaymentRef } from './clover-test-markers';
 import type { ChannelStore, Marketplace, MasterMenu, StoredOrder } from '../types';
 import { cloverAppConfigured, cloverOAuthToken, connectedCloverMerchantIds } from './clover-oauth';
 import { buildCloverOrderCart } from './clover-order';
@@ -267,11 +268,21 @@ export async function cloverSalesSince(merchantId: string, sinceMs: number, excl
   try {
     const platformTender = (tender: any) => PLATFORM_TENDERS.has(String(tender?.label ?? '').trim().toLowerCase());
     // Voided payments keep result SUCCESS with voided:true — they are not sales.
-    const payments = (await cloverPaged(merchantId, token, 'payments', sinceMs))
-      .filter((p) => (p.result ?? 'SUCCESS') === 'SUCCESS' && !p.voided && !(p.order?.id && excludeOrderIds.has(String(p.order.id))) && !platformTender(p.tender));
+    const testPaymentIds = new Set<string>();
+    const payments = (await cloverPaged(merchantId, token, 'payments', sinceMs)).filter((p) => {
+      if (isCloverOperatorTestPaymentRef(p.externalPaymentId)) {
+        if (typeof p.id === 'string' && p.id) testPaymentIds.add(p.id);
+        return false;
+      }
+      return (p.result ?? 'SUCCESS') === 'SUCCESS' && !p.voided && !(p.order?.id && excludeOrderIds.has(String(p.order.id))) && !platformTender(p.tender);
+    });
     // Clover v3 Refund references the order as orderRef { id } (payment.order.id only when the payment is expanded).
     const refunds = (await cloverPaged(merchantId, token, 'refunds', sinceMs).catch(() => []))
-      .filter((r) => { const oid = r.orderRef?.id ?? r.payment?.order?.id; return !(oid && excludeOrderIds.has(String(oid))) && !platformTender(r.payment?.tender); });
+      .filter((r) => {
+        const oid = r.orderRef?.id ?? r.payment?.order?.id;
+        return !isCloverOperatorTestPaymentRef(r.payment?.externalPaymentId) && !testPaymentIds.has(r.payment?.id) &&
+          !(oid && excludeOrderIds.has(String(oid))) && !platformTender(r.payment?.tender);
+      });
     const sum = (rows: any[], f: string) => rows.reduce((s, r) => s + (Number(r[f]) || 0), 0);
     const gross = fromCents(sum(payments, 'amount'));
     const refundTotal = fromCents(sum(refunds, 'amount'));

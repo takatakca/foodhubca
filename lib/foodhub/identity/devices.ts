@@ -32,10 +32,33 @@ export interface Device {
 
 export type DeviceStatus = 'online' | 'offline' | 'never' | 'revoked';
 
+function deviceTime(value: string | null | undefined): number | null {
+  if (typeof value !== 'string') return null;
+  const at = Date.parse(value);
+  return Number.isFinite(at) && new Date(at).toISOString() === value ? at : null;
+}
+
+/** Older enrollments initialized lastSeenAt. Only the heartbeat writer also saved both telemetry values. */
+export function deviceHeartbeatAt(d: Device, now = Date.now()): string | null {
+  const { lastSeenAt, soundOn, visible } = d;
+  if (d.revoked || !lastSeenAt || !Object.hasOwn(d, 'soundOn') || !Object.hasOwn(d, 'visible')) return null;
+  if ((soundOn !== null && typeof soundOn !== 'boolean') || (visible !== null && typeof visible !== 'boolean')) return null;
+  const at = deviceTime(lastSeenAt);
+  const enrolledAt = deviceTime(d.enrolledAt);
+  return at !== null && enrolledAt !== null && at >= enrolledAt && at <= now ? lastSeenAt : null;
+}
+
+/** A newly enrolled tablet gets the existing setup grace while waiting for its first signal. */
+export function deviceSilentSince(d: Device, now = Date.now()): number | null {
+  const since = deviceTime(deviceHeartbeatAt(d, now) ?? d.enrolledAt);
+  return since !== null && since <= now ? since : null;
+}
+
 export function deviceStatus(d: Device, now = Date.now()): DeviceStatus {
   if (d.revoked) return 'revoked';
-  if (!d.lastSeenAt) return 'never';
-  return now - Date.parse(d.lastSeenAt) <= DEVICE_OFFLINE_AFTER_MS ? 'online' : 'offline';
+  const observed = deviceHeartbeatAt(d, now);
+  if (observed === null) return 'never';
+  return now - Date.parse(observed) <= DEVICE_OFFLINE_AFTER_MS ? 'online' : 'offline';
 }
 
 export async function listDevices(): Promise<Device[]> {
@@ -55,7 +78,7 @@ async function save(d: Device) {
 export async function enrollDevice(input: { name: string; locationCode: string }, actor: Actor): Promise<{ device: Device; cookie: string }> {
   const device: Device = {
     id: crypto.randomUUID(), name: input.name.trim().slice(0, 60) || 'Tablette cuisine', locationCode: input.locationCode,
-    enrolledBy: actor.name, enrolledAt: new Date().toISOString(), lastSeenAt: new Date().toISOString(),
+    enrolledBy: actor.name, enrolledAt: new Date().toISOString(), lastSeenAt: null,
   };
   await save(device);
   const token = await signDevice({ d: device.id, l: device.locationCode, exp: Math.floor(Date.now() / 1000) + DEVICE_DAYS * 86400 });

@@ -1,3 +1,11 @@
+## 2026-11-30 — Confirmer le premier signal des tablettes de cuisine
+
+L’enregistrement d’une tablette la laisse en attente tant que Food Hub n’a pas reçu son signal signé. Les anciens enregistrements sans télémétrie restent en attente, même si leurs dates d’inscription et de dernière activité diffèrent. Les anciens signaux avec télémétrie restent reconnus. La surveillance conserve les délais actuels. Elle ne lève une pause liée à la panne qu’après un signal observé. Le réglage des tablettes, la mise en service et l’état des cuisines utilisent ce même signal.
+
+Les régressions utilisent une tablette, des liaisons et un fournisseur simulés. La réception sur le matériel de cuisine et l’appel de relève restent à vérifier selon [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 
 Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.

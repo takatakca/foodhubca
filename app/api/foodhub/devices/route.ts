@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { approvalGate, inScope, withPerm } from '@/lib/foodhub/auth';
 import { getCatalog } from '@/lib/foodhub/catalog';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
-import { deviceFromRequest, deviceStatus, enrollDevice, listDevices } from '@/lib/foodhub/identity/devices';
+import { deviceFromRequest, deviceHeartbeatAt, deviceStatus, enrollDevice, listDevices } from '@/lib/foodhub/identity/devices';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,7 +10,9 @@ export const dynamic = 'force-dynamic';
 export const GET = withPerm('view', async (req, _ctx, actor) => {
   const now = Date.now();
   const here = await deviceFromRequest(req);
-  const devices = (await listDevices()).filter((d) => !d.revoked && inScope(actor, d.locationCode)).map((d) => ({ ...d, status: deviceStatus(d, now), userAgent: undefined }));
+  const devices = (await listDevices()).filter((d) => !d.revoked && inScope(actor, d.locationCode)).map((d) => ({
+    ...d, lastSeenAt: deviceHeartbeatAt(d, now), status: deviceStatus(d, now), userAgent: undefined,
+  }));
   return ok({ devices, thisDevice: here ? here.id : null });
 });
 

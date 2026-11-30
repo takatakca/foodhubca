@@ -43,7 +43,10 @@ describe.skipIf(process.platform === 'win32')('notification service active-key c
   }
 
   it('returns only the number of active entries belonging to the exact merchant package', () => {
-    const keys = [`0|${PKG}|1|fixture-private|12345`, `0|${PKG}|2|null|12345|group`, `0|${PKG}x|2|null|23456`];
+    const keys = [
+      `0|${PKG}|1|fixture-private|12345`, `0|${PKG}|2|null|12345|group`, `0|${PKG}x|2|null|23456`,
+      `0|${PKG}|2147483647|ranker_group|12345|ranker_group`,
+    ];
     expect(read(keys.join('\n') + '\n')).toMatchObject({ status: 0, stdout: '2\n', stderr: '' });
     expect(read('')).toMatchObject({ status: 0, stdout: '0\n' });
     expect(read('0|com.example.other|1|null|12345\n')).toMatchObject({ status: 0, stdout: '0\n' });

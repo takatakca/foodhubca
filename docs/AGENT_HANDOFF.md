@@ -1,3 +1,9 @@
+## 2026-11-30 — Relevé du PC existant et des tablettes
+
+Le mode de relevé Windows et le comparateur local documentés dans [la relève du poste](EXISTING_PC_RELAY.md#verify-the-16-observed-screen-and-tablet-pairs) rapprochent les paires observées, les deux inventaires de console et les signaux récents. Le relevé se fait sur le poste et dans le compte qui héberge déjà les écrans. Les essais de régression emploient des données fictives. Le relevé du PC réel, la réception en cuisine et l’appel restent à vérifier dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

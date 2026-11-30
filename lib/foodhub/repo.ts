@@ -59,6 +59,8 @@ export interface FoodHubRepo {
   getUser(username: string): Promise<FoodHubUser | null>;
   saveUser(user: Omit<FoodHubUser, 'id' | 'createdAt'> & { id?: string; createdAt?: string }): Promise<FoodHubUser>;
   putDocs<T>(collection: string, docs: Doc<T>[]): Promise<void>;
+  /** Atomically replace a document only if its stored data still matches the snapshot. */
+  replaceDocIfUnchanged<T>(collection: string, doc: Doc<T>, expected: T): Promise<boolean>;
   /** Insert atomically and return whether this caller created the document. */
   insertDocIfNew<T>(collection: string, doc: Doc<T>): Promise<boolean>;
   listDocs<T>(collection: string, filter?: DocFilter): Promise<Doc<T>[]>;
@@ -210,6 +212,13 @@ const memoryRepo: FoodHubRepo = {
     const col = st.docs.get(collection) ?? new Map();
     for (const d of docs) col.set(d.id, JSON.parse(JSON.stringify(d)));
     st.docs.set(collection, col);
+  },
+  async replaceDocIfUnchanged(collection, doc, expected) {
+    const docs = memState().docs.get(collection);
+    const current = docs?.get(doc.id);
+    if (!docs || !current || !isDeepStrictEqual(current.data, expected)) return false;
+    docs.set(doc.id, JSON.parse(JSON.stringify(doc)));
+    return true;
   },
   async insertDocIfNew(collection, doc) {
     const st = memState();
@@ -537,6 +546,12 @@ function supabaseRepo(): FoodHubRepo {
         const rows = docs.slice(i, i + 500).map((d) => ({ collection, id: d.id, key: d.key ?? null, at: d.at ?? null, data: d.data, updated_at: nowIso() }));
         must(await db.from('fh_docs').upsert(rows, { onConflict: 'collection,id' }));
       }
+    },
+    async replaceDocIfUnchanged(collection, doc, expected) {
+      const row = { key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso() };
+      const result = await db.from('fh_docs').update(row)
+        .eq('collection', collection).eq('id', doc.id).eq('data', JSON.stringify(expected)).select('id').maybeSingle();
+      return Boolean(must(result));
     },
     async insertDocIfNew(collection, doc) {
       const res = await db.from('fh_docs').insert({

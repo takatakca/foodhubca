@@ -2,6 +2,14 @@
 
 The French and English Food Hub landing and pricing pages link to a merchant signup form. Submissions enter the existing owner-only restaurant lead queue. A Food Hub signup requires durable storage in production. The public form confirms receipt of an application. Keep marketplace publication and provider activation behind the existing approval process. After the owner releases the change, check the exact deployed SHA, both locale routes and the approved merchant follow-up path. Physical order, screen and provider proof is tracked in [issue #46](https://github.com/takatakca/foodhubca/issues/46).
 
+## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
+
+Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)
+
+Les 114 essais ciblés couvrent le refus au niveau de l’application une fois par passage, la conservation des derniers statuts, le jeton statique, les portées explicitement omises et la continuité de DoorDash et des magasins relayés. Les essais utilisent des fournisseurs fictifs. Les permissions accordées au compte, l’identité des cuisines et la réception de commandes restent à vérifier dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-29
+
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 
 Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.

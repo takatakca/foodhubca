@@ -223,7 +223,7 @@ export default function AlertSettingsPage() {
               <Field
                 className="mt-4 max-w-md"
                 label={t('Numéro commun pour les alertes d’écran', 'Shared phone for screen alerts')}
-                hint={t('Premier appel si une tablette de cuisine est hors ligne, si un écran de plateforme est indisponible ou si des commandes y attendent. Laissez vide pour appeler le numéro de chaque cuisine.', 'First call when a kitchen tablet is offline, a platform screen is unavailable, or platform orders are waiting on screen. Leave blank to call each kitchen’s phone.')}
+                hint={t('Le premier appel utilise cette ligne pour une tablette hors ligne, un écran indisponible ou une attente prolongée sur un écran. Si le champ est vide, la relève utilise le numéro de la cuisine.', 'The first call uses this line for an offline tablet, an unavailable screen, or a prolonged wait on a screen. When this field is empty, routing uses the kitchen’s phone.')}
                 error={screenPhoneInvalid ? screenPhoneError : undefined}
               >
                 <Input type="tel" inputMode="tel" autoComplete="off" maxLength={40} placeholder="514 555-0123"
@@ -236,10 +236,8 @@ export default function AlertSettingsPage() {
                 <Button variant="outline" onClick={previewSharedCall} disabled={previewSavePending} loading={busy === 'shared-call-preview'}>
                   {t('Simuler la relève des écrans', 'Simulate screen alert routing')}
                 </Button>
-                <p className="text-small mt-1 text-ink-3">{t('Vérifie les réglages enregistrés sans passer d’appel.', 'Checks the saved settings without placing a call.')}</p>
-                <div aria-live="polite">
-                  {latestSharedPreview && <SharedCallPreview result={latestSharedPreview} />}
-                </div>
+                <p className="text-small mt-1 text-ink-3">{t('Montre où irait le premier appel pour chaque cuisine active, selon les réglages enregistrés. Aucun appel n’est passé.', 'Shows where the first call would go for each active kitchen using the saved settings. No call is placed.')}</p>
+                <SharedCallPreview result={latestSharedPreview ?? null} />
               </div>
             )}
             <Hint id="alerts.phones"><div className="mt-4">
@@ -322,34 +320,94 @@ export default function AlertSettingsPage() {
   );
 }
 
+function SharedCallPreview({ result }: { result: SharedScreenCallPreview | null }) {
+  const { t } = useI18n();
+  const coverage = result?.coverage;
+  const status = {
+    'watch-off': t('Surveillance arrêtée', 'Watchtower off'),
+    'rule-off': t('Relève désactivée pour cette règle', 'Escalation off for this rule'),
+    'missing-number': t('Ligne commune non configurée', 'Shared line not configured'),
+  };
+  const route = {
+    shared: t('Ligne commune', 'Shared line'),
+    kitchen: t('Numéro de la cuisine', 'Kitchen phone'),
+    missing: t('Aucun numéro configuré', 'No number configured'),
+    invalid: t('Numéro invalide', 'Invalid number'),
+    unknown: t('Destination inconnue', 'Unknown destination'),
+  };
+  const rules = [
+    ['device_offline', t('Tablette de cuisine hors ligne', 'Kitchen tablet offline')],
+    ['screen_down', t('Écran de plateforme indisponible', 'Platform screen unavailable')],
+    ['screen_waiting', t('En attente sur un écran', 'Waiting on a screen')],
+  ] as const;
+  let kitchenSummary = coverage ? t('La liste des cuisines actives est indisponible.', 'The list of active kitchens is unavailable.')
+    : t('L’aperçu par cuisine est indisponible sur cette version.', 'Kitchen-level coverage is unavailable on this version.');
+  if (coverage?.kitchens) {
+    const count = coverage.kitchens.length;
+    if (count === 0) kitchenSummary = t('Aucune cuisine active.', 'No active kitchens.');
+    else {
+      const kitchens = count === 1 ? t('1 cuisine active.', '1 active kitchen.') : t(`${count} cuisines actives.`, `${count} active kitchens.`);
+      const distinct = coverage.distinctDestinations;
+      const numbers = distinct === null ? t('Nombre de destinations inconnu.', 'Number of destinations unknown.')
+        : distinct === 1 ? t('1 numéro distinct configuré.', '1 distinct phone number configured.')
+        : t(`${distinct} numéros distincts configurés.`, `${distinct} distinct phone numbers configured.`);
+      kitchenSummary = `${kitchens} ${numbers}`;
+      if (coverage.kitchens.every((kitchen) => kitchen.route !== 'unknown')) {
+        const missing = coverage.kitchens.filter((kitchen) => kitchen.route === 'missing' || kitchen.route === 'invalid').length;
+        const missingLabel = missing === 1 ? t('1 cuisine sans numéro utilisable.', '1 kitchen without a usable number.')
+          : t(`${missing} cuisines sans numéro utilisable.`, `${missing} kitchens without a usable number.`);
+        kitchenSummary += ' ' + missingLabel;
+      }
+    }
+  }
+  return (
+    <section aria-labelledby={result ? 'first-call-preview' : undefined} className={result ? 'mt-3 min-w-0 space-y-4 rounded-md border border-line bg-raised p-3 text-small' : undefined}>
+      {result && <h3 id="first-call-preview" className="font-bold text-ink">{t('Premier appel par cuisine', 'First call by kitchen')}</h3>}
+      <p role="status" aria-atomic="true" className={result ? 'text-ink-2' : 'sr-only'}>{result ? kitchenSummary : ''}</p>
+      {coverage && result && (
+        <>
+          {!!coverage.kitchens?.length && <dl className="divide-y divide-line rounded-md border border-line bg-surface px-3">
+            {coverage.kitchens.map((kitchen) => (
+              <div key={kitchen.code} className="grid min-w-0 gap-x-4 gap-y-0.5 py-2 sm:grid-cols-2">
+                <dt className="min-w-0 font-semibold text-ink [overflow-wrap:anywhere]">{kitchen.name || kitchen.code}</dt>
+                <dd className={cn('w-fit max-w-full text-ink-2', (kitchen.route === 'missing' || kitchen.route === 'invalid') && 'rounded bg-wait-soft px-1.5 font-semibold text-wait-2')}>{route[kitchen.route]}</dd>
+              </div>
+            ))}
+          </dl>}
+          <div>
+            <h4 className="font-semibold text-ink">{t('Conditions d’appel', 'Call conditions')}</h4>
+            <dl className="mt-1 space-y-1 text-ink-2">
+              <div className="flex flex-wrap justify-between gap-x-3"><dt>{t('Surveillance', 'Watchtower')}</dt><dd>{coverage.watchEnabled === null ? t('État inconnu', 'Unknown') : coverage.watchEnabled ? t('Activée', 'Enabled') : t('Arrêtée', 'Off')}</dd></div>
+              <div className="flex flex-wrap justify-between gap-x-3"><dt>{t('Service téléphonique', 'Voice service')}</dt><dd>{result.callConfigured ? t('Configuré', 'Configured') : t('Non configuré', 'Not configured')}</dd></div>
+              {rules.map(([key, label]) => (
+                <div key={key} className="flex flex-wrap justify-between gap-x-3"><dt>{label}</dt><dd>{coverage.rules === null ? t('État inconnu', 'Unknown') : coverage.rules[key] ? t('Relève activée', 'Escalation on') : t('Relève désactivée', 'Escalation off')}</dd></div>
+              ))}
+            </dl>
+          </div>
+        </>
+      )}
+      {result && result.checks.length > 0 && <div className="border-t border-line pt-3">
+        <h4 className="mb-2 font-semibold text-ink">{t('Simulation de la ligne commune', 'Shared line simulation')}</h4>
+        <dl className="space-y-2">
+          {result.checks.map(({ kind, state, destination }) => (
+            <div key={kind} className="flex flex-wrap justify-between gap-x-3 gap-y-1">
+              <dt>{kind === 'screen_down' ? t('Écran indisponible', 'Screen unavailable') : t('En attente sur un écran', 'Waiting on a screen')}</dt>
+              <dd className="text-ink-2">{state === 'simulated' ? t(`Relève simulée vers ${destination}`, `Simulated routing to ${destination}`) : status[state]}</dd>
+            </div>
+          ))}
+        </dl>
+        {!coverage && !result.callConfigured && result.checks.some(({ state }) => state === 'simulated') && (
+          <p className="mt-2 text-ink-3">{t('Configurez Twilio pour les appels réels.', 'Set up Twilio for real calls.')}</p>
+        )}
+      </div>}
+    </section>
+  );
+}
+
 /**
  * A number box that can be cleared and retyped freely: the rules get the number as typed, and a value out of range is
  * flagged (validate blocks the save) instead of being changed under the person's fingers.
  */
-function SharedCallPreview({ result }: { result: SharedScreenCallPreview }) {
-  const { t } = useI18n();
-  const status = {
-    'watch-off': t('Surveillance arrêtée', 'Watchtower off'),
-    'rule-off': t('Relève désactivée pour cette règle', 'Escalation off for this rule'),
-    'missing-number': t('Numéro partagé à configurer', 'Shared number needed'),
-  };
-  return (
-    <div className="mt-3 rounded-md border border-line bg-raised p-3">
-      <dl className="text-small space-y-2">
-        {result.checks.map(({ kind, state, destination }) => (
-          <div key={kind} className="flex flex-wrap justify-between gap-x-3 gap-y-1">
-            <dt className="font-semibold">{kind === 'screen_down' ? t('Écran indisponible', 'Screen unavailable') : t('Commandes en attente', 'Orders waiting')}</dt>
-            <dd className="text-ink-3">{state === 'simulated' ? t(`Relève simulée vers ${destination}`, `Simulated routing to ${destination}`) : status[state]}</dd>
-          </div>
-        ))}
-      </dl>
-      {!result.callConfigured && result.checks.some(({ state }) => state === 'simulated') && (
-        <p className="text-small mt-2 text-ink-3">{t('Configurez Twilio pour les appels réels.', 'Set up Twilio for real calls.')}</p>
-      )}
-    </div>
-  );
-}
-
 function NumField({ value, range, onChange, disabled, className, inputSize }: { value: number; range: Range; onChange: (v: number) => void; disabled?: boolean; className?: string; inputSize?: 'sm' | 'md' }) {
   const [min, max] = range;
   const [text, setText] = useState(String(value));

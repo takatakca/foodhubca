@@ -98,9 +98,26 @@ export interface SharedScreenCallPreviewCheck {
   destination: string | null;
 }
 
+export type FirstCallRuleKind = 'device_offline' | SharedScreenCallPreviewCheck['kind'];
+
+export interface FirstCallKitchen {
+  code: string;
+  name: string;
+  route: 'shared' | 'kitchen' | 'missing' | 'invalid' | 'unknown';
+}
+
+/** Effective configuration for active kitchens. Null denotes an unavailable source. */
+export interface FirstCallCoverage {
+  watchEnabled: boolean | null;
+  rules: Record<FirstCallRuleKind, boolean> | null;
+  kitchens: FirstCallKitchen[] | null;
+  distinctDestinations: number | null;
+}
+
 export interface SharedScreenCallPreview {
   callConfigured: boolean;
   checks: SharedScreenCallPreviewCheck[];
+  coverage?: FirstCallCoverage;
 }
 
 export interface WatchSettings {

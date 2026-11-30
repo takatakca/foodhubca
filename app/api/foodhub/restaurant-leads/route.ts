@@ -1,6 +1,7 @@
 import { logActivity } from '@/lib/foodhub/activity';
 import { withPerm } from '@/lib/foodhub/auth';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
+import { emailConfigured } from '@/lib/foodhub/notify';
 import { LEAD_STATUSES, listLeads, supportEmail, updateLead, type LeadStatus } from '@/lib/foodhub/restaurant-leads';
 
 export const dynamic = 'force-dynamic';
@@ -8,7 +9,9 @@ export const dynamic = 'force-dynamic';
 // Settings → Restaurant leads (owner only): the requests received from the ON2GO.ca "Join" form, newest first.
 export const GET = withPerm('admin', async () => {
   const leads = await listLeads();
-  return ok({ leads, statuses: LEAD_STATUSES, supportEmail: supportEmail() ? 'set' : null });
+  const response = ok({ leads, statuses: LEAD_STATUSES, supportEmail: supportEmail() ? 'set' : null, emailConfigured: emailConfigured() });
+  response.headers.set('Cache-Control', 'private, no-store');
+  return response;
 });
 
 // Move a lead's status or write a note: { id, status?, notes? }

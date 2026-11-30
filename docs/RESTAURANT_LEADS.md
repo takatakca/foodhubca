@@ -16,6 +16,10 @@ Food Hub signup at `/hub/inscription` and `/en/hub/signup` uses the same endpoin
 use the `foodhub.on2go.ca` source and enter the same lead queue. Production signup requires durable Supabase storage.
 The acknowledgment confirms receipt for merchant setup review.
 
+Lors d’une nouvelle tentative dans le même formulaire Food Hub, une demande identique réutilise son identifiant. Une seule insertion crée le dossier et déclenche les deux avis. Le statut et les notes du propriétaire sont conservés.
+
+For Food Hub signup, the browser sends an optional UUID v4 in `requestId` and reuses it for an unchanged retry. PostgreSQL records that combination of key and validated application once. The first insert triggers the notifications. A successful retry returns the same public 202 acknowledgment. The existing rate limit applies to each attempt.
+
 | What | Detail |
 |---|---|
 | Public endpoint | `POST /api/public/restaurant-leads` (no sign-in: this exact path is listed in `PUBLIC_PATHS` of `proxy.ts`; other `/api/public/*` paths stay protected) |

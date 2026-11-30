@@ -103,7 +103,7 @@ export function resetLeadRateLimit(): void { hits.clear(); }
 export const LEAD_LIMITS = { restaurant: 120, contact: 80, email: 254, phone: 30, city: 80, address: 200, website: 200, message: 2000, source: 40 } as const;
 export const LEAD_MAX_BODY_BYTES = 16_000;
 
-export type LeadParse = { kind: 'ok'; lead: LeadInput } | { kind: 'honeypot' } | { kind: 'invalid'; errors: Record<string, string> };
+export type LeadParse = { kind: 'ok'; lead: LeadInput; requestId?: string } | { kind: 'honeypot' } | { kind: 'invalid'; errors: Record<string, string> };
 
 // Every text field loses its control characters; single-line fields (everything but the message) also lose their line
 // breaks, so a name can never carry a second email header or a second line in the console. Restaurant, contact and city
@@ -112,6 +112,7 @@ export type LeadParse = { kind: 'ok'; lead: LeadInput } | { kind: 'honeypot' } |
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, max + 1) : '');
 const line = (v: unknown, max: number) => str(v, max).replace(/\s+/g, ' ').trim();
 const LINK_LIKE = /https?:|:\/\/|www\./i;
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function parseLead(body: unknown): LeadParse {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
@@ -180,9 +181,21 @@ export function parseLead(body: unknown): LeadParse {
   if (b.lang !== undefined && b.lang !== 'fr' && b.lang !== 'en') errors.lang = 'invalid';
   const source = line(b.source, LEAD_LIMITS.source) || 'on2go.ca';
   if (source.length > LEAD_LIMITS.source) errors.source = 'too_long';
+  let requestId: string | undefined;
+  if (source === FOOD_HUB_SIGNUP_SOURCE && b.requestId !== undefined) {
+    if (typeof b.requestId === 'string' && b.requestId.length === 36 && UUID_V4.test(b.requestId)) {
+      requestId = b.requestId.toLowerCase();
+    } else {
+      errors.requestId = 'invalid';
+    }
+  }
 
   if (Object.keys(errors).length) return { kind: 'invalid', errors };
-  return { kind: 'ok', lead: { restaurant, contact, email: email!, phone: phone!, city, province, address, website, platforms, brands, message, lang, source } };
+  return {
+    kind: 'ok',
+    lead: { restaurant, contact, email: email!, phone: phone!, city, province, address, website, platforms, brands, message, lang, source },
+    ...(requestId ? { requestId } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -192,10 +205,22 @@ function toDoc(lead: RestaurantLead): Doc<RestaurantLead> {
   return { id: lead.id, at: lead.at, key: lead.status, data: lead };
 }
 
+function newLead(input: LeadInput, id: string, now: string): RestaurantLead {
+  return { ...input, id, at: now, status: 'new', notes: '', updatedAt: now };
+}
+
 export async function saveLead(input: LeadInput, now = new Date().toISOString()): Promise<RestaurantLead> {
-  const lead: RestaurantLead = { ...input, id: crypto.randomUUID(), at: now, status: 'new', notes: '', updatedAt: now };
+  const lead = newLead(input, crypto.randomUUID(), now);
   await getRepo().putDocs<RestaurantLead>(LEADS, [toDoc(lead)]);
   return lead;
+}
+
+export async function saveLeadOnce(input: LeadInput, requestId: string, now = new Date().toISOString()): Promise<RestaurantLead | null> {
+  // A proposed ID cannot reserve a different valid application, and the lead keeps its original platform order.
+  const application = { ...input, platforms: [...input.platforms].sort() };
+  const fingerprint = crypto.createHash('sha256').update(JSON.stringify([requestId, application])).digest('hex');
+  const lead = newLead(input, `signup-${fingerprint}`, now);
+  return await getRepo().insertDocIfNew(LEADS, toDoc(lead)) ? lead : null;
 }
 
 export async function listLeads(limit = 500): Promise<RestaurantLead[]> {

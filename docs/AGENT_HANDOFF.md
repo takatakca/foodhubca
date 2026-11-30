@@ -1,3 +1,9 @@
+## 2026-11-30 — Reprise d’une demande d’inscription
+
+Un essai Chromium sur PostgreSQL a reproduit le défaut de la réponse perdue. La première tentative était enregistrée et ses courriels acceptés. Le clic sur « Réessayer » créait alors un second dossier. La PR #275 réutilise maintenant un identifiant de demande et effectue une insertion atomique. Une reprise identique conserve les notes et le statut déjà saisis par le propriétaire. Le circuit ON2GO et les formulaires plus anciens gardent leur contrat. [Essai du suivi propriétaire](https://github.com/takatakca/foodhubca/pull/275#issuecomment-7275627602)
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Public merchant signup
 
 The French and English Food Hub landing and pricing pages link to a merchant signup form. Submissions enter the existing owner-only restaurant lead queue. A Food Hub signup requires durable storage in production. The public form confirms receipt of an application. Keep marketplace publication and provider activation behind the existing approval process. After the owner releases the change, check the exact deployed SHA, both locale routes and the approved merchant follow-up path. Physical order, screen and provider proof is tracked in [issue #46](https://github.com/takatakca/foodhubca/issues/46).

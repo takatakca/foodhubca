@@ -19,7 +19,17 @@ async function observe(label, expected) {
       console.log(label, 'merchant/other', values.join('/'));
       return;
     }
-    if (Date.now() >= end) assert.deepEqual(values, expected);
+    if (Date.now() >= end) {
+      // Synthetic IDs only. Do not print notification keys, contents or arbitrary tags.
+      execFileSync('adb', ['shell', [
+        "cmd notification list | while IFS='|' read -r user app id tag uid; do",
+        "case $app in demo.relay.merchant|demo.relay.neighbour)",
+        "case $tag in null|ranker_group) tagKind=$tag;; *) tagKind=other;; esac;",
+        "case $uid in *'|'*) grouped=yes;; *) grouped=no;; esac;",
+        'echo fixture=$app id=$id tagKind=$tagKind grouped=$grouped;; esac; done',
+      ].join(' ')], { stdio: 'inherit' });
+      assert.deepEqual(values, expected);
+    }
     await pause(300);
   } while (true);
 }

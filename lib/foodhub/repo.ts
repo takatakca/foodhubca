@@ -26,6 +26,7 @@ export interface FoodHubRepo {
    */
   patchOrder(id: string, timeline: OrderTimeline, extra?: Partial<StoredOrder>): Promise<StoredOrder | null>;
   listOrders(filter?: OrderFilter): Promise<StoredOrder[]>;
+  listDueCloverRetries(now: number, limit: number): Promise<StoredOrder[]>;
   addEvent(orderId: string, type: string, detail?: Record<string, unknown>): Promise<void>;
   listEvents(orderId: string): Promise<OrderEvent[]>;
   listStores(channel?: ChannelKey): Promise<ChannelStore[]>;
@@ -89,6 +90,16 @@ function memState(): MemState {
   return g.__foodhubMem;
 }
 
+const CLOVER_RETRY_STATUSES: OrderStatus[] = ['new', 'accepted'];
+const CLOVER_RETRY_DATE = 'timeline->posRetry->>nextAt';
+const CLOVER_RETRY_DATE_PATTERN = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$';
+
+export function cloverRetryDate(date: unknown): string | null {
+  if (typeof date !== 'string') return null;
+  const ms = Date.parse(date);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === date ? date : null;
+}
+
 const memoryRepo: FoodHubRepo = {
   mode: 'memory',
   async insertOrderIfNew(order) {
@@ -125,6 +136,17 @@ const memoryRepo: FoodHubRepo = {
     if (filter.until) list = list.filter((o) => o.createdAt < filter.until!);
     if (filter.locationCodes?.length) list = list.filter((o) => o.locationCode && filter.locationCodes!.includes(o.locationCode));
     return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, filter.limit ?? 200);
+  },
+  async listDueCloverRetries(now, limit) {
+    if (limit <= 0) return [];
+    const cutoff = new Date(now).toISOString();
+    const due = [...memState().orders.values()].flatMap((order) => {
+      if (order.posOrderId || !CLOVER_RETRY_STATUSES.includes(order.status)) return [];
+      const date = cloverRetryDate(order.timeline?.posRetry?.nextAt);
+      return date && date <= cutoff ? [{ order, date }] : [];
+    });
+    return due.sort((a, b) => a.date.localeCompare(b.date) || a.order.createdAt.localeCompare(b.order.createdAt) || a.order.id.localeCompare(b.order.id))
+      .slice(0, limit).map(({ order }) => order);
   },
   async addEvent(orderId, type, detail = {}) {
     memState().events.push({ id: crypto.randomUUID(), orderId, type, detail, at: nowIso() });
@@ -406,6 +428,22 @@ function supabaseRepo(): FoodHubRepo {
         if (rows.length < to - from + 1) break;
       }
       return out;
+    },
+    async listDueCloverRetries(now, limit) {
+      if (limit <= 0) return [];
+      const cutoff = new Date(now).toISOString();
+      const pageSize = Math.min(limit, 1000);
+      const due: StoredOrder[] = [];
+      for (let from = 0; due.length < limit; from += pageSize) {
+        const rows = (must(await db.from('fh_orders').select('*')
+          .in('status', CLOVER_RETRY_STATUSES).or('pos_order_id.is.null,pos_order_id.eq.')
+          .filter(CLOVER_RETRY_DATE, 'match', CLOVER_RETRY_DATE_PATTERN).lte(CLOVER_RETRY_DATE, cutoff)
+          .order(CLOVER_RETRY_DATE).order('created_at').order('id').range(from, from + pageSize - 1)) ?? []) as Row[];
+        // A calendar-invalid value can fit the SQL shape. Skip it without displacing a due order.
+        due.push(...rows.map(rowToOrder).filter((row) => cloverRetryDate(row.timeline?.posRetry?.nextAt) !== null));
+        if (rows.length < pageSize) break;
+      }
+      return due.slice(0, limit);
     },
     async addEvent(orderId, type, detail = {}) {
       must(await db.from('fh_order_events').insert({ order_id: orderId, type, detail }));

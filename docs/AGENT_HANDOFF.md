@@ -1,3 +1,11 @@
+## 2026-11-30 — Sélection des reprises automatiques Clover
+
+Le balayage sélectionne au plus 500 reprises dues, de la plus ancienne échéance à la plus récente. Les commandes déjà reçues par Clover, sans échéance valide ou dont l’échéance est future ne prennent pas de place dans ce lot. La reprise relit la commande avant de travailler et conserve les contrôles de confirmation, de liaison et de date limite. Une reprise expirée conserve le signal de revue existant.
+
+Le test reproduit le problème sur le SHA de production `42ab0a4e` avec des fournisseurs fictifs. La configuration marchande, les données de production et le schéma restent inchangés. Si le travail archivé de #265 est repris, inclure sa propre échéance DoorDash protégée dans la sélection sans exposer cette échéance aux anciennes versions.
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

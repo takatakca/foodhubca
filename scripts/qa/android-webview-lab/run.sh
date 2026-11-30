@@ -68,6 +68,40 @@ install_sdk_package() {
 
 if [[ ! -x "$sdk_root/emulator/emulator" ]]; then install_sdk_package emulator; fi
 if [[ ! -x "$sdk_root/platform-tools/adb" ]]; then install_sdk_package platform-tools; fi
+
+check_emulator_dependencies() {
+  local root="$sdk_root/emulator"
+  local target
+  local missing=0
+  test -x "$root/qemu/linux-x86_64/qemu-system-x86_64" || return 1
+  for target in \
+    "$root/emulator" \
+    "$root/qemu/linux-x86_64/qemu-system-x86_64" \
+    "$root/lib64/qt/plugins/platforms/libqxcb.so" \
+    "$root/lib64/qt/plugins/platforms/libqoffscreen.so"; do
+    [[ -f $target ]] || continue
+    printf 'Runtime dependency check: %s\n' "${target#"$root/"}"
+    if ! timeout 12 env LD_LIBRARY_PATH="$root/lib64:$root/lib64/qt/lib:$root/lib64/gles_swiftshader" ldd "$target" \
+      >"$runtime/ldd.log" 2>&1; then
+      cat "$runtime/ldd.log"
+      return 1
+    fi
+    if grep -F 'not found' "$runtime/ldd.log"; then missing=1; fi
+  done
+  return "$missing"
+}
+
+if ! check_emulator_dependencies; then
+  # Only the disposable hosted VM gets the standard Ubuntu libraries used by this emulator.
+  test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+  test "${GITHUB_ACTIONS:-}" = true
+  timeout 180 sudo -n apt-get install --no-install-recommends -y \
+    libpulse0 libgl1 libegl1 libgbm1 libx11-6 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 \
+    libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 \
+    libxcb-xkb1 libxkbcommon-x11-0
+  check_emulator_dependencies
+fi
+
 if [[ -s "$sdk_root/system-images/android-34/google_apis/x86_64/system.img" ]]; then
   data=$google_image
 else

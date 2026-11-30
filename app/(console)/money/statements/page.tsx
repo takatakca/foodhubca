@@ -11,7 +11,7 @@ import { Modal } from '@/components/ui/overlay';
 import { Table, TableSkeleton, Td, Th, Tr } from '@/components/ui/table';
 import { useToast } from '@/components/ui/toast';
 import { useViewer } from '@/components/shell/viewer';
-import { CH_NAME, MoneyHead, cad } from '../money-ui';
+import { CH_NAME, StatementAccess, MoneyHead, cad } from '../money-ui';
 import { api, ApiError, dayOf, toBase64, ymd } from '@/lib/ui/api';
 import { STATEMENT_UPLOAD_BYTES, STATEMENT_UPLOAD_MIB } from '@/lib/foodhub/recon/upload-limit';
 import { useFinanceRead } from '@/lib/ui/use-finance-read';
@@ -34,6 +34,11 @@ const fieldLabel = (t: T, k: string, fallback: string) => ({
 const REQUIRED = ['orderRef', 'net'];
 
 export default function StatementsPage() {
+  const { t } = useI18n();
+  return <StatementAccess title={t('Relevés', 'Statements')}><StatementsPageContent /></StatementAccess>;
+}
+
+function StatementsPageContent() {
   const { t, loc } = useI18n();
   const { can } = useViewer();
   const toast = useToast();

@@ -1,3 +1,17 @@
+## 2026-11-30 — Références et preuves des commandes importées de Clover
+
+Les quatre rapports par commande gardent leurs colonnes. Pour un import Clover, les colonnes d’identifiants fournisseur restent vides. Le rapport de transactions conserve la référence affichée et le numéro de commande Clover. Le paiement de l’import porte la mention « Not verified ». Le rapport d’étapes omet l’acceptation que l’importateur déduisait de l’heure de création Clover.
+
+Le détail FR/EN distingue l’import, la marque à confirmer, la demande d’impression et les événements reçus de la tablette. Le volet web distingue l’import, le paiement signalé par Clover et son marqueur d’impression. Le rapprochement d’une commande DoorDash exige encore le relevé marchand au niveau de la commande. [Observations dans #46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7287580832)
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Vérification des pauses et alertes lors du repli
+
+La PR #286 fournit un inventaire SQL en lecture seule et la procédure de repli pour les tablettes. Sept essais isolés sur l’image officielle ont comparé les demandes de réouverture et d’appel avec l’état réellement conservé en base. Seul l’essai sans déclencheur actif, avec les deux sorties bloquées, a conservé la pause et son épisode pendant toute la période observée. Le propriétaire doit rapprocher les affectations des appareils, les pauses et les incidents avant de réactiver le traitement. [Procédure](RELEASE_GHCR_COOLIFY.md) · [Résultats](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7289773634)
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Assemblage de test des correctifs de connectivité tablette
 
 Le candidat `5a31fc9` reprend le `main` de revue `711b433` et les correctifs des 24 branches déjà assemblées. La branche de test ajoute #302 (`de2f9dd`) et #303 (`5721627`). Les deux résolutions conservent l’état non vérifié lorsque la lecture des tablettes échoue et les scénarios de garde pour plusieurs cuisines. Les 90 tests ciblés de l’assemblage ont réussi.

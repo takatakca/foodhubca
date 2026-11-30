@@ -84,19 +84,51 @@ describe('historical Clover operator test presentation', () => {
     expect(sales).not.toContain(money(real.total + historical.total, 'en-CA'));
     expect(history.match(/#TEST-ABCD/g)).toHaveLength(2);
     expect(history.match(/#REAL-ABCD/g)).toHaveLength(2);
+    expect(history).toContain('Imported');
+    expect(history).not.toMatch(/>Preparing<\/span>/);
   });
 
-  it('keeps existing marketplace and payment presentation for a Clover import with only a matching-looking reference', () => {
-    const order = { ...historical, notes: 'Customer requested extra sauce' };
-    const detail = render('en', createElement(OrderDetail, { order, events: legacyEvents, onChange() {} }));
-    const card = render('en', createElement(OrderCard, { o: order, onOpen() {} }));
+  it.each([
+    ['fr', 'Importée de Clover.', 'Référence d’import', 'Référence affichée', 'Demander un billet Clover', 'Demande d’impression envoyée', 'Marque à confirmer pour cet import Clover.', 'No plateforme', 'l’a déjà acceptée, imprimée et encaissée'],
+    ['en', 'Imported from Clover.', 'Import reference', 'Display reference', 'Request a Clover ticket', 'Print request sent', 'Confirm the brand for this Clover import.', 'Platform id', 'already accepted, printed and recorded it'],
+  ] as const)('presents the ordinary Clover import without claiming settlement or paper delivery in %s', (lang, banner, ref, displayed, ticket, printRequest, unmapped, platform, unverified) => {
+    const order = { ...historical, channel: 'doordash', marketplace: 'doordash', brandName: undefined, channelStoreId: 'clover:fixture-register', notes: 'Customer requested extra sauce', timeline: { ...historical.timeline, seenBy: 'Clover' } } satisfies FullOrder;
+    const events = [...legacyEvents, { orderId: order.id, at, type: 'printed', detail: { message: 'Clover reports the ticket printed' } }];
+    const detail = render(lang, createElement(OrderDetail, { order, events, onChange() {} }));
+    const card = render(lang, createElement(OrderCard, { o: order, onOpen() {} }));
 
-    expect(detail).toContain('Received through the platform’s own Clover integration.');
-    expect(detail).toContain('Legacy marketplace import message');
-    expect(detail).toContain('Customer total');
-    expect(detail).toContain('Reprint (Clover)');
+    expect.soft(detail).toContain(banner);
+    expect.soft(detail).toContain(ref);
+    expect.soft(detail).toContain(displayed);
+    expect.soft(detail).toContain(ticket);
+    expect.soft(detail).toContain(printRequest);
+    expect.soft(detail).toContain(unmapped);
+    expect.soft(detail).toContain('fixture-receipt');
+    expect.soft(detail).not.toContain(platform);
+    expect.soft(detail).not.toContain(unverified);
+    expect.soft(detail).not.toMatch(/vue par Clover|seen by Clover/);
+    expect.soft(detail).not.toMatch(/Imprimée en cuisine|Printed in the kitchen/);
+    expect.soft(detail).not.toContain('Clover reports the ticket printed');
+    expect.soft(detail).not.toContain('Legacy marketplace import message');
     expect(detail).not.toContain('Clover test');
     expect(card).toContain('via Clover');
     expect(card).not.toContain('Clover test');
+  });
+
+  it('keeps the provider ID and action labels for a direct order with a Clover receipt', () => {
+    const order = { ...historical, viaPos: undefined, externalOrderId: 'provider-fixture-order', notes: 'Customer requested extra sauce' };
+    const events = [
+      { orderId: order.id, at, type: 'printed', detail: { message: 'Clover reports the ticket printed' } },
+      { orderId: order.id, at, type: 'tablet_printed', detail: { message: 'Tablet receipt recorded' } },
+    ];
+    const detail = render('en', createElement(OrderDetail, { order, events, onChange() {} }));
+    expect(detail).toContain('Platform id');
+    expect(detail).toContain('provider-fixture-order');
+    expect(detail).toContain('fixture-receipt');
+    expect(detail).toContain('Reprint (Clover)');
+    expect(detail).toContain('Print request sent');
+    expect(detail).toContain('Tablet receipt recorded');
+    expect(detail).not.toContain('Clover reports the ticket printed');
+    expect(detail).not.toContain('Imported from Clover.');
   });
 });

@@ -28,6 +28,26 @@ Package visibility is independent of repository visibility. Test an anonymous pu
 4. Start the known-good revision against the replacement database. Verify its full release SHA, the database check in `/api/health` and anonymous denial on the orders API. Record the HTTP status and individual check results. Disabled workers can leave the rehearsal’s Watchtower or recovery checks stale. Keep them disabled and investigate any database or read-back failure. Sign in to read the saved fixture and note, repeat the kitchen and protected-store checks, and download the image through its original media path. Compare the returned bytes to the saved SHA-256. Repeat the applicable checks after starting the candidate on the restored data.
 5. Keep the source and target identities, elapsed recovery time, build identities and check results in the private release record. The production checklist also requires a current native Coolify deployment record, an approved backup of the live resources and an owner-controlled cutover. [Deployment procedure](DEPLOYMENT.md) · [Go-live checklist](https://github.com/takatakca/foodhubca/issues/46)
 
+## Restoring 42ab0a4 with tablet data written before or after #303
+
+Use this check when the owner considers restoring `42ab0a4e477c99bf4ae53a3cfa1dc496f97ca439` against a database that retains kitchen tablet registrations. This image can interpret a recent enrollment timestamp as a heartbeat and reopen a store that the tablet guard paused. It can also interpret a new registration with an empty `lastSeenAt` as indefinitely offline, open a critical incident and call when escalation is due. Both effects occurred against a simulated provider. [Two rollback cases](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7288335769)
+
+1. **Inventory the snapshot.** Run the SQL below against a consistent backup using an authorized connection with full visibility of the three tables. Keep a private record of the device assignments, signed signals, guard episodes, store pause owners and expiry times, and open incidents with their call receipts. Include manual pauses and protected stores.
+
+   ```bash
+   psql -X -v ON_ERROR_STOP=1 -f scripts/preflight-device-heartbeat-rollback.sql
+   ```
+
+   Expect one row. An empty result or a permissions error means the role could not establish a complete inventory. The seven counts describe the stored state at the time of the query. Check the individual records and actual provider state when reconciling a kitchen. [Read-only inventory](../scripts/preflight-device-heartbeat-rollback.sql)
+
+2. **Isolate the rollback target before startup.** Leave incoming orders with the existing consumer during rehearsal. Set `FOODHUB_WATCH_INTERVAL_S=0`, `FOODHUB_INTERNAL_SYNC_MIN=0` and `LIVE_CONNECTORS_GLOBAL_ENABLED=false`. Restrict outbound connections to the rehearsal services. Voice uses Twilio independently of the marketplace switch.
+
+   Admit only the release, health and other verified read-only checks. Keep the cron watch, sync and reopen requests off the target. A signed-in console can poll `GET /api/foodhub/pulse` and send sync requests. The manual watch and test-notification actions also run work. Sync and timed reopen can release expired pauses independently of the guard. Drain in-flight work before comparing records. [Pulse](../app/api/foodhub/pulse/route.ts) · [Scheduled checks](../app/api/foodhub/cron/watch/route.ts)
+
+3. **Compare the restored state.** Verify the full SHA, database check and saved data. Re-read the same pauses, episodes, incidents and receipts. On this image, disabling the guard, revoking its last tablet, or a failed configuration read can trigger a resume. Even a blocked provider write can leave the episode deleted. Preserve the snapshot and reconcile discrepancies before resuming workers.
+
+4. **Reconcile each affected kitchen.** Confirm a signed heartbeat from its assigned physical tablet and compare the store status in the authorized merchant view. Preserve provider-tablet fallback coverage until the owner verifies a safe revision and authorizes reactivation. Resume with a single consumer and compare the first guard and Watchtower decisions with the captured records. If an escalation occurs, match the incident, kitchen and Twilio receipt to the approved shared destination in private. Check terminal delivery and human pickup separately.
+
 ## Verify the published service
 
 Run the read-only check with the full approved Git SHA.
@@ -49,6 +69,8 @@ Certify real provider authorization, durable order receipt, Clover and kitchen r
 - At 04:50 UTC, a disposable PostgreSQL rehearsal switched between the published `42ab0a4` image, the prior `cab173a07707598194cdd40926922226dc46e537` image at `sha256:90722e8b9aa20f035f6cebff4eec431ef55794ec40785395770d2ae16392270e`, and the published `42ab0a4` image again. The exact revision, health, access checks and protected test record remained verifiable at every step. [Rollback rehearsal evidence](https://github.com/takatakca/foodhubca/issues/155#issuecomment-7269138264)
 
 - An isolated startup test exercised the tracked Node instrumentation on both `42ab0a4` and `cfaa2da` using a fake clock and local substitutes for workers. With sync and live connectors disabled, Watchtower and order recovery still ran at startup and at 30 seconds. Explicitly setting `FOODHUB_WATCH_INTERVAL_S=0` prevented both runs on both revisions. [Startup settings](../instrumentation.ts)
+
+- Seven isolated rehearsals on the official `42ab0a4` image checked the two tablet data shapes above. With both timers at zero, a signed cron or authenticated console pulse could still issue a simulated store reopen and a simulated call. Blocking both sends prevented external requests while an active cron still deleted the guard episode. With both sends blocked and only read-only checks admitted for 34 seconds, the exact store pause and guard episode survived and no incident opened. A separate rehearsal confirmed that disabling the saved guard could release its pause at the next cron. [Scenario results and controls](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7289773634)
 
 ## Historical registry evidence
 

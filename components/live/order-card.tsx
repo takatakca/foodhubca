@@ -71,7 +71,7 @@ export function OrderCard({ o, onOpen, big }: { o: BoardOrder; onOpen: () => voi
         <div className="mt-3 flex flex-wrap items-center gap-1.5 empty:hidden">
           {o.status === 'accepted' && tl.readyTarget && <Badge tone={late ? 'stop' : 'neutral'} icon={<AlarmClock className="size-3" />}>{timeOf(tl.readyTarget, loc)} · <Countdown to={tl.readyTarget} className="text-inherit" /></Badge>}
           {orderSourceLabel(o.orderSource) && <Badge tone="neutral" title={t('Où le client a commandé', 'Where the customer ordered')}>{orderSourceLabel(o.orderSource)}</Badge>}
-          {operatorTest ? <Badge tone="info">{cloverOperatorTestLabel(t)}</Badge> : o.viaPos && <Badge tone="info" title={t('Reçue par l’intégration Clover de la plateforme — Food Hub suit seulement.', 'Received through the platform’s Clover integration — Food Hub only follows it.')}>{t('via Clover', 'via Clover')}</Badge>}
+          {operatorTest ? <Badge tone="info">{cloverOperatorTestLabel(t)}</Badge> : o.viaPos && <Badge tone="info" title={t('Commande importée de Clover.', 'Order imported from Clover.')}>{t('via Clover', 'via Clover')}</Badge>}
           {scheduled && <Badge tone="violet" icon={<CalendarClock className="size-3" />}>{t('planifiée', 'scheduled')} {timeOf(tl.scheduledFor ?? tl.fireAt, loc)}</Badge>}
           {tl.courier && <Badge tone={tl.courier.status === 'at_store' ? 'wait' : 'info'} icon={<Bike className="size-3" />}>{courierLabel(t, tl.courier.status)}</Badge>}
           {unseen && <Badge tone="brand" icon={<Eye className="size-3" />}>{t('pas vue', 'not seen')}</Badge>}

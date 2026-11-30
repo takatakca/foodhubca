@@ -113,6 +113,8 @@ jobs:
           psql_ -v ON_ERROR_STOP=1 -v authenticator_password="$authpw" -f scripts/e2e/supabase-roles.sql
           psql_ -v ON_ERROR_STOP=1 -f supabase/INSTALL_ALL.sql
           psql_ -c '\dt public.*'
+      - name: Check the tablet rollback inventory on disposable PostgreSQL
+        run: bash scripts/e2e/preflight-device-heartbeat-rollback.sh
       - name: PostgREST (random JWT secret for this run) + service_role key
         run: |
           secret=$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))")

@@ -1,3 +1,11 @@
+## 2026-11-30 — État du relais dans le mur des écrans
+
+La grille compacte et les onglets associent une description accessible à chaque écran. Elle indique l’état du relais et la cuisine configurée. L’écran agrandi précise visuellement « Relais en ligne ». Une mise à jour du signal conserve le nom de l’onglet et le focus clavier.
+
+Le scénario Chromium de `npm run verify:a11y` exerce 16 écrans fictifs dans deux cuisines en français et en anglais. Il vérifie les descriptions calculées par le navigateur, la sélection clavier et la mise à jour du bon onglet. Le jumelage des comptes marchands avec les cuisines physiques reste suivi dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

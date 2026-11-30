@@ -38,7 +38,7 @@ Clover's limits:
 
 | # | Français | English |
 |---|----------|---------|
-| 1 | Chaque commande de livraison arrive dans Clover et à l’imprimante, sans jongler entre tablettes. | Every delivery order lands in Clover and on the kitchen printer — no more juggling tablets. |
+| 1 | Envoyez les commandes des magasins reliés à leur caisse Clover et demandez le billet de cuisine. | Send orders from connected stores to their Clover register and request a kitchen ticket. |
 | 2 | Un menu maître publié sur Uber Eats, DoorDash et Skip, avec majoration par plateforme. | One master menu published to Uber Eats, DoorDash and Skip, with a markup per platform. |
 | 3 | Rupture dans Clover = article retiré de toutes les plateformes en quelques secondes. | Out of stock in Clover = item off every platform within seconds. |
 | 4 | Chaque paiement des plateformes comparé aux commandes : l’argent manquant est signalé. | Every platform payout checked against your orders: missing money is flagged. |
@@ -57,7 +57,7 @@ caisse Clover — sans agrégateur.
 - **Commandes** :
   - les commandes Uber Eats, DoorDash et SkipTheDishes (et Too Good To Go lorsque votre compte offre un flux de
     commandes) arrivent avec une alerte sonore et s’acceptent en un geste ;
-  - elles sont créées dans Clover avec un type de commande par plateforme et s’impriment à la cuisine ;
+  - elles sont créées dans la caisse Clover associée avec un type de commande par plateforme, puis font l’objet d’une demande d’impression ;
   - une fois sorties, elles sont enregistrées payées avec un mode de paiement par plateforme, pour que la fermeture
     de caisse soit juste.
 - **Écran de cuisine** : à préparer, prêtes, livreur en route ; allergies et notes en rouge ; minuteries.
@@ -92,7 +92,7 @@ register — no aggregator.
 - **Orders**:
   - Uber Eats, DoorDash and SkipTheDishes orders (and Too Good To Go when your account offers an order feed) arrive
     with a sound alert and are accepted in one tap;
-  - they are created in Clover with an order type per platform and printed in the kitchen;
+  - they are created in the linked Clover register with an order type per platform and sent to Clover for printing;
   - once they leave, they are recorded as paid with a tender per platform, so your Clover closeout is right.
 - **Kitchen screen**: to cook, ready, courier arriving; allergies and notes in red; timers.
 - **Menus**: import your Clover inventory, check it, then publish one master menu to every platform with hours,

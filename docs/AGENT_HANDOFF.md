@@ -1,7 +1,10 @@
 ## 2026-11-30 — Rapprocher un versement sur la référence et le magasin
+
 Le rapprochement attribue chaque ligne avec les commandes de toutes les cuisines avant d’appliquer les filtres du rapport. Une référence complète du fournisseur ou du flux de paiement garde la priorité. Les clés locales des miroirs Clover, du relais et de la saisie d’écran servent à l’examen, et leurs codes courts exigent un magasin reconnu. Un code court doit correspondre à une seule commande à un jour près. Quand la recherche globale atteint sa limite, les codes courts et les lignes qui ont deux références distinctes restent à vérifier.
 
 Une association ambiguë demeure visible au propriétaire dans les écritures à rapprocher. Les commandes concernées attendent un examen sans gonfler les sommes à réclamer. Une référence complète vérifiée du même canal et du même jour peut fermer un ancien dossier de relevé sans correspondance. Les filtres de cuisine gardent les écritures sans attribution hors de la réponse. Les essais utilisent des relevés et commandes fictifs. Le reçu marchand attendu reste à obtenir dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+L’import conserve des lignes distinctes pour deux magasins qui partagent une référence courte, un montant et une date. Un ancien relevé dont le magasin a été perdu nécessite le fichier source pour lever le doute. En cas de repli, suspendre les imports manuels et automatiques de relevés pendant la comparaison des totaux par magasin. Les essais et les limites du repli sont suivis dans la [PR #304](https://github.com/takatakca/foodhubca/pull/304).
 
 — signé : Codex @ cloud · 2026-11-30
 

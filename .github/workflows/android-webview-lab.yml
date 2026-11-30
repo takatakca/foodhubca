@@ -16,8 +16,8 @@ jobs:
     timeout-minutes: 40
     env:
       BASELINE_SHA: 711b4339480d6df8f63918007ddefc43d1504c0b
-      CANDIDATE_SHA: de2f9ddd3a4df23df7956fcb61b817c209605dd4
-      LAB_PROFILE: diagnostic
+      CANDIDATE_SHA: 61991022d0eb763eb6cc39c2277c0fac038f1deb
+      LAB_PROFILE: standalone
     steps:
       - uses: actions/checkout@v4
         with:

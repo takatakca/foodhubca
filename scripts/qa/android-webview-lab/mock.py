@@ -33,13 +33,14 @@ class Kitchen(BaseHTTPRequestHandler):
             if path == "/kitchen":
                 html = True
                 if mode == "retry" and attempt == 1:
-                    status, message = 503, "Synthetic unavailable"
+                    status, title = 503, "Synthetic unavailable"
                 elif mode == "offline":
                     status = 0
                 elif mode == "auth":
-                    status, message = 401, "Synthetic sign in"
+                    status, title = 401, "Synthetic sign in"
                 elif mode == "subresource":
-                    status, message = 200, 'Synthetic kitchen with image<img src="/status.png" alt="Fixture">'
+                    status, title = 200, "Synthetic kitchen with image"
+                    message = 'Synthetic kitchen with image<img src="/status.png" alt="Fixture">'
                 else:
                     status, title = 200, "Synthetic kitchen ready"
             elif path == "/kitchen/new":
@@ -56,7 +57,7 @@ class Kitchen(BaseHTTPRequestHandler):
             return
         if html:
             display_name = escape(title)
-            message = f"<!doctype html><html><title>{display_name}</title><h1>{display_name or message}</h1></html>"
+            message = f"<!doctype html><html><title>{display_name}</title><h1>{message or display_name}</h1></html>"
         encoded = message.encode()
         self.send_response(status)
         self.send_header("Cache-Control", "no-store")

@@ -213,6 +213,35 @@ wait_for_ui() {
   return 1
 }
 
+wait_for_webview() {
+  local marker=$1
+  local pid port attempts=8
+  pid=$(timeout 8 adb shell pidof "$pkg" | tr -d '\r')
+  port=$(timeout 8 adb forward tcp:0 "localabstract:webview_devtools_remote_$pid" | tr -d '\r')
+  while (( attempts > 0 )); do
+    if curl --silent --show-error --max-time 4 --noproxy '*' "http://127.0.0.1:$port/json/list" >"$runtime/webview.json" 2>/dev/null \
+      && python3 - "$runtime/webview.json" "$marker" <<'PY'
+import json
+import sys
+from pathlib import Path
+views = json.loads(Path(sys.argv[1]).read_bytes())
+raise SystemExit(not any(
+    view.get("title") == sys.argv[2] and view.get("url", "").startswith("https://10.0.2.2:18443/")
+    for view in views
+))
+PY
+    then
+      timeout 8 adb forward --remove "tcp:$port"
+      printf 'Active WebView title from the debug-only local inspector: %s\n' "$marker"
+      return
+    fi
+    attempts=$((attempts - 1))
+    sleep 1
+  done
+  timeout 8 adb forward --remove "tcp:$port"
+  wait_for_ui "$marker"
+}
+
 if [[ $profile == diagnostic ]]; then
   install fixed
   adb logcat -c
@@ -250,6 +279,9 @@ fi
 
 if [[ $profile == standalone ]]; then
   install baseline
+  # The new Android guest can report a transient transport error while its network initializes.
+  launch guest-network-ready success
+  ledger wait guest-network-ready /kitchen 200
   launch before-503 retry
   ledger wait before-503 /kitchen 503
   sleep 14
@@ -260,7 +292,7 @@ install fixed
 launch after-503 retry
 ledger wait after-503 /kitchen 503,200
 ledger exact after-503 /kitchen 503,200 --minimum-delay 8
-wait_for_ui 'Synthetic kitchen ready'
+wait_for_webview 'Synthetic kitchen ready'
 if [[ $profile == combined ]]; then
   ledger wait after-503 /api/foodhub/kitchen/print-queue 401,401 --native --timeout 45 --minimum-delay 13
 fi
@@ -269,13 +301,13 @@ ledger exact after-503 /kitchen 503,200
 
 launch after-401 auth
 ledger wait after-401 /kitchen 401
-wait_for_ui 'Synthetic sign in'
+wait_for_webview 'Synthetic sign in'
 sleep 13
 ledger exact after-401 /kitchen 401
 
 launch after-image-503 subresource
 ledger wait after-image-503 /status.png 503
-wait_for_ui 'Synthetic kitchen with image'
+wait_for_webview 'Synthetic kitchen with image'
 sleep 13
 ledger exact after-image-503 /kitchen 200
 ledger exact after-image-503 /status.png 503
@@ -310,7 +342,7 @@ ledger wait after-cold-disconnect /kitchen 0
 wait_for_ui 'Nouvel essai dans 10 secondes' 'Trying again in 10 seconds'
 set_scenario after-cold-restored success
 ledger wait after-cold-restored /kitchen 200
-wait_for_ui 'Synthetic kitchen ready'
+wait_for_webview 'Synthetic kitchen ready'
 
 boot_before=$(timeout 8 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r' || true)
 set_scenario after-reboot success
@@ -322,5 +354,5 @@ ledger wait after-reboot /api/foodhub/kitchen/print-queue 401 --timeout 65
 ledger exact after-reboot /kitchen ''
 adb shell am start -W -n "$activity"
 ledger wait after-reboot /kitchen 200
-wait_for_ui 'Synthetic kitchen ready'
+wait_for_webview 'Synthetic kitchen ready'
 ledger readonly

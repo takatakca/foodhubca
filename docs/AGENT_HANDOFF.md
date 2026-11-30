@@ -1,3 +1,11 @@
+## 2026-11-30 — Reprise des commandes web Clover après une lecture plafonnée
+
+Le miroir fixe la fin de la période et mémorise les intervalles qui restent à lire. Une réponse pleine déclenche une division de l’intervalle. Une réponse plus courte valide couvre cet intervalle. Le curseur historique avance après couverture de toute la période et conserve deux minutes de recouvrement. L’opération conditionnelle protège le point de reprise et le curseur si deux passages se chevauchent. Le rapport synchronisation indique quand l’import continue au prochain passage.
+
+Les essais simulent la 501e commande, la reprise après un échec de lecture, le catalogue indisponible, l’écriture concurrente du point de reprise, les doublons et l’horodatage unique à pleine capacité. Clover documente les filtres de date répétés et la limite v3 de 1 000. Si une milliseconde remplit encore cette limite, le miroir garde son curseur et signale le cas. Le rapprochement des commandes qui précèdent un ancien curseur et la preuve d’un ticket en cuisine restent suivis dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46). [Filtres Clover](https://docs.clover.com/dev/docs/applying-filters) · [Limites de pagination](https://docs.clover.com/dev/docs/paginating-elements)
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Lectures incomplètes dans le miroir Clover web
 
 Le miroir conserve une commande ouverte quand un détail Clover retourne un corps illisible ou une référence différente. La vérification de référence s’applique également après le repli d’expansion. Un HTTP 404, un événement DELETE et un remboursement de la commande correspondante continuent de mettre à jour le miroir. Une page de liste sans tableau de commandes produit une erreur et garde le curseur pour la prochaine lecture.

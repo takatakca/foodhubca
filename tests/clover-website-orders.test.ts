@@ -17,6 +17,22 @@ const actor = { username: 'cook', name: 'Cook', source: 'dashboard' as const };
 let cloverOrders: any[] = [];
 let calls: Array<{ method: string; path: string }> = [];
 let mockOrderRead: ((url: URL) => Response | undefined) | undefined;
+let orderLists: URL[] = [];
+
+function orderRange(url: URL): { start: number; end: number } {
+  const filters = url.searchParams.getAll('filter');
+  return {
+    start: Number(filters.find((filter) => filter.startsWith('createdTime>='))?.slice('createdTime>='.length) ?? 0),
+    end: Number(filters.find((filter) => filter.startsWith('createdTime<'))?.slice('createdTime<'.length) ?? Infinity),
+  };
+}
+
+function orderListQueries() {
+  return orderLists.splice(0).map((url) => ({
+    ...orderRange(url), limit: Number(url.searchParams.get('limit')),
+    offset: url.searchParams.get('offset'), orderBy: url.searchParams.get('orderBy'),
+  }));
+}
 
 const ORDER_TYPES = [{ id: 'OT-OLP', label: 'Online Order Pick Up' }, { id: 'OT-OLD', label: 'Online Order Delivery' }, { id: 'OT-DINE', label: 'Dine In' }, { id: 'OT-DD', label: 'DoorDash' }];
 
@@ -25,14 +41,17 @@ function mockClover() {
     const url = new URL(String(input));
     const method = String(init?.method || 'GET').toUpperCase();
     calls.push({ method, path: url.pathname });
+    if (method === 'GET' && url.pathname.endsWith('/orders')) orderLists.push(url);
     const override = method === 'GET' ? mockOrderRead?.(url) : undefined;
     if (override) return override;
     const json = (j: unknown, status = 200) => new Response(JSON.stringify(j), { status, headers: { 'Content-Type': 'application/json' } });
     if (url.pathname.endsWith('/order_types')) return json({ elements: ORDER_TYPES });
     if (url.pathname.endsWith('/tenders')) return json({ elements: [{ id: 'T-CARD', label: 'Credit Card' }, { id: 'T-DD', label: 'DoorDash' }] });
     if (url.pathname.endsWith('/orders')) {
-      const since = Number((url.searchParams.get('filter') || '').split('>=')[1] || 0);
-      return json({ elements: Number(url.searchParams.get('offset') || 0) ? [] : cloverOrders.filter((o) => o.createdTime >= since) });
+      const { start, end } = orderRange(url);
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const limit = Number(url.searchParams.get('limit') ?? 100);
+      return json({ elements: cloverOrders.filter((order) => order.createdTime >= start && order.createdTime < end).slice(offset, offset + limit) });
     }
     const one = url.pathname.match(/\/orders\/([^/]+)$/);
     if (one && method === 'GET') { const o = cloverOrders.find((x) => x.id === one[1]); return o ? json(o) : json({ message: 'Not Found' }, 404); }
@@ -62,7 +81,7 @@ beforeEach(async () => {
   process.env.CLOVER_MERCHANT_ID = MID;
   process.env.CLOVER_ACCESS_TOKEN = 'ENV-TOKEN';
   for (const k of ['FOODHUB_CLOVER_WEBSITE_ORDERS', 'FOODHUB_CLOVER_WEBSITE_ORDER_TYPES', 'FOODHUB_CLOVER_WEBSITE_LOCATION', 'FOODHUB_CLOVER_WEBSITE_BRAND', 'FOODHUB_CLOVER_WEBSITE_CLOSE_MIN']) delete process.env[k];
-  cloverOrders = []; calls = []; mockOrderRead = undefined;
+  cloverOrders = []; calls = []; orderLists = []; mockOrderRead = undefined;
   mockClover();
   // One kitchen uses this Clover: website orders go there.
   await getRepo().upsertStore({ channel: 'doordash', channelStoreId: 'dd-ppp', brandName: 'PPP Pizzeria', locationCode: 'NDG_6284', cloverMerchantId: MID, autoAccept: true, online: true, meta: {} });
@@ -195,10 +214,215 @@ describe('poller: Clover → Food Hub kitchen screen', () => {
     expect(posts()).toEqual([]);
   });
 
+  it.each([
+    { mode: 'an existing watermark', saved: true },
+    { mode: 'a first-ever scan', saved: false },
+  ])('drains a bounded window behind 500 unrelated orders with $mode', async ({ saved }) => {
+    const now = Date.now();
+    const initial = saved ? now - 10 * min : null;
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    const ref = 'BEHIND-500';
+    if (initial !== null) await getRepo().setKv(cursorKey, initial);
+    cloverOrders = [
+      ...Array.from({ length: 500 }, (_, i) => ({ id: `DINE-${i}`, createdTime: now - min - i, orderType: { id: 'OT-DINE' } })),
+      webOrder(ref, now - 5 * min),
+    ];
+
+    let imported = 0;
+    let completed = false;
+    for (let run = 0; run < 30; run++) {
+      const result = await importCloverWebsiteOrders(MID, { now: now + run * 30_000 });
+      imported += result.imported;
+      const requests = orderListQueries();
+      expect(requests.length).toBeLessThanOrEqual(5);
+      expect(requests.length).toBeGreaterThan(0);
+      expect(requests.every(({ start, end, limit, offset, orderBy }) =>
+        start < end && Number.isFinite(end) && (limit === 100 || limit === 1000) && offset === null && orderBy === null)).toBe(true);
+      expect(result.error).toBeUndefined();
+      const cursor = await getRepo().getKv<number>(cursorKey);
+      if (run === 0) expect(cursor).toBe(initial);
+      if (cursor !== initial) {
+        expect(cursor).toBe(now - 130_000);
+        completed = true;
+        break;
+      }
+    }
+    expect(completed).toBe(true);
+    expect(imported).toBe(1);
+    expect(await getDirectOrder(websiteOrderDocId(ref))).toMatchObject({ status: 'in_kitchen' });
+    expect((await importCloverWebsiteOrders(MID, { now: now + 31 * 30_000 })).imported).toBe(0);
+    expect((await listDirectOrders()).map((order) => order.sourceRef)).toEqual([ref]);
+    expect(posts()).toEqual([]);
+  });
+
+  it('retains the failed right subrange and resumes it after a valid left subrange', async () => {
+    const now = Date.now();
+    const initial = now - 10 * min;
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    const leftAt = now - 8 * min;
+    const rightAt = now - 3 * min;
+    await getRepo().setKv(cursorKey, initial);
+    cloverOrders = [
+      ...Array.from({ length: 99 }, (_, i) => ({ id: `DINE-${i}`, createdTime: i < 50 ? leftAt : rightAt, orderType: { id: 'OT-DINE' } })),
+      webOrder('SPLIT-LEFT', leftAt),
+      webOrder('SPLIT-RIGHT', rightAt),
+    ];
+    let failedRange: ReturnType<typeof orderRange> | undefined;
+    mockOrderRead = (url) => {
+      if (!url.pathname.endsWith('/orders')) return undefined;
+      const range = orderRange(url);
+      if (range.start <= initial || rightAt < range.start || rightAt >= range.end) return undefined;
+      failedRange = range;
+      return new Response('{', { status: 200 });
+    };
+
+    const failed = await importCloverWebsiteOrders(MID, { now });
+    expect(failed).toMatchObject({ imported: 1, error: expect.any(String) });
+    expect(failedRange).toBeDefined();
+    expect(await getRepo().getKv(cursorKey)).toBe(initial);
+    expect(await getDirectOrder(websiteOrderDocId('SPLIT-LEFT'))).toMatchObject({ status: 'in_kitchen' });
+    expect(await getDirectOrder(websiteOrderDocId('SPLIT-RIGHT'))).toBeNull();
+
+    orderListQueries();
+    mockOrderRead = undefined;
+    const retry = await importCloverWebsiteOrders(MID, { now: now + 30_000 });
+    expect(retry).toMatchObject({ imported: 1 });
+    expect(retry.error).toBeUndefined();
+    const resumed = orderListQueries();
+    expect(resumed[0]).toMatchObject(failedRange!);
+    expect(resumed.every(({ start, end }) => leftAt < start || leftAt >= end)).toBe(true);
+    expect(await getRepo().getKv(cursorKey)).toBe(now - 130_000);
+    expect((await listDirectOrders()).map((order) => order.sourceRef).sort()).toEqual(['SPLIT-LEFT', 'SPLIT-RIGHT']);
+    expect(posts()).toEqual([]);
+  });
+
+  it('does not advance the cursor when another poll has checkpointed a still-incomplete scan', async () => {
+    const now = Date.now();
+    const initial = now - 10 * min;
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    const scanKey = `clover_website_orders_scan:${MID}`;
+    const leftAt = now - 8 * min;
+    const rightAt = now - 3 * min;
+    const left = webOrder('CAS-LEFT', leftAt);
+    const right = webOrder('CAS-RIGHT', rightAt);
+    const repo = getRepo();
+    await repo.setKv(cursorKey, initial);
+    cloverOrders = [left];
+
+    const replace = repo.replaceKvIf.bind(repo);
+    const interleaving = vi.spyOn(repo, 'replaceKvIf').mockImplementationOnce(async (key, expected, value) => {
+      expect(key).toBe(scanKey);
+      cloverOrders = [
+        left, right,
+        ...Array.from({ length: 99 }, (_, i) => ({ id: `CAS-DINE-${i}`, createdTime: i < 50 ? leftAt : rightAt, orderType: { id: 'OT-DINE' } })),
+      ];
+      mockOrderRead = (url) => {
+        if (!url.pathname.endsWith('/orders')) return undefined;
+        const range = orderRange(url);
+        return range.start > initial && rightAt >= range.start && rightAt < range.end ? new Response('{') : undefined;
+      };
+      const competing = await importCloverWebsiteOrders(MID, { now });
+      expect(competing).toMatchObject({ imported: 0, error: expect.any(String) });
+      return replace(key, expected, value);
+    });
+    try {
+      expect(await importCloverWebsiteOrders(MID, { now })).toMatchObject({ imported: 1, pending: true });
+    } finally {
+      interleaving.mockRestore();
+    }
+    expect(await repo.getKv(cursorKey)).toBe(initial);
+    expect(await getDirectOrder(websiteOrderDocId(right.id))).toBeNull();
+
+    mockOrderRead = undefined;
+    expect(await importCloverWebsiteOrders(MID, { now: now + 30_000 })).toMatchObject({ imported: 1 });
+    expect(await repo.getKv(cursorKey)).toBe(now - 130_000);
+    expect((await listDirectOrders()).map((order) => order.sourceRef).sort()).toEqual([left.id, right.id]);
+    expect(posts()).toEqual([]);
+  });
+
+  it('holds its cursor when the order type catalog fails and imports after a valid recatalogue', async () => {
+    const now = Date.now();
+    const initial = now - 10 * min;
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    const order = webOrder('TYPE-CATALOG-RETRY', now - 4 * min);
+    const readable = webOrder('INLINE-TYPE', now - 6 * min, { orderType: { id: 'OT-OLP', label: 'Online Order Pick Up' } });
+    const repo = getRepo();
+    await repo.setKv(cursorKey, initial);
+    cloverOrders = [readable, order];
+    mockOrderRead = (url) => url.pathname.endsWith('/order_types') ? Response.json({ message: 'Unavailable catalog' }, { status: 403 }) : undefined;
+
+    expect(await importCloverWebsiteOrders(MID, { now })).toMatchObject({ imported: 1, error: expect.stringContaining('order_types') });
+    expect(orderListQueries()).toHaveLength(1);
+    expect(await repo.getKv(cursorKey)).toBe(initial);
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toBeNull();
+
+    mockOrderRead = undefined;
+    expect(await importCloverWebsiteOrders(MID, { now: now + 30_000 })).toMatchObject({ imported: 1 });
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toMatchObject({ status: 'in_kitchen' });
+    expect((await listDirectOrders()).map((stored) => stored.sourceRef).sort()).toEqual([readable.id, order.id]);
+    expect(posts()).toEqual([]);
+  });
+
+  it.each([999, 1000])('uses the documented maximum for %i orders at one millisecond', async (count) => {
+    const now = Date.now();
+    const at = now - 10_001;
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    await getRepo().setKv(cursorKey, at);
+    const ref = 'ONE-MILLISECOND';
+    cloverOrders = [
+      ...Array.from({ length: count - 1 }, (_, i) => ({ id: `DENSE-${i}`, createdTime: at, orderType: { id: 'OT-DINE' } })),
+      webOrder(ref, at),
+    ];
+
+    const first = await importCloverWebsiteOrders(MID, { now });
+    expect(orderListQueries()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ start: at, end: at + 1, limit: 1000, offset: null, orderBy: null }),
+    ]));
+    if (count === 999) {
+      expect(first.error).toBeUndefined();
+      expect(first.imported).toBe(1);
+      expect(await getDirectOrder(websiteOrderDocId(ref))).toMatchObject({ status: 'in_kitchen' });
+    } else {
+      expect(first.error).toEqual(expect.any(String));
+      expect(first.imported).toBe(0);
+      expect(await getRepo().getKv(cursorKey)).toBe(at);
+      expect(await getDirectOrder(websiteOrderDocId(ref))).toBeNull();
+
+      cloverOrders.shift();
+      expect(await importCloverWebsiteOrders(MID, { now: now + 30_000 })).toMatchObject({ imported: 1 });
+      expect(await getDirectOrder(websiteOrderDocId(ref))).toMatchObject({ status: 'in_kitchen' });
+    }
+    expect(posts()).toEqual([]);
+  });
+
+  it.each([
+    { label: 'malformed row', bad: (valid: ReturnType<typeof webOrder>) => ({ ...valid, id: '' }) },
+    { label: 'duplicate order ID', bad: (valid: ReturnType<typeof webOrder>) => ({ ...valid }) },
+    { label: 'row outside the frozen range', bad: (valid: ReturnType<typeof webOrder>) => ({ ...valid, id: 'OUTSIDE', createdTime: valid.createdTime + 10 * min }) },
+  ])('does not advance or partially import a complete page with a $label', async ({ bad }) => {
+    const now = Date.now();
+    const initial = now - 10 * min;
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    await getRepo().setKv(cursorKey, initial);
+    const valid = webOrder('VALID-BUT-INCOMPLETE-PAGE', now - 4 * min);
+    cloverOrders = [valid];
+    mockOrderRead = (url) => url.pathname.endsWith('/orders') ? Response.json({ elements: [valid, bad(valid)] }) : undefined;
+
+    const incomplete = await importCloverWebsiteOrders(MID, { now });
+    expect(incomplete).toMatchObject({ imported: 0, error: expect.any(String) });
+    expect(await getRepo().getKv(cursorKey)).toBe(initial);
+    expect(await getDirectOrder(websiteOrderDocId(valid.id))).toBeNull();
+
+    mockOrderRead = undefined;
+    expect(await importCloverWebsiteOrders(MID, { now: now + 30_000 })).toMatchObject({ imported: 1 });
+    expect(await getDirectOrder(websiteOrderDocId(valid.id))).toMatchObject({ status: 'in_kitchen' });
+    expect(posts()).toEqual([]);
+  });
+
   it('an order Clover dated a little before the last run (its clock differs from ours) is still read', async () => {
     const now = Date.now();
     await importCloverWebsiteOrders(MID, { now }); // nothing yet; the cursor moves on
-    cloverOrders = [webOrder('SKEW1', now - 30_000)];
+    cloverOrders = [webOrder('SKEW1', now - 110_000)];
     expect((await importCloverWebsiteOrders(MID, { now: now + 15_000 })).imported).toBe(1);
   });
 

@@ -1,3 +1,9 @@
+## 2026-11-30 — Vérification des pauses et alertes lors du repli
+
+La PR #286 fournit un inventaire SQL en lecture seule et la procédure de repli pour les tablettes. Sept essais isolés sur l’image officielle ont comparé les demandes de réouverture et d’appel avec l’état réellement conservé en base. Seul l’essai sans déclencheur actif, avec les deux sorties bloquées, a conservé la pause et son épisode pendant toute la période observée. Le propriétaire doit rapprocher les affectations des appareils, les pauses et les incidents avant de réactiver le traitement. [Procédure](RELEASE_GHCR_COOLIFY.md) · [Résultats](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7289773634)
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 
 Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.

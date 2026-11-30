@@ -1,6 +1,17 @@
 /* The public landing (/hub, /en/hub): hero glow, window frames around the real console stills, the product tour rows.
    Static on purpose: no animation, so nothing to pause (WCAG 2.2.2) and nothing that costs the first paint. */
 
+/* The navigation stays pinned while scrolling. Put it back in normal flow when focus moves
+   into the page, so a wrapped or zoomed header cannot cover the focused control. */
+@supports selector(:has(:focus-visible)) {
+  @media (min-width: 40rem) {
+    .publicHeader { position: sticky; top: 0; }
+    .publicPage:has(> main:focus-visible, > main :focus-visible, > footer :focus-visible) > .publicHeader {
+      position: static;
+    }
+  }
+}
+
 /* Hero: deep navy with a soft electric-blue light behind the still, no image download. */
 .hero {
   position: relative;

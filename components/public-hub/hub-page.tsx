@@ -244,9 +244,9 @@ export function HubPage({ page, lang, ctx }: { page: HubPageKey; lang: Lang; ctx
   const pending = pendingPlatforms(ctx);
   const isLanding = page === 'landing';
   return (
-    <div lang={lang === 'fr' ? 'fr-CA' : 'en-CA'} className="min-h-dvh bg-canvas text-ink">
+    <div lang={lang === 'fr' ? 'fr-CA' : 'en-CA'} className={`${landing.publicPage} min-h-dvh bg-canvas text-ink`}>
       <a href="#contenu" className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-30 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2">{ui.skip}</a>
-      <header className="z-20 border-b border-white/10 bg-rail/95 text-white backdrop-blur sm:sticky sm:top-0">
+      <header className={`${landing.publicHeader} z-20 border-b border-white/10 bg-rail/95 text-white backdrop-blur`}>
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <a href={home} className="flex items-center gap-2 text-lg font-extrabold tracking-tight">
             <TakatakMark size="sm" /><span>TAKATAK <span className="font-semibold text-silver">Food Hub</span></span>

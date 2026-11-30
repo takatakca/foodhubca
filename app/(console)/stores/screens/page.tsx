@@ -238,7 +238,7 @@ export default function PlatformScreensPage() {
   return (
     <div>
       <PageHeader title={t('Écrans des plateformes', 'Platform screens')}
-        subtitle={loaded && screens.length > 0 ? undefined : t('Tous les écrans de commandes DoorDash, Uber Eats et Skip de toutes les franchises, côte à côte. Ils tournent sur le serveur relais, branché et toujours allumé : plus de tablette qui perd le Wi-Fi. Vous vous connectez une seule fois, dans chaque écran — Food Hub ne voit et ne garde jamais vos mots de passe.', 'Every DoorDash, Uber Eats and Skip order screen of every franchise, side by side. They run on the relay host, wired and always on: no more tablet losing its Wi-Fi. You sign in once, inside each screen — Food Hub never sees or keeps your passwords.')}
+        subtitle={loaded && screens.length > 0 ? undefined : t('Consultez les écrans DoorDash, Uber Eats et Skip de vos cuisines. Ouvrez un écran pour vous connecter auprès de la plateforme.', 'View the DoorDash, Uber Eats and Skip screens for your kitchens. Open a screen to sign in with the platform.')}
         right={<div className="flex flex-wrap gap-2">
           <Button variant={ring ? 'primary' : 'outline'} onClick={toggleRing} icon={ring ? <Bell className="size-4" /> : <BellOff className="size-4" />}>
             {ring ? t('Sonne sur cet appareil', 'Rings on this device') : t('Sonner sur cet appareil', 'Ring on this device')}
@@ -247,6 +247,18 @@ export default function PlatformScreensPage() {
           {manage && <Button onClick={() => setEdit('new')} icon={<Plus className="size-4" />}>{t('Ajouter un écran', 'Add a screen')}</Button>}
         </div>} />
       <StoresTabs />
+      {manage && (
+        <details className="mb-3 rounded-lg border border-line px-4 py-2 text-sm text-ink">
+          <summary className="cursor-pointer py-1 font-semibold">{t('Retrouver le relais Windows', 'Find the Windows relay')}</summary>
+          <p className="my-2 text-ink-2">
+            {t('Sur le PC qui affiche les applis de restaurant, extrayez l’archive et double-cliquez sur ', 'On the PC that displays the restaurant apps, extract the ZIP and double-click ')}
+            <code>Find-Screens.cmd</code>. {t('L’outil indique le dossier de l’installation et le nombre d’écrans configurés.', 'The tool shows the installation folder and the number of configured screens.')}
+          </p>
+          <a className="inline-flex items-center gap-2 py-2 font-semibold text-brand underline underline-offset-4" href="/api/foodhub/screens/windows-locator" download>
+            <Download className="size-4" aria-hidden="true" />{t('Télécharger l’outil Windows (ZIP)', 'Download the Windows tool (ZIP)')}
+          </a>
+        </details>
+      )}
       {err && <Banner tone="stop" className="mb-3">{err}</Banner>}
       {loaded && !agent && manage && (
         <Banner tone="warn" className="mb-3">{t('Le serveur relais n’est pas encore branché : réglez FOODHUB_SCREENS_AGENT_TOKEN (24 caractères ou plus) sur Food Hub et sur le serveur relais. Guide : docs/PLATFORM_SCREENS.md.', 'The relay host is not connected yet: set FOODHUB_SCREENS_AGENT_TOKEN (24+ characters) on Food Hub and on the relay host. Guide: docs/PLATFORM_SCREENS.md.')}</Banner>

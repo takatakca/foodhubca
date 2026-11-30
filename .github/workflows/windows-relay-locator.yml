@@ -31,6 +31,8 @@ jobs:
       - run: npm ci
       - name: Test Windows PowerShell and the portable launcher
         shell: powershell
+        env:
+          FOODHUB_TEST_WINDOWS_LOCATOR: '1'
         run: |
           if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
             throw 'The locator must be tested with Windows PowerShell 5.1.'

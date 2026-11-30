@@ -4,6 +4,8 @@ Point d’entrée en production : [Magasins → Tablettes virtuelles](https://fo
 
 Le repérage du kit Windows sur le poste existant est décrit dans [le guide du PC](EXISTING_PC_RELAY.md). Le relais Android laisse la connexion officielle se terminer lorsqu’il reconnaît le passage vers un onglet d’authentification Chrome. À la fin, le signal reprend l’état observé de l’application marchande. Confirmer ensuite, sur le relais autorisé, la succursale, le retour dans l’application et le reçu de commande de la cuisine prévue.
 
+Dans la version en revue, ouvrir « Retrouver le relais Windows » sur le mur permet à un gestionnaire de télécharger les trois fichiers du kit. Le navigateur de test a obtenu l’archive en français et en anglais. Le serveur a retourné 403 au compte opérateur. Le [test Windows PowerShell 5.1](https://github.com/takatakca/foodhubca/actions/runs/46518810662) exerce le double-clic et le cas où Windows interdit l’exécution. L’installation du restaurant reste à observer sur son propre poste.
+
 — Codex · 2026-11-30
 
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire

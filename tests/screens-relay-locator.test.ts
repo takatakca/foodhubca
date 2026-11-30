@@ -168,7 +168,8 @@ describe.skipIf(!available && process.platform !== 'win32')('Read-only Windows r
   }), 30_000);
 });
 
-describe.skipIf(process.platform !== 'win32')('Portable Windows launcher', () => {
+// This smoke uses the native Task Scheduler. Opt in on the disposable Windows runner.
+describe.skipIf(process.env.FOODHUB_TEST_WINDOWS_LOCATOR !== '1')('Portable Windows launcher', () => {
   it('locates the merchant installation from the extracted kit and preserves policy errors', () => isolate((folder) => {
     const extracted = path.join(folder, 'Extracted Food Hub kit');
     const root = path.join(folder, 'Configured Food Hub screens');
@@ -188,6 +189,7 @@ describe.skipIf(process.platform !== 'win32')('Portable Windows launcher', () =>
     }
     const found = doubleClick('RemoteSigned');
     expect(found.status, found.stdout + found.stderr).toBe(0);
+    expect(found.stdout).toContain('found (all sources checked: True)');
     expect(found.stdout).toContain(root);
     expect(found.stdout).toContain('2 configured screens');
     expect(found.stdout + found.stderr).not.toContain(localOnly);

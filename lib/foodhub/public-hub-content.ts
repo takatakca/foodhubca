@@ -74,12 +74,12 @@ const STEPS: Record<Lang, Card[]> = {
   fr: [
     { title: 'Présentez votre restaurant', text: 'Indiquez vos coordonnées et les plateformes que vous souhaitez connecter.' },
     { title: 'Validez vos connexions', text: 'Avec notre équipe, confirmez les plateformes disponibles et associez chaque marque et succursale au bon établissement Clover.' },
-    { title: 'Vérifiez votre cuisine', text: 'Nous validons avec vous le trajet d’une commande jusqu’à la caisse et à l’écran de cuisine avant l’activation.' },
+    { title: 'Vérifiez votre cuisine', text: 'Avant l’activation, vérifiez avec nous la réception à la caisse, l’affichage en cuisine et le billet sur l’imprimante prévue. Gardez votre tablette de plateforme en service pendant cette vérification.' },
   ],
   en: [
     { title: 'Tell us about your restaurant', text: 'Share your contact details and the platforms you want to connect.' },
     { title: 'Confirm your connections', text: 'Work with us to confirm platform availability and match each brand and branch to the right Clover location.' },
-    { title: 'Verify your kitchen setup', text: 'We verify the order path to your register and kitchen screen with you before activation.' },
+    { title: 'Verify your kitchen setup', text: 'Before activation, check with us that the order reaches your register, appears on the kitchen display and prints at the intended printer. Keep your platform tablet in service during this check.' },
   ],
 };
 
@@ -124,7 +124,12 @@ const FAQ_CARDS: Record<Lang, Faq> = {
 
 const FAQ_APPROVAL: Record<Lang, Faq> = {
   fr: { q: 'Pourquoi une approbation avant la première commande ?', a: 'Pour éviter qu’une commande parte vers la mauvaise caisse. Notre équipe vérifie que chaque magasin de livraison est relié au bon établissement Clover avant d’ouvrir le flux.' },
-  en: { q: 'Why an approval before the first order?', a: 'So that no order ever goes to the wrong register. Our team checks that each delivery store is linked to the right Clover location before the flow is opened.' },
+  en: { q: 'Why an approval before the first order?', a: 'To route orders to the right register, our team checks that each delivery store is linked to the right Clover location before the flow is opened.' },
+};
+
+const VERIFY_KITCHEN: Record<Lang, Card> = {
+  fr: { title: 'Vérification en cuisine', text: 'Gardez la tablette de la plateforme en service. Une fois le jumelage approuvé et avant la mise en service, suivez avec notre équipe une commande autorisée de ce restaurant jusqu’à la caisse Clover et à l’écran de cuisine. Vérifiez le billet sur l’imprimante prévue.' },
+  en: { title: 'Kitchen check', text: 'Keep the platform tablet in service. Once the store mapping is approved and before going live, follow an authorized order for this restaurant to its Clover register and kitchen display. Check the paper ticket at the intended printer.' },
 };
 
 function integration(lang: Lang, p: { name: string; key: HubPlatform }): Pick<HubPageContent, 'eyebrow' | 'h1' | 'label' | 'platform'> {
@@ -252,11 +257,11 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
     fr: {
       ...integration('fr', { name: 'Uber Eats', key: 'uber' }),
       title: 'Intégration Uber Eats et Clover | TAKATAK Food Hub',
-      description: 'Recevez les commandes Uber Eats dans Clover : billet imprimé, menu publié, ruptures synchronisées et versements Uber Eats vérifiés.',
-      lead: 'Chaque commande Uber Eats est créée dans Clover avec le type de commande « Uber Eats », imprimée à la cuisine, puis enregistrée payée quand le livreur part.',
+      description: 'Reliez votre magasin Uber Eats à sa caisse Clover. Consultez les étapes de branchement et de vérification du billet en cuisine.',
+      lead: 'Après activation du magasin, Food Hub transmet les commandes Uber Eats à la caisse Clover associée et lui demande d’imprimer le billet de cuisine.',
       blocks: [
         { kind: 'cards', id: 'fonctions', title: 'Ce que fait l’intégration', cards: [
-          { title: 'Commandes', text: 'Alerte sonore, acceptation en un geste, commande créée dans Clover avec ses articles, modificateurs et notes, puis billet à l’imprimante de cuisine.' },
+          { title: 'Commandes', text: 'Alerte sonore, acceptation en un geste, commande créée dans Clover avec ses articles, modificateurs et notes, puis demande d’impression à Clover.' },
           { title: 'Paiement à la sortie', text: 'Au départ du livreur, la commande est enregistrée payée avec le mode de paiement « Uber Eats » : la fermeture de caisse est juste.' },
           { title: 'Menu', text: 'Votre menu maître est publié sur Uber Eats avec les heures, les jours fériés et, si vous le voulez, une majoration en % propre à Uber Eats.' },
           { title: 'Ruptures et pauses', text: 'Un article en rupture dans Clover est retiré d’Uber Eats ; un établissement se met en pause ou rouvre d’un clic, avec mode occupé et temps de préparation.' },
@@ -265,7 +270,7 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
         { kind: 'steps', id: 'brancher', title: 'Brancher Uber Eats', steps: [
           { title: 'Connexion Uber Eats', text: 'Dans TAKATAK Food Hub, le bouton de connexion Uber Eats ouvre la page de connexion d’Uber : vous autorisez l’accès avec votre compte marchand.' },
           { title: 'Choix des magasins', text: 'Vos magasins Uber Eats s’affichent ; pour chacun, choisissez la marque et l’établissement Clover.' },
-          { title: 'Approbation', text: 'Notre équipe vérifie le jumelage, puis les commandes Uber Eats arrivent dans Clover.' },
+          VERIFY_KITCHEN.fr,
         ] },
         { kind: 'links', id: 'autres', title: 'Autres intégrations', pages: ['doordash', 'skip', 'kitchen'] },
       ],
@@ -278,11 +283,11 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
     en: {
       ...integration('en', { name: 'Uber Eats', key: 'uber' }),
       title: 'Uber Eats Clover integration | TAKATAK Food Hub',
-      description: 'Get Uber Eats orders in Clover: kitchen ticket printed, menu published, sold-out items synced and Uber Eats payouts checked.',
-      lead: 'Each Uber Eats order is created in Clover with the “Uber Eats” order type, printed in the kitchen, then recorded as paid when the courier leaves.',
+      description: 'Connect your Uber Eats store to its Clover register. See how to set up the connection and check the ticket in the kitchen.',
+      lead: 'After your store is activated, Food Hub sends Uber Eats orders to the linked Clover register and asks Clover to print the kitchen ticket.',
       blocks: [
         { kind: 'cards', id: 'features', title: 'What the integration does', cards: [
-          { title: 'Orders', text: 'Sound alert, one-tap accept, order created in Clover with its items, modifiers and notes, then the ticket on the kitchen printer.' },
+          { title: 'Orders', text: 'Sound alert, one-tap accept, order created in Clover with its items, modifiers and notes, then a print request to Clover.' },
           { title: 'Paid at pickup', text: 'When the courier leaves, the order is recorded as paid with the “Uber Eats” tender, so your closeout is right.' },
           { title: 'Menu', text: 'Your master menu is published to Uber Eats with hours, holidays and, if you want, a % markup for Uber Eats only.' },
           { title: 'Sold out and pauses', text: 'An item out of stock in Clover comes off Uber Eats; a location pauses or reopens in one click, with busy mode and prep time.' },
@@ -291,7 +296,7 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
         { kind: 'steps', id: 'connect', title: 'Connect Uber Eats', steps: [
           { title: 'Uber Eats sign-in', text: 'In TAKATAK Food Hub, the Uber Eats connect button opens Uber’s sign-in page: you allow access with your merchant account.' },
           { title: 'Pick your stores', text: 'Your Uber Eats stores are listed; for each one, pick the brand and the Clover location.' },
-          { title: 'Approval', text: 'Our team checks the match, then Uber Eats orders flow into Clover.' },
+          VERIFY_KITCHEN.en,
         ] },
         { kind: 'links', id: 'more', title: 'Other integrations', pages: ['doordash', 'skip', 'kitchen'] },
       ],
@@ -307,11 +312,11 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
     fr: {
       ...integration('fr', { name: 'DoorDash', key: 'doordash' }),
       title: 'Intégration DoorDash et Clover | TAKATAK Food Hub',
-      description: 'Les commandes DoorDash arrivent dans Clover et à l’imprimante de cuisine. Menu maître, ruptures et versements DoorDash suivis au même endroit.',
-      lead: 'Fini la tablette DoorDash à surveiller à côté de la caisse : chaque commande DoorDash devient une commande Clover, avec son type « DoorDash » et son billet de cuisine.',
+      description: 'Reliez un magasin DoorDash à sa caisse Clover et vérifiez la réception en cuisine avant de changer votre façon de suivre les commandes.',
+      lead: 'Gardez votre tablette DoorDash en service pendant le branchement. Une fois le magasin activé, Food Hub transmet ses commandes à la caisse Clover associée.',
       blocks: [
         { kind: 'cards', id: 'fonctions', title: 'Ce que fait l’intégration', cards: [
-          { title: 'Commandes dans Clover', text: 'Articles, modificateurs, notes et allergies arrivent dans Clover avec le type de commande « DoorDash », et le billet sort à la cuisine.' },
+          { title: 'Commandes dans Clover', text: 'Articles, modificateurs, notes et allergies arrivent dans Clover avec le type de commande « DoorDash », et Food Hub demande à Clover d’imprimer le billet.' },
           { title: 'Menu lu par DoorDash', text: 'DoorDash lit votre menu maître dans TAKATAK Food Hub : prix, options, heures et une majoration en % propre à DoorDash si vous la voulez.' },
           { title: 'Ruptures', text: 'Un article en rupture dans Clover est retiré de DoorDash, puis remis en vente partout d’un clic.' },
           { title: 'Paiement et fermeture', text: 'À la sortie, la commande est enregistrée payée avec le mode de paiement « DoorDash » : chaque plateforme a sa ligne dans la fermeture de caisse.' },
@@ -320,24 +325,24 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
         { kind: 'steps', id: 'brancher', title: 'Brancher DoorDash', steps: [
           { title: 'Votre magasin DoorDash', text: 'Vous gardez votre propre compte marchand DoorDash. L’intégration est activée pour votre magasin avec DoorDash.' },
           { title: 'Jumelage', text: 'Dans TAKATAK Food Hub, le magasin DoorDash est relié à sa marque et à son établissement Clover.' },
-          { title: 'Approbation', text: 'Notre équipe vérifie le jumelage avant que la première commande DoorDash soit envoyée à votre caisse.' },
+          VERIFY_KITCHEN.fr,
         ] },
         { kind: 'links', id: 'autres', title: 'Autres intégrations', pages: ['uber', 'skip', 'kitchen'] },
       ],
       faq: [
         { q: 'Dois-je changer de compte DoorDash ?', a: 'Non. Vous gardez votre compte marchand DoorDash ; TAKATAK Food Hub s’y relie pour recevoir les commandes et fournir le menu.' },
-        { q: 'Les allergies sont-elles visibles à la cuisine ?', a: 'Oui. Les notes et les allergies sont imprimées sur le billet et affichées en rouge sur l’écran de cuisine.' },
-        { q: 'Que devient la tablette DoorDash ?', a: 'Les commandes DoorDash arrivent dans Clover, à l’imprimante et sur l’écran de cuisine, avec celles des autres plateformes : vous n’avez plus à surveiller une tablette à part pour les recevoir.' },
+        { q: 'Les allergies sont-elles visibles à la cuisine ?', a: 'Les notes et les allergies figurent dans le contenu du billet et apparaissent en rouge sur l’écran de cuisine.' },
+        { q: 'Que devient la tablette DoorDash ?', a: 'Continuez à surveiller la tablette DoorDash jusqu’à ce que votre équipe ait vérifié une commande de ce magasin à la bonne caisse, sur l’écran de cuisine et sur le billet papier. Gardez la tablette disponible si une commande manque.' },
       ],
     },
     en: {
       ...integration('en', { name: 'DoorDash', key: 'doordash' }),
       title: 'DoorDash Clover integration | TAKATAK Food Hub',
-      description: 'DoorDash orders land in Clover and on the kitchen printer. Master menu, sold-out items and DoorDash payouts tracked in one place.',
-      lead: 'No more DoorDash tablet to watch next to the register: each DoorDash order becomes a Clover order, with its “DoorDash” order type and its kitchen ticket.',
+      description: 'Connect a DoorDash store to its Clover register and verify kitchen delivery before changing how your team monitors orders.',
+      lead: 'Keep your DoorDash tablet in service during setup. Once the store is activated, Food Hub sends its orders to the linked Clover register.',
       blocks: [
         { kind: 'cards', id: 'features', title: 'What the integration does', cards: [
-          { title: 'Orders in Clover', text: 'Items, modifiers, notes and allergies reach Clover with the “DoorDash” order type, and the ticket prints in the kitchen.' },
+          { title: 'Orders in Clover', text: 'Items, modifiers, notes and allergies reach Clover with the “DoorDash” order type, and Food Hub asks Clover to print the ticket.' },
           { title: 'Menu read by DoorDash', text: 'DoorDash reads your master menu from TAKATAK Food Hub: prices, options, hours and a % markup for DoorDash only if you want one.' },
           { title: 'Sold out', text: 'An item out of stock in Clover comes off DoorDash, then goes back on sale everywhere in one click.' },
           { title: 'Paid and closed out', text: 'When it leaves, the order is recorded as paid with the “DoorDash” tender: each platform has its own line in your closeout.' },
@@ -346,14 +351,14 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
         { kind: 'steps', id: 'connect', title: 'Connect DoorDash', steps: [
           { title: 'Your DoorDash store', text: 'You keep your own DoorDash merchant account. The integration is turned on for your store with DoorDash.' },
           { title: 'Matching', text: 'In TAKATAK Food Hub, the DoorDash store is linked to its brand and its Clover location.' },
-          { title: 'Approval', text: 'Our team checks the match before the first DoorDash order is sent to your register.' },
+          VERIFY_KITCHEN.en,
         ] },
         { kind: 'links', id: 'more', title: 'Other integrations', pages: ['uber', 'skip', 'kitchen'] },
       ],
       faq: [
         { q: 'Do I need a new DoorDash account?', a: 'No. You keep your DoorDash merchant account; TAKATAK Food Hub links to it to receive orders and provide the menu.' },
-        { q: 'Does the kitchen see allergies?', a: 'Yes. Notes and allergies are printed on the ticket and shown in red on the kitchen screen.' },
-        { q: 'What about the DoorDash tablet?', a: 'DoorDash orders reach Clover, the printer and the kitchen display along with the other platforms, so you no longer watch a separate tablet to receive them.' },
+        { q: 'Does the kitchen see allergies?', a: 'Notes and allergies are included in the ticket and appear in red on the kitchen display.' },
+        { q: 'What about the DoorDash tablet?', a: 'Keep monitoring the DoorDash tablet until your team has verified an order for this store at the correct register, on the kitchen display and on the paper ticket. Keep the tablet available if an order is missing.' },
       ],
     },
   },
@@ -362,12 +367,12 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
     fr: {
       ...integration('fr', { name: 'SkipTheDishes', key: 'skip' }),
       title: 'Intégration SkipTheDishes et Clover | TAKATAK Food Hub',
-      description: 'Branchez SkipTheDishes à Clover : commandes créées et imprimées, acceptation automatique ou manuelle, menu et ruptures synchronisés.',
-      lead: 'Les commandes SkipTheDishes rejoignent celles des autres plateformes dans votre caisse Clover, avec le type de commande « SkipTheDishes » et le billet à la cuisine.',
+      description: 'Reliez votre magasin SkipTheDishes à Clover, choisissez son mode d’acceptation et vérifiez son billet en cuisine.',
+      lead: 'Après activation du magasin, Food Hub transmet les commandes SkipTheDishes à sa caisse Clover et lui demande d’imprimer le billet de cuisine.',
       blocks: [
         { kind: 'cards', id: 'fonctions', title: 'Ce que fait l’intégration', cards: [
           { title: 'Acceptation à votre façon', text: 'Pour chaque magasin, choisissez l’acceptation automatique ou un geste du personnel avant que la commande parte à la cuisine.' },
-          { title: 'Commandes dans Clover', text: 'Articles, options et notes arrivent dans Clover, montants au cent près, et le billet sort à l’imprimante de cuisine.' },
+          { title: 'Commandes dans Clover', text: 'Articles, options et notes arrivent dans Clover, montants au cent près, et Food Hub demande à Clover d’imprimer le billet.' },
           { title: 'Menu et heures', text: 'Le même menu maître que sur les autres plateformes, avec ses heures, ses jours fériés et une majoration propre à SkipTheDishes si vous la voulez.' },
           { title: 'Ruptures et pauses', text: 'Rupture dans Clover = article retiré ; pause ou réouverture d’un établissement sur toutes les plateformes en même temps.' },
           { title: 'Argent', text: 'Les versements SkipTheDishes sont comparés aux commandes, et la commande sortie est enregistrée payée avec son propre mode de paiement.' },
@@ -375,7 +380,7 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
         { kind: 'steps', id: 'brancher', title: 'Brancher SkipTheDishes', steps: [
           { title: 'Votre compte SkipTheDishes', text: 'Vous gardez votre compte de restaurant SkipTheDishes ; l’intégration est reliée à vos magasins.' },
           { title: 'Jumelage et mode d’acceptation', text: 'Chaque magasin est relié à sa marque et à son établissement Clover, en acceptation automatique ou manuelle.' },
-          { title: 'Approbation', text: 'Notre équipe vérifie le tout, puis les commandes arrivent dans Clover.' },
+          VERIFY_KITCHEN.fr,
         ] },
         { kind: 'links', id: 'autres', title: 'Autres intégrations', pages: ['uber', 'doordash', 'kitchen'] },
       ],
@@ -388,12 +393,12 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
     en: {
       ...integration('en', { name: 'SkipTheDishes', key: 'skip' }),
       title: 'SkipTheDishes Clover integration | TAKATAK Food Hub',
-      description: 'Connect SkipTheDishes to Clover: orders created and printed, automatic or manual accept, menu and sold-out items kept in sync.',
-      lead: 'SkipTheDishes orders join the other platforms in your Clover register, with the “SkipTheDishes” order type and the ticket in the kitchen.',
+      description: 'Connect your SkipTheDishes store to Clover, choose how orders are accepted and check its ticket in the kitchen.',
+      lead: 'After your store is activated, Food Hub sends SkipTheDishes orders to its Clover register and asks Clover to print the kitchen ticket.',
       blocks: [
         { kind: 'cards', id: 'features', title: 'What the integration does', cards: [
           { title: 'Accept your way', text: 'For each store, pick automatic accept or a tap from your staff before the order goes to the kitchen.' },
-          { title: 'Orders in Clover', text: 'Items, options and notes reach Clover, amounts to the cent, and the ticket prints on the kitchen printer.' },
+          { title: 'Orders in Clover', text: 'Items, options and notes reach Clover, amounts to the cent, and Food Hub asks Clover to print the ticket.' },
           { title: 'Menu and hours', text: 'The same master menu as the other platforms, with its hours, holidays and a markup for SkipTheDishes only if you want one.' },
           { title: 'Sold out and pauses', text: 'Out of stock in Clover = item off; pause or reopen a location on every platform at once.' },
           { title: 'Money', text: 'SkipTheDishes payments are checked against your orders, and the order is recorded as paid with its own tender when it leaves.' },
@@ -401,7 +406,7 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
         { kind: 'steps', id: 'connect', title: 'Connect SkipTheDishes', steps: [
           { title: 'Your SkipTheDishes account', text: 'You keep your SkipTheDishes restaurant account; the integration is linked to your stores.' },
           { title: 'Matching and accept mode', text: 'Each store is linked to its brand and its Clover location, with automatic or manual accept.' },
-          { title: 'Approval', text: 'Our team checks everything, then orders flow into Clover.' },
+          VERIFY_KITCHEN.en,
         ] },
         { kind: 'links', id: 'more', title: 'Other integrations', pages: ['uber', 'doordash', 'kitchen'] },
       ],
@@ -424,10 +429,10 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
       blocks: [
         { kind: 'cards', id: 'ecran', title: 'Ce que voit la cuisine', cards: [
           { title: 'À préparer, prêtes, en route', text: 'Les commandes avancent de colonne en colonne, avec le livreur annoncé quand il arrive.' },
-          { title: 'Allergies en rouge', text: 'Les notes et les allergies ressortent en rouge à l’écran et sont imprimées sur le billet.' },
+          { title: 'Allergies en rouge', text: 'Les notes et les allergies ressortent en rouge à l’écran et figurent dans le contenu du billet.' },
           { title: 'Minuteries', text: 'Chaque commande affiche son temps écoulé, pour savoir laquelle passer en premier.' },
           { title: 'Alerte sonore', text: 'Chaque nouvelle commande s’annonce par une alerte sonore.' },
-          { title: 'Billet Clover', text: 'Le billet s’imprime sur l’imprimante de commandes Clover, avec les notes du client.' },
+          { title: 'Billet Clover', text: 'Food Hub demande à Clover d’imprimer le billet avec les notes du client.' },
           { title: 'Tablette verrouillée', text: 'La tablette de cuisine s’ouvre avec un NIP, sans le mot de passe du propriétaire.' },
         ] },
         { kind: 'text', id: 'materiel', title: 'Le matériel', paragraphs: [
@@ -437,7 +442,7 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
       ],
       faq: [
         { q: 'Faut-il acheter un écran spécial ?', a: 'Non. L’écran de cuisine s’ouvre dans un navigateur, sur une tablette ou un écran que vous avez déjà.' },
-        { q: 'L’écran remplace-t-il l’imprimante ?', a: 'Non, il la complète : le billet s’imprime toujours sur l’imprimante de commandes Clover.' },
+        { q: 'L’écran remplace-t-il l’imprimante ?', a: 'L’écran affiche la commande. Vérifiez séparément le billet papier sur l’imprimante de la cuisine qui prépare la commande.' },
         { q: 'Les commandes de toutes les plateformes sont-elles sur le même écran ?', a: 'Oui. Les commandes Uber Eats, DoorDash et SkipTheDishes s’affichent sur le même écran de cuisine, dans les mêmes colonnes.' },
       ],
     },
@@ -451,10 +456,10 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
       blocks: [
         { kind: 'cards', id: 'screen', title: 'What the kitchen sees', cards: [
           { title: 'To cook, ready, on the way', text: 'Orders move from column to column, with the courier shown when they arrive.' },
-          { title: 'Allergies in red', text: 'Notes and allergies stand out in red on screen and are printed on the ticket.' },
+          { title: 'Allergies in red', text: 'Notes and allergies stand out in red on screen and are included in the ticket.' },
           { title: 'Timers', text: 'Each order shows its elapsed time, so you know which one goes first.' },
           { title: 'Sound alert', text: 'Each new order announces itself with a sound alert.' },
-          { title: 'Clover ticket', text: 'The ticket prints on the Clover order printer, with the customer’s notes.' },
+          { title: 'Clover ticket', text: 'Food Hub asks Clover to print the ticket with the customer’s notes.' },
           { title: 'Locked tablet', text: 'The kitchen tablet opens with a PIN, without the owner’s password.' },
         ] },
         { kind: 'text', id: 'hardware', title: 'Hardware', paragraphs: [
@@ -464,7 +469,7 @@ export const HUB_CONTENT: Record<HubPageKey, Record<Lang, HubPageContent>> = {
       ],
       faq: [
         { q: 'Do I need special hardware?', a: 'No. The kitchen display opens in a web browser, on a tablet or a screen you already have.' },
-        { q: 'Does the display replace the printer?', a: 'No, it adds to it: the ticket still prints on the Clover order printer.' },
+        { q: 'Does the display replace the printer?', a: 'The display shows the order. Check the paper ticket separately at the printer in the kitchen preparing the order.' },
         { q: 'Are orders from every platform on the same screen?', a: 'Yes. Uber Eats, DoorDash and SkipTheDishes orders show on the same kitchen display, in the same columns.' },
       ],
     },

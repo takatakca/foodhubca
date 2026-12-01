@@ -68,6 +68,7 @@ function Get-ObservedMerchant {
     Add-Type -AssemblyName System.Net.Http
     $handler = New-Object System.Net.Http.HttpClientHandler
     $handler.UseProxy = $false
+    $handler.UseCookies = $false
     $handler.AllowAutoRedirect = $false
     $client = New-Object System.Net.Http.HttpClient($handler)
     $client.Timeout = [TimeSpan]::FromSeconds(2)
@@ -195,11 +196,15 @@ function Get-InstalledScreenEvidence {
       if ($null -eq $listeners) { $listeners = Get-LoopbackListeners }
       $listener = $listeners[$screen.port]
     }
-    if ($null -ne $listener -and $listener.OwningProcess -eq $browsers[0].ProcessId) {
+    if ($null -ne $listener -and $listener.OwningProcess -eq $browsers[0].ProcessId -and $null -ne (Get-Prop $listener 'CreationTime')) {
       $observedAt = [DateTime]::UtcNow.ToString('o')
       $observed = Get-ObservedMerchant $screen.port
-      if ($observed) { $observations[$screen.id] = $listener }
-      else { $observedAt = $null }
+      if ($observed -is [string]) { $observations[$screen.id] = $listener }
+      else {
+        # Windows PowerShell 5.1 serializes an empty pipeline as {} inside an ordered dictionary.
+        $observed = $null
+        $observedAt = $null
+      }
     }
     [ordered]@{
       id = $screen.id; installedPlatform = $screen.platform; observedPlatform = $observed; observedAt = $observedAt
@@ -213,7 +218,7 @@ function Get-InstalledScreenEvidence {
       $before = $observations[$row.id]
       if ($null -eq $before) { continue }
       $current = $after[[int]$before.LocalPort]
-      if ($null -eq $current -or $current.OwningProcess -ne $before.OwningProcess -or $current.CreationTime -ne $before.CreationTime) {
+      if ($null -eq $current -or $current.OwningProcess -ne $before.OwningProcess -or (Get-Prop $current 'CreationTime') -ne $before.CreationTime) {
         $row.observedPlatform = $null
         $row.observedAt = $null
       }

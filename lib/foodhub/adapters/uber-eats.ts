@@ -1,6 +1,7 @@
 // Uber Eats direct adapter (Marketplace APIs).
 // Spec: https://developer.uber.com/docs/eats  — access requires Uber approval of the app's scopes.
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { callApi, fromCents, result, safeEqual, stripSlash, timedFetch } from '../config';
 import { uberCourierDetails } from '../courier';
 import { toUberHolidayHours, toUberMenu } from '../menu/translate';
@@ -412,12 +413,14 @@ export async function fetchUberStoreDetails(storeId: string): Promise<{ ok: bool
   }
 }
 
-/**
- * Every page of GET /v1/eats/stores ({stores[], next_key}; limit / start_key), with a merchant token (provisioning)
- * or the app token (discovery). Stops after 40 pages (2,000 stores) so a looping next_key cannot hang a request.
- */
+export class IncompleteUberStoreListError extends Error {
+  constructor(reason: string) { super(`The Uber store list is incomplete. ${reason}`); }
+}
+
+/** Return the full inventory for either a merchant connection or app discovery. */
 export async function listUberStorePages(get: (url: string) => Promise<Response>): Promise<any[]> {
-  const out: any[] = [];
+  const stores = new Map<string, any>();
+  const cursors = new Set<string>();
   let key = '';
   for (let page = 0; page < 40; page++) {
     const res = await get(`${base()}/v1/eats/stores?limit=50${key ? `&start_key=${encodeURIComponent(key)}` : ''}`);
@@ -425,13 +428,29 @@ export async function listUberStorePages(get: (url: string) => Promise<Response>
       const why = await res.json().then((j: any) => String(j?.message ?? j?.error_description ?? j?.error ?? '')).catch(() => '');
       throw new Error(`Uber store list failed (HTTP ${res.status}${why ? `: ${why.slice(0, 160)}` : ''}).`);
     }
-    const json = await res.json();
-    out.push(...(Array.isArray(json?.stores) ? json.stores : Array.isArray(json?.data) ? json.data : []));
-    const next = json?.next_key ? String(json.next_key) : '';
-    if (!next || next === key) break;
+    const json = await res.json().catch(() => null);
+    const rows = json?.stores ?? json?.data;
+    if (!Array.isArray(rows)) throw new IncompleteUberStoreListError('Uber returned an unreadable store page.');
+    for (const row of rows) {
+      const id = row?.store_id ?? row?.id;
+      if (typeof id !== 'string' || !id.trim() || id !== id.trim()) {
+        throw new IncompleteUberStoreListError('A store has no usable identifier.');
+      }
+      // Overlapping pages can repeat a row. Conflicting details would make the owner choose a kitchen on uncertain data.
+      if (stores.has(id) && !isDeepStrictEqual(stores.get(id), row)) {
+        throw new IncompleteUberStoreListError('Uber returned different details for the same store.');
+      }
+      stores.set(id, row);
+    }
+    const next = json.next_key;
+    if (next == null || next === '') return [...stores.values()];
+    if (typeof next !== 'string' || !next.trim() || cursors.has(next)) {
+      throw new IncompleteUberStoreListError('Uber returned an invalid or repeated page token.');
+    }
+    cursors.add(next);
     key = next;
   }
-  return out;
+  throw new IncompleteUberStoreListError('More stores remain after the 40-page limit.');
 }
 
 /** Lists stores provisioned to this app — used for one-click store discovery. */

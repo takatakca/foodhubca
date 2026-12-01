@@ -157,6 +157,20 @@ describe('scope of merchant inventory route results', () => {
     expect((await save({ channel: 'uber_eats', channelStoreId, brandName: 'PPP Pizzeria', locationCode })).status).toBe(200);
   }
 
+  it('reports interrupted provider discovery without listing stores or changing saved kitchen assignments', async () => {
+    await linkStore('linked-store', 'SAINT_LEONARD');
+    const before = await getRepo().listStores('uber_eats');
+    const readiness = uber.uberEatsAdapter.readiness();
+    vi.spyOn(uber.uberEatsAdapter, 'readiness').mockReturnValue({ ...readiness, canSend: true });
+    vi.spyOn(uber, 'discoverUberStores').mockRejectedValue(new uber.IncompleteUberStoreListError('Uber repeated a page.'));
+    const response = await discover(inventoryRequest('discover'), ctx);
+    expect(response.status).toBe(502);
+    const body = await response.json();
+    expect(body).toMatchObject({ ok: false, code: 'incomplete_uber_store_list' });
+    expect(body).not.toHaveProperty('stores');
+    expect(await getRepo().listStores('uber_eats')).toEqual(before);
+  });
+
   it('shows known stores only at the recorded kitchen and hides conflicting mappings from single-kitchen managers', async () => {
     const [conflicting] = KNOWN_UBER_KITCHENS.keys();
     await linkStore(conflicting, 'NDG_6284');

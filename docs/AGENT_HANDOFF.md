@@ -1,3 +1,11 @@
+## 2026-12-01 — Découverte des magasins Uber
+
+Une liste complète peut ne contenir aucun magasin. Lorsque le format de réponse, les données de magasin ou la pagination empêchent de terminer la lecture, le tableau de correspondance invite à relancer la découverte. La connexion marchande demande une nouvelle session avant de permettre le choix des cuisines. Deux pages qui contiennent une ligne identique ne l’affichent qu’une fois.
+
+Les 47 tests ciblés couvrent entre autres une reprise de connexion après une réponse incomplète et la conservation du magasin déjà lié. Le changement porte sur la lecture de l’inventaire et son affichage. Le retour à la version précédente utilise les mêmes données et le même schéma. Après revue et publication par le propriétaire, il restera à comparer les identifiants marchands autorisés aux cuisines, puis à suivre une commande jusqu’au reçu de cuisine.
+
+— signé : Codex @ cloud · 2026-12-01
+
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 
 Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.

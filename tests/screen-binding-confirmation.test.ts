@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PATCH } from '../app/api/foodhub/screens/[id]/route';
+import { PATCH, POST as screenCommand } from '../app/api/foodhub/screens/[id]/route';
+import { GET as listScreens } from '../app/api/foodhub/screens/route';
 import { GET as entryOptions, POST as enter } from '../app/api/foodhub/screens/[id]/entry/route';
 import { hashPassword } from '../lib/foodhub/auth';
 import { getRepo } from '../lib/foodhub/repo';
@@ -70,6 +71,62 @@ describe('confirming the new restaurant assigned to a screen', () => {
     const observedAt = new Date(Date.parse(confirmed.bindingConfirmedAt) + 1);
     await recordHeartbeat({ screens: [report] }, observedAt);
     expect(await getScreen(id)).toMatchObject({ lastSeenAt: observedAt.toISOString(), waitingSince: observedAt.toISOString(), titleCount: mode === 'android' ? 7 : 3 });
+  });
+
+  it('keeps the pending restaurant window and its controls available only to the verifying manager', async () => {
+    await getRepo().saveUser({ username: 'prep', name: 'Kitchen shift', role: 'operator', locations: ['FIRST'],
+      passwordHash: hashPassword(password), active: true });
+    const list = async (username: string) => {
+      const response = await listScreens(req('GET', undefined, username), undefined);
+      expect(response.status).toBe(200);
+      return (await response.json()).screens[0];
+    };
+    const url = (await list('owner')).viewUrl;
+    expect((await list('prep')).viewUrl).toBe(url);
+    const revision = await move();
+    expect(await list('prep')).toMatchObject({ status: 'binding_unverified', viewUrl: '', command: null });
+    expect((await list('owner')).viewUrl).toBe(url);
+    for (const action of ['open', 'reload']) {
+      const denied = await screenCommand(req('POST', { action }, 'prep'), context());
+      expect(denied.status).toBe(403);
+      expect(await denied.text()).not.toContain(url);
+    }
+    expect((await getScreen(id))?.command).toBeNull();
+    expect((await screenCommand(req('POST', { action: 'reload' }), context())).status).toBe(200);
+    expect((await confirm(revision)).status).toBe(200);
+    expect((await list('prep')).viewUrl).toBe(url);
+  });
+
+  it('rechecks control of the window when a transfer races a kitchen operator’s reload', async () => {
+    await getRepo().saveUser({ username: 'prep', name: 'Kitchen shift', role: 'operator', locations: ['FIRST'],
+      passwordHash: hashPassword(password), active: true });
+    const repo = getRepo();
+    const replace = repo.replaceDocIfVersion.bind(repo);
+    let moved = false;
+    vi.spyOn(repo, 'replaceDocIfVersion').mockImplementation(async (collection, doc, version) => {
+      if (!moved && collection === SCREENS && doc.id === id) {
+        moved = true;
+        await updateScreen(id, { storeIds: ['replacement'] }, actor);
+      }
+      return replace(collection, doc, version);
+    });
+    const response = await screenCommand(req('POST', { action: 'reload' }, 'prep'), context());
+    expect(response.status).toBe(404);
+    expect(await getScreen(id)).toMatchObject({ bindingConfirmationId: expect.any(String), command: null });
+  });
+
+  it('requires a fresh restaurant check when the live window changes after confirmation', async () => {
+    const revision = await move();
+    expect((await confirm(revision)).status).toBe(200);
+    const url = 'https://relay.example.test/s02/';
+    expect((await patch({ viewUrl: url })).status).toBe(200);
+    const newBinding = await getScreen(id);
+    expect(newBinding).toMatchObject({ ...neutral, bindingConfirmedAt: null, viewUrl: url });
+    expect(newBinding?.bindingRevision).toBeTruthy();
+    expect(newBinding?.bindingRevision).not.toBe(revision);
+    expect((await confirm(revision)).status).toBe(409);
+    expect((await patch({ viewUrl: url })).status).toBe(200);
+    expect((await getScreen(id))?.bindingConfirmationId).toBe(newBinding?.bindingRevision);
   });
 
   it('rotates the confirmation on subsequent moves and provider changes without accepting the previous manager’s decision', async () => {

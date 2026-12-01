@@ -1,3 +1,9 @@
+## Destination d’un magasin ajouté manuellement
+
+Dans Magasins → Branchements, « Ajouter un magasin » demande la marque et la cuisine. Un ancien brouillon conserve le numéro de magasin et redemande la destination. Pour modifier une liaison existante, ouvrir sa ligne avec « Modifier ». Un conflit à la création garde le brouillon et la liaison en place. Les scénarios Chromium et API utilisent des magasins fictifs. La validation de la boutique dans son portail et du ticket dans la cuisine reste suivie sur [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-12-01
+
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 
 Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.

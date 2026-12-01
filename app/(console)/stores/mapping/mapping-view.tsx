@@ -23,7 +23,7 @@ import { useI18n } from '@/lib/i18n/client';
 import { countEn, countFr, enWord, frWord } from '@/lib/ui/count-label';
 import type { ChannelStore } from '@/lib/foodhub/types';
 
-type Form = { id?: string; channel: string; channelStoreId: string; brandName: string; locationCode: string; cloverMerchantId: string; destinationCloverLocation?: string; autoAccept: boolean; doNotTouch: boolean; platformStoreId?: string; menuLocked?: boolean; menuLockedReason?: string };
+type Form = { id?: string; explicitDestination?: true; channel: string; channelStoreId: string; brandName: string; locationCode: string; cloverMerchantId: string; destinationCloverLocation?: string; autoAccept: boolean; doNotTouch: boolean; platformStoreId?: string; menuLocked?: boolean; menuLockedReason?: string };
 /** Whether Food Hub may change this store's menu (menu/lock.ts): built-in and environment locks cannot be lifted here. */
 type MenuLock = { locked: boolean; source?: 'built_in' | 'env' | 'store'; reason?: string; reasonFr?: string };
 type StoreRow = ChannelStore & { menuLock?: MenuLock };
@@ -78,7 +78,7 @@ export function MappingView() {
       .catch((e) => toast.error(e.message));
   }, [params, toast]);
 
-  const blank = (): Form => ({ channel: 'uber_eats', channelStoreId: '', brandName: brands[0] ?? '', locationCode: locations[0]?.code ?? '', cloverMerchantId: '', autoAccept: true, doNotTouch: false });
+  const blank = (): Form => ({ channel: 'uber_eats', channelStoreId: '', explicitDestination: true, brandName: '', locationCode: '', cloverMerchantId: '', autoAccept: true, doNotTouch: false });
 
   /**
    * Disconnect without an "are you sure?": the row goes away at once with 6 s to take it back, and the store is only
@@ -378,11 +378,19 @@ function StoreLinkForm({ draftId, initial, sourceLocation, lock, onClose, onSave
   const { viewer, locations, brands } = useViewer();
   const toast = useToast();
   const draft = useFormDraft<Form>(draftId, viewer.username, initial);
-  const form = draft.value;
+  // Older creation drafts saved the first catalog entries even when nobody chose them.
+  const creating = !initial.id;
+  const form: Form = creating && !draft.value.explicitDestination
+    ? { ...draft.value, explicitDestination: true, brandName: '', locationCode: '', cloverMerchantId: '', destinationCloverLocation: undefined }
+    : draft.value;
   const setForm = draft.set;
   const movingUber = form.channel === 'uber_eats' && Boolean(sourceLocation) && form.locationCode !== sourceLocation;
   // Require a choice for the destination kitchen, including when restoring an older draft.
   const cloverMerchantId = movingUber && form.destinationCloverLocation !== form.locationCode ? '' : form.cloverMerchantId;
+  const validDestination = creating
+    ? brands.includes(form.brandName) && locations.some((l) => l.code === form.locationCode)
+    : Boolean(form.brandName && form.locationCode);
+  const canSave = Boolean(form.channelStoreId.trim()) && validDestination && (!movingUber || Boolean(cloverMerchantId.trim()));
   const [saving, setSaving] = useState(false);
   const checkPrice = useExtraBrandPriceConfirm();
   // Built-in / environment locks are shown, never offered as a switch (the server refuses to lift them anyway).
@@ -403,7 +411,10 @@ function StoreLinkForm({ draftId, initial, sourceLocation, lock, onClose, onSave
 
   function changeKitchen(locationCode: string) {
     const next = { ...form, locationCode };
-    if (sourceLocation && form.channel === 'uber_eats') {
+    if (creating) {
+      next.cloverMerchantId = '';
+      next.destinationCloverLocation = undefined;
+    } else if (sourceLocation && form.channel === 'uber_eats') {
       next.cloverMerchantId = locationCode === sourceLocation ? initial.cloverMerchantId : '';
       next.destinationCloverLocation = undefined;
     }
@@ -411,10 +422,11 @@ function StoreLinkForm({ draftId, initial, sourceLocation, lock, onClose, onSave
   }
 
   async function save() {
+    if (!canSave) return;
     if (!(await checkPrice({ brandName: form.brandName, channel: form.channel, merchantId: cloverMerchantId, storeId: form.id }))) return;
     setSaving(true);
     const payload = {
-      id: initial.id, channel: form.channel, channelStoreId: form.channelStoreId, brandName: form.brandName,
+      id: initial.id, createOnly: creating || undefined, channel: form.channel, channelStoreId: form.channelStoreId, brandName: form.brandName,
       locationCode: form.locationCode, cloverMerchantId, autoAccept: form.autoAccept, doNotTouch: form.doNotTouch,
       platformStoreId: form.platformStoreId, menuLocked: fixedLock ? undefined : form.menuLocked, menuLockedReason: form.menuLockedReason,
     };
@@ -424,18 +436,18 @@ function StoreLinkForm({ draftId, initial, sourceLocation, lock, onClose, onSave
 
   return (
     <Modal title={form.id ? t('Modifier le branchement', 'Edit the connection') : t('Brancher un magasin', 'Connect a store')} onClose={close}
-      footer={<><Button variant="ghost" size="lg" onClick={close}>{t('Annuler', 'Cancel')}</Button><Button size="lg" loading={saving} disabled={!form.channelStoreId.trim() || !form.brandName || !form.locationCode || (movingUber && !cloverMerchantId.trim())} onClick={save}>{t('Enregistrer', 'Save')}</Button></>}>
+      footer={<><Button variant="ghost" size="lg" onClick={close}>{t('Annuler', 'Cancel')}</Button><Button size="lg" loading={saving} disabled={!canSave} onClick={save}>{t('Enregistrer', 'Save')}</Button></>}>
       <FormDraftNote restored={draft.restored} onDiscard={draft.discard} />
       <div className="space-y-4">
         <Field label={t('Plateforme', 'Platform')}><Select value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })} disabled={Boolean(form.id)}>{[['uber_eats', 'Uber Eats'], ['doordash', 'DoorDash'], ['skip', 'SkipTheDishes'], ['tgtg', 'Too Good To Go']].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></Field>
         <Field label={t('Identifiant du magasin', 'Store id')} hint={ID_HINT[form.channel]}><Input value={form.channelStoreId} onChange={(e) => setForm({ ...form, channelStoreId: e.target.value })} className="font-mono" /></Field>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label={t('Marque', 'Brand')}><Select value={form.brandName} onChange={(e) => setForm({ ...form, brandName: e.target.value })}>{brands.map((b) => <option key={b}>{b}</option>)}</Select></Field>
-          <Field label={t('Cuisine', 'Kitchen')}><Select value={form.locationCode} onChange={(e) => changeKitchen(e.target.value)}>{locations.map((l) => <option key={l.code} value={l.code}>{shortLoc(l.name)}</option>)}</Select></Field>
+          <Field label={t('Marque', 'Brand')}><Select required value={form.brandName} onChange={(e) => setForm({ ...form, brandName: e.target.value })}><option value="">{t('Choisir la marque', 'Choose the brand')}</option>{brands.map((b) => <option key={b}>{b}</option>)}</Select></Field>
+          <Field label={t('Cuisine', 'Kitchen')}><Select required value={form.locationCode} onChange={(e) => changeKitchen(e.target.value)}><option value="">{t('Choisir la cuisine', 'Choose the kitchen')}</option>{locations.map((l) => <option key={l.code} value={l.code}>{shortLoc(l.name)}</option>)}</Select></Field>
         </div>
         <Field label={movingUber ? t('Marchand Clover de destination (requis)', 'Destination Clover merchant (required)') : t('Marchand Clover (optionnel)', 'Clover merchant (optional)')}
           hint={movingUber ? t('Vérifiez la caisse de cette cuisine dans le tableau de bord Clover et saisissez son identifiant marchand.', 'Check this kitchen’s register in the Clover dashboard and enter its merchant ID.') : t('Vide = la caisse Clover par défaut. Les ruptures venues de Clover suivent ce marchand ; une cuisine n’en reçoit que si tous ses magasins suivent le même marchand. Sinon le code de lettres et de chiffres dans l’adresse du tableau de bord Clover (clover.com/home/m/…), pas le numéro de marchand du terminal de paiement.', 'Empty = the default Clover register. 86s coming from Clover follow this merchant; a location only gets them when all its stores follow the same merchant. Otherwise the code of letters and digits in the Clover dashboard address (clover.com/home/m/…), not the payment terminal’s merchant number.')}>
-          <Input value={cloverMerchantId} required={movingUber} onChange={(e) => setForm({ ...form, cloverMerchantId: e.target.value, destinationCloverLocation: form.locationCode })} className="font-mono" />
+          <Input value={cloverMerchantId} disabled={creating && !form.locationCode} required={movingUber} onChange={(e) => setForm({ ...form, cloverMerchantId: e.target.value, destinationCloverLocation: form.locationCode })} className="font-mono" />
         </Field>
         <Hint id="mapping.autoaccept"><Switch checked={form.autoAccept} onChange={(v) => setForm({ ...form, autoAccept: v })} label={t('Accepter automatiquement', 'Accept automatically')} description={t('Seulement si Clover a bien reçu la commande. La cuisine doit quand même appuyer sur « Vu ».', 'Only when Clover received the order. The kitchen still taps “Seen”.')} /></Hint>
         <Field label={t('Numéro du magasin chez la plateforme (optionnel)', 'Platform store number (optional)')} hint={t('Ex. le numéro de magasin DoorDash (différent du merchant_supplied_id). Sert à reconnaître le magasin, p. ex. pour le verrou du menu.', 'E.g. the DoorDash store number (not the merchant_supplied_id). Used to recognise the store, e.g. for the menu lock.')}><Input value={form.platformStoreId ?? ''} onChange={(e) => setForm({ ...form, platformStoreId: e.target.value })} className="font-mono" inputMode="numeric" /></Field>

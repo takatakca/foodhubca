@@ -1,3 +1,4 @@
+- 2026-12-01 | Codex @ cloud | fix/explicit-new-store-destination | active | sécuriser le choix manuel de cuisine et la création de la liaison | exercer les brouillons et les doubles créations. — signé : Codex @ cloud
 - 2026-11-30 | Codex @ cloud | feat/public-merchant-launch → #275 | en revue | actualiser les demandes propriétaire et indiquer si les courriels sont configurés | vérifier le suivi sur l’aperçu hébergé protégé. — signé : Codex @ cloud
 - 2026-11-30 | Codex @ cloud | feat/public-merchant-launch → #275 | en revue | consignes de réception par restaurant et visibilité du focus clavier sur les tarifs | vérifier l’aperçu hébergé puis la version publiée
 - 2026-11-30 | Codex @ cloud | feat/public-merchant-launch → #275 | en revue | conserver une seule demande après la perte d’une réponse du formulaire | vérifier la reprise avec deux serveurs, PostgreSQL et une boîte SMTP isolée. — signé : Codex @ cloud

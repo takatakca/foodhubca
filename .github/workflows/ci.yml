@@ -130,6 +130,10 @@ jobs:
             sleep 1
           done
           echo "PostgREST did not come up"; docker logs postgrest; exit 1
+      - name: Verify concurrent reconciliation writes on Postgres
+        run: |
+          test -n "$FOODHUB_CRASH_POSTGREST_URL"
+          npm test -- tests/recon-case-document-concurrency.test.mjs
       - name: Crash replay check (npm run verify:crash)
         run: npm run verify:crash
       - name: PostgREST log

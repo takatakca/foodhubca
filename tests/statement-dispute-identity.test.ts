@@ -43,6 +43,46 @@ describe('statement-only disputes keep the movement and the operator history tog
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
+  it.each([true, false])('keeps the unverified storefront out of the eastern payout regardless of arrival order (order first: %s)', async (orderFirst) => {
+    if (orderFirst) await order('SHARED', 'east');
+    await statement('two.csv', movement('east'), movement('west'));
+    if (!orderFirst) {
+      expect((await refresh()).opened).toBe(2);
+      await order('SHARED', 'east');
+    }
+    const r = await reconcile(range);
+    expect(r.orders).toMatchObject([{ ref: 'SHARED', lines: 1, actual: 17.24 }]);
+    expect(r.unmatched).toMatchObject([{ storeRef: 'west', net: 17.24 }]);
+    await syncCases(r, actor);
+    expect((await unknown()).filter(c => c.status === 'open')).toMatchObject([{ storeRef: 'west', amount: 17.24 }]);
+  });
+
+  it('retains verified aliases, same-store refunds and unassigned fees when a third, unverified store shares a reference', async () => {
+    await order('SHARED', 'east');
+    await getRepo().upsertStore({ channel: 'doordash', channelStoreId: 'east', brandName: 'Fixture', locationCode: 'east',
+      cloverMerchantId: null, online: true, autoAccept: false, meta: { platformStoreId: 'merchant-east' } });
+    await statement('movements.csv', movement('east'), movement('merchant-east', 'SHARED', '', -3), movement('west'),
+      [day, '2026-11-27', 'west', 'Fee', '', '', 'Tablet fee', 0, -2, 'PO-1'].join(','),
+      [day, '2026-11-27', 'west', 'Ads', 'SHARED', '', 'Ads', 0, -4, 'PO-1'].join(','));
+    const report = await reconcile(range);
+    expect(report.orders).toMatchObject([{ lines: 2, refunds: -3, actual: 14.24 }]);
+    expect(report.unmatched).toMatchObject([{ storeRef: 'west', net: 17.24 }]);
+    expect(report.other).toHaveLength(2);
+    expect(report.other.map(l => [l.kind, l.storeRef, l.net])).toEqual(expect.arrayContaining([['fee', 'west', -2], ['ads', 'west', -4]]));
+  });
+
+  it('keeps two unconfirmed store references for review, while retaining a separate uncontested full reference', async () => {
+    await order('SHARED', 'east');
+    await order('OTHER', 'east');
+    await statement('two.csv', movement('unknown-a'), movement('unknown-b'), movement('unknown-a', 'OTHER'));
+    const r = await reconcile(range);
+    expect(r.orders).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ref: 'SHARED', actual: null, status: 'review' }),
+      expect.objectContaining({ ref: 'OTHER', actual: 17.24, lines: 1 }),
+    ]));
+    expect(r.unmatched).toHaveLength(2);
+  });
+
   it('keeps identical short codes, dates and amounts in two stores distinct across overlap and reimport', async () => {
     const east = movement('east', 'SHARED', 'alternate-east');
     const west = movement('west', 'SHARED', 'alternate-west');

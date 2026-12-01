@@ -523,6 +523,25 @@ function matchPayoutLines(lines: PayoutLine[], orders: StoredOrder[], stores: Ch
     if (externalAliases && (externalAliases.size !== 1 || !externalAliases.has(line.uberStoreUuid))) return new Set();
     return new Set([line.uberStoreUuid]);
   }
+  // Some providers reuse a visible order reference across storefronts. Compare all statement rows before
+  // accepting a full order ID, including rows with store identifiers not in the Food Hub catalog yet.
+  const scopedRows = references.map(row => ({ ...row, aliases: eligibleStores(row.line, row.storeRef) }));
+  const storesByFullRef = new Map<string, Set<string>>();
+  for (const { line, keys, storeRef, aliases } of scopedRows) {
+    const confirmed = aliases?.size === 1 ? aliases.values().next().value : null;
+    let source = storeRef ? `listed:${storeRef}` : null;
+    if (confirmed) source = `mapped:${confirmed}`;
+    else if (line.uberStoreUuid) source = `uuid:${line.uberStoreUuid}`;
+    else if (line.uberExternalStoreId) source = `merchant:${refKey(line.uberExternalStoreId)}`;
+    if (!source) continue;
+    for (const ref of keys) {
+      if (!fullOrders.has(ref)) continue;
+      const group = storesByFullRef.get(ref) ?? new Set<string>();
+      group.add(source);
+      storesByFullRef.set(ref, group);
+    }
+  }
+
   const assigned = new Map<string, PayoutLine[]>();
   const known = new Set<string>();
   const held = new Set<string>();
@@ -534,9 +553,9 @@ function matchPayoutLines(lines: PayoutLine[], orders: StoredOrder[], stores: Ch
     for (const order of candidates) held.add(order.id);
   };
   const fullLines = new Map<string, string[]>();
-  const unresolved: typeof references = [];
-  for (const row of references) {
-    const { line, keys, storeRef } = row;
+  const unresolved: typeof scopedRows = [];
+  for (const row of scopedRows) {
+    const { line, keys, storeRef, aliases } = row;
     const full = new Set(keys.flatMap((ref) => fullOrders.get(ref) ?? []));
     if (!full.size) { unresolved.push(row); continue; }
     if (!complete && keys.length > 1) {
@@ -549,14 +568,20 @@ function matchPayoutLines(lines: PayoutLine[], orders: StoredOrder[], stores: Ch
     if (platformOrders.length !== 1) { hold(full); continue; }
     const [order] = platformOrders;
     const canonical = refKey(order.channelStoreId);
-    const aliases = eligibleStores(line, storeRef);
-    if (aliases && (!canonical || !aliases.has(canonical) || (line.uberExternalStoreId && aliases.size !== 1))) { hold(platformOrders); continue; }
+    const storeMatches = !!canonical && aliases?.size === 1 && aliases.has(canonical);
+    const assertedStores = storesByFullRef.get(key(order.channel, refKey(order.externalOrderId)!));
+    const sharedReference = !!assertedStores && assertedStores.size > 1;
+    const wrongStore = aliases && (!canonical || !aliases.has(canonical) || (line.uberExternalStoreId && aliases.size !== 1));
+    if (wrongStore || (sharedReference && !storeMatches)) {
+      if (!assertedStores?.has(`mapped:${canonical}`)) hold(platformOrders);
+      continue;
+    }
     attach(order, line);
     known.add(line.id);
     // A workflow can identify an order for accounting while the merchant's store label remains unverified.
     // Closing a store-specific investigation also requires corroborating its store evidence and business day.
     const storeConfirmed = (!storeRef && !line.uberExternalStoreId && !line.uberStoreUuid)
-      || (aliases?.size === 1 && !!canonical && aliases.has(canonical));
+      || storeMatches;
     if (storeConfirmed && (!line.orderDate || line.orderDate === orderDay(order))) {
       const confirmed = fullLines.get(order.id);
       if (confirmed) confirmed.push(line.id); else fullLines.set(order.id, [line.id]);
@@ -564,11 +589,10 @@ function matchPayoutLines(lines: PayoutLine[], orders: StoredOrder[], stores: Ch
   }
 
   const paidByFull = new Set(assigned.keys());
-  for (const { line, keys, storeRef } of unresolved) {
+  for (const { line, keys, storeRef, aliases } of unresolved) {
     const day = line.orderDate ? Date.parse(`${line.orderDate.slice(0, 10)}T00:00:00Z`) : NaN;
     if (!Number.isFinite(day)) continue;
     const days = [day - DAY, day, day + DAY].map((at) => new Date(at).toISOString().slice(0, 10));
-    const aliases = eligibleStores(line, storeRef);
     const possible = new Set<StoredOrder>();
     const candidates = new Set<StoredOrder>();
     for (const ref of keys) for (const date of days) for (const order of shortOrders.get(`${ref}|${date}`) ?? []) {
@@ -667,8 +691,8 @@ export async function reconcile(q: { from: string; to: string; channels?: Channe
       alternateRef: primary && alternate && primary !== alternate ? l.orderRef2 : null, storeRef: refKey(l.storeRef) ? l.storeRef : null,
       ...(l.uberStoreUuid && { storeUuid: l.uberStoreUuid }),
       kind: l.kind, description: l.description, orderDate: l.orderDate, payoutDate: l.payoutDate, net: l.net };
-    if (!view.ref) other.push(view);
-    else if (l.kind === 'order' || l.kind === 'refund' || l.kind === 'adjustment' || l.kind === 'error_charge') unmatched.push(view);
+    if (view.ref && (l.kind === 'order' || l.kind === 'refund' || l.kind === 'adjustment' || l.kind === 'error_charge')) unmatched.push(view);
+    else other.push(view);
   }
 
   const channels: ChannelSummary[] = (Object.keys(CHANNEL_LABELS) as ChannelKey[]).filter(inScope).map((ch) => {

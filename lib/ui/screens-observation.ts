@@ -16,9 +16,9 @@ export const SCREEN_MAX_AGE_MS = 25_000;
 /** Link a draft to the same restaurant account across heartbeats and reordered store lists. */
 export function screenAssignmentKey(screen: {
   id: string; createdAt: string; platform: string; locationCode: string; viewUrl: string;
-  storeIds?: string[]; protectedStoreIds?: string[];
+  storeIds?: string[]; protectedStoreIds?: string[]; bindingRevision?: string | null; bindingConfirmationId?: string | null;
 }): string {
-  return JSON.stringify([screen.id, screen.createdAt, screen.platform, screen.locationCode, screen.viewUrl,
+  return JSON.stringify([screen.id, screen.createdAt, screen.platform, screen.locationCode, screen.viewUrl, screen.bindingRevision ?? null, screen.bindingConfirmationId ?? null,
     [...new Set(screen.storeIds)].sort(), [...new Set(screen.protectedStoreIds)].sort()]);
 }
 

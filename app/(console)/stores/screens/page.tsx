@@ -36,14 +36,15 @@ import {
 // Plan: docs/ORDER_SCREENS_RESCUE.md. The layout is saved on each device.
 
 type Platform = 'ubereats' | 'doordash' | 'skip' | 'other';
-type Status = 'online' | 'login_required' | 'error' | 'offline' | 'never' | 'unverified' | 'window_uncertain' | 'orders_unverified';
+type Status = 'online' | 'login_required' | 'error' | 'offline' | 'never' | 'unverified' | 'window_uncertain' | 'orders_unverified' | 'binding_unverified';
 type Screen = WebScreenReading & {
   id: string; name: string; platform: Platform; locationCode: string; viewUrl: string; createdBy: string; createdAt: string;
   lastSeenAt?: string | null; pageTitle?: string | null; pageHost?: string | null; titleCount?: number | null; autoReloads?: number | null;
   command?: { kind: 'reload' | 'open'; url?: string; at: string; by: string } | null; status: Status;
+  bindingRevision?: string | null; bindingConfirmationId?: string | null; bindingConfirmedAt?: string | null;
   app?: string | null; waitingSince?: string | null; storeIds?: string[]; protectedStoreIds?: string[];
 };
-type ScreenDialogState = { kind: 'edit' | 'enter' | 'remove'; screen: Screen } | { kind: 'setup' | 'new' | 'changed' } | null;
+type ScreenDialogState = { kind: 'edit' | 'enter' | 'remove' | 'binding'; screen: Screen } | { kind: 'setup' | 'new' | 'changed' } | null;
 type OrderPath = { platform: Platform; mode: 'via_clover' | 'direct' | 'none'; cloverReady: boolean; lastOrderAt: string | null };
 type ScreenSnapshot = { screens: Screen[]; agentConfigured: boolean; orderPaths?: OrderPath[] };
 type Form = { name: string; platform: Platform; locationCode: string; viewUrl: string; storeIds: string };
@@ -268,13 +269,13 @@ export default function PlatformScreensPage() {
   });
   const order = orderIds(natural.map((s) => s.id), wall.order);
   const byId = new Map(screens.map((s) => {
-    const status: Status = current ? webScreenIssue(s, s.status) ?? s.status : 'unverified';
+    const status: Status = !current ? 'unverified' : s.bindingConfirmationId ? 'binding_unverified' : webScreenIssue(s, s.status) ?? s.status;
     return [s.id, status === s.status ? s : { ...s, status, titleCount: null }];
   }));
   const allOrdered = order.map((id) => byId.get(id)).filter((s): s is Screen => !!s);
   const { visible: ordered, ring: waitingNow } = screenWallState(allOrdered, site, {});
   const visibleOrder = ordered.map((s) => s.id);
-  const down = screens.filter((s) => s.status !== 'online' && s.status !== 'never').length;
+  const down = screens.filter((s) => !s.bindingConfirmationId && s.status !== 'binding_unverified' && s.status !== 'online' && s.status !== 'never').length;
 
   // A phone shows one screen at a time (with pages) or the tabs.
   const view: WallView = narrow && wall.view !== '1' && wall.view !== 'tabs' && wall.view !== 'list' ? '1' : wall.view;
@@ -303,10 +304,11 @@ export default function PlatformScreensPage() {
   const unreadableCounts = allOrdered.filter((s) => s.mode === 'android' && s.status === 'online' && s.titleCount == null);
   const waitingScreens = allOrdered.filter((s) => s.status === 'online' && (s.titleCount ?? 0) > 0);
 
+  const reviewBinding = (screen: Screen) => setDialog({ kind: 'binding', screen });
   const tileProps = (s: Screen) => ({
     s, lang, loc: shortLoc(locName(s.locationCode)), manage, canAct,
     onReload: () => command(s, 'reload'), onOpen: () => command(s, 'open'), onPlatform: (p: Platform) => changePlatform(s, p),
-    onFocus: () => focus(s.id), onEdit: () => setDialog({ kind: 'edit', screen: s }), onRemove: () => setDialog({ kind: 'remove', screen: s }), onEnter: () => setDialog({ kind: 'enter', screen: s }),
+    onReview: () => reviewBinding(s), onFocus: () => focus(s.id), onEdit: () => setDialog({ kind: 'edit', screen: s }), onRemove: () => setDialog({ kind: 'remove', screen: s }), onEnter: () => setDialog({ kind: 'enter', screen: s }),
   });
 
   const pageTitle = t('Écrans des plateformes', 'Platform screens');
@@ -417,7 +419,7 @@ export default function PlatformScreensPage() {
           <div className={cn('min-h-0', full && 'flex-1')} style={narrow || full ? undefined : { height: areaH ? `${areaH}px` : 'max(480px, calc(100vh - 290px))' }}>
             {view === 'list' ? (
               <ListWall screens={ordered} locations={locations} manage={manage} canAct={canAct} t={t} lang={lang}
-                canWrite={canWrite} onSaved={load} onFocus={focus} onCommand={command} />
+                canWrite={canWrite} onSaved={load} onFocus={focus} onCommand={command} onReview={reviewBinding} />
             ) : view === 'tabs' ? (
               <TabsWall screens={ordered} active={wall.tab} t={t} onTab={(id) => setWall((w) => ({ ...w, tab: id }))} onMove={reorder} tile={tileProps} />
             ) : view === 'custom' ? (
@@ -436,8 +438,20 @@ export default function PlatformScreensPage() {
       {dialog?.kind === 'setup' && <SetupDialog locations={locations} existing={screens} nextSlot={nextScreenNumber(screens)}
         paused={!current} canWrite={canWrite} onClose={() => setDialog(null)}
         onDone={async (n) => { setDialog(null); toast.success(t('Écrans prêts', 'Screens ready'), t(`${n} écran(s) créé(s), chacun ouvre sa page de connexion.`, `${n} screen(s) created, each opens its sign-in page.`)); await load(); }} />}
+      {dialog?.kind === 'binding' && (
+        <BindingDialog screen={dialog.screen} location={locName(dialog.screen.locationCode)} paused={!manage} canWrite={canWrite}
+          onClose={() => setDialog(null)} onConfirmed={() => {
+            setDialog(null);
+            toast.success(t('Restaurant confirmé', 'Restaurant confirmed'), t('En attente du prochain signal de la tablette.', 'Waiting for the next tablet reading.'));
+            void load();
+          }} onChanged={() => {
+            reader.current?.offline();
+            setDialog({ kind: 'changed' });
+            void load();
+          }} />
+      )}
       {dialog?.kind === 'enter' && <EntryDialog screen={dialog.screen} paused={!current} canWrite={canWrite} outage={outage}
-        onChanged={() => setDialog({ kind: 'changed' })} onClose={() => setDialog(null)}
+        onChanged={() => { setDialog({ kind: 'changed' }); void load(); }} onClose={() => setDialog(null)}
         onDone={(title, body) => { setDialog(null); toast.success(title, body); }} />}
       {dialog?.kind === 'remove' && (
         <Modal size="sm" title={t('Retirer cet écran ?', 'Remove this screen?')} onClose={() => setDialog(null)}
@@ -659,9 +673,9 @@ function CustomWall({ screens, tiles: saved, arrange, t, tile, onTiles }: { scre
 
 // ---- List: every screen on one line (54 accounts are named and assigned here, no live view loaded) ----
 
-function ListWall({ screens, locations, manage, canAct, t, lang, canWrite, onSaved, onFocus, onCommand }: {
+function ListWall({ screens, locations, manage, canAct, t, lang, canWrite, onSaved, onFocus, onCommand, onReview }: {
   screens: Screen[]; locations: Array<{ code: string; name: string }>; manage: boolean; canAct: boolean; t: T; lang: 'fr' | 'en';
-  canWrite: (s: Screen) => boolean; onSaved: () => void; onFocus: (id: string) => void; onCommand: (s: Screen, action: 'reload' | 'open') => void;
+  canWrite: (s: Screen) => boolean; onSaved: () => void; onFocus: (id: string) => void; onReview: (s: Screen) => void; onCommand: (s: Screen, action: 'reload' | 'open') => void;
 }) {
   const counts = PLATFORMS.map((p) => ({ ...p, n: screens.filter((s) => s.platform === p.value).length })).filter((p) => p.n > 0);
   return (
@@ -679,16 +693,16 @@ function ListWall({ screens, locations, manage, canAct, t, lang, canWrite, onSav
           </tr>
         </thead>
         <tbody>
-          {screens.map((s) => <ListRow key={screenAssignmentKey(s)} s={s} locations={locations} manage={manage} canAct={canAct} t={t} lang={lang} canWrite={canWrite} onSaved={onSaved} onFocus={onFocus} onCommand={onCommand} />)}
+          {screens.map((s) => <ListRow key={screenAssignmentKey(s)} s={s} locations={locations} manage={manage} canAct={canAct} t={t} lang={lang} canWrite={canWrite} onSaved={onSaved} onFocus={onFocus} onCommand={onCommand} onReview={onReview} />)}
         </tbody>
       </table>
     </div>
   );
 }
 
-function ListRow({ s, locations, manage, canAct, t, lang, canWrite, onSaved, onFocus, onCommand }: {
+function ListRow({ s, locations, manage, canAct, t, lang, canWrite, onSaved, onFocus, onCommand, onReview }: {
   s: Screen; locations: Array<{ code: string; name: string }>; manage: boolean; canAct: boolean; t: T; lang: 'fr' | 'en';
-  canWrite: (s: Screen) => boolean; onSaved: () => void; onFocus: (id: string) => void; onCommand: (s: Screen, action: 'reload' | 'open') => void;
+  canWrite: (s: Screen) => boolean; onSaved: () => void; onFocus: (id: string) => void; onReview: (s: Screen) => void; onCommand: (s: Screen, action: 'reload' | 'open') => void;
 }) {
   const toast = useToast();
   const initial = { name: s.name, platform: s.platform, locationCode: s.locationCode, storeIds: (s.storeIds ?? []).join(', ') };
@@ -734,8 +748,9 @@ function ListRow({ s, locations, manage, canAct, t, lang, canWrite, onSaved, onF
         {waiting > 0 && <Badge tone="wait" className="ml-1">{screenCountLabel(waiting, s.mode, t)}</Badge>}
       </td>
       <td className="px-2 py-1.5 whitespace-nowrap text-right">
+        {manage && s.bindingConfirmationId && <Button size="xs" variant="outline" disabled={dirty} onClick={() => onReview(s)}>{t('Vérifier le restaurant', 'Check restaurant')}</Button>}
         {manage && <Button size="xs" variant={dirty ? 'primary' : 'ghost'} disabled={!dirty} loading={busy} onClick={save} icon={<Save className="size-3.5" />}>{t('Enregistrer', 'Save')}</Button>}
-        {canAct && s.platform !== 'other' && <TileButton label={t('Page de connexion', 'Sign-in page')} onClick={() => onCommand(s, 'open')} disabled={!!s.command}><LogIn className="size-3.5" /></TileButton>}
+        {canAct && !s.bindingConfirmationId && s.status !== 'binding_unverified' && s.platform !== 'other' && <TileButton label={t('Page de connexion', 'Sign-in page')} onClick={() => onCommand(s, 'open')} disabled={!!s.command}><LogIn className="size-3.5" /></TileButton>}
         <TileButton label={t('Voir l’écran', 'See the screen')} onClick={() => onFocus(s.id)}><Maximize2 className="size-3.5" /></TileButton>
       </td>
     </tr>
@@ -746,19 +761,25 @@ function ListRow({ s, locations, manage, canAct, t, lang, canWrite, onSaved, onF
 
 function statusTone(s: Status): 'go' | 'neutral' | 'wait' | 'stop' {
   if (s === 'online') return 'go';
-  if (s === 'login_required') return 'wait';
+  if (s === 'login_required' || s === 'binding_unverified') return 'wait';
   return s === 'offline' || s === 'error' ? 'stop' : 'neutral';
 }
 
 function statusText(s: Screen, t: T, lang: 'fr' | 'en') {
   switch (s.status) {
     case 'unverified': return t('État non vérifié', 'Status unverified');
+    case 'binding_unverified': return t('Restaurant à vérifier', 'Restaurant needs verification');
     case 'window_uncertain': return t('Fenêtre active à vérifier sur le PC', 'Check the active window on the PC');
     case 'orders_unverified': return `${t('Compteur indisponible.', 'Order count unavailable.')} ${orderViewInstruction(s.platform, t)}`;
     case 'online': return t('Relais en ligne', 'Relay online');
     case 'login_required': return t('Connexion requise', 'Sign-in needed');
     case 'error': return t('Erreur signalée', 'Reported error');
-    case 'offline': return `${t('Relais sans signal', 'No relay signal')} · ${ago(s.lastSeenAt, lang)}`;
+    case 'never': return s.bindingConfirmedAt
+      ? t('Restaurant confirmé · en attente du signal', 'Restaurant confirmed · awaiting signal')
+      : t('En attente du relais', 'Waiting for relay');
+    case 'offline': return s.bindingConfirmedAt && !s.lastSeenAt
+      ? t('Aucun signal depuis la confirmation', 'No signal since confirmation')
+      : `${t('Relais sans signal', 'No relay signal')} · ${ago(s.lastSeenAt, lang)}`;
     default: return t('En attente du relais', 'Waiting for relay');
   }
 }
@@ -770,17 +791,18 @@ function configuredKitchenText(loc: string, t: T) {
 type TileProps = {
   s: Screen; lang: 'fr' | 'en'; loc: string; manage: boolean; canAct: boolean; compact: boolean;
   header?: Record<string, unknown>;
-  onReload: () => void; onOpen: () => void; onPlatform: (p: Platform) => void; onFocus: () => void; onEdit: () => void; onRemove: () => void;
+  onReview: () => void; onReload: () => void; onOpen: () => void; onPlatform: (p: Platform) => void; onFocus: () => void; onEdit: () => void; onRemove: () => void;
   /** "Enter in Clover": type the order this screen shows → Clover order, paid with the platform tender, printed. */
   onEnter: () => void;
 };
 
-function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReload, onOpen, onPlatform, onFocus, onEdit, onRemove, onEnter }: TileProps) {
+function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReview, onReload, onOpen, onPlatform, onFocus, onEdit, onRemove, onEnter }: TileProps) {
   const { t } = useI18n();
   const descriptionId = useId();
   const tone = statusTone(s.status);
   const status = statusText(s, t, lang);
   const kitchen = configuredKitchenText(loc, t);
+  const needsBinding = Boolean(s.bindingConfirmationId) || s.status === 'binding_unverified';
   const showReadingNote = s.status === 'window_uncertain' || s.status === 'orders_unverified';
   const waiting = s.status === 'online' && (s.titleCount ?? 0) > 0 ? s.titleCount ?? 0 : 0;
   const protectedIds = s.protectedStoreIds ?? [];
@@ -800,31 +822,42 @@ function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReload, o
         {s.mode === 'android' && <Badge tone="info" icon={<Smartphone className="size-3" />} title={s.app ?? undefined}>{compact ? '' : 'Android'}</Badge>}
         {protectedIds.length > 0 && <Badge tone="stop" icon={<ShieldAlert className="size-3" />} title={t(`Magasin protégé ${protectedIds.join(', ')} : personne n’agit dessus depuis Food Hub.`, `Protected store ${protectedIds.join(', ')}: nobody acts on it from Food Hub.`)}>{compact ? '' : t('protégé', 'protected')}</Badge>}
         <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] text-ink-3" title={status}>
-          <StatusDot tone={tone} pulse={s.status === 'online'} />{!compact && !showReadingNote && <span className="max-w-20 truncate sm:max-w-none">{status}</span>}
+          <StatusDot tone={tone} pulse={s.status === 'online'} />{!compact && !showReadingNote && !needsBinding && <span className="max-w-20 truncate sm:max-w-none">{status}</span>}
         </span>
         <span className="inline-flex shrink-0">
-          {canAct && s.platform !== 'other' && (compact
+          {canAct && !needsBinding && s.platform !== 'other' && (compact
             ? <TileButton label={t('Entrer dans Clover', 'Enter in Clover')} onClick={onEnter}><Receipt className="size-3.5" /></TileButton>
             : <button type="button" onClick={onEnter} onDoubleClick={(e) => e.stopPropagation()} title={t('Taper la commande de cet écran : elle part dans Clover, payée, et s’imprime', 'Type this screen’s order: it goes to Clover, paid, and prints')}
                 className="mr-1 inline-flex h-7 items-center gap-1 rounded-sm bg-brand px-2 text-xs font-bold text-white hover:opacity-90"><Receipt className="size-3.5" />Clover</button>)}
-          {canAct && <TileButton label={t('Recharger', 'Reload')} onClick={onReload} disabled={!!s.command}><RefreshCw className="size-3.5" /></TileButton>}
-          {canAct && !compact && s.platform !== 'other' && <TileButton label={t('Page de connexion', 'Sign-in page')} onClick={onOpen} disabled={!!s.command}><LogIn className="size-3.5" /></TileButton>}
+          {canAct && !needsBinding && <TileButton label={t('Recharger', 'Reload')} onClick={onReload} disabled={!!s.command}><RefreshCw className="size-3.5" /></TileButton>}
+          {canAct && !needsBinding && !compact && s.platform !== 'other' && <TileButton label={t('Page de connexion', 'Sign-in page')} onClick={onOpen} disabled={!!s.command}><LogIn className="size-3.5" /></TileButton>}
           <TileButton label={t('Agrandir', 'Make big')} onClick={onFocus}><Maximize2 className="size-3.5" /></TileButton>
-          <a className="inline-flex size-7 items-center justify-center rounded-sm text-ink-2 hover:bg-sunken" href={s.viewUrl} target="_blank" rel="noopener noreferrer" title={t('Ouvrir seul', 'Open alone')} aria-label={t('Ouvrir seul', 'Open alone')}><ExternalLink className="size-3.5" /></a>
+          {!needsBinding && <a className="inline-flex size-7 items-center justify-center rounded-sm text-ink-2 hover:bg-sunken" href={s.viewUrl} target="_blank" rel="noopener noreferrer" title={t('Ouvrir seul', 'Open alone')} aria-label={t('Ouvrir seul', 'Open alone')}><ExternalLink className="size-3.5" /></a>}
           {manage && !compact && <TileButton label={t('Modifier', 'Edit')} onClick={onEdit}><Pencil className="size-3.5" /></TileButton>}
           {manage && !compact && <TileButton label={t('Retirer', 'Remove')} onClick={onRemove}><Trash2 className="size-3.5" /></TileButton>}
         </span>
       </header>
+      {needsBinding && (
+        <div className="flex flex-wrap items-center justify-between gap-x-2 border-b border-line bg-wait-soft px-2 py-1 text-xs text-ink">
+          <strong>{statusText(s, t, lang)}</strong>
+          {manage && s.bindingConfirmationId && <Button size="xs" variant="outline" onClick={onReview}>{t('Vérifier le restaurant', 'Check restaurant')}</Button>}
+        </div>
+      )}
       {showReadingNote && <p className="border-b border-line bg-sunken px-2 py-1 text-xs text-ink-2">{statusText(s, t, lang)}</p>}
       <div className="relative min-h-0 flex-1 bg-black">
         {/* The relay host's own page (KasmVNC / noVNC). It needs scripts and its own storage, so it is not sandboxed;
             it is a separate origin, so it cannot read Food Hub. */}
-        <iframe title={`${platformLabel(s.platform)} — ${s.name}`} src={s.viewUrl} referrerPolicy="no-referrer" loading="lazy"
-          allow="clipboard-read; clipboard-write; fullscreen; autoplay" className="absolute inset-0 h-full w-full" />
+        {needsBinding ? (
+          <div className="absolute inset-0 grid place-content-center gap-2 bg-sunken px-3 text-center text-xs text-ink-2">
+            <ShieldAlert className="mx-auto size-5" aria-hidden />
+            {!compact && (manage ? t('Vérifiez le compte de cette tablette pour afficher sa fenêtre.', 'Check the account on this tablet to display its window.') : t('Un responsable doit vérifier le restaurant sur cette tablette.', 'A manager needs to check the restaurant on this tablet.'))}
+          </div>
+        ) : <iframe title={`${platformLabel(s.platform)} — ${s.name}`} src={s.viewUrl} referrerPolicy="no-referrer" loading="lazy"
+          allow="clipboard-read; clipboard-write; fullscreen; autoplay" className="absolute inset-0 h-full w-full" />}
         {(s.status === 'never' || s.status === 'offline') && (
           <div className="pointer-events-none absolute inset-0 grid place-items-center bg-ink/70 p-3 text-center text-xs text-canvas">
             <div><MonitorPlay className="mx-auto mb-1 size-6 opacity-80" />
-              <strong>{s.status === 'never' ? t('En attente du serveur relais', 'Waiting for the relay host') : t('Pas de signal du serveur relais', 'No signal from the relay host')}</strong>
+              <strong>{s.status === 'never' ? (s.bindingConfirmedAt ? statusText(s, t, lang) : t('En attente du serveur relais', 'Waiting for the relay host')) : t('Pas de signal du serveur relais', 'No signal from the relay host')}</strong>
               {!compact && <div className="mt-1 opacity-80">{t(`Écran ${s.id}. Dès que le serveur relais tourne, il s’affiche ici, prêt à se connecter.`, `Screen ${s.id}. As soon as the relay host runs, it shows here, ready to sign in.`)}</div>}
             </div>
           </div>
@@ -839,6 +872,50 @@ function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReload, o
         )}
       </div>
     </section>
+  );
+}
+
+function BindingDialog({ screen, location, paused, canWrite, onClose, onConfirmed, onChanged }: {
+  screen: Screen; location: string; paused: boolean; canWrite: (s: Screen) => boolean;
+  onClose: () => void; onConfirmed: () => void; onChanged: () => void;
+}) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function confirm() {
+    if (paused || busy) return;
+    if (!screen.bindingConfirmationId || !canWrite(screen)) { onChanged(); return; }
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/api/foodhub/screens/${screen.id}`, {
+        method: 'PATCH', json: { action: 'confirm_binding', bindingConfirmationId: screen.bindingConfirmationId },
+        reloadOnUnauthorized: false,
+      });
+      onConfirmed();
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 409 || e.status === 404 || e.status === 403 || e.status === 401)) onChanged();
+      else if (!(e instanceof ApiError && e.status === 499)) setError(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  }
+  return (
+    <Modal title={t('Vérifier le restaurant', 'Check restaurant')} onClose={onClose} dismissable={!busy}
+      footer={<><Button variant="ghost" disabled={busy} onClick={onClose}>{t('Annuler', 'Cancel')}</Button>
+        <Button loading={busy} disabled={paused} onClick={confirm}>{t('Confirmer le restaurant affiché', 'Confirm the restaurant shown')}</Button></>}>
+      <div className="space-y-3 text-sm text-ink">
+        {paused && <DraftPaused />}
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+          <dt>{t('Écran', 'Screen')}</dt><dd className="font-semibold">{screen.name} · {platformLabel(screen.platform)}</dd>
+          <dt>{t('Cuisine', 'Kitchen')}</dt><dd className="font-semibold">{location}</dd>
+          <dt>{t('Magasins affectés', 'Assigned stores')}</dt><dd className="break-words font-semibold">{screen.storeIds?.length ? screen.storeIds.join(', ') : t('Aucun', 'None')}</dd>
+        </dl>
+        {!paused && <a href={screen.viewUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 font-semibold text-brand underline underline-offset-4">
+          <ExternalLink className="size-4" aria-hidden />{t('Ouvrir la fenêtre de cette tablette', 'Open this tablet’s window')}
+        </a>}
+        <p>{t('Dans le portail officiel, vérifiez le nom et l’adresse du restaurant. Confirmez ici quand ils correspondent à la cuisine et aux magasins affichés ci-dessus.', 'In the official portal, check the restaurant name and address. Confirm here when they match the kitchen and stores listed above.')}</p>
+        {error && <p role="alert" className="text-stop">{error}</p>}
+      </div>
+    </Modal>
   );
 }
 
@@ -1004,7 +1081,7 @@ function EntryDialog({ screen, paused, canWrite, outage, onChanged, onClose, onD
       .then((options) => { if (!request.signal.aborted) acceptOptions(options); })
       .catch((e) => {
         if (request.signal.aborted) return;
-        if (e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 404)) changed();
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 404 || e.body.bindingChanged === true)) changed();
         else setErr(e instanceof Error ? e.message : String(e));
       });
     return () => request.abort();
@@ -1032,7 +1109,7 @@ function EntryDialog({ screen, paused, canWrite, outage, onChanged, onClose, onD
       const r = await api<{ message: string; inClover: boolean; paid: boolean }>(`/api/foodhub/screens/${screen.id}/entry`, {
         method: 'POST',
         body: JSON.stringify({
-          channelStoreId: storeId || undefined, orderCode: code, customerName: customer || undefined, fulfillment, note: note || undefined,
+          bindingRevision: screen.bindingRevision ?? null, channelStoreId: storeId || undefined, orderCode: code, customerName: customer || undefined, fulfillment, note: note || undefined,
           lines: cart.map((l) => ({
             ...(l.ref ? { ref: l.ref } : { name: l.name, unitPrice: l.unitPrice }), quantity: l.quantity, note: l.note || undefined,
             modifiers: l.picked.map((ref) => ({ ref, quantity: 1 })),
@@ -1040,8 +1117,10 @@ function EntryDialog({ screen, paused, canWrite, outage, onChanged, onClose, onD
         }),
       });
       onDone(r.inClover && r.paid ? t('Dans Clover, payée', 'In Clover, paid') : t('À vérifier', 'Check it'), r.message);
-    } catch (e) { if (!(e instanceof ApiError && e.status === 499)) setErr(e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(false); }
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && e.body.bindingChanged === true) onChanged();
+      else if (!(e instanceof ApiError && e.status === 499)) setErr(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
   }
 
   const ready = !paused && verifiedOutage === outage && Boolean(store && code.trim().length >= 3 && cart.length);

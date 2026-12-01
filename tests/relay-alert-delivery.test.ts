@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as cronWatch } from '../app/api/foodhub/cron/watch/route';
 import { GET as callStatus } from '../app/api/foodhub/messages/call-status/route';
 import { GET as messages } from '../app/api/foodhub/messages/route';
+import { PATCH as patchScreen } from '../app/api/foodhub/screens/[id]/route';
 import { POST as heartbeat } from '../app/api/foodhub/screens/heartbeat/route';
 import type { Actor } from '../lib/foodhub/activity';
 import { saveLocation } from '../lib/foodhub/catalog';
@@ -106,11 +107,11 @@ describe('Screen relay alerts without a console open', () => {
 
   const offlineScreen = { platform: 'skip' as const, kind: 'screen_down', detectedAt: 6 };
 
-  async function openScreenIncident({ platform, kind, detectedAt }: typeof scenarios[number], kitchenPhone: string | null = null) {
+  async function openScreenIncident({ platform, kind, detectedAt }: typeof scenarios[number], kitchenPhone: string | null = null, storeIds?: string[]) {
     await saveLocation({ code: KITCHEN, name: 'Test kitchen', address: '', active: true, phone: kitchenPhone });
     await saveHours({ locations: { [KITCHEN]: allDayWeek() }, brands: {}, holidays: [] });
     await saveWatchSettings({ enabled: true, screenAlertPhone: null, smsAfterMin: 1, unacceptedAfterSec: 60, postToChat: false, aiExplain: false }, OWNER);
-    const screen = await addScreen({ name: 'Test platform screen', platform, locationCode: KITCHEN, viewUrl: 'https://relay.example.test/s01/' }, OWNER);
+    const screen = await addScreen({ name: 'Test platform screen', platform, locationCode: KITCHEN, storeIds, viewUrl: 'https://relay.example.test/s01/' }, OWNER);
     if ('error' in screen) throw new Error(screen.error);
     const screenId = screen.id;
 
@@ -132,6 +133,143 @@ describe('Screen relay alerts without a console open', () => {
     expect(incident).toMatchObject({ kind, severity: 'critical', deviceId: screenId, level: 0 });
     return { incident, tick };
   }
+
+  describe('reassigning a live Uber Eats screen', () => {
+    const west = { code: 'TEST_WEST', name: 'Cuisine de relève' };
+
+    async function activeKitchen() {
+      const { incident } = await openScreenIncident({ platform: 'ubereats', kind: 'screen_waiting', detectedAt: 2 }, null, ['fixture-store-a']);
+      await saveLocation({ ...west, active: true, address: '' });
+      await saveHours({ locations: { [KITCHEN]: allDayWeek(), [west.code]: allDayWeek() }, brands: {}, holidays: [] });
+      await saveWatchSettings({ screenAlertPhone: SHARED_PHONE, callAfterMin: 30 }, OWNER);
+      let calls = 0;
+      fetchMock.mockImplementation(async (url, init) => {
+        expect(url).toBe(`${CALLS}.json`);
+        expect(init?.method).toBe('POST');
+        return Response.json({ sid: 'CA' + String(++calls).padStart(32, '0'), status: 'queued' }, { status: 201 });
+      });
+      return incident;
+    }
+
+    async function edit(id: string, change: Record<string, unknown>) {
+      const req = new Request(ownerRequest(`screens/${id}`), { method: 'PATCH', body: JSON.stringify(change) });
+      req.headers.set('content-type', 'application/json');
+      const response = await patchScreen(req, { params: Promise.resolve({ id }) });
+      expect(response.status).toBe(200);
+      return (await response.json()).screen;
+    }
+
+    async function orders(id: string, minute: number, count: number) {
+      advanceTo(minute);
+      const response = await relayRequest({
+        id, mode: 'web', state: 'ok',
+        url: 'https://merchants.ubereats.com/orders', title: `(${count}) Orders`,
+      });
+      expect(response.status).toBe(200);
+      expect((await response.json()).unknown).toEqual([]);
+    }
+
+    function checkCall(index: number, kitchen: string, screenName: string) {
+      const call = new URLSearchParams(String(fetchMock.mock.calls[index][1]?.body));
+      expect(call.get('To')).toBe(SHARED_PHONE);
+      expect(call.get('Twiml')).toContain(kitchen);
+      expect(call.get('Twiml')).toContain(screenName);
+      expect(call.get('Twiml')).toContain('Uber Eats');
+      return call.get('Twiml');
+    }
+
+    it('calls only the new kitchen after confirmation and an uninterrupted, newly observed wait', async () => {
+      const old = await activeKitchen();
+      const id = old.deviceId!;
+      advanceTo(2.4);
+      const transfer = await edit(id, { locationCode: west.code, storeIds: ['fixture-store-b'], name: 'Comptoir B' });
+      // The old account has the same Uber Eats URL and keeps reporting new timestamps and a larger badge.
+      for (const minute of [2.6, 3.7, 4.8]) {
+        await orders(id, minute, 9);
+        await runCron();
+        expect(await listIncidents({ status: ['open'] })).toHaveLength(0);
+        expect(fetchMock).not.toHaveBeenCalled();
+      }
+      expect(await getIncident(old.id)).toMatchObject({ status: 'resolved', locationCode: KITCHEN });
+      advanceTo(5.2);
+      const confirmed = await edit(id, { action: 'confirm_binding', bindingConfirmationId: transfer.bindingConfirmationId });
+      expect(confirmed).toMatchObject({ lastSeenAt: null, titleCount: null, waitingSince: null });
+      expect(await runCron()).toMatchObject({ opened: 0, escalated: 0 });
+      await orders(id, 5.3, 2);
+      expect((await getScreen(id))?.waitingSince).toBe(new Date(START + 5.3 * 60_000).toISOString());
+      await orders(id, 6.1, 2);
+      expect(await runCron()).toMatchObject({ opened: 0, escalated: 0 });
+      await orders(id, 6.5, 2);
+      expect(await runCron()).toMatchObject({ opened: 1, escalated: 0 });
+      const [current] = await listIncidents({ status: ['open'] });
+      expect(current).toMatchObject({ kind: 'screen_waiting', locationCode: west.code, deviceId: id });
+      expect(current.id).not.toBe(old.id);
+      expect(fetchMock).not.toHaveBeenCalled();
+      for (const minute of [7.6, 8.1, 8.6]) {
+        await orders(id, minute, 2);
+        await runCron();
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(checkCall(0, west.name, 'Comptoir B')).not.toContain('Test kitchen');
+      expect(await readOutbox()).toMatchObject([{ incidentId: current.id, purpose: 'alert_shared_screen', ok: true }]);
+    });
+
+    it('detects and calls for an offline screen at the confirmed kitchen when its first report never arrives', async () => {
+      const old = await activeKitchen();
+      const id = old.deviceId!;
+      advanceTo(2.4);
+      const transfer = await edit(id, { locationCode: west.code, name: 'Comptoir B' });
+      await runCron();
+      advanceTo(5);
+      await edit(id, { action: 'confirm_binding', bindingConfirmationId: transfer.bindingConfirmationId });
+      advanceTo(6);
+      expect(await runCron()).toMatchObject({ opened: 0, escalated: 0 });
+      expect(await listIncidents({ status: ['open'] })).toHaveLength(0);
+      expect(fetchMock).not.toHaveBeenCalled();
+      advanceTo(7.1);
+      expect(await runCron()).toMatchObject({ opened: 1, escalated: 0 });
+      const [down] = await listIncidents({ status: ['open'] });
+      expect(down).toMatchObject({ kind: 'screen_down', severity: 'warning', locationCode: west.code, deviceId: id });
+      expect(fetchMock).not.toHaveBeenCalled();
+      advanceTo(11);
+      expect(await runCron()).toMatchObject({ opened: 0, escalated: 1 });
+      expect(await getIncident(down.id)).toMatchObject({ severity: 'critical', locationCode: west.code });
+      expect(await getIncident(old.id)).toMatchObject({ status: 'resolved', locationCode: KITCHEN });
+      for (const minute of [12.1, 13.2]) {
+        advanceTo(minute);
+        await runCron();
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(checkCall(0, west.name, 'Comptoir B')).not.toContain('Test kitchen');
+      expect(await readOutbox()).toMatchObject([{ incidentId: down.id, purpose: 'alert_shared_screen', ok: true }]);
+    });
+
+    it('opens a distinct incident and call for another store at the same kitchen when the whole transfer falls between checks', async () => {
+      const old = await activeKitchen();
+      const id = old.deviceId!;
+      await orders(id, 3.1, 2);
+      await runCron();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      checkCall(0, 'Test kitchen', 'Test platform screen');
+      advanceTo(3.2);
+      const transfer = await edit(id, { storeIds: ['fixture-store-b'], name: 'Comptoir B' });
+      await edit(id, { action: 'confirm_binding', bindingConfirmationId: transfer.bindingConfirmationId });
+      await orders(id, 3.4, 4);
+      await orders(id, 4.5, 4);
+      expect(await runCron()).toMatchObject({ opened: 1, resolved: 1, escalated: 0 });
+      expect(await getIncident(old.id)).toMatchObject({ status: 'resolved', locationCode: KITCHEN });
+      const [current] = await listIncidents({ status: ['open'] });
+      expect(current).toMatchObject({ kind: 'screen_waiting', locationCode: KITCHEN, deviceId: id });
+      expect(current.id).not.toBe(old.id);
+      for (const minute of [5.6, 6.2, 6.8]) {
+        await orders(id, minute, 4);
+        await runCron();
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      checkCall(1, 'Test kitchen', 'Comptoir B');
+      expect((await readOutbox()).map((message) => message.incidentId).sort()).toEqual([old.id, current.id].sort());
+    });
+  });
 
   it.each(scenarios)('sends the first $platform $kind call once when a shared number is saved after the SMS stage', async (scenario) => {
     const { incident, tick } = await openScreenIncident(scenario);

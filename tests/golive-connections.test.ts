@@ -95,6 +95,9 @@ describe('Connections strip: screens relay and Too Good To Go mailbox, only once
     expect(service({ ...unknown, foregroundUncertain: true })?.detail).toContain('active window');
     expect(service({ ...unknown, lastSeenAt: null })?.detail).not.toContain('orders view');
     expect(service({ ...unknown, orderCountUncertain: false })?.status).toBe('ok');
+    const moved = service({ ...unknown, bindingConfirmationId: 'fixture-pending', lastSeenAt: null });
+    expect(moved?.status).toBe('warn');
+    expect(moved?.detail).toContain('Confirm the restaurant');
   });
 
   it('mailbox: half set, read on time, failing, late, switched off, webhook only', () => {
@@ -234,6 +237,15 @@ describe('Go-live screen relay and alert routing review', () => {
     expect(check.body).toContain('Check the active window on the PC');
     const [frCheck] = relayGoLiveSteps({ ...input, relay }, fr, locName);
     expect(frCheck.body).toContain('Vérifiez la fenêtre active sur le PC');
+  });
+
+  it('keeps a moved account on the go-live checklist until a manager attests the restaurant', () => {
+    const relay = { agentConfigured: true, screens: [screen('ubereats', 'NDG', 'binding_unverified')] };
+    const [check] = steps({ relay });
+    expect(check.state).toBe('warn');
+    expect(check.body).toContain('0 of 1 online.');
+    expect(check.body).toContain('Confirm the restaurant');
+    expect(relayGoLiveSteps({ ...input, relay }, fr, locName)[0].body).toContain('Vérifiez le restaurant');
   });
 
   it('keeps an unconfirmed portal on the go-live checklist until the orders view is qualified', () => {

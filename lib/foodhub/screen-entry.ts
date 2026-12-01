@@ -30,6 +30,8 @@ import { foodTaxes, locationProvince, type Province } from './taxes';
 import type { ChannelKey, ChannelStore, Fulfillment, MasterMenu, NormalizedOrder, OrderLine, StoredOrder } from './types';
 
 const CHANNEL_OF: Partial<Record<ScreenPlatform, ChannelKey>> = { ubereats: 'uber_eats', doordash: 'doordash', skip: 'skip' };
+const VERIFY_BINDING = 'Vérifiez la nouvelle affectation de cet écran dans le portail du restaurant. / Verify this screen’s new assignment in the merchant portal.';
+const STALE_BINDING = 'L’affectation de cet écran a changé. Rouvrez la saisie de commande. / This screen’s assignment changed. Reopen the order form.';
 const INVALID_ORDER_CODE = 'Numéro de commande de la plateforme invalide (lettres et chiffres, 3 au moins). / Invalid platform order number (letters and digits, 3 or more).';
 
 /** The Food Hub channel of a screen's platform (null for "other"). */
@@ -59,6 +61,7 @@ const lineSchema = z.object({
 });
 
 export const screenEntrySchema = z.object({
+  bindingRevision: z.string().uuid().nullish(),
   channelStoreId: z.string().trim().max(60).optional(),
   orderCode: z.string().max(60),
   customerName: z.string().trim().max(40).optional(),
@@ -158,6 +161,7 @@ export interface EntryOptions {
 /** What the form needs for one screen: its stores and, for each, the brand's menu at the platform's prices. */
 export async function screenEntryOptions(screen: PlatformScreen): Promise<EntryOptions> {
   const channel = screenEntryChannel(screen.platform);
+  if (screen.bindingConfirmationId) return { channel, blocked: VERIFY_BINDING, stores: [] };
   if (!channel) return { channel, blocked: 'Choisissez la plateforme de cet écran. / Choose this screen’s platform.', stores: [] };
   if (isViaClover(channel)) return { channel, blocked: viaCloverMessage(channel), stores: [] };
   const stores = await screenEntryStores(screen);
@@ -189,13 +193,15 @@ const noStoreMessage = (channel: ChannelKey) => `Aucun magasin ${CHANNEL_LABELS[
 
 export type ScreenEntryResult =
   | { ok: true; order: StoredOrder; inClover: boolean; paid: boolean; printed: boolean; message: string }
-  | { ok: false; error: string; status: number };
+  | { ok: false; error: string; status: number; bindingChanged?: true };
 
 /** Enters one order typed from a platform screen: Clover order, paid with the platform tender, printed. */
-export async function enterScreenOrder(screen: PlatformScreen, body: unknown, actor: Actor, now = Date.now()): Promise<ScreenEntryResult> {
+export async function enterScreenOrder(screen: PlatformScreen, body: unknown, actor: Actor, now = Date.now(), bindingIsCurrent?: () => Promise<boolean>): Promise<ScreenEntryResult> {
+  if (screen.bindingConfirmationId) return { ok: false, status: 409, error: VERIFY_BINDING, bindingChanged: true };
   const parsed = screenEntrySchema.safeParse(body);
   if (!parsed.success) return { ok: false, status: 400, error: 'Commande incomplète : numéro, magasin et au moins un plat. / Incomplete order: number, store and at least one dish.' };
   const input = parsed.data;
+  if ((input.bindingRevision ?? null) !== (screen.bindingRevision ?? null)) return { ok: false, status: 409, error: STALE_BINDING, bindingChanged: true };
   const channel = screenEntryChannel(screen.platform);
   if (!channel) return { ok: false, status: 400, error: 'Choisissez la plateforme de cet écran. / Choose this screen’s platform.' };
   if (isViaClover(channel)) return { ok: false, status: 409, error: viaCloverMessage(channel) };
@@ -220,6 +226,8 @@ export async function enterScreenOrder(screen: PlatformScreen, body: unknown, ac
   const built = buildScreenEntryOrder(input, { channel, store, menu, province: locationProvince(location), screen, enteredBy: actor.name, now });
   if ('error' in built) return { ok: false, status: 400, error: built.error };
 
+  // Menu and store reads can span a reassignment. Dispatch only against the same confirmed kitchen.
+  if (bindingIsCurrent && !(await bindingIsCurrent())) return { ok: false, status: 409, error: STALE_BINDING, bindingChanged: true };
   const out = await processIncomingOrder(built.order);
   if (out.duplicate) return { ok: false, status: 409, error: `${CHANNEL_LABELS[channel]} #${code} est déjà entrée. / ${CHANNEL_LABELS[channel]} #${code} was already entered.` };
   const order = (await repo.getOrder(out.order.id)) ?? out.order;

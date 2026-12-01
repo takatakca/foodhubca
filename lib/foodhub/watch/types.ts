@@ -63,6 +63,8 @@ export interface Incident {
   orderId?: string | null;
   storeId?: string | null;
   deviceId?: string | null;
+  /** Manager-verified restaurant assignment of this relay screen when the incident opened. */
+  bindingRevision?: string | null;
   openedAt: string;
   updatedAt: string;
   /** Last time the rule saw the problem still there. */

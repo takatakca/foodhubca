@@ -121,7 +121,7 @@ function relayScreenStep(relay: RelayGoLiveInput['relay'], t: T): Step {
   if (!relay.agentConfigured) return { ...step, body: t('Le jeton du relais doit être configuré dans Food Hub.', 'The relay token needs to be configured in Food Hub.') };
   if (!relay.screens.length) return { ...step, body: t('Aucun écran relais inscrit dans vos cuisines.', 'No relay screens enrolled in your kitchens.') };
 
-  const counts: Record<ScreenStatus, number> = { online: 0, never: 0, offline: 0, login_required: 0, error: 0 };
+  const counts: Record<ScreenStatus, number> = { online: 0, never: 0, offline: 0, login_required: 0, error: 0, binding_unverified: 0 };
   for (const screen of relay.screens) counts[screen.status]++;
   const readings = relay.screens.map((screen) => webScreenIssue(screen, screen.status));
   const uncertain = readings.filter((issue) => issue === 'window_uncertain').length;
@@ -137,6 +137,7 @@ function relayScreenStep(relay: RelayGoLiveInput['relay'], t: T): Step {
     uncertain && (uncertain === 1
       ? t('Vérifiez la fenêtre active sur le PC.', 'Check the active window on the PC.')
       : t(`Vérifiez les fenêtres actives de ${uncertain} écrans sur le PC.`, `Check the active windows for ${uncertain} screens on the PC.`)),
+    counts.binding_unverified && t(`Vérifiez le restaurant affiché sur les écrans réaffectés (${counts.binding_unverified}).`, `Confirm the restaurant shown on the reassigned screens (${counts.binding_unverified}).`),
     counts.never && t(`${counts.never} sans premier signal`, `${counts.never} awaiting first heartbeat`),
     counts.offline && t(`${counts.offline} hors ligne`, `${counts.offline} offline`),
     counts.login_required && t(`${counts.login_required} à reconnecter`, `${counts.login_required} with sign-in required`),

@@ -5,7 +5,7 @@ import { POST as receiveSkipOrder } from '../app/api/foodhub/webhooks/skip/order
 import { POST as receiveSkipFallback } from '../app/api/foodhub/webhooks/skip/failed/route';
 import { buildCommandCenter } from '../lib/foodhub/command';
 import { skipHandoffEvidence, skipHandoffEvent, skipHandoffInstructions, skipHandoffLabel } from '../lib/foodhub/skip-handoff';
-import { parseSkipOrder } from '../lib/foodhub/adapters/skip';
+import { parseSkipOrder, skipAdapter } from '../lib/foodhub/adapters/skip';
 import { INBOX } from '../lib/foodhub/inbox';
 import { autoAcceptAfterClover, processIncomingOrder, runOrderAction } from '../lib/foodhub/pipeline';
 import { getRepo } from '../lib/foodhub/repo';
@@ -231,6 +231,53 @@ describe('evidence in the kitchen after a direct Skip fallback', () => {
     expect(alerts[0]).toMatchObject({ title: expect.stringContaining('Skip reported fallback routing'), detail: expect.stringContaining('no Clover reference') });
     const history = (await getRepo().listEvents(order.id)).filter((e) => e.type === 'routed_to_skip_tablet');
     expect(history.map((e) => skipHandoffEvent(saved, e))).toEqual(['acknowledged', 'reported']);
+  });
+
+  it.each(['accepted', 'ready', 'dispatched', 'completed', 'cancelled'] as const)('preserves a %s order across repeated late notices', async (status) => {
+    const repo = getRepo();
+    const { order } = await repo.insertOrderIfNew({ ...parseSkipOrder(event())!, locationCode: 'TEST' });
+    await repo.updateOrder(order.id, { status, posOrderId: POS, channelError: 'Prior outcome' });
+    await signedNotice(order.externalOrderId, STORE);
+    await signedNotice(order.externalOrderId, STORE);
+    const saved = (await repo.getOrder(order.id))!;
+    expect(saved).toMatchObject({ status, posOrderId: POS, channelError: 'Prior outcome', timeline: { skipBackupReported: true } });
+    expect(skipHandoffEvidence(saved)).toBeNull();
+    const history = (await repo.listEvents(order.id)).filter((e) => e.type === 'routed_to_skip_tablet');
+    expect(history).toHaveLength(1);
+    expect(skipHandoffEvent(saved, history[0])).toBe('reported');
+    expect((await buildCommandCenter()).alerts.some((a) => a.id === `tablet:${order.id}`)).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('preserves fulfillment which progresses between matching a notice and updating the order', async () => {
+    const repo = getRepo();
+    const { order } = await repo.insertOrderIfNew({ ...parseSkipOrder(event())!, locationCode: 'TEST' });
+    const patch = repo.patchOrder.bind(repo);
+    const concurrent = vi.spyOn(repo, 'patchOrder').mockImplementationOnce(async (...args) => {
+      await repo.updateOrder(order.id, { status: 'completed', posOrderId: POS });
+      return patch(...args);
+    });
+    try {
+      await signedNotice(order.externalOrderId, STORE);
+      expect(await repo.getOrder(order.id)).toMatchObject({ status: 'completed', posOrderId: POS, timeline: { skipBackupReported: true } });
+    } finally { concurrent.mockRestore(); }
+  });
+
+  it('keeps queued and skipped outcomes distinct from an acknowledged direct Skip request', async () => {
+    fallbackStatus = 202;
+    const automatic = await processQueuedOrder();
+    expect(automatic).toMatchObject({ status: 'new', timeline: { skipHandoffRequest: 'unconfirmed' } });
+    expect(outbound()).toEqual([jetRequest(event().id, 'failed')]);
+    const manual = await runOrderAction(automatic.id, 'deny');
+    expect(manual.result.ok).toBe(false);
+    expect(manual.order?.status).toBe('new');
+    const skipped = vi.spyOn(skipAdapter, 'denyOrder').mockResolvedValueOnce({ ok: true, channel: 'skip', status: 'skipped', message: 'Skipped' });
+    try {
+      const result = await runOrderAction(automatic.id, 'deny');
+      expect(result.result.ok).toBe(false);
+      expect(result.order).toMatchObject({ status: 'new', timeline: { skipHandoffRequest: 'unconfirmed' } });
+      expect((await getRepo().listEvents(automatic.id)).some((e) => e.type === 'deny' || e.type === 'routed_to_skip_tablet')).toBe(false);
+    } finally { skipped.mockRestore(); }
   });
 
   it('keeps a notice for another store out of the original order', async () => {

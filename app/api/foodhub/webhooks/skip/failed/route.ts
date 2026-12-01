@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { logActivity } from '@/lib/foodhub/activity';
 import { parseSkipFailedOrder, skipAdapter } from '@/lib/foodhub/adapters/skip';
 import { mevOnOrderChange } from '@/lib/foodhub/mev/hooks';
+import type { StoredOrder } from '@/lib/foodhub/types';
 import { getRepo } from '@/lib/foodhub/repo';
 import { background, keepUnparsed, parseJson, unauthorized } from '@/lib/foodhub/webhook-utils';
 import { readTextOr413 } from '@/lib/foodhub/http';
@@ -32,11 +33,21 @@ export async function POST(req: NextRequest) {
         summary: 'A Skip fallback notice could not be matched to the source and store of the saved order. Check the provider reference.' });
       return;
     }
+    if (order.timeline?.skipBackupReported) return;
     const message = `Skip reported fallback routing after order validation failed: ${failure}. Check the Skip tablet${failure.includes('unknown item') ? ' and fix the item id in Menu Manager' : ''}.`;
-    await repo.patchOrder(order.id, { skipBackupReported: true }, { status: 'failed', channelError: message });
+    // A late notice is evidence of routing even after the order was made or cancelled. Preserve its lifecycle.
+    const canRecord = (current: StoredOrder) => !current.viaHub && !current.viaPos && current.channelStoreId === n.channelStoreId && !current.timeline?.skipBackupReported;
+    const pending = (current: StoredOrder) => current.status === 'new' || current.status === 'failed';
+    const handled = await repo.patchOrder(order.id, { skipBackupReported: true }, { status: 'failed', channelError: message },
+      (current) => canRecord(current) && pending(current));
+    const recorded = handled ?? await repo.patchOrder(order.id, { skipBackupReported: true }, {},
+      (current) => canRecord(current) && !pending(current));
+    if (!recorded) {
+      if ((await repo.getOrder(order.id))?.timeline?.skipBackupReported) return;
+      throw new Error('Order changed while recording the Skip fallback notice.');
+    }
     await repo.addEvent(order.id, 'routed_to_skip_tablet', { source: 'provider_notice', message, validationError: body.validationError, unknownReference: body.unknownReference, menuId: body.menuId });
-    // Record the platform order for the invoice (Takatak MEV; nothing when MEV is off).
-    await mevOnOrderChange(order);
+    if (handled) await mevOnOrderChange(handled);
     if (isNew) {
       await logActivity({ actor: 'SkipTheDishes', source: 'platform', kind: 'order', action: 'skip_backup_flow', status: 'failed', channel: 'skip', brandName: store?.brandName, locationCode: store?.locationCode, orderId: order.id,
         summary: `Skip #${n.displayId || n.externalOrderId.slice(0, 8)} has a fallback routing notice from Skip — ${failure}` });

@@ -1,0 +1,161 @@
+# Finalisation Food Hub : audit du 2026-12-01
+
+Audit seulement : aucun code modifié, aucune PR fusionnée, aucune migration ni aucun secret touché.
+Les PR nº 277 et nº 278 attendent la décision du propriétaire et n'ont pas été touchées.
+Données relevées le 2026-12-01 entre 22 h 45 et 23 h 00 UTC (17 h 45 à 18 h 00 à Montréal).
+
+## 1. Ce que demandent les issues nº 105 et nº 155
+
+**Nº 105, tableau des agents.** Fermée depuis le 2026-11-14 et toujours épinglée. Les agents s'en servent encore
+(1 479 commentaires, le dernier date du 2026-12-01 à 22 h 03 UTC). Elle ne demande pas de livrable. Elle impose une
+règle de coordination à tous les agents de tous les dépôts TAKATAK :
+1. lire les derniers commentaires avant de commencer une tâche ;
+2. ne pas reprendre une tâche réclamée ou mise à jour depuis moins de 24 h ;
+3. publier `CLAIM`, puis `UPDATE` environ toutes les 20 minutes, puis `PAUSED` ou `DONE` ;
+4. écrire une ligne par commentaire au format `STATUS | agent | dépôt · branche → PR | tâche | prochaine étape` ;
+5. ne publier aucun secret, puisque le tableau est public.
+
+Le corps de l'issue dit encore « seul le propriétaire touche `main` ». `CLAUDE.md` l'a remplacé le 2026-10-29 : chaque
+agent fusionne sa propre PR quand les vérifications sont vertes.
+
+**Nº 155, liste maîtresse ON2GO Hub.** Elle est liée à la nº 105, puisque les agents y renvoient leurs preuves. Fermée
+le 2026-11-29, elle compte 170 commentaires et reçoit encore des rapports. Elle demande six lots, chacun fermé avec un
+SHA, un parcours, un environnement et une preuve observable :
+
+| Lot | Contenu | État indiqué dans l'issue |
+|---|---|---|
+| 1 | Vitrine web FR/EN | refonte (#153) et navigation mobile (#154) faites. **Reste** : parcours publics, clavier, vidéos, performances mobiles |
+| 2 | Fonctions et intégrations | inventaire des options et plugins de la console, cas marchands et certification (#46), demandes #101 et #119 |
+| 3 | Application desktop Windows (#156) | paquet portable généré. **Reste** : poste marchand réel, signature, canaux de distribution |
+| 4 | Marketplace | parcours marchand, Clover App Market, essais en sandbox avant soumission |
+| 5 | Mobile natif Android et iOS | après la validation du desktop |
+| 6 | Clôture | revérifier les versions publiques, mesurer le référencement et les performances, lister les dépendances externes |
+
+## 2. La production sert-elle la PR nº 160 (commit 39871ee9) ? **Oui.**
+
+Preuves :
+- `GET https://foodhub.on2go.ca/api/release` a répondu HTTP 200 avec
+  `"sha":"42ab0a4e477c99bf4ae53a3cfa1dc496f97ca439"` (relevé du 2026-12-01 à 22 h 50 UTC).
+- La PR nº 160 (« Appeler la cuisine pour les alertes des écrans de plateformes ») a été fusionnée le 2026-11-26 en
+  `39871ee9b87882f0c99e8a6cb6945962da090369`.
+- `git merge-base --is-ancestor 39871ee9 42ab0a4e` réussit : 39871ee9 est un ancêtre de la version servie, qui a
+  46 commits de plus. Le commit servi est la PR nº 279 (« Use the store scope for scheduled Uber status reads »).
+- `GET /api/health` a répondu HTTP 200, statut `ok`. Les contrôles database, sync, watchtower, recovery, inbox,
+  clover et console sont tous à `ok`.
+
+**Écart à connaître :** `main` est à `711b4339`, avec 14 commits de plus que la production (PR nº 275, inscription
+marchande bilingue, et PR nº 276, droits de fichiers du relais). Ces deux PR ne sont **pas déployées**. Le rapport du
+2026-11-30 dans #155 indique que les deux exécutions du déploiement Coolify de ce SHA ont été ignorées.
+
+## 3. Inventaire des 35 PR ouvertes
+
+Méthode : l'API GitHub donne `mergeable` / `mergeable_state` et les check-runs du SHA de tête. `git merge-tree` simule
+les fusions localement, contre `main` puis paire par paire. Toutes les têtes contiennent `main` `711b4339`, et `main` n'a
+pas bougé depuis le 2026-11-30. Les CI reflètent donc l'état actuel.
+
+**Résultat commun aux 35 PR :**
+- **CI** : verte partout (`verify`, `image`, `Crash replay (real Postgres)`, plus `windows`, `locate` ou `relay`
+  quand la PR les déclenche). Les seuls statuts non verts sont « Cursor Approval Agent » (neutre) et `release`
+  (ignoré, sur #306).
+- **Conflit avec `main`** : aucun. GitHub les marque toutes `mergeable: clean`.
+- **Migrations et schéma** : aucune migration, aucun `CREATE`/`ALTER TABLE` dans le code. #286 ajoute
+  `scripts/preflight-device-heartbeat-rollback.sql`, une requête **en lecture seule** destinée au propriétaire.
+- **Les 35 PR modifient `WORKLOG.md` et `docs/AGENT_HANDOFF.md`.** Après chaque fusion, la suivante entrera donc en
+  conflit sur ces deux journaux. Il faudra les mettre à jour et relancer leur CI, une par une.
+
+| PR | Titre | Brouillon | CI | Conflit avec main | Conflit de code avec une autre PR (journaux exclus) | Prête à fusionner ? |
+|---|---|---|---|---|---|---|
+| 312 | Exiger la marque et la cuisine avant d'ajouter un magasin | non | verte | non | 280, 282, 301, 304, 306, 308 | oui seule ; après les PR en conflit, à reconcilier |
+| 311 | Make the RC10 invalid-session fixture deterministic | non | verte | non | aucun | **oui** |
+| 310 | Distinguer la relève Skip de la réception sur la tablette | non | verte | non | 282, 284, 295, 303 | oui seule ; à reconcilier |
+| 309 | Distinguer une liste marchande Uber incomplète d'un compte vide | non | verte | non | 292 | oui seule ; à reconcilier |
+| 308 | Preserve kitchen assignments in team settings | non | verte | non | 312 | **oui** |
+| 307 | Afficher la relève par cuisine et corriger les alertes de réception | non | verte | non | 304, 306 | oui seule ; à reconcilier |
+| 306 | Retrouver le relais existant et préserver la connexion des tablettes Android | non | verte | non | 280, 282, 283, 294, 297, 299, 303, 304, 307, 312 | **non** : voir le blocage B2 ; touche aussi aux Dockerfile et au docker-compose du relais |
+| 305 | Refonte du parcours marchand ON2GO Hub | non | verte | non | 292, 296 | oui seule ; à reconcilier |
+| 304 | Rapprocher les versements avec la commande du bon magasin | non | verte | non | 282, 295, 306, 307, 312 | oui seule ; à reconcilier |
+| 303 | Attendre le premier signal des tablettes de cuisine | **oui** | verte | non | 292, 293, 306, 310 | non : brouillon |
+| 302 | Reprendre la page de cuisine Android après une erreur HTTP | **oui** | verte | non | aucun | non : brouillon (sinon prête) |
+| 301 | Distinguer les demandes de pause et de réouverture Skip | **oui** | verte | non | 278, 292, 293, 312 | non : brouillon ; en conflit avec #278 |
+| 300 | Distinguer les résultats de publication des horaires | **oui** | verte | non | aucun | non : brouillon (sinon prête) |
+| 299 | Rendre lisible l'état du relais pour chaque écran | **oui** | verte | non | 297, 306 | non : brouillon |
+| 298 | Reprendre un billet Android après un accusé illisible | **oui** | verte | non | 287 | non : brouillon |
+| 297 | Ouvrir le billet de la bonne commande dans ON2GO Hub Desktop | **oui** | verte | non | 299, 306 | non : brouillon |
+| 296 | Annoncer les chiffres du code de connexion dans la langue choisie | **oui** | verte | non | 305 | non : brouillon |
+| 295 | Distinguer les essais et les preuves des commandes Clover | **oui** | verte | non | 284, 304, 310 | non : brouillon |
+| 294 | Rapprocher les écrans du PC relais avec les tablettes observées | **oui** | verte | non | 306 | non : brouillon, et blocage B2 |
+| 293 | Conserver les pauses de cuisine après une panne de lecture | **oui** | verte | non | 301, 303 | non : brouillon |
+| 292 | Distinguer les statuts marchands et tablettes non vérifiés | **oui** | verte | non | 301, 303, 305, 309 | non : brouillon |
+| 291 | Borner le délai complet de lecture du miroir web Clover | **oui** | verte | non | aucun | non : brouillon (sinon prête) |
+| 290 | Reprendre les notifications Clover après une lecture manquée | **oui** | verte | non | aucun | non : brouillon (sinon prête) |
+| 289 | Reprendre la lecture des commandes web Clover après une page pleine | **oui** | verte | non | aucun | non : brouillon (sinon prête) |
+| 288 | Préserver les commandes web après une lecture Clover incomplète | **oui** | verte | non | aucun | non : brouillon (sinon prête) |
+| 287 | Relire la commande avant de confirmer un ticket Android | **oui** | verte | non | 298 | non : brouillon |
+| 286 | Documenter le parcours de publication Coolify natif | **oui** | verte | non | aucun | non : brouillon ; touche à `ci.yml` et à la doc de publication |
+| 285 | Distinguer la demande d'étiquettes Clover du ticket en cuisine | **oui** | verte | non | aucun | non : brouillon (sinon prête) |
+| 284 | Protéger le résultat d'une reprise de webhook | **oui** | verte | non | 295, 310 | non : brouillon |
+| 283 | Distinguer la demande Clover du ticket dans deux parcours | **oui** | verte | non | 306 | non : brouillon |
+| 282 | Sélectionner les relances Clover dues avant la limite | **oui** | verte | non | 304, 306, 310, 312 | non : brouillon |
+| 281 | Stabiliser les scénarios Food Hub au changement de jour | **oui** | verte | non | aucun | non : brouillon (sinon prête) |
+| 280 | Make platform routing readable on narrow screens | **oui** | verte | non | 306, 312 | non : brouillon |
+| 278 | Accept JET store status notices and retain the latest state | non | verte | non | 301 | **décision du propriétaire en attente : ne pas fusionner** |
+| 277 | Retry the first screen call after a lost database acknowledgement | non | verte | non | aucun | **décision du propriétaire en attente : ne pas fusionner** |
+
+Les fichiers de code le plus souvent en conflit sont `lib/foodhub/repo.ts` (13 paires), `scripts/a11y-check.mjs`,
+`app/(console)/stores/screens/page.tsx` et les fichiers de la file d'impression Android. Le détail paire par paire est
+reproductible avec `git merge-tree --write-tree --name-only origin/<A> origin/<B>`.
+
+## 4. Ce qui bloque
+
+- **B1. Journaux partagés.** Chaque PR réécrit `WORKLOG.md` et `docs/AGENT_HANDOFF.md`. Fusionner les PR une par une
+  oblige à mettre à jour 34 branches à la main, avec 34 nouvelles CI. Il vaut mieux décider d'une règle de résolution
+  (garder les deux versions, ordre chronologique) ou passer par une PR d'assemblage.
+- **B2. L'assemblage le plus récent est rouge.** `test/merchant-tablet-readiness-20261130` en `a7880ec`, qui contient
+  `main` et les têtes de 14 PR (292, 294, 296, 299, 303 à 312), échoue :
+  - `verify` → `Unit tests` : 3 échecs dans `tests/screens-relay-locator.test.ts` (instantané local du kit portable) ;
+  - `locate` → 4 échecs dans le même fichier (dont le lanceur portable : `expected undefined to be 'doordash'`).
+
+  Le conflit vient de #294 et #306, qui modifient tous les deux `Status-Screens.ps1` et
+  `tests/screens-relay-windows.test.ts`. L'assemblage précédent, `7fe4f74` (sans #294 ni #309), était vert. Ne pas
+  fusionner #294 et #306 ensemble avant d'avoir corrigé ce point.
+- **B3. 24 PR sont en brouillon**, de #280 à #303 (toutes celles de cette plage). Leur auteur ou le propriétaire doit les passer en revue
+  avant toute fusion.
+- **B4. #277 et #278 attendent la décision du propriétaire.** #278 entre en conflit avec #301
+  (`app/api/foodhub/webhooks/skip/offline/route.ts`). La décision sur #278 fixe donc l'ordre de #301.
+- **B5. Fusionner peut déclencher une mise en ligne.** Coolify peut déployer `main` à chaque push
+  (`docs/DEPLOYMENT.md` §3). Or la bascule de Supabase vers PostgreSQL Coolify n'est pas terminée, selon le contexte
+  donné par le propriétaire (pas vérifiée dans cet audit). Tant qu'elle n'est pas finie, une fusion pourrait mettre en
+  ligne du code sur une base en transition.
+- **B6. `main` n'est pas en production.** #275 et #276 sont fusionnées mais pas déployées (production `42ab0a4`,
+  `main` `711b4339`). Il faut d'abord décider si ce SHA part en production avant ou après la bascule.
+
+## 5. Ordre de fusion proposé (une fois B1, B2 et B5 levés)
+
+Principe : les PR sans conflit de code d'abord. Ensuite, la plus petite PR de chaque paire en conflit passe avant la
+plus grosse, qui sera reconciliée une seule fois. #306 passe en dernier, puisqu'elle entre en conflit avec dix autres.
+
+1. **Lot A, sans conflit de code :** 311, 281, 285, 288, 289, 290, 291, 300, 302, puis 286 (doc et `ci.yml`, à relire
+   par le propriétaire).
+2. **Lot B, petites PR dont d'autres dépendent :** 282, 283, 280, 296, 299, 287, 284, 293, 292.
+3. **Lot C, PR moyennes, après reconciliation :** 295 (après 284), 303 (après 292 et 293), 298 (après 287), 297 (après
+   299), puis 301 (après 292 et 293, et **après la décision sur #278**).
+4. **Lot D, lot marchand du 2026-12-01 (déjà assemblé en test) :** 308, 309, 307, 304, 312, 310, 305, puis 294 et 306
+   **seulement après la correction de B2**.
+5. **Lot E :** 277 et 278, seulement sur décision du propriétaire. #277 n'a aucun conflit de code. #278 doit être
+   placée avant ou après #301 selon la décision.
+
+Avant chaque fusion de code (règle `CLAUDE.md` §3) : `npm run typecheck`, `npm run lint`, `npm test`. Pour les
+commandes, webhooks, menus et Clover, ajouter `rm -rf .next && npx next build --webpack` puis `npm run verify:foodhub`.
+
+## 6. Gestes du propriétaire
+
+1. Dire si une fusion sur `main` peut partir en production **avant** la fin de la bascule vers PostgreSQL Coolify, ou
+   geler le déploiement automatique d'ici là.
+2. Décider pour #277 et #278 (fusionner, garder ou fermer).
+3. Décider si `711b4339` (#275, #276) part en production maintenant ou avec le prochain lot.
+4. Choisir la méthode : fusions une par une avec reconciliation des journaux, ou une PR d'assemblage unique après la
+   correction de B2.
+5. Passer en revue les 24 brouillons, ou autoriser un agent à les passer en « prêt » lot par lot.
+6. Relire #286 (`ci.yml`, doc de publication) et #306 (Dockerfile et docker-compose du relais) avant leur fusion.
+
+— signé : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-01 23:00 UTC

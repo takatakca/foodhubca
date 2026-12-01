@@ -33,8 +33,10 @@ export async function POST(req: NextRequest) {
         summary: 'A Skip fallback notice could not be matched to the source and store of the saved order. Check the provider reference.' });
       return;
     }
-    if (order.timeline?.skipBackupReported) return;
     const message = `Skip reported fallback routing after order validation failed: ${failure}. Check the Skip tablet${failure.includes('unknown item') ? ' and fix the item id in Menu Manager' : ''}.`;
+    // The order UUID is the event key for its first direct Skip backup notice. Save the receipt before setting the marker.
+    await repo.addEvent(order.id, 'routed_to_skip_tablet', { source: 'provider_notice', message, validationError: body.validationError, unknownReference: body.unknownReference, menuId: body.menuId }, order.id);
+    if (order.timeline?.skipBackupReported) return;
     // A late notice is evidence of routing even after the order was made or cancelled. Preserve its lifecycle.
     const canRecord = (current: StoredOrder) => !current.viaHub && !current.viaPos && current.channelStoreId === n.channelStoreId && !current.timeline?.skipBackupReported;
     const pending = (current: StoredOrder) => current.status === 'new' || current.status === 'failed';
@@ -46,7 +48,6 @@ export async function POST(req: NextRequest) {
       if ((await repo.getOrder(order.id))?.timeline?.skipBackupReported) return;
       throw new Error('Order changed while recording the Skip fallback notice.');
     }
-    await repo.addEvent(order.id, 'routed_to_skip_tablet', { source: 'provider_notice', message, validationError: body.validationError, unknownReference: body.unknownReference, menuId: body.menuId });
     if (handled) await mevOnOrderChange(handled);
     if (isNew) {
       await logActivity({ actor: 'SkipTheDishes', source: 'platform', kind: 'order', action: 'skip_backup_flow', status: 'failed', channel: 'skip', brandName: store?.brandName, locationCode: store?.locationCode, orderId: order.id,

@@ -32,7 +32,8 @@ export interface FoodHubRepo {
    */
   patchOrder(id: string, timeline: OrderTimeline, extra?: Partial<StoredOrder>, guard?: (order: StoredOrder) => boolean): Promise<StoredOrder | null>;
   listOrders(filter?: OrderFilter): Promise<StoredOrder[]>;
-  addEvent(orderId: string, type: string, detail?: Record<string, unknown>): Promise<void>;
+  /** A stable eventId records the first receipt once across retries and processes. */
+  addEvent(orderId: string, type: string, detail?: Record<string, unknown>, eventId?: string): Promise<void>;
   listEvents(orderId: string): Promise<OrderEvent[]>;
   listStores(channel?: ChannelKey): Promise<ChannelStore[]>;
   findStore(channel: ChannelKey, channelStoreId: string): Promise<ChannelStore | null>;
@@ -137,8 +138,10 @@ const memoryRepo: FoodHubRepo = {
     if (filter.locationCodes?.length) list = list.filter((o) => o.locationCode && filter.locationCodes!.includes(o.locationCode));
     return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, filter.limit ?? 200);
   },
-  async addEvent(orderId, type, detail = {}) {
-    memState().events.push({ id: crypto.randomUUID(), orderId, type, detail, at: nowIso() });
+  async addEvent(orderId, type, detail = {}, eventId) {
+    const events = memState().events;
+    if (eventId && events.some((event) => event.id === eventId)) return;
+    events.push({ id: eventId ?? crypto.randomUUID(), orderId, type, detail, at: nowIso() });
   },
   async listEvents(orderId) { return memState().events.filter((e) => e.orderId === orderId); },
   async listStores(channel) {
@@ -443,8 +446,11 @@ function supabaseRepo(): FoodHubRepo {
       }
       return out;
     },
-    async addEvent(orderId, type, detail = {}) {
-      must(await db.from('fh_order_events').insert({ order_id: orderId, type, detail }));
+    async addEvent(orderId, type, detail = {}, eventId) {
+      const events = db.from('fh_order_events');
+      const data = { order_id: orderId, type, detail };
+      if (eventId) must(await events.upsert({ ...data, id: eventId }, { onConflict: 'id', ignoreDuplicates: true }));
+      else must(await events.insert(data));
     },
     async listEvents(orderId) {
       const data = must(await db.from('fh_order_events').select('*').eq('order_id', orderId).order('created_at'));

@@ -263,6 +263,24 @@ describe('evidence in the kitchen after a direct Skip fallback', () => {
     } finally { concurrent.mockRestore(); }
   });
 
+  it('recovers a lost write acknowledgement without duplicating the provider notice in history', async () => {
+    const repo = getRepo();
+    const { order } = await repo.insertOrderIfNew({ ...parseSkipOrder(event())!, locationCode: 'TEST' });
+    await repo.updateOrder(order.id, { status: 'completed' });
+    const append = repo.addEvent.bind(repo);
+    const lost = vi.spyOn(repo, 'addEvent').mockImplementationOnce(async (...args) => {
+      await append(...args);
+      throw new Error('Synthetic lost acknowledgement');
+    });
+    try {
+      await signedNotice(order.externalOrderId, STORE);
+      expect((await repo.getOrder(order.id))?.timeline?.skipBackupReported).toBeUndefined();
+      await signedNotice(order.externalOrderId, STORE);
+      expect(await repo.getOrder(order.id)).toMatchObject({ status: 'completed', timeline: { skipBackupReported: true } });
+      expect((await repo.listEvents(order.id)).filter((e) => e.type === 'routed_to_skip_tablet')).toHaveLength(1);
+    } finally { lost.mockRestore(); }
+  });
+
   it('keeps queued and skipped outcomes distinct from an acknowledged direct Skip request', async () => {
     fallbackStatus = 202;
     const automatic = await processQueuedOrder();

@@ -1,0 +1,73 @@
+name: Windows restaurant accounts
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/screens/windows/accounts/**'
+      - 'tests/windows/restaurant-accounts*'
+      - 'public/favicon.ico'
+      - '.github/workflows/windows-restaurant-accounts.yml'
+  push:
+    branches: ['test/**']
+    tags: ['windows-comptes-v*']
+    paths:
+      - 'deploy/screens/windows/accounts/**'
+      - 'tests/windows/restaurant-accounts*'
+      - 'public/favicon.ico'
+      - '.github/workflows/windows-restaurant-accounts.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    outputs:
+      artifact-id: ${{ steps.kit.outputs.artifact-id }}
+      artifact-digest: ${{ steps.kit.outputs.artifact-digest }}
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build FoodHub-Comptes.exe
+        run: ./deploy/screens/windows/accounts/Build-Accounts.ps1 -OutputDirectory "$env:RUNNER_TEMP/FoodHub-Comptes"
+      - name: Test the packaged application on Windows
+        run: ./tests/windows/restaurant-accounts.ps1 -ExePath "$env:RUNNER_TEMP/FoodHub-Comptes/FoodHub-Comptes.exe"
+      - uses: actions/upload-artifact@v4
+        id: kit
+        with:
+          name: FoodHub-Comptes-Windows
+          path: |
+            ${{ runner.temp }}/FoodHub-Comptes/FoodHub-Comptes.exe
+            ${{ runner.temp }}/FoodHub-Comptes/DEMARRER.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    needs: windows
+    if: github.event_name == 'push' && github.event.created && startsWith(github.ref, 'refs/tags/windows-comptes-v') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Publish the Windows-tested ZIP on the owner's version tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.windows.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ needs.windows.outputs.artifact-digest }}
+        run: |
+          set -eu
+          archive=FoodHub-Comptes-Windows.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$archive"
+          echo "${ARTIFACT_DIGEST#sha256:}  $archive" > "$archive.sha256"
+          sha256sum --check "$archive.sha256"
+          gh release create "$GITHUB_REF_NAME" "$archive" "$archive.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
+            --title "Food Hub Comptes Windows ${GITHUB_REF_NAME#windows-comptes-v}" \
+            --notes "Téléchargez le ZIP, extrayez-le et ouvrez FoodHub-Comptes.exe sur le PC du restaurant."

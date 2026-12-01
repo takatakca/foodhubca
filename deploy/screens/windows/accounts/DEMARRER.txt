@@ -1,0 +1,28 @@
+Food Hub — Comptes restaurants pour Windows
+
+Ouvrir un premier compte
+
+1. Sur votre PC Windows, choisissez « Extraire tout » sur le fichier ZIP.
+2. Ouvrez FoodHub-Comptes.exe dans le dossier extrait.
+3. Donnez un nom reconnaissable au restaurant ou à la succursale et choisissez
+   DoorDash, Uber Eats ou Skip. Cliquez sur « Ajouter et ouvrir ».
+4. Dans la page officielle de la plateforme, entrez vos identifiants et
+   terminez la vérification qu’elle demande. Vérifiez le nom et l’adresse
+   du restaurant affichés par la plateforme.
+5. Répétez pour le compte suivant. Pour reprendre une session, sélectionnez
+   le compte dans « Comptes sur ce PC », puis « Ouvrir le portail ».
+
+Sur le PC, utilisez le même compte Windows pour retrouver vos profils.
+Uber Eats Orders sur PC utilise Google Chrome. Pour DoorDash et Skip,
+l’application utilise Chrome ou, si disponible à sa place, Microsoft Edge.
+Chaque compte conserve sa session dans son propre profil de navigateur.
+Si la plateforme redemande une connexion, ouvrez le compte correspondant
+et authentifiez-vous à nouveau dans son portail.
+
+Pour le service en cuisine
+
+Dans le portail, vérifiez que la bonne succursale accepte les commandes.
+Si la plateforme exige son application de tablette pour le service,
+utilisez l’application marchande prévue pour cette succursale.
+Le rattachement au tableau de bord Food Hub, le passage vers Clover
+et l’alerte téléphonique se vérifient séparément avec un essai autorisé.

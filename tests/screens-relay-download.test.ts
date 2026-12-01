@@ -3,6 +3,7 @@ import path from 'node:path';
 import { unzipSync } from 'fflate';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { GET } from '../app/api/foodhub/screens/windows-locator/route';
+import { GET as accountsDownload } from '../app/api/foodhub/screens/windows-accounts/route';
 import { hashPassword } from '../lib/foodhub/auth';
 import { getRepo } from '../lib/foodhub/repo';
 
@@ -41,6 +42,32 @@ describe('Windows locator download on the tablet wall', () => {
   it('requires a session with the screen management permission', async () => {
     expect((await download()).status).toBe(401);
     expect((await download('locator-operator')).status).toBe(403);
+  });
+
+  it('offers only a published Windows accounts application from the official repository', async () => {
+    const name = 'FoodHub-Comptes-Windows.zip';
+    const tag = 'windows-comptes-v1.0.0';
+    const href = `https://github.com/takatakca/foodhubca/releases/download/${tag}/${name}`;
+    const release = { tag_name: tag, draft: false, prerelease: false, assets: [{ name, browser_download_url: href }] };
+    const remote = vi.spyOn(globalThis, 'fetch');
+    const endpoint = url.replace('windows-locator', 'windows-accounts');
+    const headers = { Authorization: 'Basic ' + Buffer.from('locator-manager:' + password).toString('base64') };
+    const request = () => accountsDownload(new Request(endpoint, { headers }), {});
+    try {
+      expect((await accountsDownload(new Request(endpoint), {})).status).toBe(401);
+      expect(remote).not.toHaveBeenCalled();
+      for (const other of [{ ...release, draft: true }, { ...release, prerelease: true },
+        { ...release, assets: [{ name, browser_download_url: 'https://example.invalid/other.zip' }] }]) {
+        remote.mockResolvedValueOnce(Response.json(other));
+        expect((await (await request()).json()).url).toBeNull();
+      }
+      remote.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      expect((await (await request()).json()).url).toBeNull();
+      remote.mockResolvedValueOnce(new Response(null, { status: 502 }));
+      expect((await request()).status).toBe(503);
+      remote.mockResolvedValueOnce(Response.json(release));
+      expect((await (await request()).json()).url).toBe(href);
+    } finally { remote.mockRestore(); }
   });
 
   it('returns an actionable error without sending a partial kit or server paths', async () => {

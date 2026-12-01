@@ -1,3 +1,11 @@
+## Comptes restaurants sur le PC Windows
+
+Distribuer l’archive **FoodHub-Comptes-Windows.zip**. L’utilisateur l’extrait et ouvre **FoodHub-Comptes.exe**, ajoute le nom de la succursale et choisit sa plateforme. Le portail officiel s’ouvre dans un profil de navigateur réservé à ce compte. Sur un PC qui héberge aussi le relais, les écrans déjà rattachés restent accessibles dans leur installation d’origine. [Guide de démarrage du programme](../deploy/screens/windows/accounts/DEMARRER.txt)
+
+Le workflow **Windows restaurant accounts** compile le programme et conserve l’archive de test. Le mur des tablettes propose le téléchargement d’une version publiée par le propriétaire. Le kit **Find-Screens** est réservé au diagnostic. Vérifier ensuite l’identité de la succursale dans le portail, son rattachement au bon écran Food Hub et la réception d’une commande autorisée en cuisine.
+
+— signé : Codex @ cloud · 2026-12-01 00:06 UTC
+
 ## 30 novembre 2026 — Reprendre la connexion depuis le mur des tablettes
 
 Pendant une coupure, le mur affiche l’heure de la dernière lecture, retire les compteurs et permet de réessayer, y compris en plein écran. Un panier Clover en cours peut reprendre après la coupure si la même cuisine et les mêmes magasins sont toujours affectés à l’écran. Le mur efface le brouillon si l’accès a été refusé ou si l’affectation a changé.

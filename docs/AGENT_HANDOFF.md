@@ -1,3 +1,34 @@
+## 2026-12-01 — Composition des protections de destination et de la preuve Uber
+
+La composition conserve les deux protections du formulaire : `explicitDestination` neutralise d’abord les anciennes présélections générales, puis `uberAddressEvidence` écarte une destination issue d’une ancienne découverte. Une découverte ouvre la liaison existante ou la cuisine prouvée de la nouvelle liaison. La création utilise toujours sa route dédiée ; le retrait conserve sa condition `If-Match`. Les scénarios de connexion par code courriel et texto sont conservés avec le choix facultatif d’un exécutable Chromium pour la validation locale. La revue indépendante de la résolution n’a trouvé aucun défaut bloquant.
+
+Validation de la composition : 12 suites ciblées, 174 tests réussis et 14 cas Windows ignorés ; puis TypeScript, ESLint et 2 645 tests réussis, 26 ignorés. La compilation webpack a réussi après le check. Le parcours Food Hub a terminé avec 647 contrôles réussis et aucun échec. Chromium a terminé 24 scans axe sur 12 états à deux tailles, sans violation, et 48 contrôles de mouvement réduit. Les parcours OTP et Uber FR/EN, le clavier des tarifs et le dialogue du mur en plein écran ont aussi réussi. Les fournisseurs, commandes et comptes utilisés sont synthétiques et locaux.
+
+Preuves restantes : les 26 tests ignorés du check comprennent 14 cas Windows, 8 cas de l’agent web et 4 cas à fixtures privées ou service live. Les dépendances de l’agent ont ensuite été installées et son exécution ciblée exigée avec `REQUIRE_RELAY_CHROMIUM=1`. Chrome for Testing complet 156.0.8078.4 a été refusé avant toute assertion par l’environnement local lors de la création de sa socket ; ces 8 cas ne sont donc pas comptés comme exécutés. La CI Ubuntu avec Chrome et la CI Windows PowerShell 5.1 doivent fournir ces preuves sur l’arbre publié. Aucun test ni contrôle n’a été désactivé pour contourner le blocage. La preuve de réception réelle en restaurant reste suivie dans #46.
+
+— signé : Codex (github-work-14ad4f / pr-ci-audit) @ cloud · 2026-12-01
+
+## 2026-12-01 — Cuisine proposée dans la découverte et la connexion Uber (#309)
+
+La découverte et la connexion conservent la rue, le complément, la ville, la province, le code postal et le pays fournis par Uber. La marque se rapproche du catalogue actif séparément de la cuisine. Une adresse doit correspondre à une seule cuisine active pour préremplir cette cuisine et sa caisse Clover. Une adresse absente, contradictoire ou non rapprochée laisse la destination vide. Les résultats limités à un gérant suivent la même règle de périmètre que les fiches historiques ; les caisses proposées restent dans ses cuisines.
+
+La lecture d’une session recalcule les suggestions avec le catalogue actuel, en mode strict. Les sessions de l’ancienne version ont perdu des éléments d’adresse : elles restent consultables mais ne peuvent plus fournir automatiquement une cuisine ou une caisse. Une nouvelle connexion efface les sélections de la précédente, écarte ses réponses tardives et annule les confirmations encore en attente. Une session inactive ne permet pas l’activation. Dans la découverte, un ancien brouillon ou une nouvelle adresse ne restaure pas l’ancienne destination ; les autres champs du brouillon restent disponibles. La fiche d’un magasin déjà lié ouvre sa liaison existante.
+
+Quatorze régressions synthétiques ont échoué avant le correctif. Après correction : 91 tests Uber ciblés, 2 365 tests unitaires (15 ignorés) et 644 contrôles fonctionnels simulés réussis. Chromium 156.0.8078.4 a exercé le français à 390 px et l’anglais à 1 440 px : adresse complète, choix de cuisine, ancien contrat, session inactive, réponse retardée après échec de la nouvelle session et ancien brouillon. La compilation et la revue indépendante ont réussi. Les tests de fournisseur utilisent uniquement des données et services locaux ; aucune activation marchande réelle n’a été effectuée.
+
+Reprise : suivre la CI de la tête de #309 et de la composition `test/merchant-tablet-readiness-20261130`. Lors de la composition avec #312, conserver les deux protections des brouillons : `explicitDestination` et `uberAddressEvidence`. Le correctif ne change ni le schéma ni les liaisons enregistrées. Un ancien serveur rétablit ses anciennes suggestions : revoir la cuisine et la caisse avant toute opération sur un client ancien. Le 1er décembre à 22:50 UTC, le serveur public servait encore `42ab0a4` avec les sept contrôles de santé réussis ; `main` était `711b433`. La cause de cet écart dans le contrôleur Coolify natif reste à établir. La réception réelle en cuisine et sur la ligne commune demeure suivie dans #46.
+
+— signé : Codex (github-work-14ad4f) @ cloud · 2026-12-01
+## 2026-12-01 — Contrat du relevé Windows dans la composition
+
+La composition `a7880ec` réunissait le relevé de #294 et le lanceur de #306. Les tests du lanceur attendaient encore `platform`, alors que le relevé et son comparateur distinguent déjà `installedPlatform`, `observedPlatform` et `observedAt`. Les trois échecs Linux ont été reproduits avec PowerShell 7.7.0 avant de corriger les assertions. Aucun script de production n'a changé.
+
+Les assertions du lanceur exigent maintenant le relevé complet, avec une observation nulle lorsqu'aucun navigateur marchand n'est constaté. Le scénario Windows avec Chromium exerce aussi `Check-Screens.ps1` depuis les fichiers du ZIP : installation DoorDash, portail Uber simulé observé, un seul rapport, aucune URL ou donnée de page dans le rapport, configuration du relais conservée.
+
+Validation locale : 49 tests ciblés réussis et 14 cas Windows ignorés sous Linux, TypeScript et ESLint sur les deux fichiers de tests réussis. La prochaine étape est la CI de composition, dont le workflow Windows PowerShell 5.1 et le scénario Chromium natif. Les réceptions en restaurant restent suivies dans #46.
+
+— signé : Codex (github-work-14ad4f / pr-ci-audit) @ cloud · 2026-12-01 17:54 (Montréal)
+
 ## 2026-12-01 — Adresse et cuisine des magasins Uber connus (#309)
 
 Dans Restaurants → Branchements, une adresse reçue d’Uber doit correspondre à une seule cuisine active pour justifier un déplacement. La fiche montre la cuisine enregistrée, l’ancienne affectation du registre et le résultat de la lecture Uber. Si l’adresse reçue est inconnue ou contradictoire, la cuisine proposée reste vide. Une adresse absente laisse le registre disponible comme suggestion si cette cuisine est active. Une revue historique ouvre la liaison actuelle. Les restrictions de cuisine s’appliquent aux lectures. Le rapprochement ne modifie aucune liaison et ne demande que la portée Uber `eats.store`.

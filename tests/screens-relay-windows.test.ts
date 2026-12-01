@@ -7,7 +7,7 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { createServer as createHttpServer } from 'node:http';
 import { promisify } from 'node:util';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -498,6 +498,36 @@ describe('windows kit: restricted installed-screen evidence (native PowerShell)'
         browserRunning: true, portOpen: true }]);
       expect(observed.screens[0]).not.toHaveProperty('platform');
       expect(Date.parse(observed.screens[0].observedAt)).toBeLessThanOrEqual(Date.parse(observed.capturedAt));
+
+      // Exercise the files in the portable download too: its launcher must preserve the observed
+      // provider after reassignment instead of presenting the installation label as current evidence.
+      const extracted = path.join(root, 'Extracted locator');
+      mkdirSync(extracted);
+      const files: string[] = JSON.parse(read('locator-files.json'));
+      for (const file of files) copyFileSync(path.join(KIT, file), path.join(extracted, file));
+      const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
+      appendFileSync(path.join(extracted, 'Screens-Common.ps1'), [
+        '', 'function Get-ScheduledTask {}',
+        `function Get-StartupCmdPath { return ${quote(path.join(root, 'Absent fixture Startup.cmd'))} }`, '',
+      ].join('\n'));
+      const configPath = path.join(target, screenId, 'screen.json');
+      const configBefore = readFileSync(configPath, 'utf8');
+      const launched = spawnSync(ps!, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+        path.join(extracted, 'Check-Screens.ps1')], { encoding: 'utf8', timeout: 30_000,
+        env: { ...process.env, LOCALAPPDATA: root, FOODHUB_SCREENS_ROOT: target } });
+      expect(launched.status, launched.stdout + launched.stderr).toBe(0);
+      const reports = readdirSync(extracted).filter(file => /^FoodHub-Screen-Evidence-.*\.json$/.test(file));
+      expect(reports).toHaveLength(1);
+      const reportText = readFileSync(path.join(extracted, reports[0]), 'utf8');
+      const report = JSON.parse(reportText);
+      expect(report.screens).toEqual([{ id: screenId, installedPlatform: 'doordash', observedPlatform: 'ubereats',
+        observedAt: expect.any(String), browserRunning: true, agentRunning: false, portOpen: true }]);
+      expect(Date.parse(report.screens[0].observedAt)).toBeLessThanOrEqual(Date.parse(report.capturedAt));
+      for (const privateValue of [target, 'Private fixture merchant', 'fixture-field', '.com', '127.0.0.1']) {
+        expect(reportText).not.toContain(privateValue);
+      }
+      expect(readFileSync(configPath, 'utf8')).toBe(configBefore);
+
       const nearby = captureEvidenceWithCim(target, [{ ProcessId: 881002, Name: 'chrome.exe',
         CommandLine: `chrome.exe "--user-data-dir=${profile}" --remote-debugging-port=${port}` }]);
       expect(nearby.status, nearby.out).toBe(0);

@@ -259,8 +259,8 @@ describe.skipIf(!available && process.platform !== 'win32')('Local process snaps
     const result = capture(folder, options);
     expect(result.status, result.output).toBe(0);
     expect(result.output.includes('fixture-explicit-selection')).toBe(options.prompt);
-    expect(result.records).toEqual([{ capturedAt: expect.any(String), screens: [{ id: 'fixture-screen', platform: options.platform,
-      browserRunning: false, agentRunning: false, portOpen: expect.any(Boolean) }] }]);
+    expect(result.records).toEqual([{ capturedAt: expect.any(String), screens: [{ id: 'fixture-screen', installedPlatform: options.platform,
+      observedPlatform: null, observedAt: null, browserRunning: false, agentRunning: false, portOpen: expect.any(Boolean) }] }]);
   }), 30_000);
 
   it.each([
@@ -295,7 +295,8 @@ describe.skipIf(process.env.FOODHUB_TEST_WINDOWS_LOCATOR !== '1')('Portable Wind
     const files = readdirSync(extracted).filter(file => file.endsWith('.json'));
     expect(files).toHaveLength(1);
     const contents = readFileSync(path.join(extracted, files[0]), 'utf8');
-    expect(JSON.parse(contents).screens[0].platform).toBe('doordash');
+    expect(JSON.parse(contents).screens).toEqual([{ id: 'fixture-screen', installedPlatform: 'doordash',
+      observedPlatform: null, observedAt: null, browserRunning: false, agentRunning: false, portOpen: expect.any(Boolean) }]);
     expect(contents).not.toContain(localOnly);
     expect(run('Restricted').status).toBeGreaterThan(0);
     expect(readdirSync(extracted).filter(file => file.endsWith('.json'))).toEqual(files);

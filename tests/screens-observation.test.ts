@@ -105,7 +105,7 @@ describe('platform screen observations', () => {
     const refreshed = { ...original, name: 'Renamed', status: 'offline', storeIds: ['A', 'B', 'B'] };
     expect(screenAssignmentKey(refreshed)).toBe(screenAssignmentKey(original));
     for (const change of [{ id: 's02' }, { platform: 'doordash' }, { createdAt: 'today' }, { locationCode: 'SOUTH' },
-      { viewUrl: 'https://relay.example/s02/' }, { storeIds: ['A'] }, { protectedStoreIds: ['D'] }]) {
+      { viewUrl: 'https://relay.example/s02/' }, { storeIds: ['A'] }, { protectedStoreIds: ['D'] }, { bindingConfirmationId: 'new-assignment' }, { bindingRevision: 'returned-to-same-kitchen' }]) {
       expect(screenAssignmentKey({ ...original, ...change })).not.toBe(screenAssignmentKey(original));
     }
   });

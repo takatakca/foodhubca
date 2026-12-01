@@ -20,6 +20,10 @@ beforeEach(() => {
   vi.setSystemTime(now);
   memory.clear();
   vi.stubGlobal('sessionStorage', session);
+  vi.stubGlobal('history', {
+    state: { navigation: 'existing entry' },
+    replaceState(this: { state: object }, state: object) { this.state = state; },
+  });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -36,6 +40,20 @@ describe('pending sign-in in this tab', () => {
     expect(readChallenge()).toEqual(pending);
     forgetChallenge();
     expect(readChallenge()).toBeNull();
+    expect(history.state).toEqual({ navigation: 'existing entry' });
+  });
+
+  it('resumes the code only on its own entry when visiting two login destinations in the same tab', () => {
+    rememberChallenge(pending);
+    const firstEntry = history.state;
+    history.replaceState({}, '');
+    const second = { ...pending, challengeId: '230827bb-cb21-44ae-94ab-c8e229de2778' };
+    rememberChallenge(second);
+    const secondEntry = history.state;
+    history.replaceState(firstEntry, '');
+    expect(readChallenge()).toBeNull();
+    history.replaceState(secondEntry, '');
+    expect(readChallenge()).toEqual(second);
   });
 
   it('discards a challenge at its deadline and invalid stored data', () => {

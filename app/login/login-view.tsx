@@ -49,6 +49,17 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
     if (pending) { setSent(pending); setStep('code'); }
   }, [firstRun, google, error]);
 
+  useEffect(() => {
+    // A page restored from the back/forward cache retains its original React state.
+    const returning = (event: PageTransitionEvent) => {
+      if (event.persisted && sent && readChallenge()?.challengeId !== sent.challengeId) {
+        setSent(null); setContact(''); setErr(null); setStep('start');
+      }
+    };
+    window.addEventListener('pageshow', returning);
+    return () => window.removeEventListener('pageshow', returning);
+  }, [sent]);
+
   function requestNewCode(message: string | null = null) {
     forgetChallenge();
     setSent(null); setStep('start'); setErr(message); setResendIn(0);

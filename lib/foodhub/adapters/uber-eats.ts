@@ -1,5 +1,6 @@
 // Uber Eats direct adapter (Marketplace APIs).
 // Spec: https://developer.uber.com/docs/eats  — access requires Uber approval of the app's scopes.
+import { parseProvince } from '../taxes';
 import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { callApi, fromCents, result, safeEqual, stripSlash, timedFetch } from '../config';
@@ -403,10 +404,13 @@ export async function fetchUberStoreStatus(storeId: string): Promise<{ ok: boole
 export async function fetchUberStoreDetails(storeId: string): Promise<{ ok: boolean; name?: string; address?: string; error?: string }> {
   if (!readiness().configured) return { ok: false, error: 'Uber Eats credentials missing' };
   try {
-    const res = await timedFetch(`${base()}/v1/eats/stores/${encodeURIComponent(storeId)}`, { headers: await headers() });
+    const res = await uberFetch(`${base()}/v1/eats/stores/${encodeURIComponent(storeId)}`, {}, 'store-inspection');
     if (!res.ok) return { ok: false, error: `Uber store HTTP ${res.status}` };
     const s = await res.json();
-    const address = [s?.location?.address, s?.location?.address_2, s?.location?.city].filter(Boolean).join(', ') || undefined;
+    const location = s?.location;
+    const region = location?.state || location?.province;
+    const address = [location?.address, location?.address_2, location?.city, parseProvince(region) ?? region,
+      location?.postal_code || location?.zip_code, location?.country_code || location?.country].filter(Boolean).join(', ') || undefined;
     return { ok: true, name: s?.name ? String(s.name) : undefined, address };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };

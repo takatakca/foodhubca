@@ -34,7 +34,7 @@ type OrderManager = 'foodhub' | 'pending' | 'other' | 'unknown';
 type Pick = { storeId: string; name: string; address?: string; brandName: string; locationCode: string; cloverMerchantId: string; orderManager?: OrderManager; include: boolean };
 type CloverMerchant = { id: string; name: string | null; isDefault: boolean };
 type UberResult = { ok: boolean; message: string; orderManager?: OrderManager | null; disconnected?: boolean; mappingConflict?: boolean };
-type Known = { channel: string; storeId: string; name: string; address: string | null; suggestedBrand: string | null; suggestedLocation: string | null; confirmedByPlatform: boolean; mapped: { id: string; brandName: string; locationCode: string } | null; expectedLocation: string | null; locationMismatch: boolean };
+type Known = import('@/lib/foodhub/known-stores').KnownStore;
 
 export function MappingView() {
   const { t } = useI18n();
@@ -59,8 +59,22 @@ export function MappingView() {
   const [checks, setChecks] = useState<Record<string, UberResult & { integrationEnabled?: boolean | null }>>({});
   const [known, setKnown] = useState<Array<Known & { brandName: string; locationCode: string }>>([]);
 
+  const [knownUnavailable, setKnownUnavailable] = useState(false);
+  const knownRequest = useRef(0);
+
   const load = useCallback(() => {
-    api<{ stores: Known[] }>('/api/foodhub/stores/known').then((d) => setKnown(d.stores.map((k) => ({ ...k, brandName: k.suggestedBrand ?? '', locationCode: k.suggestedLocation ?? '' })))).catch(() => undefined);
+    const request = ++knownRequest.current;
+    api<{ stores: Known[]; evidenceVersion?: number }>('/api/foodhub/stores/known').then((d) => {
+      if (request !== knownRequest.current) return;
+      // After a server rollback the older response labels historical suggestions as confirmed.
+      const current = d.evidenceVersion === 1;
+      setKnown(current ? d.stores.map((k) => ({ ...k, brandName: k.suggestedBrand ?? '', locationCode: k.suggestedLocation ?? '' })) : []);
+      setKnownUnavailable(!current);
+    }).catch(() => {
+      if (request !== knownRequest.current) return;
+      setKnown([]);
+      setKnownUnavailable(true);
+    });
     return api<{ stores: StoreRow[] }>('/api/foodhub/stores').then((d) => setStores(d.stores)).catch((e) => toast.error(e.message));
   }, [toast]);
   useEffect(() => { load(); }, [load]);
@@ -254,10 +268,11 @@ export function MappingView() {
 
   function moveKnown(k: Known) {
     const store = stores?.find((s) => s.id === k.mapped?.id);
-    if (store && k.expectedLocation) editStore(store, k.expectedLocation);
+    if (store) editStore(store, k.confirmedByPlatform && k.expectedLocation ? k.expectedLocation : store.locationCode);
   }
   const unlinked = known.filter((k) => !k.mapped);
-  const misplaced = known.filter((k) => k.locationMismatch);
+  const kitchenReviews = known.filter((k) => k.locationMismatch || k.historicalLocationMismatch);
+  const unresolved = known.filter((k) => k.mapped && k.address && !k.confirmedByPlatform && !k.historicalLocationMismatch);
   const shown = (stores ?? []).filter((s) => !leaving.includes(s.id));
 
   return (
@@ -296,14 +311,29 @@ export function MappingView() {
         </Card>
       )}
 
-      {misplaced.length > 0 && (
+      {knownUnavailable && <Banner tone="warn" className="mb-5">{t('Les adresses Uber sont indisponibles. Actualisez la page pour reprendre la vérification.', 'Uber address records are unavailable. Refresh the page to check again.')}</Banner>}
+
+      {unresolved.length > 0 && (
         <Banner tone="warn" className="mb-5">
-          <strong>{t(`${countFr(misplaced.length, 'magasin Uber relié', 'magasins Uber reliés')} à la mauvaise cuisine`, `${countEn(misplaced.length, 'Uber store')} linked to the wrong kitchen`)}</strong> — {t('Uber les place dans une autre cuisine (même quand leur nom Uber dit « Hochelaga »).', 'Uber puts them in another kitchen (even when their Uber name says “Hochelaga”).')}
-          <ul className="mt-2 space-y-1.5">{misplaced.map((k) => (
+          <strong>{t('Adresses Uber à rapprocher', 'Uber addresses to match')}</strong>
+          <ul>{unresolved.map((store) => <li key={store.storeId}>{store.name} · {store.address}</li>)}</ul>
+        </Banner>
+      )}
+
+      {kitchenReviews.length > 0 && (
+        <Banner tone="warn" className="mb-5">
+          <strong>{t(`Cuisines à rapprocher pour ${countFr(kitchenReviews.length, 'magasin Uber', 'magasins Uber')}`, `Reconcile kitchen records for ${countEn(kitchenReviews.length, 'Uber store')}`)}</strong>
+          <ul className="mt-2 space-y-1.5">{kitchenReviews.map((k) => (
             <li key={k.storeId} className="flex flex-wrap items-center gap-2">
               <span className="font-semibold text-ink">{k.name}</span><span className="font-mono text-micro text-ink-3">{k.storeId}</span>
-              <span>{shortLoc(locName(k.mapped?.locationCode))} → <strong>{shortLoc(locName(k.expectedLocation))}</strong></span>
-              <Button size="sm" variant="outline" disabled={!stores?.some((s) => s.id === k.mapped?.id)} onClick={() => moveKnown(k)}>{t('Déplacer', 'Move')}</Button>
+              <span>{t('Cuisine actuelle', 'Mapped kitchen')} · {shortLoc(locName(k.mapped?.locationCode))}</span>
+              {k.recordedLocation && <span>{t('Selon le registre historique', 'From the historical register')} · <strong>{shortLoc(locName(k.recordedLocation))}</strong></span>}
+              {k.confirmedByPlatform && k.expectedLocation
+                ? <span>{t('Selon l’adresse Uber', 'From the Uber address')} · <strong>{shortLoc(locName(k.expectedLocation))}</strong></span>
+                : k.address
+                  ? <span>{t('Adresse Uber à rapprocher', 'Uber address to match')} · {k.address}</span>
+                  : <span>{t('Adresse Uber indisponible', 'Uber address unavailable')}</span>}
+              <Button size="sm" variant="outline" disabled={!stores?.some((s) => s.id === k.mapped?.id)} onClick={() => moveKnown(k)}>{k.confirmedByPlatform && k.locationMismatch ? t('Déplacer', 'Move') : t('Vérifier la liaison', 'Review mapping')}</Button>
             </li>
           ))}</ul>
         </Banner>
@@ -312,7 +342,7 @@ export function MappingView() {
       {unlinked.length > 0 && (
         <Card className="mb-5">
           <CardHeader icon={<PlatformMark channel="uber_eats" size="sm" />} title={t(`Vos magasins Uber Eats à relier (${unlinked.length}/${known.length})`, `Your Uber Eats stores to link (${unlinked.length}/${known.length})`)}
-            subtitle={t('Les magasins que vous nous avez donnés. Choisissez la marque et la cuisine de chacun, puis reliez-les. Une fois Uber Eats branché, l’adresse Uber confirme la cuisine.', 'The stores you gave us. Pick each one’s brand and kitchen, then link them. Once Uber Eats is connected, Uber’s address confirms the kitchen.')}
+            subtitle={t('Vérifiez la marque et la cuisine de chaque magasin avant de le relier.', 'Check each store’s brand and kitchen before linking it.')}
             right={<Button variant="primary" loading={busy === 'known-all'} disabled={!unlinked.some((k) => k.brandName && k.locationCode)} onClick={linkAllKnown}>{t('Tout relier', 'Link all')}</Button>} />
           <Table cards>
             <thead><tr><Th>{t('Magasin Uber', 'Uber store')}</Th><Th>{t('Marque', 'Brand')}</Th><Th>{t('Cuisine', 'Kitchen')}</Th><Th><span className="sr-only">{t('Relier', 'Link')}</span></Th></tr></thead>
@@ -320,7 +350,7 @@ export function MappingView() {
               const upd = (patch: Partial<Known & { brandName: string; locationCode: string }>) => setKnown((all) => all.map((x) => (x.storeId === k.storeId ? { ...x, ...patch } : x)));
               return (
                 <Tr key={k.storeId}>
-                  <Td primary><div className="font-semibold">{k.name}</div><div className="font-mono text-micro text-ink-3">{k.storeId}</div>{k.address ? <div className="text-small text-go-2">✓ {k.address}</div> : <div className="text-small text-ink-3">{t('adresse confirmée par Uber quand les clés seront en place', 'address confirmed by Uber once the keys are in')}</div>}</Td>
+                  <Td primary><div className="font-semibold">{k.name}</div><div className="font-mono text-micro text-ink-3">{k.storeId}</div><KnownAddress store={k} /></Td>
                   <Td label={t('Marque', 'Brand')}><Select selectSize="sm" aria-label={t(`Marque de ${k.name}`, `${k.name} brand`)} value={k.brandName} onChange={(e) => upd({ brandName: e.target.value })}><option value="">—</option>{brands.map((b) => <option key={b}>{b}</option>)}</Select></Td>
                   <Td label={t('Cuisine', 'Kitchen')}><Select selectSize="sm" aria-label={t(`Cuisine de ${k.name}`, `${k.name} kitchen`)} value={k.locationCode} onChange={(e) => upd({ locationCode: e.target.value })}><option value="">{t('— choisir —', '— choose —')}</option>{locations.map((l) => <option key={l.code} value={l.code}>{shortLoc(l.name)}</option>)}</Select></Td>
                   <Td align="right"><Button size="sm" variant="outline" loading={busy === `known-${k.storeId}`} disabled={!k.brandName || !k.locationCode} onClick={() => linkKnown(k)}>{t('Relier', 'Link')}</Button></Td>
@@ -351,13 +381,16 @@ export function MappingView() {
           <Table cards>
             <thead><tr><Th>{t('Marque', 'Brand')}</Th><Th>{t('Plateforme', 'Platform')}</Th><Th>{t('Cuisine', 'Kitchen')}</Th><Th>{t('Numéro du magasin', 'Store number')}</Th><Th>Clover</Th><Th>{t('Accepte seul', 'Auto-accept')}</Th><Th>{t('Statut', 'Status')}</Th><Th><span className="sr-only">{t('Actions', 'Actions')}</span></Th></tr></thead>
             <tbody>
-              {shown.map((s) => (
+              {shown.map((s) => {
+                const knownStore = known.find((k) => k.mapped?.id === s.id);
+                return (
                   <Tr key={s.id}>
                     <Td primary className="font-semibold">{s.brandName}</Td>
                     <Td label={t('Plateforme', 'Platform')}><PlatformTag channel={s.channel} /></Td>
                     <Td label={t('Cuisine', 'Kitchen')} className="text-ink-2">{shortLoc(locName(s.locationCode))}</Td>
                     <Td label={t('Numéro', 'Number')} className="max-w-48 font-mono text-small" title={s.channelStoreId}>
                       <div className="truncate">{s.channelStoreId}</div>
+                      {knownStore && <KnownAddress store={knownStore} />}
                       {s.meta?.platformStoreId ? <div className="truncate text-micro text-ink-3">#{String(s.meta.platformStoreId)}</div> : null}
                       {s.menuLock?.locked && <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-wait/15 px-2 py-0.5 font-sans text-micro font-bold text-wait-2" title={t(s.menuLock.reasonFr ?? s.menuLock.reason ?? '', s.menuLock.reason ?? '')}><Lock className="size-3" />{t('Menu verrouillé', 'Menu locked')}</span>}
                     </Td>
@@ -375,13 +408,28 @@ export function MappingView() {
                       <Hint id="mapping.disconnect"><button type="button" className="inline-flex size-11 items-center justify-center rounded-md text-ink-3 hover:bg-sunken hover:text-stop" onClick={() => remove(s)} aria-label={t(`Débrancher ${s.brandName} de ${locName(s.locationCode)} sur ${platformOf(s.channel).label}`, `Disconnect ${s.brandName} from ${locName(s.locationCode)} on ${platformOf(s.channel).label}`)}><Trash2 className="size-4" /></button></Hint>
                     </Td>
                   </Tr>
-              ))}
+                );
+              })}
             </tbody>
           </Table>
         )}
       </Card>
 
       {form && <StoreLinkForm key={form.draftId} {...form} onClose={() => setForm(null)} onSaved={() => { setForm(null); load(); }} />}
+    </div>
+  );
+}
+
+function KnownAddress({ store }: { store: Known }) {
+  const { t } = useI18n();
+  const { locName } = useViewer();
+  const showRegister = store.recordedLocation && (!store.confirmedByPlatform || store.recordedLocation !== store.expectedLocation);
+  return (
+    <div className="whitespace-normal font-sans text-small text-ink-2">
+      {store.address
+        ? <span className={store.confirmedByPlatform ? 'text-go-2' : undefined}>{store.confirmedByPlatform ? t('Adresse Uber confirmée', 'Uber address matched') : t('Adresse Uber à rapprocher', 'Uber address to match')} · {store.address}</span>
+        : t('Adresse Uber indisponible', 'Uber address unavailable')}
+      {showRegister && <div>{t('Registre historique', 'Historical register')} · {shortLoc(locName(store.recordedLocation))}</div>}
     </div>
   );
 }

@@ -26,7 +26,7 @@ import type { ChannelStore } from '@/lib/foodhub/types';
 type Form = { id?: string; explicitDestination?: true; channel: string; channelStoreId: string; brandName: string; locationCode: string; cloverMerchantId: string; destinationCloverLocation?: string; autoAccept: boolean; doNotTouch: boolean; platformStoreId?: string; menuLocked?: boolean; menuLockedReason?: string };
 /** Whether Food Hub may change this store's menu (menu/lock.ts): built-in and environment locks cannot be lifted here. */
 type MenuLock = { locked: boolean; source?: 'built_in' | 'env' | 'store'; reason?: string; reasonFr?: string };
-type StoreRow = ChannelStore & { menuLock?: MenuLock };
+type StoreRow = ChannelStore & { menuLock?: MenuLock; removalVersion?: string };
 /** The link form being shown: its draft id (one per store, per discovered Uber store, or 'new') and starting values. */
 type OpenForm = { draftId: string; initial: Form; sourceLocation?: string; lock?: MenuLock };
 type OrderManager = 'foodhub' | 'pending' | 'other' | 'unknown';
@@ -85,17 +85,38 @@ export function MappingView() {
    * removed on the server when that window closes (until then its orders keep flowing as before).
    */
   function remove(s: StoreRow) {
-    const name = `${s.brandName} · ${platformOf(s.channel).label}`;
+    const name = `${s.brandName} · ${platformOf(s.channel).label} · ${locName(s.locationCode)}`;
+    const version = s.removalVersion;
+    if (!version) {
+      toast.warn(t('Retrait indisponible sur cette version', 'Disconnect unavailable on this version'),
+        t('Rechargez la page lorsque la mise à jour de Food Hub sera en ligne.', 'Reload this page once the Food Hub update is online.'));
+      return;
+    }
     const back = () => setLeaving((l) => l.filter((x) => x !== s.id));
     setLeaving((l) => [...l, s.id]);
-    toast.undo(t(`${name} débranché`, `${name} disconnected`), back, {
-      body: t('Ses commandes arriveront « non reliées » (ni acceptées seules, ni envoyées à la bonne caisse Clover) jusqu’à ce qu’il soit rebranché.', 'Its orders will arrive unlinked (not accepted by themselves, not sent to the right Clover register) until it is connected again.'),
-      onCommit: () => {
-        api(`/api/foodhub/stores?id=${s.id}`, { method: 'DELETE', keepalive: true })
-          // Gone on the server: drop it here too, so a failed refresh never shows it connected again.
-          .then(() => { setStores((all) => all && all.filter((x) => x.id !== s.id)); return load(); })
-          .catch((e) => { if (!(e instanceof ApiError && e.status === 499)) toast.error(t(`${name} n’a pas été débranché`, `${name} was not disconnected`), e instanceof Error ? e.message : String(e)); })
-          .finally(back);
+    toast.undo(t(`Débranchement prévu · ${name}`, `Disconnect pending · ${name}`), back, {
+      body: t('Après le retrait, les commandes de ce magasin arriveront sans cuisine ni caisse Clover attitrée.', 'After disconnection, orders from this store will have no assigned kitchen or Clover register.'),
+      onCommit: async () => {
+        try {
+          await api(`/api/foodhub/stores/remove?id=${encodeURIComponent(s.id)}`, {
+            method: 'DELETE', headers: { 'If-Match': `"${version}"` }, keepalive: true,
+          });
+          setStores((all) => all && all.filter((x) => x.id !== s.id));
+          toast.success(t(`${name} débranché`, `${name} disconnected`));
+        } catch (e) {
+          if (e instanceof ApiError && e.body.code === 'mapping_changed') {
+            toast.warn(t('La liaison a changé', 'The store mapping changed'),
+              t('Vérifiez la cuisine et la caisse dans la fiche actualisée avant de la débrancher.', 'Review the kitchen and register on the updated store before disconnecting it.'));
+          } else if (e instanceof ApiError && e.status === 404) {
+            toast.error(t('Retrait indisponible sur cette version', 'Disconnect unavailable on this version'),
+              t('La version du serveur a changé. Rechargez la liste avant de réessayer.', 'The server version changed. Reload the list before trying again.'));
+          } else if (!(e instanceof ApiError && e.status === 499)) {
+            toast.error(t(`Retrait non confirmé · ${name}`, `Disconnect unconfirmed · ${name}`), e instanceof Error ? e.message : String(e));
+          }
+        } finally {
+          await load();
+          back();
+        }
       },
     });
   }
@@ -345,7 +366,7 @@ export function MappingView() {
                     </Td>
                     <Td className="whitespace-nowrap text-right">
                       <button type="button" className="inline-flex size-11 items-center justify-center rounded-md text-ink-3 hover:bg-sunken hover:text-ink" onClick={() => editStore(s)} aria-label={t('Modifier', 'Edit')}><Pencil className="size-4" /></button>
-                      <Hint id="mapping.disconnect"><button type="button" className="inline-flex size-11 items-center justify-center rounded-md text-ink-3 hover:bg-sunken hover:text-stop" onClick={() => remove(s)} aria-label={t('Débrancher', 'Disconnect')}><Trash2 className="size-4" /></button></Hint>
+                      <Hint id="mapping.disconnect"><button type="button" className="inline-flex size-11 items-center justify-center rounded-md text-ink-3 hover:bg-sunken hover:text-stop" onClick={() => remove(s)} aria-label={t(`Débrancher ${s.brandName} de ${locName(s.locationCode)} sur ${platformOf(s.channel).label}`, `Disconnect ${s.brandName} from ${locName(s.locationCode)} on ${platformOf(s.channel).label}`)}><Trash2 className="size-4" /></button></Hint>
                     </Td>
                   </Tr>
                 );

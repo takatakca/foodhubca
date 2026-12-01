@@ -223,6 +223,77 @@ describe('relay agent heartbeat', () => {
   });
 });
 
+describe('retrieving a relay screen assignment', () => {
+  const lookup = (id: string) => heartbeatRoute(hbReq({ assignmentFor: id, screens: [] }, `Bearer ${TOKEN}`));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('authenticates a read-only lookup before any report and preserves the queued command', async () => {
+    const s = await newScreen();
+    await requestReload(s.id, ACTOR);
+    const repo = getRepo();
+    const before = structuredClone(await repo.getDoc(SCREENS, s.id));
+    const activity = await repo.listActivity();
+    expect((await heartbeatRoute(hbReq({ assignmentFor: s.id, screens: [] }))).status).toBe(401);
+    expect((await lookup('x'.repeat(65))).status).toBe(400);
+    expect(await (await lookup(s.id)).json()).toEqual({
+      ok: true, serverTime: expect.any(String), commands: [], unknown: [],
+      assignment: { id: s.id, platform: 'ubereats', origin: 'https://merchants.ubereats.com' },
+    });
+    expect(await (await lookup('missing')).json()).toMatchObject({ commands: [], unknown: [], assignment: null });
+    expect(await repo.getDoc(SCREENS, s.id)).toEqual(before);
+    expect(screenStatus((await getScreen(s.id))!)).toBe('never');
+    expect(await repo.listActivity()).toEqual(activity);
+    expect(await listIncidents()).toEqual([]);
+
+    const report = { id: s.id, state: 'login' as const };
+    const read = vi.spyOn(repo, 'getDoc');
+    try {
+      expect(await recordHeartbeat({ assignmentFor: s.id, screens: [report] })).toEqual({
+        assignment: { id: s.id, platform: 'ubereats', origin: 'https://merchants.ubereats.com' },
+        commands: [{ id: s.id, kind: 'reload' }], unknown: [],
+      });
+      expect(read.mock.calls.filter(([collection]) => collection === SCREENS)).toHaveLength(1);
+    } finally { read.mockRestore(); }
+    expect(await recordHeartbeat({ screens: [report] })).toEqual({ commands: [], unknown: [] });
+  });
+
+  it('restores the new assignment after the agent performed the switch and consumed its open command', async () => {
+    const s = await newScreen();
+    await updateScreen(s.id, { platform: 'doordash' }, ACTOR);
+    const assignment = { id: s.id, platform: 'doordash', origin: 'https://merchant-portal.doordash.com' };
+    const report = await heartbeatRoute(hbReq({
+      assignmentFor: s.id, screens: [{ id: s.id, state: 'ok', url: 'https://merchants.ubereats.com/orders' }],
+    }, `Bearer ${TOKEN}`));
+    expect(await report.json()).toMatchObject({
+      commands: [{ id: s.id, kind: 'open', url: 'https://merchant-portal.doordash.com/' }], assignment,
+    });
+    await signedBeat({ id: s.id, state: 'ok', url: 'https://merchant-portal.doordash.com/merchant/orders/active', title: '(2) Orders' });
+    const current = structuredClone(await getScreen(s.id));
+    expect(current).toMatchObject({ titleCount: 2, waitingSince: expect.any(String), command: null });
+    expect(await (await lookup(s.id)).json()).toMatchObject({ assignment, commands: [], unknown: [] });
+    expect(await getScreen(s.id)).toEqual(current);
+  });
+
+  it('returns only an allowed origin compatible with the assigned provider, including custom other screens', async () => {
+    const s = await newScreen();
+    const query = () => recordHeartbeat({ assignmentFor: s.id, screens: [] });
+    vi.stubEnv('FOODHUB_SCREEN_START_UBEREATS', 'https://merchants-beta.ubereats.com/private/path?q=fixture#fragment');
+    expect((await query()).assignment).toEqual({ id: s.id, platform: 'ubereats', origin: 'https://merchants-beta.ubereats.com' });
+    for (const setting of [
+      'https://vendor.example/private', 'https://merchant-portal.doordash.com/private',
+      'https://fixture:fixture@merchants.ubereats.com/private',
+    ]) {
+      vi.stubEnv('FOODHUB_SCREEN_START_UBEREATS', setting);
+      expect((await query()).assignment).toEqual({ id: s.id, platform: 'ubereats', origin: null });
+    }
+    await updateScreen(s.id, { platform: 'other' }, ACTOR);
+    vi.stubEnv('FOODHUB_SCREEN_START_OTHER', '');
+    expect((await query()).assignment).toEqual({ id: s.id, platform: 'other', origin: null });
+    vi.stubEnv('FOODHUB_SCREEN_START_OTHER', 'https://partner.skipthedishes.com/orders?locale=fr');
+    expect((await query()).assignment).toEqual({ id: s.id, platform: 'other', origin: 'https://partner.skipthedishes.com' });
+  });
+});
+
 describe('heartbeat v2 (Android mode, waiting count) — docs/ORDER_SCREENS_RESCUE.md', () => {
   it('a v1 report is web mode; an Android report keeps the package in front and uses the waiting count', async () => {
     const s = await newScreen();

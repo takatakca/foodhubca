@@ -354,8 +354,9 @@ export function agentAuthorized(req: Request): boolean {
   return !!token && !!m && safeEqual(m[1].trim(), token);
 }
 
+const screenIdSchema = z.string().min(1).max(64);
 const reportSchema = z.object({
-  id: z.string().min(1).max(64),
+  id: screenIdSchema,
   state: z.enum(SCREEN_STATES),
   foregroundUncertain: z.boolean().optional(),
   orderCountUncertain: z.boolean().optional(),
@@ -368,6 +369,7 @@ const reportSchema = z.object({
   waiting: z.number().int().min(0).max(999).optional().nullable(),
 });
 export const heartbeatSchema = z.object({
+  assignmentFor: screenIdSchema.optional(),
   version: z.string().max(40).optional().nullable(),
   screens: z.array(reportSchema).max(MAX_SLOTS),
 });
@@ -395,11 +397,25 @@ export function nextWaitingSince(prev: Pick<PlatformScreen, 'titleCount' | 'wait
 /** Save each screen's report and hand back the commands waiting for it (each command is given once). */
 export type AgentCommand = { id: string; kind: ScreenCommand['kind']; url?: string };
 
-export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<{ commands: AgentCommand[]; unknown: string[] }> {
+type AgentAssignment = { id: string; platform: ScreenPlatform; origin: string | null };
+
+function screenAssignment(screen: PlatformScreen | null): AgentAssignment | null {
+  if (!screen) return null;
+  const start = screenStartUrl(screen.platform);
+  const url = start ? new URL(start) : null;
+  const matches = url && (screen.platform === 'other' || platformFromHost(url.hostname) === screen.platform);
+  return { id: screen.id, platform: screen.platform, origin: matches ? url.origin : null };
+}
+
+export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<{
+  commands: AgentCommand[]; unknown: string[]; assignment?: AgentAssignment | null;
+}> {
   const commands: AgentCommand[] = [];
   const unknown: string[] = [];
+  let assignedScreen: PlatformScreen | null | undefined;
   for (const r of hb.screens) {
     const s = await getScreen(r.id);
+    if (r.id === hb.assignmentFor) assignedScreen = s;
     if (!s) { unknown.push(r.id); continue; }
     const mode: ScreenMode = r.mode ?? 'web';
     const foregroundUncertain = mode === 'web' && r.foregroundUncertain === true;
@@ -434,6 +450,11 @@ export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<
     if (!webSignalUnknown && next.state === 'login' && !wasLogin) {
       await logActivity({ actor: 'Screen relay', source: 'automation', kind: 'device', action: 'screen_signed_out', status: 'failed', locationCode: s.locationCode, summary: `Platform screen "${s.name}" asks to sign in again` });
     }
+  }
+  if (hb.assignmentFor !== undefined) {
+    // Empty reports look up the assignment without consuming a command or changing the screen’s last observation.
+    if (assignedScreen === undefined) assignedScreen = await getScreen(hb.assignmentFor);
+    return { commands, unknown, assignment: screenAssignment(assignedScreen) };
   }
   return { commands, unknown };
 }

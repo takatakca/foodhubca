@@ -7,6 +7,7 @@
 // → per payout: statement total vs bank deposit
 // → dispute cases (open → disputed → recovered / written off), opened and closed automatically.
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { logActivity, type Actor } from '../activity';
 import { RELAY_ID_PREFIX, RELAY_STORE_PREFIX } from '../adapters/relay';
 import { CHANNEL_LABELS, nowIso } from '../config';
@@ -364,6 +365,8 @@ export interface OrderRecon {
   status: ReconStatus;
   lines: number;
   fullReferenceMatched?: boolean;
+  /** The specific statement movements matched through a complete provider order reference. */
+  fullReferenceLineIds?: string[];
   payoutDate: string | null;
   refunds: number;
   errorCharges: number;
@@ -394,6 +397,7 @@ export interface ChannelSummary {
 }
 
 export interface ReconResult {
+  allRestaurants: boolean;
   range: { from: string; to: string };
   generatedAt: string;
   orders: OrderRecon[];
@@ -529,6 +533,7 @@ function matchPayoutLines(lines: PayoutLine[], orders: StoredOrder[], stores: Ch
   const hold = (candidates: Iterable<StoredOrder>) => {
     for (const order of candidates) held.add(order.id);
   };
+  const fullLines = new Map<string, string[]>();
   const unresolved: typeof references = [];
   for (const row of references) {
     const { line, keys, storeRef } = row;
@@ -548,6 +553,14 @@ function matchPayoutLines(lines: PayoutLine[], orders: StoredOrder[], stores: Ch
     if (aliases && (!canonical || !aliases.has(canonical) || (line.uberExternalStoreId && aliases.size !== 1))) { hold(platformOrders); continue; }
     attach(order, line);
     known.add(line.id);
+    // A workflow can identify an order for accounting while the merchant's store label remains unverified.
+    // Closing a store-specific investigation also requires corroborating its store evidence and business day.
+    const storeConfirmed = (!storeRef && !line.uberExternalStoreId && !line.uberStoreUuid)
+      || (aliases?.size === 1 && !!canonical && aliases.has(canonical));
+    if (storeConfirmed && (!line.orderDate || line.orderDate === orderDay(order))) {
+      const confirmed = fullLines.get(order.id);
+      if (confirmed) confirmed.push(line.id); else fullLines.set(order.id, [line.id]);
+    }
   }
 
   const paidByFull = new Set(assigned.keys());
@@ -574,7 +587,7 @@ function matchPayoutLines(lines: PayoutLine[], orders: StoredOrder[], stores: Ch
     attach(order, line);
     known.add(line.id);
   }
-  return { assigned, known, held, paidByFull };
+  return { assigned, known, held, paidByFull, fullLines };
 }
 
 export async function reconcile(q: { from: string; to: string; channels?: ChannelKey[]; locationCodes?: string[]; brands?: string[]; now?: number }): Promise<ReconResult> {
@@ -602,7 +615,7 @@ export async function reconcile(q: { from: string; to: string; channels?: Channe
   const eligible = new Map(wide.map((order) => [order.id, order]));
   for (const order of orders) if (!eligible.has(order.id)) eligible.set(order.id, order);
   // A capped read cannot establish uniqueness for short codes or a line carrying competing full references.
-  const { assigned, known, held, paidByFull } = matchPayoutLines(lines, [...eligible.values()], stores, wide.length < WIDE_ORDER_LIMIT);
+  const { assigned, known, held, paidByFull, fullLines } = matchPayoutLines(lines, [...eligible.values()], stores, wide.length < WIDE_ORDER_LIMIT);
   const scope = orders.filter((x) => inScope(x.channel) && x.status !== 'new' && (!q.brands?.length || !!x.brandName && q.brands.includes(x.brandName)));
   // Statement-only lines have no reliable brand/location assignment. Never count another restaurant's fees in a narrowed order view.
   const restaurantScoped = !!(q.brands?.length || q.locationCodes?.length);
@@ -636,7 +649,7 @@ export async function reconcile(q: { from: string; to: string; channels?: Channe
     else status = diff! < 0 ? 'short_paid' : 'over_paid';
     rows.push({
       orderId: o.id, channel: o.channel, ref: o.externalOrderId, displayId: o.displayId || o.externalOrderId.slice(0, 8), brandName: o.brandName ?? null, locationCode: o.locationCode ?? null, storeId,
-      date: o.createdAt, fulfillment: o.fulfillment, orderStatus: o.status, total: o.total, expected: exp, actual, diff, status, lines: ls.length, fullReferenceMatched: paidByFull.has(o.id),
+      date: o.createdAt, fulfillment: o.fulfillment, orderStatus: o.status, total: o.total, expected: exp, actual, diff, status, lines: ls.length, fullReferenceMatched: paidByFull.has(o.id), fullReferenceLineIds: fullLines.get(o.id),
       payoutDate: ls.map((l) => l.payoutDate).filter(Boolean).sort().pop() ?? null, refunds, errorCharges, adjustments, promotions, planConfirmed: fees.confirmed[o.channel],
       caseStatus: caseStatus.get(`${o.channel}:${o.externalOrderId}`) ?? null,
     });
@@ -676,7 +689,7 @@ export async function reconcile(q: { from: string; to: string; channels?: Channe
     };
   });
   return {
-    range: { from: q.from, to: q.to }, generatedAt: nowIso(), orders: rows, unmatched, other, channels,
+    allRestaurants: !restaurantScoped, range: { from: q.from, to: q.to }, generatedAt: nowIso(), orders: rows, unmatched, other, channels,
     totals: {
       orders: rows.length, expected: r2(channels.reduce((s, c) => s + c.expected, 0)), paid: r2(channels.reduce((s, c) => s + c.paid, 0)), diff: r2(channels.reduce((s, c) => s + c.diff, 0)),
       missingMoney: r2(channels.reduce((s, c) => s + c.missingMoney, 0)), unknownOrders: unmatched.length, otherCharges: r2(other.reduce((s, l) => s + l.net, 0)),
@@ -720,6 +733,13 @@ export interface ReconCase {
   orderDate: string | null;
   amount: number;
   status: CaseStatus;
+  /** Indexed finance evidence; a statement store is not an assigned kitchen. */
+  statementLineId?: string;
+  /** A legacy investigation whose operator history could not be tied to one movement. */
+  legacyUnassigned?: true;
+  storeRef?: string | null;
+  storeUuid?: string | null;
+  alternateRef?: string | null;
   platformCaseId?: string;
   recoveredAmount?: number;
   notes: Array<{ at: string; by: string; text: string }>;
@@ -739,11 +759,94 @@ export const CASE_LABEL: Record<CaseType, string> = {
 
 const MIN_CASE = 1; // $ — smaller differences are rounding / small fees, not worth a dispute
 
+type CaseSource = { statementLineId: string } & Pick<ReconCase, 'storeRef' | 'storeUuid' | 'alternateRef'>;
+function caseSource(line: UnmatchedLine): CaseSource {
+  return { statementLineId: line.id, storeRef: line.storeRef ?? null, storeUuid: line.storeUuid ?? null, alternateRef: line.alternateRef ?? null };
+}
+
+/** Legacy cases used a shared short reference. Bind their existing URL and notes only to one corroborated archive row. */
+async function legacyCaseSources(legacy: ReconCase[]): Promise<Map<string, CaseSource>> {
+  const sources = new Map<string, CaseSource>();
+  if (!legacy.length) return sources;
+  const key = (channel: ChannelKey, ref: string | null) => `${channel}|${ref}`;
+  const references = new Set(legacy.map(c => key(c.channel, refKey(c.ref))));
+  const archiveLimit = 100_000;
+  // Store-ID/workflow repairs can move the old short reference into the secondary column. The document index
+  // only covers the primary reference. An incomplete archive cannot establish uniqueness.
+  const archive = await getRepo().listDocs<PayoutLine>(COL.lines, { limit: archiveLimit });
+  if (archive.length >= archiveLimit) return sources;
+  const candidates = new Map<string, PayoutLine | null>();
+  for (const { data: line } of archive) {
+    for (const ref of new Set([refKey(line.orderRef), refKey(line.orderRef2)])) {
+      if (!ref) continue;
+      const id = key(line.channel, ref);
+      if (!references.has(id)) continue;
+      candidates.set(id, candidates.has(id) ? null : line);
+    }
+  }
+  const attached = new Map<string, string>();
+  for (const c of legacy) {
+    const line = candidates.get(key(c.channel, refKey(c.ref)));
+    if (!line || line.orderDate !== c.orderDate || r2(Math.abs(line.net)) !== c.amount) continue;
+    const previous = attached.get(line.id);
+    if (previous) { sources.delete(previous); continue; }
+    attached.set(line.id, c.id);
+    const alternate = refKey(line.orderRef2);
+    sources.set(c.id, { statementLineId: line.id, storeRef: statementStoreRef(line.storeRef) || null,
+      storeUuid: line.uberStoreUuid ?? null, alternateRef: alternate && refKey(line.orderRef) && alternate !== refKey(line.orderRef) ? line.orderRef2 : null });
+  }
+  return sources;
+}
+
+/** Concurrent imports may see different generations of the archive. Store the decision on the historic case
+ * before opening anything under the per-line key, so all workers use the same case for the movement. */
+async function preserveLegacyCase(previous: ReconCase, source: CaseSource | undefined): Promise<ReconCase> {
+  const repo = getRepo();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const snapshot = await repo.getDocSnapshot<ReconCase>(COL.cases, previous.id);
+    if (!snapshot) break;
+    const current = snapshot.doc.data;
+    if (current.statementLineId || current.legacyUnassigned) return current;
+    if (current.ref !== previous.ref || current.channel !== previous.channel || current.amount !== previous.amount || current.orderDate !== previous.orderDate) break;
+    const data: ReconCase = source ? { ...current, ...source } : { ...current, legacyUnassigned: true };
+    if (await repo.replaceDocIfVersion(COL.cases, { ...snapshot.doc, data }, snapshot.version)) return data;
+  }
+  throw new Error('A historical dispute changed during reconciliation. Refresh the reconciliation to retry.');
+}
+
+async function writeCaseBatches(cases: ReconCase[], write: (c: ReconCase) => Promise<void>) {
+  for (let start = 0; start < cases.length; start += 16) {
+    await Promise.all(cases.slice(start, start + 16).map(write));
+  }
+}
+
 /** Opens cases for new problems and closes the ones a later statement fixed. Owner decisions are never overwritten. */
 export async function syncCases(result: ReconResult, actor: Actor = { username: 'system', name: 'TAKATAK automation', source: 'automation' }): Promise<{ opened: number; closed: number }> {
   const repo = getRepo();
   const existing = new Map((await repo.listDocs<ReconCase>(COL.cases, {})).map((d) => [d.id, d.data]));
   const now = nowIso();
+  const rangeFrom = localDate(Date.parse(result.range.from)); const rangeTo = localDate(Date.parse(result.range.to) - 1);
+  const channels = new Set(result.channels.map(c => c.channel));
+  const inRange = (date: string) => date >= rangeFrom && date <= rangeTo;
+  const unknown = [...existing.values()].filter(c => c.type === 'unknown_order');
+  const byLine = new Map<string, string>();
+  for (const c of unknown) if (c.statementLineId) byLine.set(c.statementLineId, c.id);
+  const legacy = result.allRestaurants ? unknown.filter(c => !c.statementLineId && !c.legacyUnassigned && refKey(c.ref) && channels.has(c.channel)
+    && (!c.orderDate || inRange(c.orderDate))) : [];
+  const migrations = await legacyCaseSources(legacy);
+  const mentioned = new Set<string>();
+  for (const line of result.unmatched) for (const ref of [line.ref, line.alternateRef]) {
+    if (refKey(ref)) mentioned.add(`${line.channel}|${refKey(ref)}`);
+  }
+  await writeCaseBatches(legacy, async c => {
+    const candidate = migrations.get(c.id);
+    // Preserve ambiguous old notes separately only when a current row might otherwise inherit them.
+    if (!candidate && !mentioned.has(`${c.channel}|${refKey(c.ref)}`)) return;
+    const source = candidate && !byLine.has(candidate.statementLineId) ? candidate : undefined;
+    const current = await preserveLegacyCase(c, source);
+    existing.set(current.id, current);
+    if (current.statementLineId) byLine.set(current.statementLineId, current.id);
+  });
   const want = new Map<string, Omit<ReconCase, 'status' | 'notes' | 'openedAt' | 'updatedAt'>>();
   for (const r of result.orders) {
     const amount = missingAmount(r);
@@ -753,49 +856,63 @@ export async function syncCases(result: ReconResult, actor: Actor = { username: 
     want.set(id, { id, type, channel: r.channel, ref: r.displayId, orderId: r.orderId, brandName: r.brandName, locationCode: r.locationCode, orderDate: localDate(Date.parse(r.date)), amount });
   }
   for (const l of result.unmatched) {
-    if (Math.abs(l.net) < MIN_CASE) continue;
-    const id = `${l.channel}:unknown:${l.ref}`;
-    want.set(id, { id, type: 'unknown_order', channel: l.channel, ref: String(l.ref), orderId: null, brandName: null, locationCode: null, orderDate: l.orderDate, amount: r2(Math.abs(l.net)) });
+    if (!result.allRestaurants || !l.ref || Math.abs(l.net) < MIN_CASE) continue;
+    const id = byLine.get(l.id) ?? `statement:${l.channel}:${l.id}`;
+    want.set(id, { id, ...caseSource(l), type: 'unknown_order', channel: l.channel, ref: String(l.ref), orderId: null, brandName: null, locationCode: null, orderDate: l.orderDate, amount: r2(Math.abs(l.net)) });
   }
-  const writes: Doc<ReconCase>[] = []; let opened = 0; let closed = 0;
+  const writes = new Map<string, ReconCase>();
+  const stage = (c: ReconCase) => writes.set(c.id, c);
   for (const [id, w] of want) {
     const cur = existing.get(id);
     if (!cur) {
-      opened++;
-      writes.push({ id, key: w.channel, at: now, data: { ...w, status: 'open', notes: [{ at: now, by: actor.name, text: `Opened automatically: ${CASE_LABEL[w.type]} (${w.amount.toFixed(2)} $)` }], openedAt: now, updatedAt: now } });
+      stage({ ...w, status: 'open', notes: [{ at: now, by: actor.name, text: `Opened automatically: ${CASE_LABEL[w.type]} (${w.amount.toFixed(2)} $)` }], openedAt: now, updatedAt: now });
     } else if (cur.status === 'resolved' && cur.autoClosed) {
       // Closed by itself earlier and the problem is back (a corrected statement, a removed import re-imported…): reopen it, never a second case.
-      opened++;
-      writes.push({ id, key: w.channel, at: cur.openedAt, data: { ...cur, ...w, status: 'open', autoClosed: false, updatedAt: now, notes: [...cur.notes, { at: now, by: actor.name, text: `Reopened: detected again (${CASE_LABEL[w.type]}, ${w.amount.toFixed(2)} $)` }] } });
+      stage({ ...cur, ...w, status: 'open', autoClosed: false, updatedAt: now, notes: [...cur.notes, { at: now, by: actor.name, text: `Reopened: detected again (${CASE_LABEL[w.type]}, ${w.amount.toFixed(2)} $)` }] });
     } else if ((cur.status === 'open' || cur.status === 'disputed') && (cur.amount !== w.amount || cur.type !== w.type)) {
-      writes.push({ id, key: w.channel, at: cur.openedAt, data: { ...cur, ...w, status: cur.status, updatedAt: now, notes: [...cur.notes, { at: now, by: actor.name, text: `Amount now ${w.amount.toFixed(2)} $ (${CASE_LABEL[w.type]})` }] } });
+      stage({ ...cur, ...w, status: cur.status, updatedAt: now, notes: [...cur.notes, { at: now, by: actor.name, text: `Amount now ${w.amount.toFixed(2)} $ (${CASE_LABEL[w.type]})` }] });
+    } else if (w.statementLineId && (cur.ref !== w.ref || cur.alternateRef !== w.alternateRef || cur.storeRef !== w.storeRef || cur.storeUuid !== w.storeUuid)) {
+      // Reimport may enrich the statement evidence after an operator has already settled the case.
+      stage({ ...cur, ref: w.ref, alternateRef: w.alternateRef, storeRef: w.storeRef, storeUuid: w.storeUuid, statementLineId: w.statementLineId, updatedAt: now });
     }
   }
   // Problems that disappeared because a later statement pays the order → resolved automatically. Never because the order
   // lost its statement (import removed → "no statement" / "not due yet"): the case stays open until a payout really fixes it.
-  const rangeFrom = localDate(Date.parse(result.range.from)); const rangeTo = localDate(Date.parse(result.range.to) - 1);
   const orderRows = new Map(result.orders.map((r) => [`${r.channel}:${r.ref}`, r]));
+  const paidLines = new Set(result.orders.filter(r => r.status !== 'review').flatMap(r => r.fullReferenceLineIds ?? []));
   const paidNow = (cur: ReconCase) => {
-    if (cur.type === 'unknown_order') return result.orders.some((r) => r.channel === cur.channel && r.fullReferenceMatched && r.status !== 'review'
-      && refKey(r.ref) === refKey(cur.ref) && localDate(Date.parse(r.date)) === cur.orderDate);
+    if (cur.type === 'unknown_order') return !!cur.statementLineId && paidLines.has(cur.statementLineId);
     const r = orderRows.get(cur.id);
     return !!r && r.status !== 'review' && (r.status === 'cancelled' || r.actual !== null);
   };
-  for (const [id, cur] of existing) {
+  for (const [id, stored] of existing) {
+    const cur = writes.get(id) ?? stored;
+    if (!channels.has(cur.channel) || (cur.type === 'unknown_order' && !result.allRestaurants)) continue;
     if (want.has(id) || !(cur.status === 'open' || cur.status === 'disputed') || cur.type === 'deposit_gap') continue;
     // An unmatched entry opened for a placeholder reference ("doordash:unknown:NULL", a tablet fee or an equipment
     // rebate read as an order before placeholders were ignored): not an order, so it is closed whatever the range.
     if (cur.type === 'unknown_order' && refKey(cur.ref) === null) {
-      closed++;
-      writes.push({ id, key: cur.channel, at: cur.openedAt, data: { ...cur, status: 'resolved', autoClosed: true, updatedAt: now, notes: [...cur.notes, { at: now, by: actor.name, text: 'Closed automatically: this statement row is a fee or a rebate, not an order.' }] } });
+      stage({ ...cur, status: 'resolved', autoClosed: true, updatedAt: now, notes: [...cur.notes, { at: now, by: actor.name, text: 'Closed automatically: this statement row is a fee or a rebate, not an order.' }] });
       continue;
     }
-    if (!cur.orderDate || cur.orderDate < rangeFrom || cur.orderDate > rangeTo) continue;
-    if (result.channels.every((c) => c.channel !== cur.channel) || !paidNow(cur)) continue;
-    closed++;
-    writes.push({ id, key: cur.channel, at: cur.openedAt, data: { ...cur, status: 'resolved', autoClosed: true, updatedAt: now, notes: [...cur.notes, { at: now, by: actor.name, text: 'Closed automatically: the latest statements now pay this order.' }] } });
+    if ((!cur.orderDate && cur.type !== 'unknown_order') || (cur.orderDate && !inRange(cur.orderDate)) || !paidNow(cur)) continue;
+    stage({ ...cur, status: 'resolved', autoClosed: true, updatedAt: now, notes: [...cur.notes, { at: now, by: actor.name, text: 'Closed automatically: the latest statements now pay this order.' }] });
   }
-  if (writes.length) await repo.putDocs(COL.cases, writes);
+  let opened = 0; let closed = 0;
+  await writeCaseBatches([...writes.values()], async c => {
+    const id = c.id;
+    const doc = { id, key: c.channel, at: c.openedAt, data: c };
+    const previous = existing.get(id);
+    if (!previous) {
+      if (await repo.insertDocIfNew(COL.cases, doc)) opened++;
+      return;
+    }
+    // A concurrent operator may have added a note, disputed or settled the case since the reconciliation read.
+    const snapshot = await repo.getDocSnapshot<ReconCase>(COL.cases, id);
+    if (!snapshot || !isDeepStrictEqual(previous, snapshot.doc.data) || !await repo.replaceDocIfVersion(COL.cases, doc, snapshot.version)) return;
+    if (c.status === 'open' && previous.status === 'resolved') opened++;
+    if (c.status === 'resolved' && previous.status !== 'resolved') closed++;
+  });
   if (opened || closed) {
     await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: 'recon_cases', status: 'info', summary: `Reconciliation: ${opened} new case(s) to check, ${closed} closed by later payouts` });
   }
@@ -812,27 +929,31 @@ export async function listCases(filter: { status?: CaseStatus[]; channels?: Chan
 
 export async function updateCase(id: string, patch: { status?: CaseStatus; note?: string; platformCaseId?: string; recoveredAmount?: number }, actor: Actor): Promise<ReconCase | null> {
   const repo = getRepo();
-  const doc = await repo.getDoc<ReconCase>(COL.cases, id);
-  if (!doc) return null;
-  const now = nowIso();
-  const c = doc.data;
-  const text = [
-    patch.status && patch.status !== c.status ? `Status: ${c.status} → ${patch.status}` : '',
-    patch.platformCaseId ? `Platform case #${patch.platformCaseId}` : '',
-    patch.recoveredAmount !== undefined ? `Recovered ${Number(patch.recoveredAmount).toFixed(2)} $` : '',
-    patch.note?.trim() ?? '',
-  ].filter(Boolean).join(' · ');
-  const next: ReconCase = {
-    ...c,
-    status: patch.status ?? c.status,
-    platformCaseId: patch.platformCaseId ?? c.platformCaseId,
-    recoveredAmount: patch.recoveredAmount !== undefined ? r2(Number(patch.recoveredAmount)) : c.recoveredAmount,
-    updatedAt: now,
-    notes: text ? [...c.notes, { at: now, by: actor.name, text }] : c.notes,
-  };
-  await repo.putDocs(COL.cases, [{ id, key: c.channel, at: c.openedAt, data: next }]);
-  await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: 'recon_case_update', status: 'success', channel: c.channel, summary: `${CASE_LABEL[c.type]} ${CHANNEL_LABELS[c.channel]} #${c.ref}: ${text || 'updated'}` });
-  return next;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const snapshot = await repo.getDocSnapshot<ReconCase>(COL.cases, id);
+    if (!snapshot) return null;
+    const now = nowIso();
+    const c = snapshot.doc.data;
+    const text = [
+      patch.status && patch.status !== c.status ? `Status: ${c.status} → ${patch.status}` : '',
+      patch.platformCaseId ? `Platform case #${patch.platformCaseId}` : '',
+      patch.recoveredAmount !== undefined ? `Recovered ${Number(patch.recoveredAmount).toFixed(2)} $` : '',
+      patch.note?.trim() ?? '',
+    ].filter(Boolean).join(' · ');
+    const next: ReconCase = {
+      ...c,
+      status: patch.status ?? c.status,
+      ...(patch.status && { autoClosed: false }),
+      platformCaseId: patch.platformCaseId ?? c.platformCaseId,
+      recoveredAmount: patch.recoveredAmount !== undefined ? r2(Number(patch.recoveredAmount)) : c.recoveredAmount,
+      updatedAt: now,
+      notes: text ? [...c.notes, { at: now, by: actor.name, text }] : c.notes,
+    };
+    if (!await repo.replaceDocIfVersion(COL.cases, { id, key: c.channel, at: c.openedAt, data: next }, snapshot.version)) continue;
+    await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: 'recon_case_update', status: 'success', channel: c.channel, summary: `${CASE_LABEL[c.type]} ${CHANNEL_LABELS[c.channel]} #${c.ref}: ${text || 'updated'}` });
+    return next;
+  }
+  throw new Error('The case was changed at the same time. Reload it before saving your changes.');
 }
 
 // ---------------------------------------------------------------- payouts & deposits

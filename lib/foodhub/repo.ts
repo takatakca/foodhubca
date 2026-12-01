@@ -8,6 +8,7 @@ export interface OrderFilter { limit?: number; statuses?: OrderStatus[]; since?:
 export interface ActivityFilter { limit?: number; since?: string; until?: string; kinds?: ActivityKind[]; locationCodes?: string[] }
 /** Generic document store (payout lines, statement imports, reconciliation cases, ledger approvals…). */
 export interface Doc<T = Record<string, unknown>> { id: string; key?: string | null; at?: string | null; data: T }
+export interface DocSnapshot<T> { doc: Doc<T>; version: string }
 export interface DocFilter { since?: string; until?: string; keys?: string[]; ids?: string[]; limit?: number }
 
 type StoreSnapshot = Pick<ChannelStore, 'channel' | 'channelStoreId' | 'locationCode' | 'updatedAt' | 'meta' | 'cloverMerchantId'>
@@ -71,6 +72,10 @@ export interface FoodHubRepo {
   replaceDocIfUnchanged<T>(collection: string, doc: Doc<T>, expected: T): Promise<boolean>;
   /** Insert atomically and return whether this caller created the document. */
   insertDocIfNew<T>(collection: string, doc: Doc<T>): Promise<boolean>;
+  /** Read a document and its opaque revision for a subsequent conditional write. */
+  getDocSnapshot<T>(collection: string, id: string): Promise<DocSnapshot<T> | null>;
+  /** Replaces an existing document only if the revision still matches. A false result requires a fresh read. */
+  replaceDocIfVersion<T>(collection: string, doc: Doc<T>, version: string): Promise<boolean>;
   listDocs<T>(collection: string, filter?: DocFilter): Promise<Doc<T>[]>;
   getDoc<T>(collection: string, id: string): Promise<Doc<T> | null>;
   deleteDocs(collection: string, ids: string[]): Promise<void>;
@@ -100,6 +105,9 @@ function memState(): MemState {
   }
   return g.__foodhubMem;
 }
+
+// Every write replaces the stored object. Keep revisions outside the public document shape.
+const memoryDocVersions = new WeakMap<Doc<unknown>, string>();
 
 const memoryRepo: FoodHubRepo = {
   mode: 'memory',
@@ -237,6 +245,20 @@ const memoryRepo: FoodHubRepo = {
     if (col.has(doc.id)) return false;
     col.set(doc.id, JSON.parse(JSON.stringify(doc)));
     st.docs.set(collection, col);
+    return true;
+  },
+  async getDocSnapshot<T>(collection: string, id: string) {
+    const doc = memState().docs?.get(collection)?.get(id) as Doc<T> | undefined;
+    if (!doc) return null;
+    const version = memoryDocVersions.get(doc) ?? crypto.randomUUID();
+    memoryDocVersions.set(doc, version);
+    return { doc: structuredClone(doc), version };
+  },
+  async replaceDocIfVersion(collection, doc, version) {
+    const col = memState().docs?.get(collection);
+    const current = col?.get(doc.id);
+    if (!col || !current || !version || memoryDocVersions.get(current) !== version) return false;
+    col.set(doc.id, JSON.parse(JSON.stringify(doc)));
     return true;
   },
   async listDocs<T>(collection: string, filter: DocFilter = {}) {
@@ -582,6 +604,25 @@ function supabaseRepo(): FoodHubRepo {
       if (res.error?.code === '23505') return false;
       must(res);
       return true;
+    },
+    async getDocSnapshot<T>(collection: string, id: string) {
+      const row = must(await db.from('fh_docs').select('id,key,at,data,xmin,updated_at')
+        .eq('collection', collection).eq('id', id).maybeSingle());
+      if (!row) return null;
+      return {
+        doc: { id: row.id, key: row.key, at: row.at, data: row.data as T },
+        version: `${row.xmin}|${row.updated_at}`,
+      };
+    },
+    async replaceDocIfVersion(collection, doc, version) {
+      // PostgreSQL changes xmin on every write, even when a legacy upsert reuses the same timestamp.
+      // Pair it with updated_at because transaction IDs eventually wrap.
+      const [transactionId, updatedAt] = version.split('|');
+      if (!/^\d+$/.test(transactionId) || !updatedAt) return false;
+      const rows = must(await db.from('fh_docs').update({
+        key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso(),
+      }).eq('collection', collection).eq('id', doc.id).eq('xmin', transactionId).eq('updated_at', updatedAt).select('id'));
+      return rows?.length === 1;
     },
     async listDocs<T>(collection: string, filter: DocFilter = {}) {
       if (filter.ids?.length === 0) return [];

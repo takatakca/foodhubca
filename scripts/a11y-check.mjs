@@ -207,6 +207,17 @@ try {
     if (await save.isEnabled()) throw new Error('A new store can be saved without a kitchen');
     await kitchen.selectOption({ index: 1 });
     if (!(await save.isEnabled())) throw new Error('The explicit brand and kitchen did not enable Save');
+    const disclosure = dialog.locator('details').filter({ hasText: /protections du menu|menu protections/i });
+    const summary = disclosure.locator('summary');
+    await summary.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    const numberField = disclosure.getByRole('textbox', { name: /Numéro du magasin|Platform store number/i });
+    if (!(await numberField.evaluate(el => el === document.activeElement))) {
+      throw new Error('Keyboard navigation skipped the store protections');
+    }
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Enter');
   }
   /** Open a page and wait until it has settled: data loaded, entrance animations over (no half-faded text for contrast). */
   async function open(ctx, pg) {

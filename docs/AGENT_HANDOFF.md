@@ -1,6 +1,6 @@
 ## Destination d’un magasin ajouté manuellement
 
-Dans Magasins → Branchements, « Ajouter un magasin » demande la marque et la cuisine. Un ancien brouillon conserve le numéro de magasin et redemande la destination. Pour modifier une liaison existante, ouvrir sa ligne avec « Modifier ». Un conflit à la création garde le brouillon et la liaison en place. Les scénarios Chromium et API utilisent des magasins fictifs. La validation de la boutique dans son portail et du ticket dans la cuisine reste suivie sur [#46](https://github.com/takatakca/foodhubca/issues/46).
+Dans Magasins → Branchements, « Ajouter un magasin » demande la plateforme, la marque et la cuisine. Le groupe « Destination des commandes » réunit la marque, la cuisine et la caisse Clover. Le numéro externe et les protections du menu se trouvent dans la section dépliable. Un ancien brouillon conserve le numéro de magasin et redemande la destination. Pour modifier une liaison existante, ouvrir sa ligne avec « Modifier ». Un conflit à la création garde le brouillon et la liaison en place. Les scénarios Chromium et API utilisent des magasins fictifs. La validation de la boutique dans son portail et du ticket dans la cuisine reste suivie sur [#46](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé : Codex @ cloud · 2026-12-01
 

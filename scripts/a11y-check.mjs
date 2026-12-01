@@ -194,13 +194,15 @@ try {
   async function openNewStore(page) {
     await page.getByRole('button', { name: /Ajouter un magasin|Add a store/i }).first().click();
     const dialog = page.getByRole('dialog', { name: /Brancher un magasin|Connect a store/i });
+    const platform = dialog.getByRole('combobox', { name: /^Plateforme|^Platform/i });
     const brand = dialog.getByRole('combobox', { name: /Marque|Brand/i });
     const kitchen = dialog.getByRole('combobox', { name: /Cuisine|Kitchen/i });
     const save = dialog.getByRole('button', { name: /Enregistrer|Save/i });
     await dialog.getByRole('textbox', { name: /Identifiant du magasin|Store id/i }).fill('fixture-store');
-    if (await brand.inputValue() || await kitchen.inputValue() || await save.isEnabled()) {
+    if (await platform.inputValue() || await brand.inputValue() || await kitchen.inputValue() || await save.isEnabled()) {
       throw new Error('A new store received a destination before the operator chose it');
     }
+    await platform.selectOption('doordash');
     await brand.selectOption({ index: 1 });
     if (await save.isEnabled()) throw new Error('A new store can be saved without a kitchen');
     await kitchen.selectOption({ index: 1 });

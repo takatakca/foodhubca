@@ -346,6 +346,41 @@ try {
     }
   }
 
+  if (picked([{ name: 'Uber kitchen mapping' }]).length) {
+    const ctx = await newContext('owner', { viewport: { width: 390, height: 844 } }, { reduceMotion: true });
+    try {
+      await ctx.addCookies([{ name: 'fh_lang', value: 'fr', url: APP }]);
+      // The recorded kitchen and the saved mapping disagree. An unreadable current address must
+      // never turn that difference into a suggested move or enable the bulk link button.
+      const stored = { id: 'demo-saved', brandName: BRAND, locationCode: 'NDG_MAIN', channel: 'uber_eats', channelStoreId: 'demo-archive', online: true, autoAccept: false, meta: {} };
+      const record = { channel: 'uber_eats', name: 'Cuisine témoin', storeId: 'demo-archive', recordedLocation: 'SAINT_LEONARD', expectedLocation: 'SAINT_LEONARD', suggestedLocation: 'SAINT_LEONARD', suggestedBrand: BRAND, address: null, confirmedByPlatform: false, locationMismatch: false, historicalLocationMismatch: true, mapped: stored };
+      const unresolved = { ...record, name: 'Adresse à vérifier', storeId: 'demo-new', address: '12 rue de Démonstration', expectedLocation: null, suggestedLocation: null, historicalLocationMismatch: false, mapped: null };
+      let version = 1;
+      await ctx.route('**/api/foodhub/stores', (route) => route.fulfill({ json: { stores: [stored] } }));
+      await ctx.route('**/api/foodhub/stores/known', (route) => route.fulfill({ json: { evidenceVersion: version, stores: [record, unresolved] } }));
+      const page = await ctx.newPage();
+      await page.goto(APP + '/stores/mapping');
+      const review = page.getByRole('button', { name: 'Vérifier la liaison', exact: true });
+      await review.waitFor();
+      if (await page.getByRole('button', { name: 'Déplacer', exact: true }).count()) throw new Error('Historical kitchen was presented as a confirmed move');
+      const unlinked = page.getByRole('row').filter({ hasText: 'demo-new' });
+      if (await unlinked.getByRole('combobox').last().inputValue() !== '' || !await unlinked.getByRole('button', { name: 'Relier', exact: true }).isDisabled() || !await page.getByRole('button', { name: 'Tout relier', exact: true }).isDisabled()) throw new Error('Unmatched Uber address can preselect or link a kitchen');
+      await review.focus();
+      await page.keyboard.press('Enter');
+      const dialog = page.getByRole('dialog');
+      await dialog.waitFor();
+      if (await dialog.getByRole('combobox', {name: 'Cuisine', exact: true}).inputValue() !== stored.locationCode) throw new Error('Review opened on the historical kitchen');
+      await page.keyboard.press('Escape');
+      version = 0;
+      await page.reload();
+      await page.getByText('Les adresses Uber sont indisponibles. Actualisez la page pour reprendre la vérification.').waitFor();
+      if (await review.count()) throw new Error('The previous address API can still offer a kitchen move');
+      console.log('  PASS  Uber kitchen mapping: history, unmatched address, keyboard review and older API');
+    } finally {
+      await ctx.close();
+    }
+  }
+
   await scanAll(picked(PAGES));
   await motionPass(picked(PAGES), false);
   await checkPricingKeyboard();

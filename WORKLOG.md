@@ -1,3 +1,4 @@
+- 2026-12-01 | Codex @ cloud | fix/verify-uber-store-list-completeness → #309 | en revue | distinguer cuisine enregistrée, registre historique et adresse Uber dans Restaurants | 131 tests Uber et deux parcours Chromium simulés réussis, revue propriétaire puis vérification marchande #46.
 - 2026-12-01 | Codex @ cloud | fix/verify-uber-store-list-completeness | en revue | signaler les listes marchandes Uber incomplètes et conserver les liaisons de cuisine | 47 tests ciblés réussis, contrôler la CI avant revue propriétaire.
 - 2026-11-30 | Codex @ cloud | feat/public-merchant-launch → #275 | en revue | actualiser les demandes propriétaire et indiquer si les courriels sont configurés | vérifier le suivi sur l’aperçu hébergé protégé. — signé : Codex @ cloud
 - 2026-11-30 | Codex @ cloud | feat/public-merchant-launch → #275 | en revue | consignes de réception par restaurant et visibilité du focus clavier sur les tarifs | vérifier l’aperçu hébergé puis la version publiée

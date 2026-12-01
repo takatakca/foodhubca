@@ -12,6 +12,7 @@ import * as uber from '../lib/foodhub/adapters/uber-eats';
 import { hashPassword } from '../lib/foodhub/auth';
 import * as uberProvision from '../lib/foodhub/adapters/uber-provision';
 import { KNOWN_UBER_KITCHENS, knownStores } from '../lib/foodhub/known-stores';
+import { saveLocation } from '../lib/foodhub/catalog';
 import { getRepo } from '../lib/foodhub/repo';
 
 const SAINT_LEONARD_UUIDS = [
@@ -71,14 +72,31 @@ describe('Stores → Mapping: known Uber stores', () => {
     expect(list.every((k) => !k.confirmedByPlatform && k.suggestedLocation === 'SAINT_LEONARD' && k.expectedLocation === 'SAINT_LEONARD' && !k.locationMismatch)).toBe(true);
   });
 
+  it('keeps the recorded kitchen distinct from a kitchen suggested by a current Uber address', async () => {
+    vi.spyOn(uber.uberEatsAdapter, 'readiness').mockReturnValue({ ...uber.uberEatsAdapter.readiness(), configured: true });
+    const details = vi.spyOn(uber, 'fetchUberStoreDetails');
+    for (const result of [
+      { ok: false, error: 'invalid_scope' }, { ok: true, name: 'Test brand' },
+    ]) {
+      details.mockResolvedValue(result);
+      const list = await knownStores();
+      expect(list[0]).toMatchObject({ confirmedByPlatform: false, expectedLocation: 'SAINT_LEONARD' });
+    }
+    details.mockResolvedValue({ ok: true, address: '100 Example Street' });
+    expect((await knownStores())[0]).toMatchObject({ confirmedByPlatform: false, expectedLocation: null, suggestedLocation: null });
+    details.mockResolvedValue({ ok: true, address: '6280 Avenue Somerled' });
+    const list = await knownStores();
+    expect(list[0]).toMatchObject({ confirmedByPlatform: true, expectedLocation: 'NDG_MAIN' });
+  });
+
   it('flags a store mapped to NDG_6284 and moves it only with an explicit destination Clover merchant', async () => {
     const id = '627d09f0-8fb4-57f2-8ec1-6a71984ad267';
     const mapping = { channel: 'uber_eats', channelStoreId: id, brandName: 'PPP Pizzeria' };
     const first = await save({ ...mapping, locationCode: 'NDG_6284', cloverMerchantId: 'TESTMERCH0002', menuLocked: true, autoAccept: false });
     expect(first.status).toBe(200);
     const wrong = (await knownStores()).find((k) => k.storeId === id)!;
-    expect(wrong).toMatchObject({ expectedLocation: 'SAINT_LEONARD', locationMismatch: true, mapped: { brandName: 'PPP Pizzeria', locationCode: 'NDG_6284' } });
-    expect((await knownStores()).filter((k) => k.locationMismatch)).toHaveLength(1);
+    expect(wrong).toMatchObject({ expectedLocation: 'SAINT_LEONARD', confirmedByPlatform: false, historicalLocationMismatch: true, locationMismatch: false, mapped: { brandName: 'PPP Pizzeria', locationCode: 'NDG_6284' } });
+    expect((await knownStores()).filter((k) => k.historicalLocationMismatch)).toHaveLength(1);
 
     const before = await getRepo().findStore('uber_eats', id);
     const move = { ...mapping, locationCode: 'SAINT_LEONARD' };
@@ -97,7 +115,7 @@ describe('Stores → Mapping: known Uber stores', () => {
       expect(store).toMatchObject({ id: rowId, locationCode: 'SAINT_LEONARD', brandName: 'PPP Pizzeria', cloverMerchantId: 'TESTMERCH0003', autoAccept: false });
       expect(store?.meta?.menuLocked).toBe(true);
     }
-    expect((await knownStores()).some((k) => k.locationMismatch)).toBe(false);
+    expect((await knownStores()).some((k) => k.historicalLocationMismatch)).toBe(false);
 
     // Kitchens sharing a Clover merchant can explicitly select that same register.
     expect((await save({ ...mapping, id: rowId, locationCode: 'NDG_6284', cloverMerchantId: 'TESTMERCH0003' })).status).toBe(200);
@@ -171,6 +189,59 @@ describe('scope of merchant inventory route results', () => {
     expect(await getRepo().listStores('uber_eats')).toEqual(before);
   });
 
+  it('retains all seven historical divergences for the owner when Uber refuses inspection', async () => {
+    for (const storeId of KNOWN_UBER_KITCHENS.keys()) await linkStore(storeId, 'NDG_6284');
+    const before = await getRepo().listStores('uber_eats');
+    const readiness = uber.uberEatsAdapter.readiness();
+    vi.spyOn(uber.uberEatsAdapter, 'readiness').mockReturnValue({ ...readiness, configured: true });
+    vi.spyOn(uber, 'fetchUberStoreDetails').mockResolvedValue({ ok: false, error: 'invalid_scope' });
+
+    const response = await listKnown(inventoryRequest('known'), ctx);
+    expect(response.status).toBe(200);
+    const { stores, evidenceVersion } = await response.json();
+    expect(evidenceVersion).toBe(1);
+    expect(stores).toHaveLength(7);
+    for (const store of stores) expect(store).toMatchObject({
+      recordedLocation: 'SAINT_LEONARD', historicalLocationMismatch: true,
+      expectedLocation: 'SAINT_LEONARD', confirmedByPlatform: false, locationMismatch: false, mapped: { locationCode: 'NDG_6284' },
+    });
+    expect(await getRepo().listStores('uber_eats')).toEqual(before);
+  });
+
+  it('keeps historical disagreement when a live address is unresolved or matches the saved kitchen', async () => {
+    const [conflicting] = KNOWN_UBER_KITCHENS.keys();
+    await linkStore(conflicting, 'NDG_6284');
+    await manager('ndg-manager', ['NDG_6284']);
+    const readiness = uber.uberEatsAdapter.readiness();
+    vi.spyOn(uber.uberEatsAdapter, 'readiness').mockReturnValue({ ...readiness, configured: true });
+    const details = vi.spyOn(uber, 'fetchUberStoreDetails').mockResolvedValue({ ok: true, address: '100 Example Street' });
+    const inspect = async () => {
+      const response = await listKnown(inventoryRequest('known'), ctx);
+      return (await response.json()).stores.find((store: { storeId: string }) => store.storeId === conflicting);
+    };
+
+    expect(await inspect()).toMatchObject({
+      recordedLocation: 'SAINT_LEONARD', historicalLocationMismatch: true,
+      expectedLocation: null, suggestedLocation: null, confirmedByPlatform: false, locationMismatch: false,
+    });
+    details.mockResolvedValue({ ok: true, address: '6284 Avenue Somerled, Montréal' });
+    expect(await inspect()).toMatchObject({
+      recordedLocation: 'SAINT_LEONARD', historicalLocationMismatch: true,
+      expectedLocation: 'NDG_6284', suggestedLocation: 'NDG_6284', confirmedByPlatform: true, locationMismatch: false,
+    });
+    const scoped = await listKnown(inventoryRequest('known', 'ndg-manager'), ctx);
+    expect(await scoped.json()).toMatchObject({ stores: [] });
+  });
+
+  it('withholds an unresolved provider address even when every recorded kitchen is in the manager’s scope', async () => {
+    await manager('scoped-manager', ['SAINT_LEONARD', 'NDG_6284']);
+    vi.spyOn(uber.uberEatsAdapter, 'readiness').mockReturnValue({ ...uber.uberEatsAdapter.readiness(), configured: true });
+    vi.spyOn(uber, 'fetchUberStoreDetails').mockResolvedValue({ ok: true, address: '42 Rue Hors Catalogue' });
+    const scoped = await listKnown(inventoryRequest('known', 'scoped-manager'), ctx);
+    expect(scoped.status).toBe(200);
+    expect(await scoped.json()).toMatchObject({ stores: [] });
+  });
+
   it('shows known stores only at the recorded kitchen and hides conflicting mappings from single-kitchen managers', async () => {
     const [conflicting] = KNOWN_UBER_KITCHENS.keys();
     await linkStore(conflicting, 'NDG_6284');
@@ -212,5 +283,56 @@ describe('scope of merchant inventory route results', () => {
     const saint = await discover(inventoryRequest('discover', 'saint-manager'), ctx);
     expect(saint.status).toBe(200);
     expect(await saint.json()).toMatchObject({ stores: [stores[0], stores[3]] });
+  });
+});
+
+describe('merchant address evidence', () => {
+  it.each([
+    ['6284 Avenue Somerled, Montréal', 'NDG_6284', true],
+    ['6280 Somerled Ave', 'NDG_MAIN', true],
+    ['6284 Av Somerled, Montréal QC H3X 2B6, Canada', 'NDG_6284', true],
+    ['6284 Av Somerled, Montréal, ON, H3X 2B6', null, false],
+    ['6284 Av Somerled, Montréal, US', null, false],
+    ['6284 Av Somerled, Laval', null, false],
+    ['6284 Av Somerled, Laval QC H3X 2B6', null, false],
+    ['6284 Av Somerled, local 2, Montréal', null, false],
+    ['6284 Av Somerled, Montréal, QC H1W 2E6', null, false],
+    ['5837 Rue Jean-Talon Est, Montréal', 'SAINT_LEONARD', true],
+    ['5839 rue Jean-Talon Est, Saint-Léonard', 'SAINT_LEONARD', true],
+    ['6280 Rue Exemple, Montréal', null, false],
+    ['6280 Avenue Somerled Ouest', null, false],
+    ['Av. Somerled', null, false],
+    ['Rue Jean-Talon Est', null, false],
+    ['Saint-Léonard', null, false],
+    ['', 'SAINT_LEONARD', false],
+  ] as const)('resolves the kitchen from the returned street address %j', async (address, expectedLocation, confirmedByPlatform) => {
+    vi.spyOn(uber.uberEatsAdapter, 'readiness').mockReturnValue({ ...uber.uberEatsAdapter.readiness(), configured: true });
+    vi.spyOn(uber, 'fetchUberStoreDetails').mockResolvedValue({ ok: true, name: 'Pi pita (Hochelaga)', address });
+    const rows = await knownStores();
+    expect(rows).toHaveLength(7);
+    for (const row of rows) {
+      expect(row).toMatchObject({ expectedLocation, suggestedLocation: expectedLocation, confirmedByPlatform });
+    }
+  });
+
+  it('does not substitute seed kitchens after a catalog read fails', async () => {
+    vi.spyOn(getRepo(), 'getKv').mockRejectedValue(new Error('catalog temporarily unavailable'));
+    await expect(knownStores()).rejects.toThrow('catalog temporarily unavailable');
+  });
+
+  it('requires a unique active kitchen, including for a historical fallback', async () => {
+    const result = vi.spyOn(uber, 'fetchUberStoreDetails');
+    vi.spyOn(uber.uberEatsAdapter, 'readiness').mockReturnValue({ ...uber.uberEatsAdapter.readiness(), configured: true });
+    const place = { code: 'TEST_KITCHEN_A', name: 'Test kitchen', address: '42 Rue Exemple', active: true };
+    result.mockResolvedValue({ ok: true, address: place.address });
+    await saveLocation(place);
+    expect((await knownStores())[0].suggestedLocation).toBe(place.code);
+    await saveLocation({ ...place, code: 'TEST_KITCHEN_B' });
+    expect((await knownStores())[0]).toMatchObject({ suggestedLocation: null, confirmedByPlatform: false });
+    await saveLocation({ ...place, active: false });
+    expect((await knownStores())[0].suggestedLocation).toBe('TEST_KITCHEN_B');
+    result.mockResolvedValue({ ok: true, address: '   ' });
+    await saveLocation({ code: 'SAINT_LEONARD', name: 'Test historical kitchen', address: '', active: false });
+    expect((await knownStores())[0]).toMatchObject({ suggestedLocation: null, recordedLocation: 'SAINT_LEONARD', confirmedByPlatform: false });
   });
 });

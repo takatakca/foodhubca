@@ -2,7 +2,10 @@ import crypto from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST as receiveSkipOrder } from '../app/api/foodhub/webhooks/skip/orders/route';
-import { parseSkipOrder } from '../lib/foodhub/adapters/skip';
+import { POST as receiveSkipFallback } from '../app/api/foodhub/webhooks/skip/failed/route';
+import { buildCommandCenter } from '../lib/foodhub/command';
+import { skipHandoffEvidence, skipHandoffEvent, skipHandoffInstructions, skipHandoffLabel } from '../lib/foodhub/skip-handoff';
+import { parseSkipOrder, skipAdapter } from '../lib/foodhub/adapters/skip';
 import { INBOX } from '../lib/foodhub/inbox';
 import { autoAcceptAfterClover, processIncomingOrder, runOrderAction } from '../lib/foodhub/pipeline';
 import { getRepo } from '../lib/foodhub/repo';
@@ -110,7 +113,7 @@ describe('automatic receipt of direct Skip orders', () => {
     }
     const incoming = event();
     const stored = await processQueuedOrder(incoming);
-    expect(stored).toMatchObject({ status: 'failed', channelError: expect.stringContaining('Skip acknowledged the tablet fallback request') });
+    expect(stored).toMatchObject({ status: 'failed', timeline: { skipHandoffRequest: 'acknowledged' }, channelError: expect.stringContaining('Skip acknowledged the tablet fallback request') });
     expect(stored.posOrderId).toBeUndefined();
     expect(outbound()).toEqual([jetRequest(incoming.id, 'failed')]);
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({ transmissionId: 'synthetic-transmission', errorCode: 'INACTIVE' });
@@ -120,7 +123,7 @@ describe('automatic receipt of direct Skip orders', () => {
   it('keeps the order new and describes a refused tablet handoff without claiming success', async () => {
     fallbackStatus = 503;
     const stored = await processQueuedOrder();
-    expect(stored).toMatchObject({ status: 'new', channelError: expect.stringContaining('tablet hand-off not sent') });
+    expect(stored).toMatchObject({ status: 'new', timeline: { skipHandoffRequest: 'unconfirmed' }, channelError: expect.stringContaining('fallback request unconfirmed') });
     const events = (await getRepo().listEvents(stored.id)).map((e) => e.type);
     expect(events).toContain('routed_to_skip_tablet_failed');
     expect(events).not.toContain('routed_to_skip_tablet');
@@ -133,7 +136,7 @@ describe('automatic receipt of direct Skip orders', () => {
     expect(await getRepo().listDocs(INBOX)).toEqual([]);
     vi.stubEnv('LIVE_CONNECTORS_GLOBAL_ENABLED', 'false');
     const stored = await processQueuedOrder();
-    expect(stored).toMatchObject({ status: 'new', channelError: expect.stringContaining('tablet hand-off not sent') });
+    expect(stored).toMatchObject({ status: 'new', timeline: { skipHandoffRequest: 'unconfirmed' }, channelError: expect.stringContaining('fallback request unconfirmed') });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -188,5 +191,117 @@ describe('automatic receipt of direct Skip orders', () => {
     expect(screen.order.status).toBe('accepted');
     await processIncomingOrder({ ...parseSkipOrder(event('relay-test'))!, viaHub: 'relay' });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('evidence in the kitchen after a direct Skip fallback', () => {
+  it('retains a real Clover reference when a manager asks Skip to take over and displays the actual source', async () => {
+    const { order } = await getRepo().insertOrderIfNew({ ...parseSkipOrder(event())!, locationCode: 'TEST' });
+    await getRepo().updateOrder(order.id, { posOrderId: POS });
+    const result = await runOrderAction(order.id, 'deny', { reason: 'Restaurant requested Skip tablet fallback' });
+    expect(result.result.ok).toBe(true);
+    expect(result.order).toMatchObject({ status: 'failed', posOrderId: POS, timeline: { skipHandoffRequest: 'acknowledged' } });
+    const alert = (await buildCommandCenter()).alerts.find((a) => a.id === `tablet:${order.id}`);
+    expect(alert?.title).toContain('Skip acknowledged the fallback request');
+    expect(alert?.detail).toContain('A Clover order reference is recorded');
+    expect(skipHandoffInstructions(result.order!, (fr) => fr)).toContain('Une référence Clover est enregistrée');
+    expect(outbound().filter((url) => url.startsWith(JET))).toEqual([jetRequest(event().id, 'failed')]);
+  });
+
+  async function signedNotice(orderId: string, storeId: string) {
+    const raw = JSON.stringify({ order: { orderId, restaurant: { id: storeId }, items: [] }, validationError: 'Unrecognised item' });
+    const sig = crypto.createHmac('sha256', SECRET).update(raw).digest('base64');
+    const response = await receiveSkipFallback(new NextRequest('http://hub.local/api/foodhub/webhooks/skip/failed', {
+      method: 'POST', headers: { 'X-JET-Connect-Hash': `HMAC-SHA256 t=${Date.now()},signature=${sig}` }, body: raw,
+    }));
+    expect(response.status).toBe(200);
+    const work = afterCallbacks.shift();
+    expect(work).toBeDefined();
+    await work!();
+  }
+
+  it('presents a provider notice as reported routing, separately from the earlier request and the missing Clover reference', async () => {
+    const order = await processQueuedOrder();
+    await signedNotice(order.externalOrderId, STORE);
+    const saved = (await getRepo().getOrder(order.id))!;
+    expect(saved.timeline).toMatchObject({ skipBackupReported: true, skipHandoffRequest: 'acknowledged' });
+    expect(skipHandoffEvidence(saved)).toBe('reported');
+    const alerts = (await buildCommandCenter()).alerts.filter((a) => a.id === `tablet:${order.id}`);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toMatchObject({ title: expect.stringContaining('Skip reported fallback routing'), detail: expect.stringContaining('no Clover reference') });
+    const history = (await getRepo().listEvents(order.id)).filter((e) => e.type === 'routed_to_skip_tablet');
+    expect(history.map((e) => skipHandoffEvent(saved, e))).toEqual(['acknowledged', 'reported']);
+  });
+
+  it.each(['accepted', 'ready', 'dispatched', 'completed', 'cancelled'] as const)('preserves a %s order across repeated late notices', async (status) => {
+    const repo = getRepo();
+    const { order } = await repo.insertOrderIfNew({ ...parseSkipOrder(event())!, locationCode: 'TEST' });
+    await repo.updateOrder(order.id, { status, posOrderId: POS, channelError: 'Prior outcome' });
+    await signedNotice(order.externalOrderId, STORE);
+    await signedNotice(order.externalOrderId, STORE);
+    const saved = (await repo.getOrder(order.id))!;
+    expect(saved).toMatchObject({ status, posOrderId: POS, channelError: 'Prior outcome', timeline: { skipBackupReported: true } });
+    expect(skipHandoffEvidence(saved)).toBeNull();
+    const history = (await repo.listEvents(order.id)).filter((e) => e.type === 'routed_to_skip_tablet');
+    expect(history).toHaveLength(1);
+    expect(skipHandoffEvent(saved, history[0])).toBe('reported');
+    expect((await buildCommandCenter()).alerts.some((a) => a.id === `tablet:${order.id}`)).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('preserves fulfillment which progresses between matching a notice and updating the order', async () => {
+    const repo = getRepo();
+    const { order } = await repo.insertOrderIfNew({ ...parseSkipOrder(event())!, locationCode: 'TEST' });
+    const patch = repo.patchOrder.bind(repo);
+    const concurrent = vi.spyOn(repo, 'patchOrder').mockImplementationOnce(async (...args) => {
+      await repo.updateOrder(order.id, { status: 'completed', posOrderId: POS });
+      return patch(...args);
+    });
+    try {
+      await signedNotice(order.externalOrderId, STORE);
+      expect(await repo.getOrder(order.id)).toMatchObject({ status: 'completed', posOrderId: POS, timeline: { skipBackupReported: true } });
+    } finally { concurrent.mockRestore(); }
+  });
+
+  it('keeps queued and skipped outcomes distinct from an acknowledged direct Skip request', async () => {
+    fallbackStatus = 202;
+    const automatic = await processQueuedOrder();
+    expect(automatic).toMatchObject({ status: 'new', timeline: { skipHandoffRequest: 'unconfirmed' } });
+    expect(outbound()).toEqual([jetRequest(event().id, 'failed')]);
+    const manual = await runOrderAction(automatic.id, 'deny');
+    expect(manual.result.ok).toBe(false);
+    expect(manual.order?.status).toBe('new');
+    const skipped = vi.spyOn(skipAdapter, 'denyOrder').mockResolvedValueOnce({ ok: true, channel: 'skip', status: 'skipped', message: 'Skipped' });
+    try {
+      const result = await runOrderAction(automatic.id, 'deny');
+      expect(result.result.ok).toBe(false);
+      expect(result.order).toMatchObject({ status: 'new', timeline: { skipHandoffRequest: 'unconfirmed' } });
+      expect((await getRepo().listEvents(automatic.id)).some((e) => e.type === 'deny' || e.type === 'routed_to_skip_tablet')).toBe(false);
+    } finally { skipped.mockRestore(); }
+  });
+
+  it('keeps a notice for another store out of the original order', async () => {
+    const order = await processQueuedOrder();
+    await signedNotice(order.externalOrderId, 'OTHER-STORE');
+    expect(skipHandoffEvidence((await getRepo().getOrder(order.id))!)).toBe('acknowledged');
+    expect((await getRepo().listJobs()).filter((job) => job.kind === 'webhook_unparsed')).toEqual([]);
+  });
+
+  it('keeps a failed request actionable and gives no Skip attribution to a relay, Clover import, or different provider', async () => {
+    fallbackStatus = 503;
+    const order = await processQueuedOrder();
+    expect(skipHandoffEvidence(order)).toBe('unconfirmed');
+    const alert = (await buildCommandCenter()).alerts.find((a) => a.id === `tablet:${order.id}`);
+    expect(alert?.title).toContain('Fallback request unconfirmed');
+    expect(skipHandoffLabel('unconfirmed', (fr) => fr)).toBe('Demande de relève non confirmée');
+
+    const failed = { ...order, status: 'failed' as const, timeline: {}, channelError: undefined };
+    expect(skipHandoffEvidence(failed)).toBe('unknown');
+    expect(skipHandoffEvidence({ ...failed, channelError: 'Sent to the Skip tablet (backup flow).' })).toBe('acknowledged');
+    expect(skipHandoffEvidence({ ...failed, channelError: 'Skip sent this order to the tablet: historical notice.' })).toBe('reported');
+    expect(skipHandoffEvidence({ ...failed, channel: 'doordash' })).toBeNull();
+    expect(skipHandoffEvidence({ ...order, viaHub: 'relay' })).toBeNull();
+    expect(skipHandoffEvidence({ ...order, viaPos: 'clover' })).toBeNull();
+    expect(skipHandoffEvidence({ ...order, status: 'cancelled' })).toBeNull();
   });
 });

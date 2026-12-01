@@ -349,9 +349,9 @@ try {
   check('matrix includes your 43 screenshot DoorDash stores (faded)', cc.matrix.some((r) => r.brandName === 'Nutrition Shake' && r.cells.doordash.source === 'screenshot'));
   const titles = cc.alerts.map((a) => `${a.severity}:${a.title}`);
   const has = (sev, re) => titles.some((t) => t.startsWith(sev) && re.test(t));
-  check('alert: Clover did not receive the Uber order (critical)', has('critical', /Clover did not receive Uber Eats/));
+  check('alert: Clover receipt unconfirmed for the Uber order (critical)', has('critical', /Clover receipt unconfirmed for Uber Eats/));
   check('alert: DoorDash store DEACTIVATED (critical)', has('critical', /Po Poulet · NDG MAIN on DoorDash is DEACTIVATED/));
-  check('alert: Skip order on the Skip tablet', has('warning', /on the Skip tablet/));
+  check('alert: Skip acknowledged fallback and the tablet still needs checking', cc.alerts.some((a) => a.severity === 'warning' && a.title.includes('Skip acknowledged the fallback request') && a.detail.includes('Check the Skip tablet')));
   check('alert: Skip paused by the platform', has('warning', /NDG MAIN on SkipTheDishes was paused by the platform/));
   check('alert: missing required services (Uber / Skip)', has('warning', /Uber Eats not connected for \d+ brand\/location/) && has('warning', /SkipTheDishes not connected for \d+/));
   check('alert: Clover merchant outage', has('warning', /Clover sales unavailable for merchant FAILMERCHANT/));
@@ -676,7 +676,7 @@ try {
   check('DoorDash cancellation found by client_order_id (our merchant_supplied_id) → cancelled and removed from Clover', !!(await waitFor(async () => (await findOrder('dd-order-3'))?.status === 'cancelled')) && !!(await waitFor(async () => sent('DELETE', new RegExp(`/orders/${o29d?.posOrderId}$`)).length === 1)));
   const fo = await skipWebhook('failed', { validationError: 'unknownReference', unknownReference: 'zzz-99', menuId: 'm1', order: { orderId: 'skip-failed-1', friendlyOrderReference: '7788', totalPrice: 1299, restaurant: { id: 'NDG-POPOULET' }, fulfilment: { type: 'delivery' }, items: [{ name: 'Mystery Bowl', plu: 'zzz-99', price: 1299, quantity: 1 }] } }, { hmac: false });
   const of29 = await waitFor(async () => { const o = await findOrder('skip-failed-1'); return o?.status === 'failed' ? o : null; });
-  check('Skip "failed order for backup flow" recorded: on the Skip tablet, NDG, $12.99', fo.status === 200 && of29?.locationCode === 'NDG_MAIN' && of29.total === 12.99 && /tablet/i.test(of29.channelError || ''), JSON.stringify(of29 && { t: of29.total, e: of29.channelError }));
+  check('Skip "failed order for backup flow" recorded: provider reported fallback routing, NDG, $12.99', fo.status === 200 && of29?.locationCode === 'NDG_MAIN' && of29.total === 12.99 && /tablet/i.test(of29.channelError || ''), JSON.stringify(of29 && { t: of29.total, e: of29.channelError }));
 
   console.log('\n30. Scheduled orders: accepted now, cooked at the right time');
   await call('POST', '/api/foodhub/prep', { body: { locationCode: 'NDG_MAIN', normal: 60 } });
@@ -913,7 +913,7 @@ try {
   const rj2 = await call('POST', `/api/foodhub/orders/${o36?.id}`, { cookie: lcookie, headers: { 'x-approval-pin': '7342' }, body: { action: 'deny', reasonCode: 'out_of_stock' } });
   check('staff cannot approve with their own PIN', rj2.status === 403 && rj2.json?.wrongPin === true);
   const rj3 = await call('POST', `/api/foodhub/orders/${o36?.id}`, { cookie: lcookie, headers: { 'x-approval-pin': '4827' }, body: { action: 'deny', reasonCode: 'out_of_stock' } });
-  check('Nadia’s PIN approves: Skip order handed back to the Skip tablet, approver kept on the order', rj3.status === 200 && rj3.json?.order?.status === 'failed' && rj3.json.order.timeline?.approvedBy === 'Nadia Gérante' && sent('POST', /^\/skip\/order\/skip-order-0036\/sent-to-pos-failed$/).length === 1, rj3.text.slice(0, 300));
+  check('Nadia’s PIN approves: Skip acknowledged the fallback request, approver kept on the order', rj3.status === 200 && rj3.json?.order?.status === 'failed' && rj3.json.order.timeline?.approvedBy === 'Nadia Gérante' && sent('POST', /^\/skip\/order\/skip-order-0036\/sent-to-pos-failed$/).length === 1, rj3.text.slice(0, 300));
   const act36 = (await call('GET', '/api/foodhub/activity?limit=80')).json?.entries || [];
   check('activity log: "Nadia approved … for Léo"', JSON.stringify(act36).includes('Nadia Gérante approved'), JSON.stringify(act36).slice(0, 200));
   check('a store-cancelled order does not ring the cancellation alarm', !((await call('GET', '/api/foodhub/pulse', { cookie: lcookie })).json?.cancelAlerts || []).some((x) => x.id === o36?.id));

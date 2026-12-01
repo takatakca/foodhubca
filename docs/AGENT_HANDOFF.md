@@ -1,3 +1,11 @@
+## 2026-12-01 — Vérifier la relève Skip en cuisine
+
+Une réponse de JET à la demande de relève confirme que Skip a reçu la demande. Son avis de routage de secours est un événement distinct. Dans le dossier de la commande, le personnel peut maintenant lire lequel a été enregistré et si Food Hub possède une référence Clover. La cuisine compare la commande affichée dans Partner Live Orders et le billet avant de préparer le repas. Un ancien dossier qui ne conserve que le statut d’échec invite à vérifier la relève.
+
+La simulation couvre les demandes manuelle et automatique, le refus, un avis signé après la demande et un avis pour un autre magasin. Un avis tardif après acceptation, préparation, remise, livraison ou annulation conserve le statut de la commande. Le deuxième avis laisse une seule entrée de routage. Une réponse HTTP 202 laisse la demande en attente. La revue puis la publication relèvent du propriétaire. La preuve en restaurant reste suivie dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46). Le repli utilise l’image précédente. Les nouveaux champs de la chronologie sont facultatifs.
+
+— signé : Codex @ cloud · 2026-12-01
+
 ## 2026-12-01 — Découverte des magasins Uber
 
 Une liste complète peut ne contenir aucun magasin. Lorsque le format de réponse, les données de magasin ou la pagination empêchent de terminer la lecture, le tableau de correspondance invite à relancer la découverte. La connexion marchande demande une nouvelle session avant de permettre le choix des cuisines. Deux pages qui contiennent une ligne identique ne l’affichent qu’une fois.

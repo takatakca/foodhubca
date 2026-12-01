@@ -14,6 +14,9 @@ export type OrderStatus = 'new' | 'accepted' | 'ready' | 'dispatched' | 'complet
 
 /** When each step happened (Atlas "order status transitions"). ISO timestamps. */
 export interface OrderTimeline {
+  /** Results of direct JET fallback requests and notices. Neither observes a physical tablet. */
+  skipHandoffRequest?: 'acknowledged' | 'unconfirmed';
+  skipBackupReported?: boolean;
   acceptedAt?: string;
   /** 'auto' or the username who accepted. */
   acceptedBy?: string;

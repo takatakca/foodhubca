@@ -10,6 +10,7 @@ import { CHANNEL_LABELS, liveConnectorsGloballyEnabled, round2 } from './config'
 import { getCatalog } from './catalog';
 import { cloverReadiness } from './pos/clover';
 import { allowedActions } from './pipeline';
+import { skipHandoffEvidence, skipHandoffInstructions, skipHandoffLabel } from './skip-handoff';
 import { listCloverPriceChanges, VERIFY_KEY } from './clover-sync';
 import { listCases, RECOVERABLE } from './recon/engine';
 import { isWaitingScheduled } from './scheduling';
@@ -333,7 +334,7 @@ export async function buildCommandCenter(opts: { now?: number; locationCodes?: s
       id: `new:${o.id}`,
       severity: left !== null && left < 180 ? 'critical' : 'warning',
       title: left !== null && left <= 0 ? `${CHANNEL_LABELS[o.channel]} #${shortId(o)} passed its answer deadline` : `${CHANNEL_LABELS[o.channel]} #${shortId(o)} is waiting to be accepted`,
-      detail: `${o.brandName ?? 'Unmapped store'} · ${locName(o.locationCode)}${o.channel === 'skip' && !o.viaHub ? ' · Skip sends it to the tablet after 5 min' : ''}`,
+      detail: `${o.brandName ?? 'Unmapped store'} · ${locName(o.locationCode)}${o.channel === 'skip' && !o.viaHub ? ' · Check the Skip tablet if the five-minute deadline passes' : ''}`,
       at: o.createdAt, orderId: o.id,
     });
   }
@@ -341,10 +342,13 @@ export async function buildCommandCenter(opts: { now?: number; locationCodes?: s
     alerts.push({ id: `print:${o.id}`, severity: 'warning', title: `Kitchen ticket not printed for ${CHANNEL_LABELS[o.channel]} #${shortId(o)}`, detail: `${o.timeline?.printError} — press Reprint on the order.`, at: o.updatedAt, orderId: o.id });
   }
   for (const o of active.filter((x) => x.posError && !x.posOrderId && OPEN.includes(x.status))) {
-    alerts.push({ id: `pos:${o.id}`, severity: 'critical', title: `Clover did not receive ${CHANNEL_LABELS[o.channel]} #${shortId(o)}`, detail: o.posError ?? undefined, at: o.createdAt, orderId: o.id });
+    alerts.push({ id: `pos:${o.id}`, severity: 'critical', title: `Clover receipt unconfirmed for ${CHANNEL_LABELS[o.channel]} #${shortId(o)}`, detail: o.posError ?? undefined, at: o.createdAt, orderId: o.id });
   }
-  for (const o of active.filter((x) => x.status === 'failed' && x.channel === 'skip' && now - new Date(x.updatedAt).getTime() < 3 * 3600_000)) {
-    alerts.push({ id: `tablet:${o.id}`, severity: 'warning', title: `SkipTheDishes #${shortId(o)} is on the Skip tablet`, detail: `${o.brandName ?? 'Unmapped store'} · ${locName(o.locationCode)} — make it from the tablet (it is not in Clover).`, at: o.updatedAt, orderId: o.id });
+  const english = (_fr: string, en: string) => en;
+  for (const o of active.filter((x) => now - new Date(x.updatedAt).getTime() < 3 * 3600_000)) {
+    const evidence = skipHandoffEvidence(o);
+    if (!evidence) continue;
+    alerts.push({ id: `tablet:${o.id}`, severity: 'warning', title: `SkipTheDishes #${shortId(o)} · ${skipHandoffLabel(evidence, english)}`, detail: `${o.brandName ?? 'Unmapped store'} · ${locName(o.locationCode)} — ${skipHandoffInstructions(o, english)}`, at: o.updatedAt, orderId: o.id });
   }
   for (const o of active.filter((x) => x.channelError && OPEN.includes(x.status))) {
     alerts.push({ id: `ch:${o.id}`, severity: 'warning', title: `${CHANNEL_LABELS[o.channel]} not updated for #${shortId(o)}`, detail: o.channelError ?? undefined, at: o.updatedAt, orderId: o.id });

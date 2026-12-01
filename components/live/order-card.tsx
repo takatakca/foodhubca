@@ -6,7 +6,7 @@ import { BrandMark } from '@/components/ui/brand-mark';
 import { Button } from '@/components/ui/button';
 import { Countdown, Elapsed, useNow } from '@/components/ui/timer';
 import { shortLoc, useViewer } from '@/components/shell/viewer';
-import { ALLERGY, courierLabel, primaryAction, useOrderActions } from './order-drawer';
+import { ALLERGY, courierLabel, primaryAction, statusLabel, useOrderActions } from './order-drawer';
 import { orderNumber } from './words';
 import { money, timeOf } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
@@ -74,8 +74,8 @@ export function OrderCard({ o, onOpen, big }: { o: BoardOrder; onOpen: () => voi
           {tl.courier && <Badge tone={tl.courier.status === 'at_store' ? 'wait' : 'info'} icon={<Bike className="size-3" />}>{courierLabel(t, tl.courier.status)}</Badge>}
           {unseen && <Badge tone="brand" icon={<Eye className="size-3" />}>{t('pas vue', 'not seen')}</Badge>}
           {allergy && <Badge tone="stop" icon={<TriangleAlert className="size-3" />}>{t('allergie', 'allergy')}</Badge>}
-          {o.posError && !o.posOrderId && <Badge tone="stop">{t('pas dans Clover', 'not in Clover')}</Badge>}
-          {o.status === 'failed' && <Badge tone="violet">{t('tablette Skip', 'Skip tablet')}</Badge>}
+          {o.posError && !o.posOrderId && <Badge tone="stop">{t('Clover à vérifier', 'Check Clover')}</Badge>}
+          {o.status === 'failed' && <Badge tone="violet">{statusLabel(t, o.status, o)}</Badge>}
           {(tl.delayedMinutes ?? 0) > 0 && <Badge tone="wait">+{tl.delayedMinutes} min</Badge>}
         </div>
       </button>

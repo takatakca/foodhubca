@@ -166,7 +166,7 @@ export function IncomingOrders() {
           </div>
 
           {allergy && <div role="alert" className="text-body mx-5 mt-4 flex items-center gap-2 rounded-md bg-stop-fill px-4 py-3 font-extrabold text-on-stop sm:mx-6"><TriangleAlert className="size-5 shrink-0" aria-hidden />{t('ALLERGIE — lisez les notes', 'ALLERGY — read the notes')}</div>}
-          {order.posError && <div className="mx-5 mt-4 rounded-md bg-stop-soft px-4 py-3 text-body font-semibold text-stop-2 sm:mx-6">{t('Clover n’a pas reçu cette commande — elle ne s’imprimera pas.', 'Clover did not get this order — it will not print.')}</div>}
+          {order.posError && !order.posOrderId && <div className="mx-5 mt-4 rounded-md bg-stop-soft px-4 py-3 text-body font-semibold text-stop-2 sm:mx-6">{t('Réception par Clover non confirmée. Vérifiez la caisse et le billet de cuisine.', 'Clover receipt unconfirmed. Check the register and kitchen ticket.')}</div>}
           {order.courier && <div className="mx-5 mt-4 flex items-center gap-2 rounded-md bg-info-soft px-4 py-2.5 text-body font-semibold text-info-2 sm:mx-6"><Bike className="size-4" />{courierLabel(t, order.courier.status)}{order.courier.name ? ` · ${order.courier.name}` : ''}</div>}
 
           {/* items */}
@@ -198,8 +198,8 @@ export function IncomingOrders() {
               {isNew ? <span>{t('Accepter', 'Accept')} <span className="font-semibold">· {minutes} min</span></span> : t('Vu — en préparation', 'Seen — cooking it')}
             </Button>
             {isNew && order.actions.includes('deny') && (
-              <Button variant="outline" size="xl" className="text-stop-2 sm:w-44" onClick={() => skipTablet ? run(order.id, 'deny', { reason: 'Handled on Skip tablet' }).then((r) => r && close(order.id)) : setRejecting(true)} icon={<X className="size-6" />}>
-                {skipTablet ? t('Tablette Skip', 'Skip tablet') : t('Refuser', 'Reject')}
+              <Button variant="outline" size="xl" className="text-stop-2 sm:w-44" onClick={() => skipTablet ? run(order.id, 'deny', { reason: 'Restaurant requested Skip tablet fallback' }).then((r) => r?.result.ok && close(order.id)) : setRejecting(true)} icon={<X className="size-6" />}>
+                {skipTablet ? t('Demander la relève Skip', 'Request Skip fallback') : t('Refuser', 'Reject')}
               </Button>
             )}
           </div>

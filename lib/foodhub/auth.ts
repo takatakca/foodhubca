@@ -154,12 +154,12 @@ export function actorLabel(actor: AuthUser): string {
  *   428 { needsApproval: true }            — ask for a manager PIN and retry with header x-approval-pin
  *   403 { needsApproval: true, wrongPin }  — that PIN is not a manager's (5 tries, then 5 minutes locked)
  */
-export async function approvalGate(req: Request, actor: AuthUser, action: PolicyAction, locationCode?: string | null, what?: string): Promise<Response | null> {
+export async function approvalGate(req: Request, actor: AuthUser, action: PolicyAction, locationCode?: string | null, what?: string, displayLabel?: { fr: string; en: string }): Promise<Response | null> {
   // The owner recovery login (DASHBOARD_PASSWORD) is the master key: scripts and recovery are never blocked.
   if (actor.builtin) return null;
   const rule = (await getPolicy())[action];
   if (!needsApproval(rule, actor.role)) return null;
-  const label = ACTIONS[action];
+  const label = displayLabel ?? ACTIONS[action];
   const pin = req.headers.get('x-approval-pin')?.trim();
   if (!pin) return NextResponse.json({ ok: false, needsApproval: true, action, rule, label: label.en, labelFr: label.fr, error: `Manager approval needed: ${label.en}.` }, { status: 428 });
   const who = clientKey(req, actor.deviceId, actor.username);
@@ -169,7 +169,7 @@ export async function approvalGate(req: Request, actor: AuthUser, action: Policy
   if (!approver) {
     noteFailure(who);
     await logActivity({ actor: actor.name, source: actor.source, kind: 'approval', action, status: 'failed', locationCode: locationCode ?? null, summary: `Wrong manager PIN for "${label.en}"${what ? ` — ${what}` : ''}` });
-    return NextResponse.json({ ok: false, needsApproval: true, wrongPin: true, action, error: 'PIN not recognised for a manager here.' }, { status: 403 });
+    return NextResponse.json({ ok: false, needsApproval: true, wrongPin: true, action, label: label.en, labelFr: label.fr, error: 'PIN not recognised for a manager here.' }, { status: 403 });
   }
   noteSuccess(who);
   actor.approvedBy = approver.username === actor.username ? undefined : approver.name;

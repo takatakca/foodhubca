@@ -3,6 +3,12 @@ import type { OrderEvent, StoredOrder } from './types';
 type Order = Pick<StoredOrder, 'channel' | 'viaHub' | 'viaPos' | 'status' | 'timeline' | 'channelError' | 'posOrderId'>;
 type Translate = (fr: string, en: string) => string;
 
+export const SKIP_HANDOFF_ACTION = { fr: 'Demander la relève Skip', en: 'Request Skip fallback' };
+
+export function isSkipHandoffAction(action: string, order: Pick<Order, 'channel'> & { viaHub?: string | null; viaPos?: string | null }) {
+  return action === 'deny' && order.channel === 'skip' && !order.viaHub && !order.viaPos;
+}
+
 export function skipHandoffEvidence(order: Order) {
   if (order.channel !== 'skip' || order.viaHub || order.viaPos || !['new', 'failed'].includes(order.status)) return null;
   if (order.timeline?.skipBackupReported) return 'reported';

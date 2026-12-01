@@ -15,6 +15,7 @@ import { audioReady, loopSound, playSound, setLoud, setVolume, unlockAudio } fro
 import { money } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
 import type { LiveOrder } from '@/lib/foodhub/pulse';
+import { isSkipHandoffAction, SKIP_HANDOFF_ACTION } from '@/lib/foodhub/skip-handoff';
 import { brandVars } from '@/lib/foodhub/brand-kit';
 import { cn } from '@/lib/ui/cn';
 
@@ -119,7 +120,7 @@ export function IncomingOrders() {
   const p = platformOf(order.channel);
   const isNew = order.status === 'new';
   // Skip's JET backup hand-off exists only for Skip's own orders — a relayed Skip order is rejected normally (with a reason).
-  const skipTablet = order.channel === 'skip' && !order.viaHub;
+  const skipTablet = isSkipHandoffAction('deny', order);
   const allergy = [order.notes, ...order.lines.map((l) => l.notes)].some((n) => n && ALLERGY.test(n));
   const items = order.lines.reduce((s, l) => s + l.quantity, 0);
   const minutes = prep ?? kitchenMin;
@@ -199,7 +200,7 @@ export function IncomingOrders() {
             </Button>
             {isNew && order.actions.includes('deny') && (
               <Button variant="outline" size="xl" className="text-stop-2 sm:w-44" onClick={() => skipTablet ? run(order.id, 'deny', { reason: 'Restaurant requested Skip tablet fallback' }).then((r) => r?.result.ok && close(order.id)) : setRejecting(true)} icon={<X className="size-6" />}>
-                {skipTablet ? t('Demander la relève Skip', 'Request Skip fallback') : t('Refuser', 'Reject')}
+                {skipTablet ? t(SKIP_HANDOFF_ACTION.fr, SKIP_HANDOFF_ACTION.en) : t('Refuser', 'Reject')}
               </Button>
             )}
           </div>

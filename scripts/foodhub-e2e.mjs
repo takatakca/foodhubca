@@ -909,9 +909,9 @@ try {
   const pz2 = (await call('GET', '/api/foodhub/pulse', { cookie: lcookie })).json;
   check('live pulse: new order pops up on the HOCHELAGA tablet with its Skip deadline (and only HOCHELAGA)', pz2?.incoming?.some((x) => x.id === o36?.id && x.deadlineAt) && pz2.incoming.every((x) => x.locationCode === 'HOCHELAGA'));
   const rj1 = await call('POST', `/api/foodhub/orders/${o36?.id}`, { cookie: lcookie, body: { action: 'deny', reasonCode: 'out_of_stock' } });
-  check('staff reject → 428: manager PIN needed', rj1.status === 428 && rj1.json?.needsApproval === true && rj1.json.action === 'order.reject' && /Refuser/.test(rj1.json.labelFr || ''), rj1.text.slice(0, 200));
+  check('direct Skip fallback → 428: manager PIN needed with the fallback action in both languages', rj1.status === 428 && rj1.json?.needsApproval === true && rj1.json.action === 'order.reject' && rj1.json.labelFr === 'Demander la relève Skip' && rj1.json.label === 'Request Skip fallback', rj1.text.slice(0, 200));
   const rj2 = await call('POST', `/api/foodhub/orders/${o36?.id}`, { cookie: lcookie, headers: { 'x-approval-pin': '7342' }, body: { action: 'deny', reasonCode: 'out_of_stock' } });
-  check('staff cannot approve with their own PIN', rj2.status === 403 && rj2.json?.wrongPin === true);
+  check('staff cannot approve with their own PIN and the retry still identifies the fallback request', rj2.status === 403 && rj2.json?.wrongPin === true && rj2.json.labelFr === 'Demander la relève Skip');
   const rj3 = await call('POST', `/api/foodhub/orders/${o36?.id}`, { cookie: lcookie, headers: { 'x-approval-pin': '4827' }, body: { action: 'deny', reasonCode: 'out_of_stock' } });
   check('Nadia’s PIN approves: Skip acknowledged the fallback request, approver kept on the order', rj3.status === 200 && rj3.json?.order?.status === 'failed' && rj3.json.order.timeline?.approvedBy === 'Nadia Gérante' && sent('POST', /^\/skip\/order\/skip-order-0036\/sent-to-pos-failed$/).length === 1, rj3.text.slice(0, 300));
   const act36 = (await call('GET', '/api/foodhub/activity?limit=80')).json?.entries || [];

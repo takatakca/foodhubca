@@ -23,6 +23,7 @@ import { prepFor } from './prep';
 import { isWaitingScheduled, scheduledInfo } from './scheduling';
 import { getRepo } from './repo';
 import { localTimeLabel } from './time';
+import { isSkipHandoffAction } from './skip-handoff';
 import { CANCEL_REASON_LABELS, type CancelReason, type ChannelAdapter, type ChannelKey, type ChannelResult, type ChannelStore, type NormalizedOrder, type OrderStatus, type OrderTimeline, type StoredOrder } from './types';
 
 export interface PipelineOutcome {
@@ -560,9 +561,10 @@ export async function runOrderAction(orderId: string, action: OrderAction, opts:
   if (!order) return { order: null, result: { ok: false, message: 'Order not found.' } };
   const actor = opts.actor ?? { username: 'owner', name: 'Owner', source: 'dashboard' as const };
   const tag = `${CHANNEL_LABELS[order.channel]} #${order.displayId || order.externalOrderId.slice(0, 8)}`;
+  const skipHandoff = isSkipHandoffAction(action, order);
   const log = (status: 'success' | 'failed' | 'info', message: string) => logActivity({
     actor: actor.name, source: actor.source, kind: 'order', action, status, channel: order.channel, brandName: order.brandName, locationCode: order.locationCode, orderId: order.id,
-    summary: `${ACTION_LABEL[action]}: ${tag}${opts.reasonCode ? ` — ${CANCEL_REASON_LABELS[opts.reasonCode]}` : opts.reason ? ` — ${opts.reason}` : ''}${opts.approvedBy ? ` (approved by ${opts.approvedBy})` : ''}${status === 'failed' ? ` (failed: ${message})` : ''}`,
+    summary: `${skipHandoff ? 'Skip fallback request' : ACTION_LABEL[action]}: ${tag}${opts.reasonCode ? ` — ${CANCEL_REASON_LABELS[opts.reasonCode]}` : opts.reason ? ` — ${opts.reason}` : ''}${opts.approvedBy ? ` (approved by ${opts.approvedBy})` : ''}${status === 'failed' ? ` (failed: ${message})` : ''}`,
   });
 
   if (action === 'accept' && order.status === 'new' && acceptNeedsClover(order)) {
@@ -679,7 +681,7 @@ export async function runOrderAction(orderId: string, action: OrderAction, opts:
     return { order: updated, result: { ok: pos.ok, message: pos.ok ? (pos.adopted ? `Already in Clover (${pos.posOrderId}) — linked, nothing sent twice.` : `Created in Clover (${pos.posOrderId}).`) : pos.error } };
   }
 
-  const reasonText = opts.reasonCode ? `${CANCEL_REASON_LABELS[opts.reasonCode]}${opts.reason?.trim() ? ` — ${opts.reason.trim()}` : ''}` : opts.reason || 'Rejected by restaurant';
+  const reasonText = opts.reasonCode ? `${CANCEL_REASON_LABELS[opts.reasonCode]}${opts.reason?.trim() ? ` — ${opts.reason.trim()}` : ''}` : opts.reason || (skipHandoff ? 'Restaurant requested Skip tablet fallback' : 'Rejected by restaurant');
   const adapter = actionsFor(order);
   let res: ChannelResult | { ok: boolean; message: string };
   let working = order;
@@ -719,7 +721,6 @@ export async function runOrderAction(orderId: string, action: OrderAction, opts:
       Object.assign(t, { cancelledAt: now, cancelledBy: opts.reasonCode === 'customer_request' ? 'customer' : 'store', cancelStage: order.timeline?.acceptedAt ? 'after_accept' : 'before_accept', cancelReason: reasonText });
     }
   }
-  const skipHandoff = action === 'deny' && order.channel === 'skip' && !order.viaHub && !order.viaPos;
   let updated: StoredOrder | null;
   let applySettlement = res.ok;
   if (skipHandoff) {

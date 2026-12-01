@@ -263,6 +263,19 @@ describe('evidence in the kitchen after a direct Skip fallback', () => {
     } finally { concurrent.mockRestore(); }
   });
 
+  it('keeps the original notice and timestamp when an old database row is replayed after an upgrade', async () => {
+    const repo = getRepo();
+    const { order } = await repo.insertOrderIfNew({ ...parseSkipOrder(event())!, locationCode: 'TEST' });
+    const message = 'Skip sent this order to the tablet: historical validation error. Make it from the Skip tablet.';
+    await repo.updateOrder(order.id, { status: 'failed', channelError: message });
+    await repo.addEvent(order.id, 'routed_to_skip_tablet', { message });
+    const original = await repo.listEvents(order.id);
+    expect(original[0].id).not.toBe(order.id);
+    await signedNotice(order.externalOrderId, STORE);
+    expect(await repo.listEvents(order.id)).toEqual(original);
+    expect((await repo.getOrder(order.id))?.timeline?.skipBackupReported).toBe(true);
+  });
+
   it('recovers a lost write acknowledgement without duplicating the provider notice in history', async () => {
     const repo = getRepo();
     const { order } = await repo.insertOrderIfNew({ ...parseSkipOrder(event())!, locationCode: 'TEST' });

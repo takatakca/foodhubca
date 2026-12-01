@@ -126,6 +126,20 @@ try {
   ids.uberFail = await mk({ channel: 'uber_eats', channelStoreId: 'uber-store-stl', brandName: 'Po Poulet', locationCode: 'SAINT_LEONARD', cloverMerchantId: 'FAILMERCHANT' });
   ids.tgtg = await mk({ channel: 'tgtg', channelStoreId: 'tgtg-ndg', brandName: 'Po Poulet', locationCode: 'NDG_MAIN' });
   check('7 store mappings saved', Object.values(ids).every((s) => s?.id));
+  // Two tabs of the same owner. A change to how the store handles orders invalidates the first tab's removal.
+  const trialLink = { channel: 'skip', channelStoreId: 'fixture-disconnect', brandName: 'Po Poulet', locationCode: 'NDG_MAIN', autoAccept: false };
+  const trialStore = (await call('POST', '/api/foodhub/stores/create', { body: trialLink })).json?.store;
+  const listedTrial = async () => (await call('GET', '/api/foodhub/stores')).json.stores.find((s) => s.id === trialStore?.id);
+  const firstView = await listedTrial();
+  const removalPath = `/api/foodhub/stores/remove?id=${encodeURIComponent(trialStore?.id ?? '')}`;
+  const removeViewed = (view) => call('DELETE', removalPath, { headers: { 'If-Match': `"${view?.removalVersion}"` } });
+  const revised = await call('POST', '/api/foodhub/stores', { body: { ...trialLink, id: trialStore?.id, autoAccept: true } });
+  const staleRemoval = await removeViewed(firstView);
+  const latestView = await listedTrial();
+  check('changed order acceptance is preserved when the first tab disconnects its old mapping',
+    revised.status === 200 && firstView?.autoAccept === false && staleRemoval.status === 409
+      && staleRemoval.json?.code === 'mapping_changed' && latestView?.autoAccept === true);
+  check('the owner can disconnect from the updated mapping', (await removeViewed(latestView)).status === 200 && !(await listedTrial()));
   const known = (await call('GET', '/api/foodhub/stores/known')).json?.stores || [];
   check('your 7 Uber Eats store UUIDs are pre-loaded with their brand, waiting for a location', known.length === 7 && known.every((k) => k.suggestedBrand && !k.mapped) && known.find((k) => k.name === 'Nutri Shake')?.suggestedBrand === 'Nutrition Shake', JSON.stringify(known.map((k) => [k.name, k.suggestedBrand])));
   const disc = await call('POST', '/api/foodhub/stores/discover', { body: { channel: 'uber_eats' } });

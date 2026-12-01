@@ -1,3 +1,9 @@
+## 1er décembre 2026 — Reprise de la connexion par code
+
+La connexion reprend la saisie des six chiffres si l’opérateur recharge le même onglet après avoir consulté son courriel ou son texto. L’onglet conserve la référence du code, le canal et l’expiration indiquée par le serveur. Après rechargement, demander un nouveau code ramène au champ du courriel ou du cellulaire. Une fois le code accepté, le serveur ouvre la destination associée à sa création.
+
+Sur un serveur Next.js local avec des comptes fictifs, Chromium a exercé le rechargement pour les deux canaux, le refus d’un code incorrect, la création de la session et le retour à la file des commandes. L’expiration, le changement de compte, le renvoi explicite, les messages Google et le secours propriétaire ont aussi été vérifiés. Les 29 tests ciblés sont passés. La réception d’un courriel ou d’un texto en production reste à vérifier après la publication approuvée.
+
 ## 2026-11-30 — De la vitrine au service en cuisine
 
 ## 30 novembre 2026 — Photo d’accueil sur téléphone

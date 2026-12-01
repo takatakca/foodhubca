@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain ESM module without types
-import { ALLOWED_HOSTS, ORDER_APPS, allowedUrl, commandsFor, matchScreenPage, packageForUrl } from '../deploy/screens/agent/commands.mjs';
+import { ALLOWED_HOSTS, ORDER_APPS, allowedUrl, assignedOpenAllowed, assignmentTarget, commandsFor, matchScreenPage, packageForUrl } from '../deploy/screens/agent/commands.mjs';
 // @ts-expect-error plain ESM module without types
 import { buildCompose, envTemplate, generate, pickRange, PLATFORMS, validateScreens } from '../deploy/screens/generate-lib.mjs';
 import { allowedScreenUrl, SCREEN_ALLOWED_HOSTS, screenStartUrl } from '../lib/foodhub/screens';
@@ -30,6 +30,28 @@ describe('merchant portal entries and counts', () => {
     }
     expect(currentPortalEntry('skip', 'https://order.doordash.com/')).toBe('https://order.doordash.com/');
     expect(currentPortalEntry('uber', 'https://merchants.ubereats.com/Manager/orders')).toBe('https://merchants.ubereats.com/Manager/orders');
+  });
+
+  it('restores a screen assignment for observation without accepting an external URL or another screen’s hint', () => {
+    const assigned = { id: 's04', platform: 'ubereats', origin: 'https://merchants.ubereats.com' };
+    const installed = 'https://merchant-portal.doordash.com/merchant/orders/active';
+    expect(assignmentTarget(assigned, 's04', installed)).toBe(PORTAL_ENTRY.ubereats);
+    expect(assignmentTarget(assigned, 's05', installed)).toBeUndefined();
+    expect(assignedOpenAllowed(assigned, installed)).toBe(false);
+    expect(assignedOpenAllowed(assigned, 'https://auth.uber.com/v2/')).toBe(true);
+    expect(assignedOpenAllowed(undefined, installed)).toBe(true);
+    expect(assignedOpenAllowed({ id: 's04', platform: 'other', origin: null }, installed)).toBe(false);
+    for (const origin of ['https://fake.example', 'https://merchants.ubereats.com/?secret=fixture', 'https://x@merchants.ubereats.com',
+      'https://merchant-portal.doordash.com', undefined]) {
+      expect(assignmentTarget({ ...assigned, origin }, 's04', installed)).toBeUndefined();
+    }
+    expect(assignmentTarget({ ...assigned, origin: 'https://merchant.uber.com' }, 's04', installed)).toBe('https://merchant.uber.com');
+    // The locally installed custom page is retained when the kit identifies its provider, including the old "uber" spelling.
+    const local = 'https://relay-site.example/active';
+    expect(assignmentTarget(assigned, 's04', local, 'uber')).toBe(local);
+    expect(assignmentTarget(assigned, 's04', local, 'skip')).toBe(PORTAL_ENTRY.ubereats);
+    expect(assignmentTarget({ ...assigned, platform: 'other', origin: null }, 's04', installed)).toBeNull();
+    expect(assignmentTarget(undefined, 's04', installed)).toBeUndefined();
   });
 
   it('binds the official redirected app to its own relay without adopting consumer logins', () => {

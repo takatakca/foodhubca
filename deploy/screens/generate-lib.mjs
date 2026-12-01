@@ -166,7 +166,7 @@ export function buildCompose(screens, opts = {}) {
       };
       services[`${svc}-agent`] = {
         build: './agent', restart: 'unless-stopped', network_mode: `service:${svc}`,
-        environment: { ...agentEnv, SCREEN_START_URL: s.startUrl },
+        environment: { ...agentEnv, SCREEN_START_URL: s.startUrl, SCREEN_PLATFORM: s.platform },
       };
     } else {
       android++;

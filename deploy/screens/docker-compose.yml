@@ -35,6 +35,7 @@ services:
     environment:
       <<: *agent-env
       SCREEN_ID: ${SCREEN_ID_UBER_1}
+      SCREEN_PLATFORM: uber
       SCREEN_START_URL: https://merchants.ubereats.com/orders
 
   doordash-1:
@@ -56,4 +57,5 @@ services:
     environment:
       <<: *agent-env
       SCREEN_ID: ${SCREEN_ID_DOORDASH_1}
+      SCREEN_PLATFORM: doordash
       SCREEN_START_URL: https://merchant-portal.doordash.com/

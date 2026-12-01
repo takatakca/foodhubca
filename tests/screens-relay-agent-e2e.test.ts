@@ -23,6 +23,7 @@ type Command = { id: string; kind: 'reload' } | { id: string; kind: 'open'; url:
 function fakeFoodHub() {
   const beats: Beat[] = [];
   const queue: Command[] = [];
+  const hubConfig: { assignment?: { id: string; platform: string; origin: string } } = {};
   const server = createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -30,13 +31,17 @@ function fakeFoodHub() {
       if (req.url !== '/api/foodhub/screens/heartbeat') { res.writeHead(404).end(); return; }
       if (req.headers.authorization !== `Bearer ${TOKEN}`) { res.writeHead(401).end(JSON.stringify({ error: 'bad token' })); return; }
       const body = JSON.parse(raw);
+      if (!body.screens.length) {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ commands: [], unknown: [], ...hubConfig }));
+        return;
+      }
       beats.push({ headers: req.headers, body });
       const commands = queue.splice(0);
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ commands, unknown: [] }));
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ commands, unknown: [], ...hubConfig }));
     });
   });
   return {
-    beats, queue, server,
+    beats, queue, server, hubConfig,
     listen: () => new Promise<number>((r) => server.listen(0, '127.0.0.1', () => r((server.address() as any).port))),
     waitFor: async (pred: (b: Beat) => boolean, ms = 15_000, from = 0) => {
       const t0 = Date.now();
@@ -86,6 +91,22 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
   const uberOrders = 'https://merchants-beta.ubereats.com/';
   const merchantStart = 'https://merchants.ubereats.com/manager';
 
+  function startAgent(startUrl: string) {
+    agent = spawn(process.execPath, ['agent.mjs'], {
+      cwd: AGENT_DIR,
+      env: { ...process.env, FOODHUB_URL: `http://127.0.0.1:${hubPort}`, FOODHUB_SCREENS_AGENT_TOKEN: TOKEN, SCREEN_ID: 'SCREEN_ID_TEST_1', SCREEN_START_URL: startUrl, CDP_URL: `http://127.0.0.1:${cdpPort}`, HEARTBEAT_SECONDS: '10' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    logsOf(agent, logs);
+  }
+
+  async function stopAgent() {
+    if (!agent || agent.exitCode !== null || agent.signalCode !== null) return;
+    const stopped = new Promise(resolve => agent!.once('exit', resolve));
+    kill(agent);
+    await stopped;
+  }
+
   beforeAll(async () => {
     sitePort = await site.listen(); hubPort = await hub.listen();
     cdpPort = 9300 + Math.floor(Math.random() * 300);
@@ -102,19 +123,14 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
     await browser.route('**/*', (route) => {
       const url = route.request().url();
       if (url === login || url === flowUrl.split('#')[0]) return route.fulfill({ contentType: 'text/html', body: '<title>Sign in</title>' });
-      if (url === uberOrders) return route.fulfill({ contentType: 'text/html', body: '<title>(2) Orders</title>' });
+      if (url === uberOrders || url === 'https://merchants.ubereats.com/orders' || url === 'https://merchant-portal.doordash.com/merchant/orders/active') return route.fulfill({ contentType: 'text/html', body: '<title>(2) Orders</title>' });
       if (url === merchantStart) return route.fulfill({ contentType: 'text/html', body: '<title>(9) Messages</title>' });
       if (url === `http://127.0.0.1:${hubPort}/other`) return route.fulfill({ contentType: 'text/html', body: '<title>(9) Unrelated</title>' });
       return url.startsWith(`http://127.0.0.1:${sitePort}/`) ? route.continue() : route.abort();
     });
     newTab = browser.pages()[0] ?? (await browser.newPage());
     await newTab.goto('chrome://newtab/');
-    agent = spawn(process.execPath, ['agent.mjs'], {
-      cwd: AGENT_DIR,
-      env: { ...process.env, FOODHUB_URL: `http://127.0.0.1:${hubPort}`, FOODHUB_SCREENS_AGENT_TOKEN: TOKEN, SCREEN_ID: 'SCREEN_ID_TEST_1', SCREEN_START_URL: `http://127.0.0.1:${sitePort}/orders`, CDP_URL: `http://127.0.0.1:${cdpPort}`, HEARTBEAT_SECONDS: '10' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    logsOf(agent, logs);
+    startAgent(`http://127.0.0.1:${sitePort}/orders`);
   }, 40_000);
   afterAll(async () => { kill(agent); await browser?.close().catch(() => {}); hub.server.close(); site.server.close(); rmSync(profile, { force: true, recursive: true }); });
 
@@ -237,6 +253,53 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
     expect(await other.title()).toBe('Other account');
     expect(await otherPopup.title()).toBe('Other window');
   }, 165_000);
+
+  it('resumes the assigned portal after the relay process restarts without navigating another restaurant', async ({ skip }) => {
+    if (launchRefused) skip();
+    const screenId = 'SCREEN_ID_TEST_1', installed = 'https://merchant-portal.doordash.com/merchant/orders/active';
+    const assigned = 'https://merchants.ubereats.com/orders';
+    const nextReport = async (since: number) => (await hub.waitFor(() => true, 25_000, since)).body.screens[0];
+    await stopAgent();
+    const background = unrelated ?? browser.pages()[0] ?? await browser.newPage();
+    await background.goto(`http://127.0.0.1:${hubPort}/other`);
+    for (const tab of browser.pages()) if (tab !== background) await tab.close();
+    const merchant = await browser.newPage();
+    await merchant.goto(installed);
+    hub.hubConfig.assignment = { id: screenId, platform: 'doordash', origin: new URL(installed).origin };
+    let from = hub.beats.length;
+    startAgent(installed);
+    expect(await nextReport(from)).toMatchObject({ state: 'ok', url: installed });
+    hub.hubConfig.assignment = { id: screenId, platform: 'ubereats', origin: new URL(assigned).origin };
+    hub.queue.push({ id: screenId, kind: 'open', url: assigned });
+    await hub.waitFor(x => x.body.screens[0].url === assigned, 35_000, from);
+    await stopAgent();
+    const oldChannel = await browser.newPage();
+    await oldChannel.goto(installed);
+    const originalCount = browser.pages().length;
+    const navigations: string[] = [];
+    for (const tab of [oldChannel, merchant, background]) tab.on('framenavigated', frame => navigations.push(frame.url()));
+
+    from = hub.beats.length;
+    startAgent(installed);
+    expect(await nextReport(from)).toMatchObject({ state: 'ok', url: assigned, title: '(2) Orders', autoReloads: 0 });
+    expect(hub.queue).toEqual([]);
+    expect(browser.pages()).toHaveLength(originalCount);
+    await stopAgent();
+
+    // Two live roots on the same official origin could be different merchants; neither may be claimed or touched.
+    const secondMerchant = await browser.newPage();
+    await secondMerchant.goto(assigned);
+    from = hub.beats.length;
+    startAgent(installed);
+    expect(await nextReport(from)).toMatchObject({ state: 'ok', url: null, title: null, foregroundUncertain: true });
+    await secondMerchant.close();
+    expect(await nextReport(hub.beats.length)).toMatchObject({ state: 'ok', url: assigned, title: '(2) Orders' });
+    await merchant.close();
+    expect(await nextReport(hub.beats.length)).toMatchObject({ state: 'blank', url: null, title: null, autoReloads: 0 });
+    expect(oldChannel.url()).toBe(installed);
+    expect(background.url()).toBe(`http://127.0.0.1:${hubPort}/other`);
+    expect(navigations).toEqual([]);
+  }, 115_000);
 
   it('never types, clicks or reads orders: the log holds no page text and no secret', ({ skip }) => {
     if (launchRefused) skip();

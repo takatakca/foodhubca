@@ -1,3 +1,11 @@
+## 2026-12-01 — Découverte des magasins Uber
+
+Une liste complète peut ne contenir aucun magasin. Lorsque le format de réponse, les données de magasin ou la pagination empêchent de terminer la lecture, le tableau de correspondance invite à relancer la découverte. La connexion marchande demande une nouvelle session avant de permettre le choix des cuisines. Deux pages qui contiennent une ligne identique ne l’affichent qu’une fois.
+
+Les 47 tests ciblés couvrent entre autres une reprise de connexion après une réponse incomplète et la conservation du magasin déjà lié. Le changement porte sur la lecture de l’inventaire et son affichage. Le retour à la version précédente utilise les mêmes données et le même schéma. Après revue et publication par le propriétaire, il restera à comparer les identifiants marchands autorisés aux cuisines, puis à suivre une commande jusqu’au reçu de cuisine.
+
+— signé : Codex @ cloud · 2026-12-01
+
 ## Comptes restaurants sur le PC Windows
 
 Sur le PC qui héberge le relais, extraire **FoodHub-Comptes-Windows.zip**, ouvrir **FoodHub-Comptes.exe** et choisir **Retrouver mes écrans du relais**. Sélectionner la plateforme et l’identifiant de la succursale, puis **Afficher la fenêtre**. La recherche utilise également le lanceur de démarrage du relais pour retrouver un dossier personnalisé. Si plusieurs installations apparaissent, l’opérateur choisit la sienne. Le programme réaffiche le navigateur déjà ouvert pour cet écran. L’opérateur vérifie ensuite l’adresse et la succursale dans le portail officiel. Sur un nouveau poste, **Mes profils locaux** sert à préparer des sessions indépendantes. [Guide du programme Windows](../deploy/screens/windows/accounts/DEMARRER.txt)

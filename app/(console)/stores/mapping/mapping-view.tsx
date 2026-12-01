@@ -102,8 +102,15 @@ export function MappingView() {
   }
   async function discover() {
     setBusy('discover');
+    setDiscovered([]);
     try { const d = await api<{ stores: Array<{ id: string; name: string; address?: string }> }>('/api/foodhub/stores/discover', { method: 'POST', json: { channel: 'uber_eats' } }); setDiscovered(d.stores); if (!d.stores.length) toast.info(t('Uber n’a renvoyé aucun magasin.', 'Uber returned no store.')); }
-    catch (e) { toast.error(e instanceof Error ? e.message : String(e)); } finally { setBusy(''); }
+    catch (e) {
+      if (e instanceof ApiError && e.body.code === 'incomplete_uber_store_list') {
+        toast.error(t('Liste de magasins Uber incomplète', 'Incomplete Uber store list'), t('Relancez la découverte avant de choisir une cuisine.', 'Run discovery again before choosing a kitchen.'));
+      } else {
+        toast.error(e instanceof Error ? e.message : String(e));
+      }
+    } finally { setBusy(''); }
   }
 
   function activationMovesKitchen(pick: Pick) {

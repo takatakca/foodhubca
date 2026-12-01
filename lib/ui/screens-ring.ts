@@ -36,7 +36,7 @@ export function ringDecision(screens: RingScreen[], prev: RingMemory): RingDecis
       if (s.mode === 'android') androidNotifications += count;
       waitingOn.push(s.name);
     }
-    if (prev[s.id] === 'online' && s.status !== 'online') newlyDown.push(s.name);
+    if (prev[s.id] === 'online' && ['offline', 'login_required', 'error'].includes(s.status)) newlyDown.push(s.name);
   }
   return { tone: newlyDown.length ? 'alert' : waiting > 0 ? 'order' : null, waiting, androidNotifications, waitingOn, newlyDown, memory };
 }

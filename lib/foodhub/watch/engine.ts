@@ -12,7 +12,7 @@ import { deadlineFor } from '../deadline';
 import { inboxSummary } from '../inbox';
 import { effectiveHours, getHours, holidaysFor, isOpenAt, localDate, openIntervals } from '../hours';
 import { DEVICE_OFFLINE_AFTER_MS, listDevices } from '../identity/devices';
-import { listScreens, SCREEN_PLATFORM_LABEL, screenStatus } from '../screens';
+import { getScreen, listScreens, SCREEN_PLATFORM_LABEL, screenStatus, type PlatformScreen } from '../screens';
 import { aiConfigured, callConfigured, maskContact, normalizePhone, placeCall, postToChat, sendSms } from '../notify';
 import { listCases, RECOVERABLE } from '../recon/engine';
 import { getRepo } from '../repo';
@@ -111,7 +111,19 @@ interface Detection {
   key: string; kind: IncidentKind; severity: Severity;
   title: string; titleEn: string; detail?: string; detailEn?: string;
   locationCode?: string | null; brandName?: string | null; channel?: string | null; orderId?: string | null; storeId?: string | null; deviceId?: string | null;
+  bindingRevision?: string | null;
   customer?: Incident['customer'];
+}
+
+type ScreenBinding = Pick<Incident, 'locationCode' | 'bindingRevision'>;
+function sameBinding(previous: ScreenBinding, current: ScreenBinding) {
+  return (previous.locationCode ?? null) === (current.locationCode ?? null)
+    && (previous.bindingRevision ?? null) === (current.bindingRevision ?? null);
+}
+
+function resolveReassigned(incident: Incident, at: string) {
+  Object.assign(incident, { status: 'resolved', resolvedAt: at, resolvedBy: 'Watchtower', updatedAt: at });
+  incident.steps.push({ at, kind: 'resolved', by: 'Watchtower', message: 'Affectation de l’appareil modifiée. / Device assignment changed.' });
 }
 
 function minutesSince(iso: string | null | undefined, now: number) { return iso ? (now - Date.parse(iso)) / 60000 : 0; }
@@ -155,7 +167,7 @@ function coveredMinutes(spans: Array<[number, number]>): number {
 }
 
 async function detect(s: WatchSettings, now: number) {
-  const suspendedScreenAlerts = new Map<string, string>();
+  const suspendedScreenAlerts = new Map<string, PlatformScreen>();
   const repo = getRepo();
   const tz = foodhubTimeZone();
   const [catalog, hours, orders, stores, devices, jobs, sync, screens] = await Promise.all([
@@ -299,22 +311,27 @@ async function detect(s: WatchSettings, now: number) {
       // A reachable browser may be on a management page. Give an existing incident a chance to resume on a known order view.
       if (locationOpen(hours, sc.locationCode, brandsAt(sc.locationCode), now, tz)) {
         for (const kind of ['screen_down', 'screen_waiting'] as const) {
-          if (on(kind)) suspendedScreenAlerts.set(`${kind}:${sc.id}`, sc.locationCode);
+          if (on(kind)) suspendedScreenAlerts.set(`${kind}:${sc.id}`, sc);
         }
       }
       continue;
     }
-    if (!on('screen_down') || st === 'online' || st === 'never') continue;
+    if (!on('screen_down') || st === 'online' || st === 'never' || st === 'binding_unverified') continue;
     if (!locationOpen(hours, sc.locationCode, brandsAt(sc.locationCode), now, tz)) continue;
     const label = `${SCREEN_PLATFORM_LABEL[sc.platform]} « ${sc.name} »`;
     const labelEn = `${SCREEN_PLATFORM_LABEL[sc.platform]} “${sc.name}”`;
-    const seenMin = sc.lastSeenAt ? Math.round((now - Date.parse(sc.lastSeenAt)) / 60000) : null;
+    const observedFrom = sc.lastSeenAt ?? sc.bindingConfirmedAt;
+    const seenMin = observedFrom ? Math.round((now - Date.parse(observedFrom)) / 60000) : null;
     const why = st === 'login_required' ? { fr: 'demande de se reconnecter', en: 'asks to sign in again' }
       : st === 'error' ? { fr: 'page plantée ou vide', en: 'page crashed or blank' } : { fr: 'hors ligne', en: 'offline' };
-    out.push({ key: `screen_down:${sc.id}`, kind: 'screen_down', severity: st === 'offline' && (seenMin ?? 0) < 5 ? 'warning' : 'critical', locationCode: sc.locationCode, deviceId: sc.id,
+    out.push({ key: `screen_down:${sc.id}`, kind: 'screen_down', severity: st === 'offline' && (seenMin ?? 0) < 5 ? 'warning' : 'critical', locationCode: sc.locationCode, deviceId: sc.id, bindingRevision: sc.bindingRevision,
       title: `Écran ${label} ${why.fr} — ${loc(sc.locationCode)}`, titleEn: `Screen ${labelEn} ${why.en} — ${loc(sc.locationCode)}`,
-      detail: st === 'offline' && seenMin !== null ? `Aucun signal du serveur relais depuis ${seenMin} min` : sc.pageTitle ?? undefined,
-      detailEn: st === 'offline' && seenMin !== null ? `No signal from the relay host for ${seenMin} min` : sc.pageTitle ?? undefined });
+      detail: st === 'offline' && seenMin !== null
+        ? (sc.lastSeenAt ? `Aucun signal du serveur relais depuis ${seenMin} min` : `Aucun premier signal depuis la confirmation du restaurant il y a ${seenMin} min`)
+        : sc.pageTitle ?? undefined,
+      detailEn: st === 'offline' && seenMin !== null
+        ? (sc.lastSeenAt ? `No signal from the relay host for ${seenMin} min` : `No first signal since restaurant confirmation ${seenMin} min ago`)
+        : sc.pageTitle ?? undefined });
   }
 
   // Orders waiting on a platform screen (count in the page title, or the Android order app's notification count) for
@@ -328,13 +345,13 @@ async function detect(s: WatchSettings, now: number) {
     if (!qualifies && !sc.waitingReadInterrupted) continue;
     if (!locationOpen(hours, sc.locationCode, brandsAt(sc.locationCode), now, tz)) continue;
     // A failed count neither closes a known incident nor justifies a call. A positive count must qualify again.
-    if (!qualifies) { suspendedScreenAlerts.set(key, sc.locationCode); continue; }
+    if (!qualifies) { suspendedScreenAlerts.set(key, sc); continue; }
     const min = Math.max(1, Math.round(waitedSec / 60));
     const android = sc.mode === 'android';
     const plural = sc.titleCount === 1 ? '' : 's';
     const signal = android ? `notification${plural} Android` : 'commande(s) en attente';
     const signalEn = android ? `Android notification${plural}` : 'order(s) waiting';
-    out.push({ key, kind: 'screen_waiting', severity: 'critical', locationCode: sc.locationCode, deviceId: sc.id,
+    out.push({ key, kind: 'screen_waiting', severity: 'critical', locationCode: sc.locationCode, deviceId: sc.id, bindingRevision: sc.bindingRevision,
       title: `${sc.titleCount} ${signal} sur ${SCREEN_PLATFORM_LABEL[sc.platform]} « ${sc.name} » — ${loc(sc.locationCode)}`,
       titleEn: `${sc.titleCount} ${signalEn} on ${SCREEN_PLATFORM_LABEL[sc.platform]} “${sc.name}” — ${loc(sc.locationCode)}`,
       detail: android ? `Notifications présentes depuis ${min} min. Vérifiez les commandes dans l’appli.` : `Personne n’a répondu depuis ${min} min`,
@@ -420,7 +437,7 @@ async function detect(s: WatchSettings, now: number) {
         detail: `${j.lastError ?? j.wait ?? ''}`.slice(0, 200) || undefined, detailEn: `${j.lastError ?? j.wait ?? ''}`.slice(0, 200) || undefined });
     }
   }
-  return { detections: out, suspendedScreenAlerts };
+  return { detections: out, suspendedScreenAlerts, screenBindings: new Map(screens.map(sc => [sc.id, sc])) };
 }
 
 // ---------- escalation ----------
@@ -464,6 +481,11 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
   if (!rule.escalate || i.severity === 'info') return false;
   if (quiet && i.severity !== 'critical') return false;
   const elapsed = (now - Date.parse(i.openedAt)) / 60000;
+  // The owner can move the slot after this tick took its detection snapshot. Check again before dispatching.
+  if (elapsed >= s.smsAfterMin && i.deviceId && (i.kind === 'screen_down' || i.kind === 'screen_waiting')) {
+    const current = await getScreen(i.deviceId);
+    if (!current || current.bindingConfirmationId || !sameBinding(i, current)) return false;
+  }
   let changed = false;
   const step = (kind: Incident['steps'][number]['kind'], to: string, ok: boolean, message: string, uncertain?: boolean) => {
     i.steps.push({ at: new Date(now).toISOString(), kind, to, ok, message, ...(uncertain ? { uncertain } : {}) });
@@ -561,7 +583,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
   try {
     await repo.setKv(LAST_KEY, { at: new Date(now).toISOString() });
     const report = empty(true);
-    const { detections, suspendedScreenAlerts } = await detect(s, now);
+    const { detections, suspendedScreenAlerts, screenBindings } = await detect(s, now);
     report.detections = detections.length;
     const all = (await repo.listDocs<Incident>(INCIDENTS, { since: new Date(now - 3 * 86400_000).toISOString(), limit: 2000 })).map((d) => d.data);
     const live = new Map(all.filter((i) => i.status !== 'resolved').map((i) => [i.key, i]));
@@ -574,11 +596,10 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     for (const d of detections) {
       seen.add(d.key);
       let cur = live.get(d.key) ?? recentlyResolved.get(d.key);
-      if (cur && d.deviceId && (cur.locationCode ?? null) !== (d.locationCode ?? null)) {
+      if (cur && d.deviceId && !sameBinding(cur, d)) {
         // The device ID stays the same after a move, but its alert history and phone belong to the original kitchen.
         if (cur.status !== 'resolved') {
-          Object.assign(cur, { status: 'resolved', resolvedAt: iso, resolvedBy: 'Watchtower', updatedAt: iso });
-          cur.steps.push({ at: iso, kind: 'resolved', by: 'Watchtower', message: 'Appareil réaffecté à une autre cuisine. / Device reassigned to another kitchen.' });
+          resolveReassigned(cur, iso);
           dirty.set(cur.id, cur);
           report.resolved++;
         }
@@ -606,7 +627,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
         const p = PLAYBOOK[d.kind];
         const i: Incident = {
           id: crypto.randomUUID(), key: d.key, kind: d.kind, severity: d.severity, status: 'open', title: d.title, titleEn: d.titleEn, detail: d.detail, detailEn: d.detailEn,
-          locationCode: d.locationCode ?? null, brandName: d.brandName ?? null, channel: d.channel ?? null, orderId: d.orderId ?? null, storeId: d.storeId ?? null, deviceId: d.deviceId ?? null,
+          locationCode: d.locationCode ?? null, brandName: d.brandName ?? null, channel: d.channel ?? null, orderId: d.orderId ?? null, storeId: d.storeId ?? null, deviceId: d.deviceId ?? null, bindingRevision: d.bindingRevision,
           openedAt: iso, updatedAt: iso, lastSeenAt: iso, level: 0, steps: [{ at: iso, kind: 'opened', message: KIND_LABEL[d.kind].fr }],
           explanation: `${p.fr}\n\n${p.en}`, suggestions: p.doFr, customer: d.customer ?? null, count: 1,
         };
@@ -617,9 +638,15 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     }
     // Problems that went away close by themselves.
     for (const i of live.values()) {
-      if (seen.has(i.key) || (i.locationCode != null && suspendedScreenAlerts.get(i.key) === i.locationCode)) continue;
-      Object.assign(i, { status: 'resolved', resolvedAt: iso, resolvedBy: 'auto', updatedAt: iso });
-      i.steps.push({ at: iso, kind: 'resolved', by: 'auto', message: 'Réglé / Fixed' });
+      const held = suspendedScreenAlerts.get(i.key);
+      if (seen.has(i.key) || (held && sameBinding(i, held))) continue;
+      const current = i.deviceId && (i.kind === 'screen_down' || i.kind === 'screen_waiting') && screenBindings.get(i.deviceId);
+      if (current && !sameBinding(i, current)) {
+        resolveReassigned(i, iso);
+      } else {
+        Object.assign(i, { status: 'resolved', resolvedAt: iso, resolvedBy: 'auto', updatedAt: iso });
+        i.steps.push({ at: iso, kind: 'resolved', by: 'auto', message: 'Réglé / Fixed' });
+      }
       dirty.set(i.id, i);
       report.resolved++;
     }

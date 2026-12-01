@@ -92,6 +92,10 @@ function screensRow(screens: PlatformScreen[], now: number): ServiceHealth {
   const look = screens.length - up;
   const detail = [`${look} of ${screens.length} screens need attention.`];
   const detailFr = [`${look} écran(s) sur ${screens.length} à vérifier.`];
+  if (states.includes('binding_unverified')) {
+    detail.push('Confirm the restaurant shown in the assigned portal on the screens wall.');
+    detailFr.push('Sur le mur des écrans, confirmez le restaurant affiché dans le portail affecté.');
+  }
   if (states.includes('window_uncertain')) {
     detail.push('Check the active window on the PC.');
     detailFr.push('Vérifiez la fenêtre active sur le PC.');

@@ -516,6 +516,9 @@ describe('screens wall: when the one device rings', () => {
     expect(r).toMatchObject({ tone: null, waiting: 0, newlyDown: [] });
     r = ringDecision([a, b], r.memory);
     expect(r).toMatchObject({ tone: 'order', waiting: 2, waitingOn: ['DoorDash NDG'] });
+    expect(ringDecision([{ ...a, status: 'binding_unverified', titleCount: 9 }], r.memory)).toMatchObject({
+      tone: null, waiting: 0, newlyDown: [],
+    });
     r = ringDecision([{ ...a, status: 'offline' }, b], r.memory);
     expect(r).toMatchObject({ tone: 'alert', newlyDown: ['Uber NDG'], waiting: 2 });
     // Still down at the next refresh: no new alert (the Watchtower keeps escalating), the waiting order still rings.

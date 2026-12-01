@@ -150,10 +150,14 @@ function verifiedScreenSignal(screen: PlatformScreen): PlatformScreen {
   return screen;
 }
 
-export type ScreenStatus = 'online' | 'login_required' | 'error' | 'offline' | 'never';
+export type ScreenStatus = 'online' | 'login_required' | 'error' | 'offline' | 'never' | 'binding_unverified';
 
 export function screenStatus(s: PlatformScreen, now = Date.now()): ScreenStatus {
-  if (!s.lastSeenAt) return 'never';
+  if (s.bindingConfirmationId) return 'binding_unverified';
+  if (!s.lastSeenAt) {
+    // A newly enrolled slot has no proof of service. A manager-confirmed transfer has a known monitoring start.
+    return s.bindingConfirmedAt && now - Date.parse(s.bindingConfirmedAt) > SCREEN_OFFLINE_AFTER_MS ? 'offline' : 'never';
+  }
   if (now - Date.parse(s.lastSeenAt) > SCREEN_OFFLINE_AFTER_MS) return 'offline';
   // Reachability is independent of whether the relay can confirm the current order list.
   if (s.foregroundUncertain || s.orderCountUncertain) return 'online';

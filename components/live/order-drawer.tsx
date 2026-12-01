@@ -20,7 +20,7 @@ import { api, ApiError, money, timeOf } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
 import type { T } from '@/lib/i18n';
 import { orderSourceLabel, type OrderEvent, type StoredOrder } from '@/lib/foodhub/types';
-import { skipHandoffEvidence, skipHandoffEvent, skipHandoffInstructions, skipHandoffLabel } from '@/lib/foodhub/skip-handoff';
+import { isSkipHandoffAction, SKIP_HANDOFF_ACTION, skipHandoffEvidence, skipHandoffEvent, skipHandoffInstructions, skipHandoffLabel } from '@/lib/foodhub/skip-handoff';
 import { cn } from '@/lib/ui/cn';
 
 export type FullOrder = StoredOrder & { actions?: string[] };
@@ -62,7 +62,10 @@ export function useOrderActions(onDone?: (o: FullOrder | null) => void) {
     setBusy(action);
     try {
       const r = await api<{ order: FullOrder; result: { ok: boolean; message: string }; actions: string[] }>(`/api/foodhub/orders/${orderId}`, { method: 'POST', json: { action, ...extra } });
-      if (r.result.ok) {
+      if (isSkipHandoffAction(action, r.order)) {
+        if (r.result.ok) toast.success(skipHandoffLabel('acknowledged', t), skipHandoffInstructions(r.order, t));
+        else toast.warn(skipHandoffLabel('unconfirmed', t), r.result.message);
+      } else if (r.result.ok) {
         if (!['ack', 'print'].includes(action)) toast.success(actionDone(t, action), r.result.message && r.result.message !== 'OK' ? r.result.message : undefined);
       } else toast.error(t('La plateforme a refusé', 'The platform refused'), r.result.message);
       onDone?.({ ...r.order, actions: r.actions });
@@ -174,7 +177,7 @@ export function OrderDetail({ order, events, onChange, compact }: { order: FullO
             {prim === 'ready' && <Button variant="go" size="lg" className="flex-1" loading={busy === 'ready'} onClick={() => run(order.id, 'ready')} icon={<PackageCheck className="size-5" />}>{t('Prête', 'Ready')}</Button>}
             {prim === 'dispatch' && <Button variant="primary" size="lg" className="flex-1" loading={busy === 'dispatch'} onClick={() => run(order.id, 'dispatch')} icon={<Bike className="size-5" />}>{t('Remise au livreur', 'Picked up')}</Button>}
             {prim === 'complete' && <Button variant="primary" size="lg" className="flex-1" loading={busy === 'complete'} onClick={() => run(order.id, 'complete')} icon={<Check className="size-5" />}>{t('Terminer', 'Complete')}</Button>}
-            {actions.includes('deny') && <Button variant="outline" size="lg" className="text-stop" onClick={() => order.channel === 'skip' && !order.viaHub ? run(order.id, 'deny', { reason: 'Restaurant requested Skip tablet fallback' }) : setReasonFor('deny')} icon={<X className="size-5" />}>{order.channel === 'skip' && !order.viaHub ? t('Demander la relève Skip', 'Request Skip fallback') : t('Refuser', 'Reject')}</Button>}
+            {actions.includes('deny') && <Button variant="outline" size="lg" className="text-stop" onClick={() => isSkipHandoffAction('deny', order) ? run(order.id, 'deny', { reason: 'Restaurant requested Skip tablet fallback' }) : setReasonFor('deny')} icon={<X className="size-5" />}>{isSkipHandoffAction('deny', order) ? t(SKIP_HANDOFF_ACTION.fr, SKIP_HANDOFF_ACTION.en) : t('Refuser', 'Reject')}</Button>}
           </div>
           <div className="flex flex-wrap gap-2 empty:hidden [:not(:empty)~&]:mt-3">
             {['accepted', 'ready'].includes(order.status) && [5, 10].map((m) => <Button key={m} variant="outline" loading={busy === 'delay'} onClick={() => run(order.id, 'delay', { delayMinutes: m })} icon={<AlarmClockPlus className="size-4" />}>+{m} min</Button>)}

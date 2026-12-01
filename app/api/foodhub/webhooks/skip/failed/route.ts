@@ -3,6 +3,7 @@ import { logActivity } from '@/lib/foodhub/activity';
 import { parseSkipFailedOrder, skipAdapter } from '@/lib/foodhub/adapters/skip';
 import { mevOnOrderChange } from '@/lib/foodhub/mev/hooks';
 import type { StoredOrder } from '@/lib/foodhub/types';
+import { skipHandoffEvent } from '@/lib/foodhub/skip-handoff';
 import { getRepo } from '@/lib/foodhub/repo';
 import { background, keepUnparsed, parseJson, unauthorized } from '@/lib/foodhub/webhook-utils';
 import { readTextOr413 } from '@/lib/foodhub/http';
@@ -35,7 +36,10 @@ export async function POST(req: NextRequest) {
     }
     const message = `Skip reported fallback routing after order validation failed: ${failure}. Check the Skip tablet${failure.includes('unknown item') ? ' and fix the item id in Menu Manager' : ''}.`;
     // The order UUID is the event key for its first direct Skip backup notice. Save the receipt before setting the marker.
-    await repo.addEvent(order.id, 'routed_to_skip_tablet', { source: 'provider_notice', message, validationError: body.validationError, unknownReference: body.unknownReference, menuId: body.menuId }, order.id);
+    const alreadyInHistory = !isNew && (await repo.listEvents(order.id)).some((event) => skipHandoffEvent(order, event) === 'reported');
+    if (!alreadyInHistory) {
+      await repo.addEvent(order.id, 'routed_to_skip_tablet', { source: 'provider_notice', message, validationError: body.validationError, unknownReference: body.unknownReference, menuId: body.menuId }, order.id);
+    }
     if (order.timeline?.skipBackupReported) return;
     // A late notice is evidence of routing even after the order was made or cancelled. Preserve its lifecycle.
     const canRecord = (current: StoredOrder) => !current.viaHub && !current.viaPos && current.channelStoreId === n.channelStoreId && !current.timeline?.skipBackupReported;

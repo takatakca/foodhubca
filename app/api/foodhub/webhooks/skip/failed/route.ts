@@ -10,8 +10,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 // JET Connect "Failed Order For Backup Flow": the order failed JET's validation (e.g. an unknown item
-// reference) and went straight to the Skip tablet. Food Hub records it so it is never invisible:
-// it shows on the Command Center as "on the Skip tablet" and counts in sales and reconciliation.
+// reference). This notice identifies provider-side fallback routing; the kitchen verifies tablet receipt.
 export async function POST(req: NextRequest) {
   const read = await readTextOr413(req);
   if ('response' in read) return read.response;
@@ -28,14 +27,19 @@ export async function POST(req: NextRequest) {
     const { failure, ...n } = parsed;
     const store = n.channelStoreId ? await repo.findStore('skip', n.channelStoreId) : null;
     const { order, isNew } = await repo.insertOrderIfNew({ ...n, brandName: store?.brandName, locationCode: store?.locationCode });
-    const message = `Skip sent this order to the tablet: ${failure}. Make it from the Skip tablet${failure.includes('unknown item') ? ' and fix the item id in Menu Manager' : ''}.`;
-    await repo.updateOrder(order.id, { status: 'failed', channelError: message });
-    await repo.addEvent(order.id, 'routed_to_skip_tablet', { message, validationError: body.validationError, unknownReference: body.unknownReference, menuId: body.menuId });
-    // Made and sold from the Skip tablet: still a sale for the invoice (Takatak MEV; nothing when MEV is off).
+    if (!isNew && (order.viaHub || order.viaPos || !n.channelStoreId || n.channelStoreId !== order.channelStoreId)) {
+      await logActivity({ actor: 'SkipTheDishes', source: 'platform', kind: 'order', action: 'skip_backup_unmatched', status: 'failed', channel: 'skip',
+        summary: 'A Skip fallback notice could not be matched to the source and store of the saved order. Check the provider reference.' });
+      return;
+    }
+    const message = `Skip reported fallback routing after order validation failed: ${failure}. Check the Skip tablet${failure.includes('unknown item') ? ' and fix the item id in Menu Manager' : ''}.`;
+    await repo.patchOrder(order.id, { skipBackupReported: true }, { status: 'failed', channelError: message });
+    await repo.addEvent(order.id, 'routed_to_skip_tablet', { source: 'provider_notice', message, validationError: body.validationError, unknownReference: body.unknownReference, menuId: body.menuId });
+    // Record the platform order for the invoice (Takatak MEV; nothing when MEV is off).
     await mevOnOrderChange(order);
     if (isNew) {
       await logActivity({ actor: 'SkipTheDishes', source: 'platform', kind: 'order', action: 'skip_backup_flow', status: 'failed', channel: 'skip', brandName: store?.brandName, locationCode: store?.locationCode, orderId: order.id,
-        summary: `Skip #${n.displayId || n.externalOrderId.slice(0, 8)} failed validation and went to the Skip tablet — ${failure}` });
+        summary: `Skip #${n.displayId || n.externalOrderId.slice(0, 8)} has a fallback routing notice from Skip — ${failure}` });
     }
   }, { channel: 'skip', body, reference: parsed.externalOrderId, kind: 'order' });
   // JET expects 200 and the same payload back as the acknowledgement.

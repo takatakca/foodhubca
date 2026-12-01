@@ -202,20 +202,20 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
     if (n.channel === 'skip' && !n.viaHub) {
       // Skip/JET Connect: tell JET right away so the order falls back to the Skip tablet
       // instead of waiting out the 5-minute timeout. 'failed' = handed back to the platform (still a sale).
-      const fallback = await getAdapter('skip').denyOrder(current, 'Clover did not receive the order');
+      const fallback = await getAdapter('skip').denyOrder(current, 'Food Hub could not confirm the Clover order');
       const tag = `Skip #${order.displayId || order.externalOrderId.slice(0, 8)}`;
       if (fallback.ok) {
         await repo.addEvent(order.id, 'routed_to_skip_tablet', { status: fallback.status, message: fallback.message });
-        if (!(await cancelledMeanwhile())) current = (await repo.updateOrder(order.id, { status: 'failed', channelError: 'Food Hub could not confirm the Clover order — Skip acknowledged the tablet fallback request.' })) ?? current;
+        if (!(await cancelledMeanwhile())) current = (await repo.patchOrder(order.id, { skipHandoffRequest: 'acknowledged' }, { status: 'failed', channelError: 'Food Hub could not confirm the Clover order — Skip acknowledged the tablet fallback request.' })) ?? current;
         await logActivity({ actor: 'TAKATAK automation', source: 'automation', kind: 'order', action: 'skip_tablet_fallback', status: 'info', channel: 'skip', brandName, locationCode: store?.locationCode, orderId: order.id,
           summary: `${tag}: Skip acknowledged the tablet fallback request (Food Hub could not confirm the Clover order)` });
       } else {
         // JET did not get sent-to-pos-failed (live switch off, key missing, HTTP error): never claim it did.
         // The order stays "new" with Accept / Send to Skip tablet available so the operator can retry.
         await repo.addEvent(order.id, 'routed_to_skip_tablet_failed', { status: fallback.status, message: fallback.message });
-        current = (await repo.updateOrder(order.id, { channelError: `Skip tablet hand-off not sent: ${fallback.message}` })) ?? current;
+        current = (await repo.patchOrder(order.id, { skipHandoffRequest: 'unconfirmed' }, { channelError: `Skip tablet fallback request unconfirmed: ${fallback.message}` })) ?? current;
         await logActivity({ actor: 'TAKATAK automation', source: 'automation', kind: 'order', action: 'skip_tablet_fallback', status: 'failed', channel: 'skip', brandName, locationCode: store?.locationCode, orderId: order.id,
-          summary: `${tag}: Clover did not receive it and the Skip tablet hand-off was NOT sent (${fallback.message}) — retry "Send to Skip tablet" or send it to Clover` });
+          summary: `${tag}: Clover receipt and the Skip fallback request are unconfirmed (${fallback.message}). Check the register and the Skip tablet before retrying.` });
       }
     } else if (!routingHold && (await scheduleCloverRetry(current, pos))) {
       current = (await repo.getOrder(order.id)) ?? current;
@@ -720,9 +720,11 @@ export async function runOrderAction(orderId: string, action: OrderAction, opts:
       Object.assign(t, { cancelledAt: now, cancelledBy: opts.reasonCode === 'customer_request' ? 'customer' : 'store', cancelStage: order.timeline?.acceptedAt ? 'after_accept' : 'before_accept', cancelReason: reasonText });
     }
   }
+  const skipHandoff = action === 'deny' && order.channel === 'skip' && !order.viaHub && !order.viaPos;
+  if (skipHandoff) t.skipHandoffRequest = res.ok ? 'acknowledged' : 'unconfirmed';
   let updated = res.ok
-    ? await patchTimeline(working, t, { status: nextStatus, channelError: nextStatus === 'failed' ? 'Sent to the Skip tablet (backup flow).' : undefined })
-    : await repo.updateOrder(order.id, { channelError: res.message });
+    ? await patchTimeline(working, t, { status: nextStatus, channelError: skipHandoff ? res.message : undefined })
+    : skipHandoff ? await patchTimeline(working, t, { channelError: res.message }) : await repo.updateOrder(order.id, { channelError: res.message });
   const eventType = action === 'accept_no_pos' ? 'accept_without_pos' : action;
   await repo.addEvent(order.id, res.ok ? eventType : `${eventType}_failed`, { message: res.message, reason: reasonText, by: actor.name, ...(action === 'accept_no_pos' ? { note: 'Operator confirmed the order was entered in Clover by hand.' } : {}), ...(opts.approvedBy ? { approvedBy: opts.approvedBy } : {}) });
   // Clover follows: paid when it leaves the kitchen, removed from the register when cancelled (or handed to the Skip tablet).

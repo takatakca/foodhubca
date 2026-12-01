@@ -56,7 +56,7 @@ async function settleCloverOnly(order: StoredOrder | null): Promise<StoredOrder 
       await repo.addEvent(order.id, 'pos_payment_failed', { error: r.error });
       return patch(order, { posPaymentError: r.error });
     }
-    // 'failed' = handed to the Skip tablet: the kitchen makes it from the tablet, so the Clover copy must go too.
+    // Preserve the existing Clover settlement policy after failure or cancellation.
     if ((order.status === 'cancelled' || order.status === 'failed') && !order.timeline?.posClosedAt) {
       if (order.timeline?.posPaymentId) {
         await repo.addEvent(order.id, 'pos_paid_then_cancelled', { message: 'Cancelled after it was recorded as paid in Clover — refund it in the Clover app if the platform did not pay you.' });
@@ -67,9 +67,9 @@ async function settleCloverOnly(order: StoredOrder | null): Promise<StoredOrder 
       const store = await repo.findStore(order.channel, order.channelStoreId);
       const r = await closeCancelledCloverOrder(order, store?.cloverMerchantId, { flagOnly: isTgtgEmailOrder(order) });
       if (r.skipped) return order;
-      await repo.addEvent(order.id, r.ok ? 'pos_cancelled' : 'pos_cancel_failed', { message: order.status === 'failed' ? `${r.message} (order handed to the Skip tablet)` : r.message });
+      await repo.addEvent(order.id, r.ok ? 'pos_cancelled' : 'pos_cancel_failed', { message: order.status === 'failed' ? `${r.message} (order processing failed)` : r.message });
       if (!r.ok) {
-        await logActivity({ actor: 'Food Hub', source: 'automation', kind: 'order', action: 'clover_cancel_failed', status: 'failed', channel: order.channel, brandName: order.brandName, locationCode: order.locationCode, orderId: order.id, summary: `${tag} ${order.status === 'failed' ? 'moved to the Skip tablet' : 'cancelled'}, but Clover still has the order: ${r.message}` });
+        await logActivity({ actor: 'Food Hub', source: 'automation', kind: 'order', action: 'clover_cancel_failed', status: 'failed', channel: order.channel, brandName: order.brandName, locationCode: order.locationCode, orderId: order.id, summary: `${tag} ${order.status === 'failed' ? 'failed' : 'cancelled'}, but Food Hub could not confirm closure in Clover: ${r.message}` });
       }
       return r.ok ? patch(order, { posClosedAt: nowIso() }) : order;
     }

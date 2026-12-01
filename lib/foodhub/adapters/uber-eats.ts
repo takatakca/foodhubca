@@ -400,6 +400,14 @@ export async function fetchUberStoreStatus(storeId: string): Promise<{ ok: boole
   }
 }
 
+/** Preserve every supplied address component for kitchen matching, including conflicting locality evidence. */
+export function uberStoreAddress(location: Record<string, unknown> | null | undefined): string | undefined {
+  const region = location?.state || location?.province;
+  return [location?.address, location?.address_2, location?.city, parseProvince(region) ?? region,
+    location?.postal_code || location?.zip_code, location?.country_code || location?.country]
+    .filter((part) => part != null && String(part).trim()).map((part) => String(part).trim()).join(', ') || undefined;
+}
+
 /** One store's details (name + address) — read-only; used to confirm which kitchen a known store UUID belongs to. */
 export async function fetchUberStoreDetails(storeId: string): Promise<{ ok: boolean; name?: string; address?: string; error?: string }> {
   if (!readiness().configured) return { ok: false, error: 'Uber Eats credentials missing' };
@@ -407,10 +415,7 @@ export async function fetchUberStoreDetails(storeId: string): Promise<{ ok: bool
     const res = await uberFetch(`${base()}/v1/eats/stores/${encodeURIComponent(storeId)}`, {}, 'store-inspection');
     if (!res.ok) return { ok: false, error: `Uber store HTTP ${res.status}` };
     const s = await res.json();
-    const location = s?.location;
-    const region = location?.state || location?.province;
-    const address = [location?.address, location?.address_2, location?.city, parseProvince(region) ?? region,
-      location?.postal_code || location?.zip_code, location?.country_code || location?.country].filter(Boolean).join(', ') || undefined;
+    const address = uberStoreAddress(s?.location);
     return { ok: true, name: s?.name ? String(s.name) : undefined, address };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -460,7 +465,7 @@ export async function listUberStorePages(get: (url: string) => Promise<Response>
 /** Lists stores provisioned to this app — used for one-click store discovery. */
 export async function discoverUberStores(): Promise<Array<{ id: string; name: string; address?: string }>> {
   const rows = await listUberStorePages((url) => uberFetch(url));
-  return rows.map((s) => ({ id: String(s.store_id ?? s.id), name: String(s.name ?? ''), address: s.location?.address ?? undefined }));
+  return rows.map((s) => ({ id: String(s.store_id ?? s.id), name: String(s.name ?? ''), address: uberStoreAddress(s.location) }));
 }
 
 /** Who takes this store's orders, from its pos_data: Food Hub, Food Hub once Uber finishes switching, or another app. */

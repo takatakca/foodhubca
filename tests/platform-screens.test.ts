@@ -120,8 +120,10 @@ describe('relay agent heartbeat', () => {
 
   it('a signed-out screen reports login_required', async () => {
     const s = await newScreen();
-    await recordHeartbeat({ screens: [{ id: s.id, state: 'login', url: 'https://auth.uber.com/v2/' }] });
-    expect(screenStatus((await getScreen(s.id))!)).toBe('login_required');
+    await recordHeartbeat({ screens: [{ id: s.id, state: 'login', url: 'https://auth.uber.com/v2/', title: '(9) Messages', waiting: 9 }] });
+    const screen = (await getScreen(s.id))!;
+    expect(screenStatus(screen)).toBe('login_required');
+    expect(screen).toMatchObject({ titleCount: null, waitingSince: null });
   });
 
   it('does not make the old merchant page ready after a platform switch if the open reply is lost', async () => {

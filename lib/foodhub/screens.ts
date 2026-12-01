@@ -412,7 +412,7 @@ export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<
     const wasLogin = s.state === 'login';
     if (s.command?.kind === 'open' && allowedScreenUrl(s.command.url)) commands.push({ id: s.id, kind: 'open', url: currentPortalEntry(s.platform, s.command.url!) });
     else if (s.command?.kind === 'reload') commands.push({ id: s.id, kind: 'reload' });
-    const count = webSignalUnknown ? null : titleCount(title) ?? r.waiting ?? null;
+    const count = webSignalUnknown || (mode === 'web' && r.state !== 'ok') ? null : titleCount(title) ?? r.waiting ?? null;
     const gap = now.getTime() - Date.parse(s.lastSeenAt ?? '');
     const sameAndroidApp = mode === 'android' && s.mode === mode && r.state === 'ok' && s.state === 'ok'
       && (s.app ?? null) === (r.app ?? null) && gap >= 0 && gap <= SCREEN_OFFLINE_AFTER_MS;

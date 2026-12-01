@@ -1,4 +1,5 @@
 import { inScope, withPerm } from '@/lib/foodhub/auth';
+import { can } from '@/lib/foodhub/session';
 import { getCatalog } from '@/lib/foodhub/catalog';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
 import { confirmScreenBinding, getScreen, removeScreen, requestOpen, requestReload, updateScreen } from '@/lib/foodhub/screens';
@@ -35,13 +36,16 @@ export const POST = withPerm<Ctx>('orders:act', async (req, ctx, actor) => {
   const { id } = await ctx.params;
   const s = await getScreen(id);
   if (!s || !inScope(actor, s.locationCode)) return fail('Screen not found', 404);
+  const manage = can(actor.role, 'stores:map');
+  if (s.bindingConfirmationId && !manage) return fail('A manager must confirm the restaurant first.', 403);
+  const commandScope = (code: string, pending?: string | null) => inScope(actor, code) && (!pending || manage);
   const b = await readJson(req);
   if (b.action === 'reload') {
-    const r = await requestReload(id, actor, (locationCode) => inScope(actor, locationCode));
+    const r = await requestReload(id, actor, commandScope);
     return r ? ok({ screen: r }) : fail('Screen not found', 404);
   }
   if (b.action === 'open') {
-    const r = await requestOpen(id, actor, (locationCode) => inScope(actor, locationCode));
+    const r = await requestOpen(id, actor, commandScope);
     return !r ? fail('Screen not found', 404) : 'error' in r ? fail(r.error) : ok({ screen: r });
   }
   return fail('Unknown action');

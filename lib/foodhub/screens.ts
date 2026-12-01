@@ -207,6 +207,7 @@ export async function getScreen(id: string): Promise<PlatformScreen | null> {
 }
 
 type ScreenScope = (locationCode: string) => boolean;
+type ScreenCommandScope = (locationCode: string, pendingConfirmation?: string | null) => boolean;
 
 function screenDocument(s: PlatformScreen) {
   return { id: s.id, key: s.locationCode, at: s.createdAt, data: s };
@@ -296,8 +297,8 @@ export async function updateScreen(id: string, patch: { name?: unknown; platform
       if ('error' in stores) return stores;
       if (!sameStoreIds(s.storeIds, stores.ids)) next.storeIds = stores.ids;
     }
-    const merchantChanged = next.locationCode !== s.locationCode || !sameStoreIds(next.storeIds, s.storeIds);
-    if (merchantChanged || (s.bindingConfirmationId && (next.platform !== s.platform || next.viewUrl !== s.viewUrl))) {
+    const merchantChanged = next.locationCode !== s.locationCode || next.viewUrl !== s.viewUrl || !sameStoreIds(next.storeIds, s.storeIds);
+    if (merchantChanged || (s.bindingConfirmationId && next.platform !== s.platform)) {
       const revision = crypto.randomUUID();
       Object.assign(next, EMPTY_RELAY_OBSERVATION, { bindingRevision: revision, bindingConfirmationId: revision, bindingConfirmedAt: null });
       // A platform switch explicitly queues the new start page; never carry an instruction from the previous binding.
@@ -339,9 +340,9 @@ export async function removeScreen(id: string, actor: Actor, inScope?: ScreenSco
 }
 
 /** "Go to the sign-in page" from the console: the agent opens the platform's start page on its next heartbeat. */
-export async function requestOpen(id: string, actor: Actor, inScope?: ScreenScope): Promise<PlatformScreen | { error: string } | null> {
+export async function requestOpen(id: string, actor: Actor, inScope?: ScreenCommandScope): Promise<PlatformScreen | { error: string } | null> {
   const result = await changeScreen(id, (s) => {
-    if (inScope && !inScope(s.locationCode)) return null;
+    if (inScope && !inScope(s.locationCode, s.bindingConfirmationId)) return null;
     const url = screenStartUrl(s.platform);
     if (!url) return { error: 'Aucune page de départ pour cette plateforme. / No start page for this platform.' };
     return { ...s, command: { kind: 'open', url, at: new Date().toISOString(), by: actor.name } };
@@ -400,9 +401,9 @@ export async function setupScreens(input: { baseUrl?: unknown; locationCode: str
 }
 
 /** "Reload" from the console: the agent picks it up on its next heartbeat (≤ 20 s). */
-export async function requestReload(id: string, actor: Actor, inScope?: ScreenScope): Promise<PlatformScreen | null> {
+export async function requestReload(id: string, actor: Actor, inScope?: ScreenCommandScope): Promise<PlatformScreen | null> {
   const result = await changeScreen(id, (s) => {
-    if (inScope && !inScope(s.locationCode)) return null;
+    if (inScope && !inScope(s.locationCode, s.bindingConfirmationId)) return null;
     return { ...s, command: { kind: 'reload', at: new Date().toISOString(), by: actor.name } };
   });
   if (!result || 'error' in result) return null;

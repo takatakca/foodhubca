@@ -116,12 +116,18 @@ internal static partial class RestaurantAccountsFixture
         Check(relay.Reads.Last() == relay.DefaultRoot && list.Items.Count == 2, "The relay screen list did not load.");
         Check(list.SelectedItems.Count == 0 && !activate.Enabled, "The form silently chose a restaurant.");
         var second = list.Items.Cast<ListViewItem>().Single(i => ((RelayScreen)i.Tag).Id == "s02");
+        Check(list.Columns[0].Text == "Identifiant" && second.Text == "s02", "The relay list must lead with the screen ID from the wall.");
+        Check(list.Columns[2].Text == "Plateforme initiale" && second.SubItems[2].Text == "DoorDash",
+            "The relay list presented the installed provider as the current assignment.");
         second.Selected = true;
         second.Focused = true;
         list.Select();
         Application.DoEvents();
         Click(activate);
         Check(relay.Activations.Single().Id == "s02", "Two matching display names must still activate the selected screen ID.");
+        string feedback = Get<Label>(form, "RelayStatusMessage").Text;
+        Check(feedback.Contains("s02") && feedback.Contains("Vérifiez la plateforme") && !feedback.Contains("DoorDash") && !feedback.Contains(second.SubItems[1].Text),
+            "The opened window must be identified by slot and must not claim the original provider or restaurant is current.");
         relay.Stopped = true;
         Click(activate);
         Check(relay.Activations.Count == 2 && Get<Label>(form, "RelayStatusMessage").Text.Contains("arrêtée"),

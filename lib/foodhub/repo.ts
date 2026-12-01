@@ -76,6 +76,7 @@ export interface FoodHubRepo {
   getDocSnapshot<T>(collection: string, id: string): Promise<DocSnapshot<T> | null>;
   /** Replaces an existing document only if the revision still matches. A false result requires a fresh read. */
   replaceDocIfVersion<T>(collection: string, doc: Doc<T>, version: string): Promise<boolean>;
+  deleteDocIfVersion(collection: string, id: string, version: string): Promise<boolean>;
   listDocs<T>(collection: string, filter?: DocFilter): Promise<Doc<T>[]>;
   getDoc<T>(collection: string, id: string): Promise<Doc<T> | null>;
   deleteDocs(collection: string, ids: string[]): Promise<void>;
@@ -260,6 +261,12 @@ const memoryRepo: FoodHubRepo = {
     if (!col || !current || !version || memoryDocVersions.get(current) !== version) return false;
     col.set(doc.id, JSON.parse(JSON.stringify(doc)));
     return true;
+  },
+  async deleteDocIfVersion(collection, id, version) {
+    const col = memState().docs?.get(collection);
+    const current = col?.get(id);
+    if (!col || !current || !version || memoryDocVersions.get(current) !== version) return false;
+    return col.delete(id);
   },
   async listDocs<T>(collection: string, filter: DocFilter = {}) {
     const col = memState().docs?.get(collection);
@@ -622,6 +629,13 @@ function supabaseRepo(): FoodHubRepo {
       const rows = must(await db.from('fh_docs').update({
         key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso(),
       }).eq('collection', collection).eq('id', doc.id).eq('xmin', transactionId).eq('updated_at', updatedAt).select('id'));
+      return rows?.length === 1;
+    },
+    async deleteDocIfVersion(collection, id, version) {
+      const [transactionId, updatedAt] = version.split('|');
+      if (!/^\d+$/.test(transactionId) || !updatedAt) return false;
+      const rows = must(await db.from('fh_docs').delete()
+        .eq('collection', collection).eq('id', id).eq('xmin', transactionId).eq('updated_at', updatedAt).select('id'));
       return rows?.length === 1;
     },
     async listDocs<T>(collection: string, filter: DocFilter = {}) {

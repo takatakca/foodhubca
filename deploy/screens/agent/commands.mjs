@@ -5,7 +5,7 @@
 //            same list as Food Hub's allowedScreenUrl); anything else is refused and never opened.
 // Pure, shared by agent.mjs (web) and android.mjs (Android), tested in tests/screens-relay-commands.test.ts.
 
-import { currentPortalEntry } from './portals.mjs';
+import { currentPortalEntry, PORTAL_ENTRY } from './portals.mjs';
 
 export const ALLOWED_HOSTS = Object.freeze(['doordash.com', 'ubereats.com', 'uber.com', 'skipthedishes.com']);
 
@@ -41,6 +41,35 @@ function webAddress(raw) {
     const url = new URL(raw);
     return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url : null;
   } catch { return null; }
+}
+
+/** Only the authenticated hub's current provider/origin for this slot can change what the agent observes.
+ * No path, query, or credential from this read-only response can become a navigation command.
+ * undefined = unsupported or malformed response (legacy hub); null = no merchant target for this assignment. */
+export function assignmentTarget(assignment, screenId, installedUrl, installedPlatform) {
+  if (!assignment || assignment.id !== screenId) return undefined;
+  const { platform, origin } = assignment;
+  if (!Object.hasOwn(PORTAL_ENTRY, platform) && platform !== 'other') return undefined;
+  const canonical = PORTAL_ENTRY[platform];
+  const app = canonical && packageForUrl(canonical);
+  if (origin !== null && (!allowedUrl(origin) || new URL(origin).origin !== origin || (app && packageForUrl(origin) !== app))) return undefined;
+  const local = webAddress(installedUrl);
+  const localApp = packageForUrl(installedUrl);
+  const initialPlatform = installedPlatform === 'uber' ? 'ubereats' : installedPlatform;
+  // Earlier kit versions omitted SCREEN_PLATFORM. Their customized, non-provider origins lack a verified binding.
+  if (local && (local.origin === origin || (!localApp && initialPlatform === platform))) return installedUrl;
+  if (origin && (!canonical || new URL(canonical).origin !== origin)) return origin;
+  if (app && localApp === app) return installedUrl;
+  return canonical ?? null;
+}
+
+/** A known official assignment also constrains an explicit open (e.g. a misconfigured server override). */
+export function assignedOpenAllowed(assignment, url) {
+  if (assignment === undefined) return true; // The explicit command still uses the older official-site allowlist.
+  if (!assignment) return false;
+  if (assignment.platform === 'other') return !!assignment.origin && webAddress(url)?.origin === assignment.origin;
+  const expectedApp = packageForUrl(PORTAL_ENTRY[assignment.platform]);
+  return !!expectedApp && expectedApp === packageForUrl(url);
 }
 
 /** Match the configured origin or a known merchant/sign-in redirect for the same provider. */

@@ -11,12 +11,13 @@ Retrouver une tablette déjà reliée à Food Hub
    Si plusieurs installations sont proposées, cliquez sur le chemin du dossier
    de votre restaurant pour afficher ses écrans. « Choisir un dossier… » permet
    aussi d’indiquer le dossier qui contient kit.json.
-2. Choisissez la ligne de votre succursale. Vérifiez la plateforme et
-   l’identifiant de l’écran, surtout si deux restaurants ont le même nom.
-   Cliquez sur « Afficher la fenêtre ».
-3. Dans la fenêtre officielle, ouvrez une session si la plateforme le
-   demande. Vérifiez le restaurant et son adresse, puis ouvrez sa file de
-   commandes. Pour reprendre plus tard, choisissez la même ligne.
+2. Sur le mur des tablettes de Food Hub, repérez l’identifiant de l’écran
+   de votre succursale. Sélectionnez cet identifiant dans la liste, puis
+   cliquez sur « Afficher la fenêtre ». Le nom et la plateforme dans
+   la liste datent de l’installation et peuvent avoir changé dans Food Hub.
+3. Vérifiez la plateforme dans la fenêtre ouverte. Si elle demande une
+   connexion, utilisez le compte du restaurant prévu. Vérifiez le nom du
+   restaurant et son adresse avant d’ouvrir sa file de commandes.
 4. Si la fenêtre est fermée, utilisez le lanceur habituel du relais sur
    ce poste. S’il y a plusieurs fenêtres possibles, identifiez celle du
    restaurant sur le PC avant de saisir vos identifiants.

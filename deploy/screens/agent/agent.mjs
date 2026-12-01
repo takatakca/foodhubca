@@ -5,7 +5,7 @@
 //   - Never signs in: when the platform shows its sign-in page, it reports "login" and the owner signs in in the screen.
 // Settings (environment): see docs/PLATFORM_SCREENS.md.
 import { chromium } from 'playwright-core';
-import { allowedUrl, commandsFor, matchScreenPage } from './commands.mjs';
+import { allowedUrl, assignedOpenAllowed, assignmentTarget, commandsFor, matchScreenPage } from './commands.mjs';
 
 import { currentPortalEntry, isWebOrderView } from './portals.mjs';
 
@@ -16,7 +16,7 @@ const SCREEN_ID = env('SCREEN_ID');
 const START_URL = currentPortalEntry(null, env('SCREEN_START_URL'));
 const CDP_URL = env('CDP_URL', 'http://127.0.0.1:9222');
 const EVERY_MS = Math.max(10, Number(env('HEARTBEAT_SECONDS', '20')) || 20) * 1000;
-const VERSION = 'agent-1.2.0';
+const VERSION = 'agent-1.3.0';
 
 if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN or SCREEN_ID.');
@@ -25,6 +25,9 @@ if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
 
 let browser = null;
 let targetUrl = START_URL;
+let recoveryUrl = START_URL;
+let assignmentKey = null;
+let assignmentChecked = false;
 let trackedPage = null;
 const otherTabs = new WeakSet();
 let autoReloads = 0;
@@ -61,9 +64,12 @@ async function selectPages(pages) {
   });
   const candidates = await Promise.all(matches.map(async (match) => ({ ...match, opener: await match.tab.opener() })));
   // Keep the window assigned to this screen across redirects. A separate account can be on exactly the same URL.
-  const root = pages.includes(trackedPage)
-    ? candidates.find(candidate => candidate.tab === trackedPage)
-    : candidates.filter(candidate => !candidate.opener && !otherTabs.has(candidate.tab)).sort((a, b) => b.priority - a.priority)[0];
+  const existing = pages.includes(trackedPage);
+  const roots = existing ? candidates.filter(candidate => candidate.tab === trackedPage)
+    : candidates.filter(candidate => !candidate.opener && !otherTabs.has(candidate.tab));
+  // A restarted process has no previous tab identity. Even two official windows can be different accounts.
+  if (roots.length > 1) return { ambiguousRoots: true };
+  const root = roots[0];
   if (!root) return null;
   const children = candidates.filter(candidate => candidate.opener === root.tab);
   // If the merchant window closes, an already-unrelated tab must not become the new command target.
@@ -86,6 +92,7 @@ async function inspect() {
     const active = await connection();
     const pages = active.contexts().flatMap((context) => context.pages());
     const match = await selectPages(pages);
+    if (match?.ambiguousRoots) return { p: null, state: 'ok', url: null, title: null, foregroundUncertain: true };
     if (match?.ambiguous && !ambiguousSignIn) {
       console.log('Sign-in window open; foreground unconfirmed. Omitting the page title until focus is clear.');
     }
@@ -120,9 +127,9 @@ async function recover(p) {
     if (matchScreenPage(targetUrl, url)) {
       autoReloads++;
       await p.reload({ timeout: 30_000 });
-    } else if ((isBlank(url) || isCrash(url)) && allowedUrl(targetUrl)) {
+    } else if ((isBlank(url) || isCrash(url)) && allowedUrl(recoveryUrl)) {
       autoReloads++;
-      await p.goto(targetUrl, { timeout: 30_000 });
+      await p.goto(recoveryUrl, { timeout: 30_000 });
     }
   } catch (e) { console.error('reload failed:', e instanceof Error ? e.message : e); }
 }
@@ -134,24 +141,62 @@ async function tick() {
   try { await report(); } finally { running = false; }
 }
 
+async function heartbeat(screens) {
+  const res = await fetch(`${FOODHUB_URL}/api/foodhub/screens/heartbeat`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ version: VERSION, assignmentFor: SCREEN_ID, screens }),
+    redirect: 'error', signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error(`Food Hub answered ${res.status}`);
+  const body = await res.json();
+  if (!Array.isArray(body?.commands) || !Array.isArray(body?.unknown)) throw new Error('Unrecognized Food Hub heartbeat reply');
+  return body;
+}
+
+function readTarget(assignment) {
+  if (assignment === undefined) return undefined; // A legacy hub does not send assignments.
+  const target = assignment === null ? null : assignmentTarget(assignment, SCREEN_ID, START_URL, env('SCREEN_PLATFORM'));
+  if (target === undefined) throw new Error('Invalid assignment for this screen');
+  return target;
+}
+
+function applyAssignment(assignment, target, opened = false) {
+  if (target === undefined) return;
+  const key = JSON.stringify(assignment && [assignment.platform, assignment.origin]);
+  if (key === assignmentKey) return;
+  assignmentKey = key;
+  if (target === targetUrl || (opened && matchScreenPage(target, targetUrl))) return;
+  targetUrl = target;
+  recoveryUrl = target === START_URL ? START_URL : null;
+  trackedPage = null;
+  badChecks = 0;
+}
+
 async function report() {
-  const r = await inspect();
-  badChecks = r.state === 'crashed' || r.state === 'blank' ? badChecks + 1 : 0;
-  if (badChecks >= 2) { await recover(r.p); badChecks = 0; }
   try {
-    const res = await fetch(`${FOODHUB_URL}/api/foodhub/screens/heartbeat`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
-      body: JSON.stringify({ version: VERSION, screens: [{ id: SCREEN_ID, state: r.state, title: r.title, url: r.url, autoReloads, foregroundUncertain: r.foregroundUncertain, orderCountUncertain: r.orderCountUncertain }] }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) { console.error(`Food Hub answered ${res.status}: ${body.error ?? ''}`); return; }
+    if (!assignmentChecked) {
+      // Older hubs accept the empty report as a no-op and omit assignment. No observation or queued command is lost.
+      const startup = await heartbeat([]);
+      applyAssignment(startup.assignment, readTarget(startup.assignment));
+      assignmentChecked = true;
+    }
+    const r = await inspect();
+    badChecks = r.state === 'crashed' || r.state === 'blank' ? badChecks + 1 : 0;
+    if (badChecks >= 2) { await recover(r.p); badChecks = 0; }
+    const body = await heartbeat([{ id: SCREEN_ID, state: r.state, title: r.title, url: r.url, autoReloads,
+      foregroundUncertain: r.foregroundUncertain, orderCountUncertain: r.orderCountUncertain }]);
     if (body.unknown?.includes(SCREEN_ID)) console.error(`Food Hub does not know screen ${SCREEN_ID}: add it in Stores → Platform screens.`);
     // reload, or open a platform's page (its sign-in page): the only two things Food Hub can ask. Nothing is clicked.
+    const desiredTarget = readTarget(body.assignment);
     let commandPage = r.p;
+    let opened = false;
     for (const c of commandsFor(body, SCREEN_ID)) {
       if (c.kind === 'refused') { console.error(c.reason); continue; }
+      if (c.kind === 'open' && !assignedOpenAllowed(body.assignment, c.url)) {
+        console.error('Open refused: the portal does not match the assigned platform.');
+        continue;
+      }
       const current = commandPage && !commandPage.isClosed() && matchScreenPage(targetUrl, commandPage.url()) ? commandPage : null;
       if (c.kind === 'reload') {
         if (current) await current.reload({ timeout: 30_000 }).catch(() => {});
@@ -162,9 +207,12 @@ async function report() {
         if (!commandPage) continue;
         trackedPage = commandPage;
         targetUrl = c.url;
+        recoveryUrl = c.url;
+        opened = true;
         await commandPage.goto(c.url, { timeout: 30_000 }).catch((e) => console.error('open failed:', e instanceof Error ? e.message : e));
       }
     }
+    applyAssignment(body.assignment, desiredTarget, opened);
   } catch (e) {
     console.error('heartbeat failed:', e instanceof Error ? e.message : e);
   }

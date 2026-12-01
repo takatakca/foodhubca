@@ -37,7 +37,7 @@ function uberReference(body: any): string | null {
  */
 export async function saveUberWebhook(body: any, raw: string, now = Date.now()): Promise<{ id: string; duplicate: boolean }> {
   const id = uberInboxId(body, raw);
-  const prev = await getInboxEntry(id);
+  const prev = await getInboxEntry(id, 'uber');
   const refused = prev?.status === 'refused';
   if (prev && !refused && (prev.status === 'done' || now - Date.parse(prev.updatedAt) < REPLAY_AFTER_MS)) return { id, duplicate: true };
   if (!prev || refused) {

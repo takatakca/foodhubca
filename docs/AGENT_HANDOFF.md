@@ -1,3 +1,11 @@
+## 2026-12-01 — Reprendre les avis du livreur Skip
+
+Lorsqu’un livreur arrive, emporte la commande ou la livre, Food Hub conserve désormais l’avis JET avant de répondre. Si l’enregistrement échoue, Skip reçoit HTTP 503 et peut renvoyer l’avis. Le suivi conserve l’heure rapportée et le même reçu après retransmission. Une commande absente reste à reprendre dans Réglages → Plateformes. Un gérant limité à une cuisine y retrouve uniquement les avis attribués à ses commandes Skip directes. Après une réponse de paiement Clover incertaine, comparer le règlement sur la caisse d’origine avant toute nouvelle action.
+
+Sur PostgreSQL 17 isolé, le code publié a perdu un avis synthétique après l’arrêt du serveur suivant sa réponse HTTP 200. Le candidat a retrouvé les avis enregistrés malgré le même arrêt. Un retour temporaire au code publié a laissé ces reçus intacts dans leur collection séparée. La reprise a conservé l’annulation, la référence Clover et l’historique de la bonne commande, puis appliqué le ramassage quand la commande attendue est arrivée. Le repli sur l’ancienne image rétablit son ancien comportement pour les nouveaux avis. Aucun changement de schéma SQL. La revue et le déploiement relèvent du propriétaire. La validation en restaurant reste suivie dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— Codex · 1er décembre 2026
+
 ## 2026-12-01 — Vérifier la relève Skip en cuisine
 
 Une réponse de JET à la demande de relève confirme que Skip a reçu la demande. Son avis de routage de secours est un événement distinct. Dans le dossier de la commande, le personnel peut maintenant lire lequel a été enregistré et si Food Hub possède une référence Clover. La cuisine compare la commande affichée dans Partner Live Orders et le billet avant de préparer le repas. Un ancien dossier qui ne conserve que le statut d’échec invite à vérifier la relève.

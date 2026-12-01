@@ -23,11 +23,15 @@ import { isViaClover } from './adapters/via-clover';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { deadlineFor, ORDER_DEADLINE_MIN } from './deadline';
 import { e2eHookMs } from './e2e-hooks';
-import { getRepo } from './repo';
+import { getRepo, type DocFilter } from './repo';
 import type { ChannelKey, NormalizedOrder } from './types';
 
 export const INBOX = 'webhook_inbox';
-export type InboxKind = 'uber' | 'doordash' | 'order';
+// Earlier releases treat unfamiliar inbox kinds as new orders. Keep driver notices invisible to their recovery runner.
+const SKIP_DRIVER_INBOX = 'skip_driver_inbox';
+const DRIVER_PREFIX = 'skip-driver:';
+const inboxes = [INBOX, SKIP_DRIVER_INBOX];
+export type InboxKind = 'uber' | 'doordash' | 'order' | 'skip_driver';
 export type InboxStatus = 'received' | 'processing' | 'done' | 'failed' | 'refused';
 
 export interface InboxEntry {
@@ -80,6 +84,7 @@ export function noDeadlineMaxMs(): number {
 /** Does this entry carry a new order (vs a cancel, a courier or a store update)? DoorDash is read the way its route reads it. */
 async function carriesOrder(e: InboxEntry): Promise<{ placedAt?: string | null; viaHub?: 'relay' } | null> {
   const body = (e.body ?? {}) as Record<string, any>;
+  if (e.kind === 'skip_driver') return null;
   if (e.kind === 'order') return { placedAt: body.placedAt ?? null, viaHub: body.viaHub };
   if (e.kind === 'uber') return UBER_ORDER_NOTIFICATION.test(String(body.event_type ?? '')) ? {} : null;
   // A DoorDash sandbox test has no kitchen deadline (the sandbox handler never cooks and never throws): never cut off.
@@ -104,6 +109,7 @@ export async function inboxOrderCutoff(e: InboxEntry): Promise<{ at: number; dea
 
 /** The platform store an entry is about (channelStoreId), for a manager limited to some locations. */
 export function inboxStoreRef(e: Pick<InboxEntry, 'kind' | 'body'>): string | null {
+  if (e.kind === 'skip_driver') return null;
   const b = (e.body ?? {}) as Record<string, any>;
   const id = e.kind === 'order' ? b.channelStoreId
     : e.kind === 'uber' ? b.meta?.user_id ?? b.store_id ?? b.meta?.store_id
@@ -117,8 +123,13 @@ async function storeLocations(): Promise<Map<string, string>> {
 }
 
 /** A manager limited to some locations sees an entry when its store is mapped to one of them; unmapped stores only the unrestricted. */
-function visibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body'>, locations: string[] | undefined, where: Map<string, string>): boolean {
+async function visibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body'>, locations: string[] | undefined, where: Map<string, string>): Promise<boolean> {
   if (!locations?.length) return true;
+  if (e.kind === 'skip_driver') {
+    const reference = (e.body as { orderID?: string } | null)?.orderID;
+    const order = reference && await getRepo().findOrder('skip', reference);
+    return Boolean(order && !order.viaHub && !order.viaPos && order.locationCode && locations.includes(order.locationCode));
+  }
   const loc = where.get(`${e.channel}:${inboxStoreRef(e) ?? ''}`);
   return Boolean(loc && locations.includes(loc));
 }
@@ -131,6 +142,7 @@ async function handlerFor(kind: InboxKind, sandbox?: string | null): Promise<Han
     const { handleDoorDashSandboxWebhook } = await import('./webhooks/doordash-sandbox');
     return (body) => handleDoorDashSandboxWebhook(body, sandbox);
   }
+  if (kind === 'skip_driver') return (await import('./webhooks/skip-driver')).handleSkipDriver;
   if (kind === 'uber') return (await import('./webhooks/uber')).handleUberWebhook;
   if (kind === 'doordash') return (await import('./webhooks/doordash')).handleDoorDashWebhook;
   const { pipelineOutcomeText, processIncomingOrder } = await import('./pipeline');
@@ -140,12 +152,26 @@ async function handlerFor(kind: InboxKind, sandbox?: string | null): Promise<Han
   };
 }
 
-async function save(e: InboxEntry) {
-  await getRepo().putDocs<InboxEntry>(INBOX, [{ id: e.id, key: e.status, at: e.receivedAt, data: e }]);
+function inboxForId(id: string) {
+  return id.startsWith(DRIVER_PREFIX) ? SKIP_DRIVER_INBOX : INBOX;
 }
 
-export async function getInboxEntry(id: string): Promise<InboxEntry | null> {
-  return (await getRepo().getDoc<InboxEntry>(INBOX, id))?.data ?? null;
+async function listAcrossInboxes(filter: DocFilter) {
+  const results = await Promise.all(inboxes.map((collection) => getRepo().listDocs<InboxEntry>(collection, filter)));
+  return results.flat().map((doc) => doc.data);
+}
+
+async function save(e: InboxEntry, expected?: InboxEntry): Promise<boolean> {
+  const repo = getRepo();
+  const doc = { id: e.id, key: e.status, at: e.receivedAt, data: e };
+  if (e.kind === 'skip_driver' && expected) return repo.replaceDocIfUnchanged(SKIP_DRIVER_INBOX, doc, expected);
+  await repo.putDocs<InboxEntry>(e.kind === 'skip_driver' ? SKIP_DRIVER_INBOX : INBOX, [doc]);
+  return true;
+}
+
+export async function getInboxEntry(id: string, kind?: InboxKind): Promise<InboxEntry | null> {
+  const collection = kind && kind !== 'skip_driver' ? INBOX : inboxForId(id);
+  return (await getRepo().getDoc<InboxEntry>(collection, id))?.data ?? null;
 }
 
 /**
@@ -156,6 +182,14 @@ export async function receiveWebhook(input: { channel: ChannelKey; kind: InboxKi
   const at = input.receivedAt ?? nowIso();
   // `id`: the platform's own event id when it has one (Uber event_id — adapters/uber-inbox.ts), so a re-delivery is recognised.
   const entry: InboxEntry = { id: input.id || crypto.randomUUID(), channel: input.channel, kind: input.kind, reference: input.reference ? String(input.reference).slice(0, 200) : null, status: 'received', receivedAt: at, updatedAt: at, attempts: 0, ...(input.kind === 'doordash' && input.sandbox ? { sandbox: input.sandbox } : {}), body: input.body };
+  if (input.kind === 'skip_driver') {
+    if (!entry.id.startsWith(DRIVER_PREFIX)) throw new Error('Missing Skip driver receipt ID.');
+    const inserted = await getRepo().insertDocIfNew(SKIP_DRIVER_INBOX, { id: entry.id, key: 'received', at, data: entry });
+    if (inserted) return entry;
+    const original = await getInboxEntry(entry.id);
+    if (!original) throw new Error('Could not reload the Skip driver receipt.');
+    return original;
+  }
   await save(entry);
   return entry;
 }
@@ -167,7 +201,7 @@ export async function receiveWebhook(input: { channel: ChannelKey; kind: InboxKi
  */
 export async function refuseInboxEntry(id: string, receivedAt: string, why: string): Promise<void> {
   try {
-    const e = await getInboxEntry(id);
+    const e = (await getRepo().getDoc<InboxEntry>(INBOX, id))?.data;
     if (!e || e.receivedAt !== receivedAt || (e.status !== 'received' && e.status !== 'processing')) return;
     await save({ ...e, status: 'refused', nextAt: null, lastError: `Food Hub answered 503 (${why.slice(0, 200)}): the platform kept this message — not processed here.`, updatedAt: nowIso() });
   } catch {
@@ -178,9 +212,13 @@ export async function refuseInboxEntry(id: string, receivedAt: string, why: stri
 /** Hands an entry to a person: failed, no automatic retry, the reason on the entry and in the activity log (Watchtower). */
 async function handToPerson(entry: InboxEntry, reason: string): Promise<InboxEntry> {
   const failed: InboxEntry = { ...entry, status: 'failed', nextAt: null, lastError: reason.slice(0, 500), updatedAt: nowIso() };
-  await save(failed).catch((e) => console.error('[foodhub] could not save the inbox entry for a person', e));
+  const stored = await save(failed, entry).catch((e) => {
+    console.error('[foodhub] could not save the inbox entry for a person', e);
+    return entry.kind !== 'skip_driver';
+  });
+  if (!stored) return await getInboxEntry(entry.id, entry.kind) ?? entry;
   console.warn(`[foodhub] ${entry.channel} webhook ${entry.reference ?? entry.id} kept in the inbox for a person: ${reason}`);
-  await logActivity({ actor: CHANNEL_LABELS[entry.channel], source: 'platform', kind: entry.kind === 'order' || entry.kind === 'uber' ? 'order' : 'settings', action: 'webhook_failed', status: 'failed', channel: entry.channel,
+  await logActivity({ actor: CHANNEL_LABELS[entry.channel], source: 'platform', kind: entry.kind === 'doordash' ? 'settings' : 'order', action: 'webhook_failed', status: 'failed', channel: entry.channel,
     summary: `${CHANNEL_LABELS[entry.channel]} webhook${entry.reference ? ` ${entry.reference}` : ''} not processed automatically: ${reason} — kept in the webhook inbox (Settings → Platforms → Replay)`,
     detail: { inboxId: entry.id, reason } }).catch(() => undefined);
   return failed;
@@ -195,12 +233,13 @@ function uberOrderIntakeUsesClover(entry: InboxEntry): boolean {
 }
 
 /** Processes one entry (live, retry or Replay). Never throws: the outcome is written on the entry. */
-export async function runInboxEntry(id: string, opts: { now?: number; replayBy?: string } = {}): Promise<InboxEntry | null> {
+export async function runInboxEntry(id: string, opts: { now?: number; replayBy?: string; kind?: InboxKind } = {}): Promise<InboxEntry | null> {
   const now = opts.now ?? Date.now();
-  const entry = await getInboxEntry(id);
+  const entry = await getInboxEntry(id, opts.kind);
   if (!entry) return null;
   const terminal = entry.status === 'done' || entry.status === 'refused';
-  if (terminal && !opts.replayBy) return entry;
+  if (terminal && (!opts.replayBy || entry.kind === 'skip_driver')) return entry;
+  if (entry.kind === 'skip_driver' && entry.status === 'processing' && now - Date.parse(entry.updatedAt) < stuckMs()) return entry;
   if (uberOrderIntakeUsesClover(entry)) {
     const alreadyHeld = entry.status === 'failed' && !entry.nextAt && entry.lastError === UBER_CLOVER_INTAKE_HOLD;
     if (terminal || alreadyHeld) return entry;
@@ -217,7 +256,7 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
     }
   }
   const started: InboxEntry = { ...entry, status: 'processing', attempts: entry.attempts + 1, updatedAt: new Date(now).toISOString() };
-  await save(started);
+  if (!(await save(started, entry))) return getInboxEntry(id, entry.kind);
   // TEST-ONLY (npm run verify:crash): hold here so the check can kill the server mid-processing. 0 everywhere else —
   // e2e-hooks.ts refuses it outside FOODHUB_E2E=1 + NODE_ENV test/development.
   const holdMs = e2eHookMs('FOODHUB_E2E_PROCESS_DELAY_MS', { max: 120_000 });
@@ -225,7 +264,7 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
   try {
     const out = await (await handlerFor(entry.kind, entry.sandbox))(entry.body);
     const done: InboxEntry = { ...started, status: 'done', nextAt: null, lastError: null, result: out.result, orderId: out.orderId ?? entry.orderId ?? null, updatedAt: nowIso() };
-    await save(done);
+    if (!(await save(done, started))) return getInboxEntry(id, entry.kind);
     if (opts.replayBy) {
       await logActivity({ actor: opts.replayBy, source: 'dashboard', kind: 'settings', action: 'webhook_replayed', status: 'success', channel: entry.channel, orderId: done.orderId ?? null,
         summary: `${CHANNEL_LABELS[entry.channel]} webhook replayed${entry.reference ? ` (${entry.reference})` : ''}: ${out.result}` });
@@ -235,12 +274,16 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
     const reason = error instanceof Error ? error.message : String(error);
     const nextS = retryDelaysS()[started.attempts - 1];
     const failed: InboxEntry = { ...started, status: 'failed', lastError: reason.slice(0, 500), nextAt: nextS !== undefined && !opts.replayBy ? new Date(Date.now() + nextS * 1000).toISOString() : null, updatedAt: nowIso() };
-    await save(failed).catch((e) => console.error('[foodhub] could not save the failed inbox entry', e));
+    const stored = await save(failed, started).catch((e) => {
+      console.error('[foodhub] could not save the failed inbox entry', e);
+      return entry.kind !== 'skip_driver';
+    });
+    if (!stored) return getInboxEntry(id, entry.kind);
     // Handled, not a crash: the webhook stays in the inbox (retried by itself, or Replay).
     console.warn(`[foodhub] ${entry.channel} webhook ${entry.reference ?? entry.id} kept in the inbox (try ${failed.attempts}${failed.nextAt ? `, next at ${failed.nextAt}` : ', waits for Replay'}): ${reason}`);
     // Logged once per entry when it stops retrying by itself (or on a failed Replay): the Watchtower picks it up.
     if (!failed.nextAt) {
-      await logActivity({ actor: opts.replayBy ?? CHANNEL_LABELS[entry.channel], source: opts.replayBy ? 'dashboard' : 'platform', kind: entry.kind === 'order' || entry.kind === 'uber' ? 'order' : 'settings', action: 'webhook_failed', status: 'failed', channel: entry.channel,
+      await logActivity({ actor: opts.replayBy ?? CHANNEL_LABELS[entry.channel], source: opts.replayBy ? 'dashboard' : 'platform', kind: entry.kind === 'doordash' ? 'settings' : 'order', action: 'webhook_failed', status: 'failed', channel: entry.channel,
         summary: `${CHANNEL_LABELS[entry.channel]} webhook${entry.reference ? ` ${entry.reference}` : ''} could not be processed after ${failed.attempts} tr${failed.attempts > 1 ? 'ies' : 'y'}: ${reason} — kept in the webhook inbox (Settings → Platforms → Replay)`,
         detail: { inboxId: entry.id, reason } }).catch(() => undefined);
     }
@@ -254,7 +297,7 @@ export interface InboxSweep { processed: number; failed: number }
 export async function sweepInbox(opts: { now?: number; limit?: number } = {}): Promise<InboxSweep> {
   const now = opts.now ?? Date.now();
   const repo = getRepo();
-  const open = (await repo.listDocs<InboxEntry>(INBOX, { keys: ['received', 'processing', 'failed'], limit: 500 })).map((d) => d.data);
+  const open = await listAcrossInboxes({ keys: ['received', 'processing', 'failed'], limit: 500 });
   const stuck = stuckMs();
   const due = open.filter((e) => (e.status === 'failed' ? Boolean(e.nextAt) && Date.parse(e.nextAt!) <= now : now - Date.parse(e.updatedAt) >= stuck))
     .sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))
@@ -267,12 +310,14 @@ export async function sweepInbox(opts: { now?: number; limit?: number } = {}): P
       out.failed++;
       continue;
     }
-    const r = await runInboxEntry(e.id, { now });
+    const r = await runInboxEntry(e.id, { now, kind: e.kind });
     if (r?.status === 'done') out.processed++; else out.failed++;
   }
   // Housekeeping: processed and refused entries are kept two weeks (proof of what each platform sent), then removed.
-  const old = await repo.listDocs<InboxEntry>(INBOX, { keys: ['done', 'refused'], until: new Date(now - KEEP_DONE_DAYS * 86400_000).toISOString(), limit: 500 }).catch(() => []);
-  if (old.length) await repo.deleteDocs(INBOX, old.map((d) => d.id)).catch(() => undefined);
+  await Promise.all(inboxes.map(async (collection) => {
+    const old = await repo.listDocs<InboxEntry>(collection, { keys: ['done', 'refused'], until: new Date(now - KEEP_DONE_DAYS * 86400_000).toISOString(), limit: 500 }).catch(() => []);
+    if (old.length) await repo.deleteDocs(collection, old.map((d) => d.id)).catch(() => undefined);
+  }));
   return out;
 }
 
@@ -284,13 +329,13 @@ export interface InboxSummary { received: number; stuck: number; failed: number;
  */
 export async function inboxSummary(opts: { now?: number; withBodies?: boolean; locations?: string[] } = {}): Promise<InboxSummary> {
   const now = opts.now ?? Date.now();
-  const repo = getRepo();
-  let open = (await repo.listDocs<InboxEntry>(INBOX, { keys: ['received', 'processing', 'failed'], limit: 500 })).map((d) => d.data);
+  let open = await listAcrossInboxes({ keys: ['received', 'processing', 'failed'], limit: 500 });
   if (opts.locations?.length) {
     const where = await storeLocations();
-    open = open.filter((e) => visibleTo(e, opts.locations, where));
+    const allowed = await Promise.all(open.map((e) => visibleTo(e, opts.locations, where)));
+    open = open.filter((_, i) => allowed[i]);
   }
-  const recent = (await repo.listDocs<InboxEntry>(INBOX, { since: new Date(now - 86400_000).toISOString(), limit: 1 })).map((d) => d.data);
+  const recent = (await listAcrossInboxes({ since: new Date(now - 86400_000).toISOString(), limit: 1 })).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
   const stuckAfter = stuckMs();
   const stuck = open.filter((e) => e.status !== 'failed' && now - Date.parse(e.updatedAt) >= stuckAfter).length;
   const failed = open.filter((e) => e.status === 'failed');

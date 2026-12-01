@@ -182,7 +182,7 @@ export async function handleUberEvent(body: any): Promise<HandlerOutcome> {
  */
 export async function runUberWebhook(id: string): Promise<boolean> {
   const { runInboxEntry } = await import('../inbox');
-  return (await runInboxEntry(id))?.status === 'done';
+  return (await runInboxEntry(id, { kind: 'uber' }))?.status === 'done';
 }
 
 /**

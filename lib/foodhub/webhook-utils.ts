@@ -55,18 +55,19 @@ export function parseJson(raw: string): any | undefined {
  * Returns false when it could not be saved — the route then answers 503 so the platform sends it again (and a copy
  * that did land, with only the database's answer lost, is marked refused: the platform keeps that one).
  */
-export async function saveThenProcess(input: { channel: ChannelKey; kind: InboxKind; body: unknown; reference?: string | null; sandbox?: string | null }): Promise<boolean> {
-  const id = crypto.randomUUID();
+export async function saveThenProcess(input: { channel: ChannelKey; kind: InboxKind; body: unknown; reference?: string | null; sandbox?: string | null; id?: string }): Promise<boolean> {
+  const id = input.id ?? crypto.randomUUID();
   const receivedAt = nowIso();
   let entry: Awaited<ReturnType<typeof receiveWebhook>>;
   try {
     entry = await receiveWebhook({ ...input, id, receivedAt });
   } catch (error) {
     console.error(`[foodhub] could not save the ${input.channel} webhook before answering:`, error);
-    await refuseInboxEntry(id, receivedAt, error instanceof Error ? error.message : String(error));
+    // A duplicate driver notice is the same provider observation even after a lost commit acknowledgement.
+    if (input.kind !== 'skip_driver') await refuseInboxEntry(id, receivedAt, error instanceof Error ? error.message : String(error));
     return false;
   }
-  after(async () => { await runInboxEntry(entry.id); });
+  if (input.kind !== 'skip_driver' || entry.status === 'received') after(async () => { await runInboxEntry(entry.id, { kind: input.kind }); });
   return true;
 }
 

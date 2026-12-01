@@ -12,7 +12,7 @@ using System.Threading;
 using FoodHub.Accounts;
 
 // Exercise WindowsAccountBrowser itself. All navigations use a private loopback port and an empty,
- // uniquely named test profile. Never open a merchant URL or close another Windows browser session.
+// uniquely named test profile. Never open a merchant URL or close another Windows browser session.
 internal static class NativeAccountBrowserFixture
 {
     private delegate bool EnumerateWindow(IntPtr handle, IntPtr data);
@@ -154,6 +154,11 @@ internal static class NativeAccountBrowserFixture
         string selected = browser.Choose("doordash"); // Prefer Chrome; Edge also supports this portal.
         string profile = Path.Combine(temp, "native browser " + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(profile);
+        string ownCommand = "chrome.exe --user-data-dir=\"" + profile + "\"";
+        if (!WindowsAccountBrowser.UsesProfile(ownCommand, profile) ||
+            WindowsAccountBrowser.UsesProfile(ownCommand, profile + "-next") ||
+            WindowsAccountBrowser.UsesProfile(ownCommand + " --type=renderer", profile))
+            throw new InvalidOperationException("A neighboring profile or browser child process was mistaken for the restaurant window.");
         using (var site = new LocalSite())
         {
             try
@@ -173,6 +178,10 @@ internal static class NativeAccountBrowserFixture
 
                 CloseWindows(new[] { pid });
                 WaitFor(() => Windows(Roots(selected, profile)).Length == 0, "The local browser window did not close.");
+                // Let a closing Chromium commit its profile before starting the next window. An installed
+                // browser may also intentionally stay alive without windows when background mode is enabled.
+                var shutdown = Stopwatch.StartNew();
+                while (shutdown.Elapsed.TotalSeconds < 8 && Roots(selected, profile).Length > 0) Thread.Sleep(150);
                 if (browser.Open(selected, profile, new Uri(site.Site, "resume")) != OpenResult.Opened) throw new Exception("Expected a reopened profile.");
                 WaitFor(() => site.Restored, "The reopened local page did not receive its saved test cookie.");
                 Console.WriteLine("PASS  Installed " + selected + " opened a loopback page, restored its original window without navigating, and reopened its own saved cookie.");

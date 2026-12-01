@@ -69,6 +69,24 @@ function useNarrow() {
   return narrow;
 }
 
+function WindowsAccountDownload() {
+  const { t } = useI18n();
+  const [download, setDownload] = useState<{ url: string | null } | 'loading' | 'error' | null>(null);
+  async function load() {
+    setDownload('loading');
+    try { setDownload(await api<{ url: string | null }>('/api/foodhub/screens/windows-accounts', { reloadOnUnauthorized: false })); }
+    catch { setDownload('error'); }
+  }
+  return <details className="mb-3 rounded-lg border border-line px-4 py-2 text-sm text-ink"
+    onToggle={e => { if (e.currentTarget.open && (download === null || download === 'error')) void load(); }}>
+    <summary className="cursor-pointer py-1 font-semibold">{t('Connecter mes comptes sur un PC Windows', 'Sign in to my restaurant accounts on Windows')}</summary>
+    <p className="my-2 text-ink-2">{t('Extrayez le ZIP et ouvrez FoodHub-Comptes.exe. Ajoutez le restaurant, choisissez la plateforme et connectez-vous dans la fenêtre officielle.', 'Extract the ZIP and open FoodHub-Comptes.exe. Add the restaurant, choose a platform, then sign in through its official window.')}</p>
+    {download === 'error' ? <Button size="sm" variant="outline" onClick={load}>{t('Réessayer le téléchargement', 'Check the download again')}</Button>
+      : download && typeof download === 'object' && download.url ? <a href={download.url} className="inline-flex items-center gap-2 py-2 font-semibold text-brand underline underline-offset-4"><Download className="size-4" aria-hidden="true" />{t('Télécharger FoodHub-Comptes pour Windows (ZIP)', 'Download FoodHub-Comptes for Windows (ZIP)')}</a>
+      : <p className="my-2 text-ink-2" role="status">{download && typeof download === 'object' ? t('La version Windows pour les restaurants attend sa publication.', 'The Windows release for restaurants is awaiting publication.') : t('Recherche de la version publiée…', 'Looking up the published version…')}</p>}
+  </details>;
+}
+
 export default function PlatformScreensPage() {
   const { t, lang } = useI18n();
   const { can, locations, locName } = useViewer();
@@ -318,6 +336,7 @@ export default function PlatformScreensPage() {
           {manage && <Button onClick={() => setDialog({ kind: 'new' })} icon={<Plus className="size-4" />}>{t('Ajouter un écran', 'Add a screen')}</Button>}
         </div>} />
       <StoresTabs />
+      {can('stores:map') && <WindowsAccountDownload />}
       {can('stores:map') && (
         <details className="mb-3 rounded-lg border border-line px-4 py-2 text-sm text-ink">
           <summary className="cursor-pointer py-1 font-semibold">{t('Retrouver le relais Windows', 'Find the Windows relay')}</summary>
@@ -329,7 +348,7 @@ export default function PlatformScreensPage() {
             <li>{t('Pour vérifier quels écrans fonctionnent sur ce PC, lancez ', 'To check which screens are running on this PC, run ')}<code>Check-Screens.cmd</code>{t('. Le relevé est enregistré sur le PC.', '. The report is saved on the PC.')}</li>
           </ol>
           <a className="inline-flex items-center gap-2 py-2 font-semibold text-brand underline underline-offset-4" href="/api/foodhub/screens/windows-locator" download>
-            <Download className="size-4" aria-hidden="true" />{t('Télécharger l’outil Windows (ZIP)', 'Download the Windows tool (ZIP)')}
+            <Download className="size-4" aria-hidden="true" />{t('Télécharger le diagnostic du relais (ZIP)', 'Download the relay diagnostic tools (ZIP)')}
           </a>
         </details>
       )}

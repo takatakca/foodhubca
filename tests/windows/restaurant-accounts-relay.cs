@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -66,77 +67,106 @@ internal static partial class RestaurantAccountsFixture
         Check(!activate.Enabled, phase + " enabled window activation without a selected screen.");
     }
 
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+
+    private static void FocusFolder(AccountsForm form, Button button)
+    {
+        uint pid;
+        uint formThread = GetWindowThreadProcessId(form.Handle, out pid);
+        uint buttonThread = GetWindowThreadProcessId(button.Handle, out pid);
+        Check(formThread == buttonThread, "Folder button belongs to a different Windows UI thread.");
+        Check(button.Focus(), String.Format(
+            "Folder could not receive keyboard focus (CanFocus {0}, CanSelect {1}, Bounds {2}, parent {3}, active form {4}).",
+            button.CanFocus, button.CanSelect, button.Bounds, button.Parent.Name, Form.ActiveForm == form));
+        Application.DoEvents();
+    }
+
     private static void RunRelayForm(string temp)
     {
         var browser = new RecordingBrowser();
         var local = new LocalAccounts(Path.Combine(temp, "managed accounts"), browser);
         var relay = new FixtureRelay(Path.Combine(temp, "installation sélectionnée"));
+        Control.CheckForIllegalCrossThreadCalls = true;
         using (var form = new AccountsForm(local, relay))
         {
-            form.Show();
-            Application.DoEvents();
-            Click(Get<Button>(form, "FindRelayButton"));
-            WaitForDiscovery(form);
-            var list = Get<ListView>(form, "RelayScreenList");
-            var activate = Get<Button>(form, "ActivateRelayButton");
-            Check(relay.Reads.Last() == relay.DefaultRoot && list.Items.Count == 2, "The relay screen list did not load.");
-            Check(list.SelectedItems.Count == 0 && !activate.Enabled, "The form silently chose a restaurant.");
-            var second = list.Items.Cast<ListViewItem>().Single(i => ((RelayScreen)i.Tag).Id == "s02");
-            second.Selected = true;
-            second.Focused = true;
-            list.Select();
-            Application.DoEvents();
-            Click(activate);
-            Check(relay.Activations.Single().Id == "s02", "Two matching display names must still activate the selected screen ID.");
-            relay.Stopped = true;
-            Click(activate);
-            Check(relay.Activations.Count == 2 && Get<Label>(form, "RelayStatusMessage").Text.Contains("arrêtée"),
-                "A stopped relay must report an actionable error in the form.");
-            var root = Get<TextBox>(form, "RelayRootInput");
-            root.Text = Path.Combine(temp, "dossier absent");
-            Application.DoEvents();
-            Check(list.Items.Count == 0 && !activate.Enabled, "Changing folders kept an outdated screen selected.");
-            Click(Get<Button>(form, "ReadRelayButton"));
-            Check(!activate.Enabled && Get<Label>(form, "RelayStatusMessage").Text.Contains("introuvable"), "Unreadable folder feedback was lost.");
-            relay.Roots.Add(Path.Combine(temp, "autre installation"));
-            int reads = relay.Reads.Count;
-            Click(Get<Button>(form, "SearchRelayButton"));
-            WaitForDiscovery(form);
-            var choices = FolderChoices(form);
-            Check(choices.Length == 2, "Expected two folder buttons, got " + choices.Length + ".");
-            CheckNoFolderOpened(relay, reads, list, activate, "Listing multiple installations");
-            foreach (var option in choices)
+            Exception failure = null;
+            form.Shown += delegate
             {
-                Check(option.Visible, "A folder choice was hidden.");
-                Check(option.Enabled, "A folder choice was disabled.");
-                Check(relay.Roots.Contains((string)option.Tag) && option.Text == (string)option.Tag,
-                    "The folder button did not display its installation path.");
-                Check(option.Focus(), "Windows could not focus a listed folder.");
-                Application.DoEvents();
-                CheckNoFolderOpened(relay, reads, list, activate, "Focusing a folder button");
-            }
-            string chosenRoot = relay.Roots[1];
-            Click(choices.Single(option => (string)option.Tag == chosenRoot));
-            Check(relay.Reads.Count == reads + 1 && relay.Reads.Last() == chosenRoot && list.Items.Count == 2 && !activate.Enabled,
-                "Confirming the chosen installation must load its inventory without choosing a screen.");
-            relay.Roots.RemoveAt(1);
-            relay.Complete = false;
-            reads = relay.Reads.Count;
-            Click(Get<Button>(form, "SearchRelayButton"));
-            WaitForDiscovery(form);
-            choices = FolderChoices(form);
-            Check(choices.Length == 1 && (string)choices[0].Tag == relay.Roots[0], "An incomplete search lost its one available folder.");
-            Check(choices[0].Focus(), "Windows could not focus the single folder from the partial search.");
-            Application.DoEvents();
-            CheckNoFolderOpened(relay, reads, list, activate, "Focusing the only candidate from an incomplete search");
-            Click(choices[0]);
-            Check(relay.Reads.Count == reads + 1 && relay.Reads.Last() == relay.Roots[0] && list.Items.Count == 2 && !activate.Enabled,
-                "Confirming the partial search's one folder did not load its screens safely.");
-            Click(Get<Button>(form, "LocalProfilesButton"));
-            Check(Get<ListView>(form, "AccountList").Items.Count == 4 && browser.Attempts.Count == 0,
-                "Inspecting or activating the relay changed or launched a standalone restaurant profile.");
+                form.BeginInvoke((MethodInvoker)delegate
+                {
+                    try { ExerciseRelayForm(form, relay, browser, temp); }
+                    catch (Exception error) { failure = error; }
+                    finally { form.Close(); }
+                });
+            };
+            // The production entry point uses this same message loop for the async discovery continuation.
+            Application.Run(form);
+            if (failure != null) throw new InvalidOperationException("Windows relay form failed.", failure);
         }
         Console.WriteLine("PASS  The form required an explicit relay ID, showed failed reads/activations, and left four local accounts untouched.");
+    }
+
+    private static void ExerciseRelayForm(AccountsForm form, FixtureRelay relay, RecordingBrowser browser, string temp)
+    {
+        Click(Get<Button>(form, "FindRelayButton"));
+        WaitForDiscovery(form);
+        var list = Get<ListView>(form, "RelayScreenList");
+        var activate = Get<Button>(form, "ActivateRelayButton");
+        Check(relay.Reads.Last() == relay.DefaultRoot && list.Items.Count == 2, "The relay screen list did not load.");
+        Check(list.SelectedItems.Count == 0 && !activate.Enabled, "The form silently chose a restaurant.");
+        var second = list.Items.Cast<ListViewItem>().Single(i => ((RelayScreen)i.Tag).Id == "s02");
+        second.Selected = true;
+        second.Focused = true;
+        list.Select();
+        Application.DoEvents();
+        Click(activate);
+        Check(relay.Activations.Single().Id == "s02", "Two matching display names must still activate the selected screen ID.");
+        relay.Stopped = true;
+        Click(activate);
+        Check(relay.Activations.Count == 2 && Get<Label>(form, "RelayStatusMessage").Text.Contains("arrêtée"),
+            "A stopped relay must report an actionable error in the form.");
+        var root = Get<TextBox>(form, "RelayRootInput");
+        root.Text = Path.Combine(temp, "dossier absent");
+        Application.DoEvents();
+        Check(list.Items.Count == 0 && !activate.Enabled, "Changing folders kept an outdated screen selected.");
+        Click(Get<Button>(form, "ReadRelayButton"));
+        Check(!activate.Enabled && Get<Label>(form, "RelayStatusMessage").Text.Contains("introuvable"), "Unreadable folder feedback was lost.");
+        relay.Roots.Add(Path.Combine(temp, "autre installation"));
+        int reads = relay.Reads.Count;
+        Click(Get<Button>(form, "SearchRelayButton"));
+        WaitForDiscovery(form);
+        var choices = FolderChoices(form);
+        Check(choices.Length == 2, "Expected two folder buttons, got " + choices.Length + ".");
+        CheckNoFolderOpened(relay, reads, list, activate, "Listing multiple installations");
+        foreach (var option in choices)
+        {
+            Check(option.Visible, "A folder choice was hidden.");
+            Check(option.Enabled, "A folder choice was disabled.");
+            Check(relay.Roots.Contains((string)option.Tag) && option.Text == (string)option.Tag,
+                "The folder button did not display its installation path.");
+            FocusFolder(form, option);
+            CheckNoFolderOpened(relay, reads, list, activate, "Focusing a folder button");
+        }
+        string chosenRoot = relay.Roots[1];
+        Click(choices.Single(option => (string)option.Tag == chosenRoot));
+        Check(relay.Reads.Count == reads + 1 && relay.Reads.Last() == chosenRoot && list.Items.Count == 2 && !activate.Enabled,
+            "Confirming the chosen installation must load its inventory without choosing a screen.");
+        relay.Roots.RemoveAt(1);
+        relay.Complete = false;
+        reads = relay.Reads.Count;
+        Click(Get<Button>(form, "SearchRelayButton"));
+        WaitForDiscovery(form);
+        choices = FolderChoices(form);
+        Check(choices.Length == 1 && (string)choices[0].Tag == relay.Roots[0], "An incomplete search lost its one available folder.");
+        FocusFolder(form, choices[0]);
+        CheckNoFolderOpened(relay, reads, list, activate, "Focusing the only candidate from an incomplete search");
+        Click(choices[0]);
+        Check(relay.Reads.Count == reads + 1 && relay.Reads.Last() == relay.Roots[0] && list.Items.Count == 2 && !activate.Enabled,
+            "Confirming the partial search's one folder did not load its screens safely.");
+        Click(Get<Button>(form, "LocalProfilesButton"));
+        Check(Get<ListView>(form, "AccountList").Items.Count == 4 && browser.Attempts.Count == 0,
+            "Inspecting or activating the relay changed or launched a standalone restaurant profile.");
     }
 }
 

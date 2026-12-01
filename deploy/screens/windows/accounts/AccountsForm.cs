@@ -396,8 +396,10 @@ namespace FoodHub.Accounts
                 Controls.Add(back);
             }
 
-            public async void ShowScreens()
+            public void ShowScreens()
             {
+                Form window = FindForm();
+                if (window == null || !window.IsHandleCreated) return;
                 folders.Visible = candidatesLabel.Visible = false;
                 while (folders.Controls.Count > 0) folders.Controls[0].Dispose();
                 root.Clear();
@@ -406,10 +408,19 @@ namespace FoodHub.Accounts
                 search.Enabled = false;
                 feedback.Publish("Recherche des installations du relais sur ce PC…");
                 var task = pending ?? (pending = Task.Run(() => relay.Discover()));
+                task.ContinueWith(completed =>
+                {
+                    try { window.BeginInvoke((MethodInvoker)delegate { FinishDiscovery(request, completed); }); }
+                    catch (InvalidOperationException) { /* The window closed before the search completed. */ }
+                }, TaskScheduler.Default);
+            }
+
+            private void FinishDiscovery(int request, Task<RelayDiscovery> task)
+            {
                 try
                 {
-                    RelayDiscovery found = await task;
                     if (request != revision || IsDisposed) return;
+                    RelayDiscovery found = task.GetAwaiter().GetResult();
                     if (found.Complete && found.Roots.Count == 1)
                     {
                         root.Text = found.Roots[0];

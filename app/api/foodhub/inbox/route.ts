@@ -2,6 +2,7 @@ import { parseUberOrder } from '@/lib/foodhub/adapters/uber-eats';
 import { parseGenericOrder } from '@/lib/foodhub/adapters/partner';
 import { parseRelayOrder } from '@/lib/foodhub/adapters/relay';
 import { parseSkipOrder } from '@/lib/foodhub/adapters/skip';
+import { skipDriverReceipt } from '@/lib/foodhub/webhooks/skip-driver';
 import { logActivity } from '@/lib/foodhub/activity';
 import { withPerm } from '@/lib/foodhub/auth';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
@@ -22,7 +23,7 @@ export const GET = withPerm('stores:map', async (req, _ctx, actor) => {
 });
 
 /** A kept "unparsed" payload, read again with today's readers: which inbox handler takes it (null = still unreadable). */
-function asInbox(channel: ChannelKey, body: any): { kind: InboxKind; body: unknown; reference: string | null } | null {
+function asInbox(channel: ChannelKey, body: any): { kind: InboxKind; body: unknown; reference: string | null; id?: string } | null {
   if (channel === 'uber_eats') {
     if (body?.event_type) return { kind: 'uber', body, reference: String(body?.meta?.resource_id || '') || null };
     const o = parseUberOrder(body);
@@ -32,6 +33,10 @@ function asInbox(channel: ChannelKey, body: any): { kind: InboxKind; body: unkno
   if (body?.order?.details) {
     const r = parseRelayOrder(body);
     return 'order' in r ? { kind: 'order', body: r.order, reference: r.order.externalOrderId } : null;
+  }
+  if (channel === 'skip' && body?.driverStatus) {
+    // Failed notifications kept by older releases can be replayed against their original kitchen.
+    return skipDriverReceipt(body);
   }
   const o = channel === 'skip' ? parseSkipOrder(body) : parseGenericOrder(channel, channel, body);
   return o ? { kind: 'order', body: o, reference: o.externalOrderId } : null;

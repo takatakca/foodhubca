@@ -1,3 +1,11 @@
+## 2026-12-01 — Reprendre les avis du livreur Skip
+
+Lorsqu’un livreur arrive, emporte la commande ou la livre, Food Hub conserve désormais l’avis JET avant de répondre. Si l’enregistrement échoue, Skip reçoit HTTP 503 et peut renvoyer l’avis. Le suivi conserve l’heure rapportée et le même reçu après retransmission. Une commande absente reste à reprendre dans Réglages → Plateformes. Un gérant limité à une cuisine y retrouve uniquement les avis attribués à ses commandes Skip directes. Après une réponse de paiement Clover incertaine, comparer le règlement sur la caisse d’origine avant toute nouvelle action.
+
+Sur PostgreSQL 17 isolé, le code publié a perdu un avis synthétique après l’arrêt du serveur suivant sa réponse HTTP 200. Le candidat a retrouvé les avis enregistrés malgré le même arrêt. Un retour temporaire au code publié a laissé ces reçus intacts dans leur collection séparée. La reprise a conservé l’annulation, la référence Clover et l’historique de la bonne commande, puis appliqué le ramassage quand la commande attendue est arrivée. Le repli sur l’ancienne image rétablit son ancien comportement pour les nouveaux avis. Aucun changement de schéma SQL. La revue et le déploiement relèvent du propriétaire. La validation en restaurant reste suivie dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— Codex · 1er décembre 2026
+
 ## 1er décembre 2026 — Reprise de la connexion par code
 
 La connexion reprend la saisie des six chiffres si l’opérateur recharge le même onglet après avoir consulté son courriel ou son texto. L’onglet conserve la référence du code, le canal et l’expiration indiquée par le serveur. Après rechargement, demander un nouveau code ramène au champ du courriel ou du cellulaire. Une fois le code accepté, le serveur ouvre la destination associée à sa création.

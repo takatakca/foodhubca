@@ -448,7 +448,7 @@ function supabaseRepo(): FoodHubRepo {
         const row: Row = { ...orderToRow({ ...extra, timeline: { ...(cur.timeline ?? {}), ...timeline } }), updated_at: nowIso() };
         let update = db.from('fh_orders').update(row).eq('id', id).eq('updated_at', cur.updatedAt);
         // A new order and its cancellation can have the same millisecond timestamp.
-        if (guard) update = update.eq('status', cur.status);
+        if (guard) update = update.eq('status', cur.status).eq('timeline', JSON.stringify(cur.timeline ?? {}));
         const res = await update.select('*').maybeSingle();
         const data = must(res);
         if (data) return rowToOrder(data);

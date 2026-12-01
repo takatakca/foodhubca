@@ -17,6 +17,8 @@ export interface OrderTimeline {
   /** Results of direct JET fallback requests and notices. Neither observes a physical tablet. */
   skipHandoffRequest?: 'acknowledged' | 'unconfirmed';
   skipBackupReported?: boolean;
+  /** Courier receipt that first moved a direct Skip order out of its kitchen. */
+  skipDriverHandoffReceipt?: string;
   acceptedAt?: string;
   /** 'auto' or the username who accepted. */
   acceptedBy?: string;
@@ -80,6 +82,8 @@ export interface OrderTimeline {
 export type CourierStatus = 'assigned' | 'arriving' | 'at_store' | 'picked_up' | 'delivered' | 'unassigned';
 
 export interface CourierInfo {
+  /** Timestamp reported by the delivery platform, when supplied on a courier notice. */
+  reportedAt?: string;
   status: CourierStatus;
   name?: string;
   phone?: string;

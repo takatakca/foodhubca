@@ -37,6 +37,8 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
   if (!isChannelKey(channel)) return fail('channel must be one of uber_eats, doordash, skip, tgtg');
   if (!b.channelStoreId || !b.brandName || !b.locationCode) return fail('channelStoreId, brandName and locationCode are required');
   const channelStoreId = String(b.channelStoreId).trim();
+  const createOnly = b.createOnly === true;
+  if (createOnly && (!channelStoreId || b.id)) return fail('Creating a mapping requires a platform store ID and no existing mapping ID.');
   const brandName = String(b.brandName).trim();
   const locationCode = String(b.locationCode).trim();
   const scoped = scopeError(actor, locationCode);
@@ -50,6 +52,8 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
   const existing = byId ?? mapped;
   // Re-mapping a store that belongs to another location is out of scope too.
   if (existing && !inScope(actor, existing.locationCode)) return fail(scopeError(actor, existing.locationCode)!, 403);
+  const conflict = 'This platform store already has a mapping. Open the existing mapping to edit it.';
+  if (createOnly && existing) return fail(conflict, 409);
   if (byId && mapped && byId.id !== mapped.id) {
     if (!inScope(actor, mapped.locationCode)) return fail(scopeError(actor, mapped.locationCode)!, 403);
     return fail('This Uber Eats store already has a mapping. Open that mapping before moving it.', 409);
@@ -86,8 +90,7 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
     const next = menuLockOf({ channel, channelStoreId, meta });
     if (!next.locked || next.source === 'store') return fail(`This store's menu stays locked: ${standing.reason}`, 409);
   }
-  const store = await repo.upsertStore({
-    id: existing?.id,
+  const mapping = {
     channel,
     channelStoreId,
     brandName,
@@ -98,7 +101,14 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
     pausedUntil: existing?.pausedUntil ?? null,
     lastStatusSource: existing?.lastStatusSource ?? null,
     meta,
-  });
+  };
+  const store = createOnly ? await repo.insertStoreIfAbsent(mapping) : await repo.upsertStore({ ...mapping, id: existing?.id });
+  if (!store) {
+    // Another request can claim the same platform store after our initial lookup.
+    const winner = await repo.findStore(channel, channelStoreId);
+    const denied = winner && scopeError(actor, winner.locationCode);
+    return denied ? fail(denied, 403) : fail(conflict, 409);
+  }
   const touchChanged = typeof b.doNotTouch === 'boolean' && b.doNotTouch !== (existing?.meta?.doNotTouch === true);
   await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: existing ? 'store_mapping_updated' : 'store_mapped', status: 'success', channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, storeId: store.id,
     summary: `${existing ? 'Updated' : 'Mapped'} ${store.channel} store ${store.channelStoreId} → ${store.brandName} · ${store.locationCode}${menuLockOf(store).locked ? ' (menu locked — never changed by Food Hub)' : ''}${touchChanged ? (b.doNotTouch ? ' — marked “Do not touch” (no menu or 86 sent)' : ' — “Do not touch” removed') : ''}` });

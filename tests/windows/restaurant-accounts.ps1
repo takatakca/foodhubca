@@ -36,16 +36,19 @@ try {
 
     # The fixture uses the production form and storage with an in-memory browser adapter.
     # It never opens a merchant website or needs account credentials.
-    & $driver seed $tempRoot
-    if ($LASTEXITCODE -ne 0) { throw 'The account creation and official launch contract failed.' }
-    & $driver reopen $tempRoot
-    if ($LASTEXITCODE -ne 0) { throw 'A new process could not reopen the saved restaurant profile.' }
-    & $driver relay-form $tempRoot
-    if ($LASTEXITCODE -ne 0) { throw 'The relay selection and error recovery workflow failed.' }
-    & $driver relay-native $tempRoot
-    if ($LASTEXITCODE -ne 0) { throw 'The installed relay window identity did not match the selected screen.' }
-    & $driver native $tempRoot
-    if ($LASTEXITCODE -ne 0) { throw 'The installed browser could not reuse a local test session.' }
+    $failures = @()
+    foreach ($scenario in 'seed', 'reopen', 'relay-form', 'relay-native', 'native') {
+        if ($failures -contains 'seed' -and $scenario -in 'reopen', 'relay-form') {
+            Write-Warning "Skipping $scenario because its account fixture failed to seed."
+            continue
+        }
+        & $driver $scenario $tempRoot
+        if ($LASTEXITCODE -ne 0) {
+            $failures += $scenario
+            Write-Warning "Windows scenario failed: $scenario"
+        }
+    }
+    if ($failures.Count) { throw ('Windows account scenarios failed: ' + ($failures -join ', ')) }
 } finally {
     if ($null -ne $appProcess) {
         if (-not $appProcess.HasExited) { $appProcess.Kill(); $appProcess.WaitForExit() }

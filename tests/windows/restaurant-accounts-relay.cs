@@ -90,18 +90,28 @@ internal static partial class RestaurantAccountsFixture
             Click(Get<Button>(form, "SearchRelayButton"));
             WaitForDiscovery(form);
             var choices = Get<ComboBox>(form, "RelayCandidates");
-            Check(choices.Items.Count == 2 && choices.SelectedIndex == -1 && relay.Reads.Count == reads &&
-                list.Items.Count == 0 && !activate.Enabled, "Multiple installations must wait for a choice.");
-            choices.SelectedIndex = 1;
+            var useFolder = Get<Button>(form, "UseRelayCandidateButton");
+            choices.Focus();
             Application.DoEvents();
-            Check(relay.Reads.Count == reads + 1 && list.Items.Count == 2 && !activate.Enabled,
-                "Choosing an installation must load its inventory without choosing a screen.");
+            Check(choices.Items.Count == 3 && choices.SelectedIndex == 0 && !useFolder.Enabled &&
+                relay.Reads.Count == reads && list.Items.Count == 0 && !activate.Enabled, String.Format(
+                "Multiple installations must wait for a choice (candidates {0}, index {1}, new reads {2}, screen rows {3}, enabled {4}).",
+                choices.Items.Count, choices.SelectedIndex, relay.Reads.Count - reads, list.Items.Count, activate.Enabled));
+            string chosenRoot = relay.Roots[1];
+            choices.SelectedItem = chosenRoot;
+            Application.DoEvents();
+            Check(useFolder.Enabled && relay.Reads.Count == reads && list.Items.Count == 0 && !activate.Enabled,
+                "Highlighting an installation opened it without the explicit Use folder action.");
+            Click(useFolder);
+            Check(relay.Reads.Count == reads + 1 && relay.Reads.Last() == chosenRoot && list.Items.Count == 2 && !activate.Enabled,
+                "Confirming the chosen installation must load its inventory without choosing a screen.");
             relay.Roots.RemoveAt(1);
             relay.Complete = false;
             reads = relay.Reads.Count;
             Click(Get<Button>(form, "SearchRelayButton"));
             WaitForDiscovery(form);
-            Check(relay.Reads.Count == reads && choices.SelectedIndex == -1 && list.Items.Count == 0 && !activate.Enabled,
+            Check(relay.Reads.Count == reads && choices.Items.Count == 2 && choices.SelectedIndex == 0 &&
+                !useFolder.Enabled && list.Items.Count == 0 && !activate.Enabled,
                 "An incomplete search silently treated its single candidate as the only installation.");
             Click(Get<Button>(form, "LocalProfilesButton"));
             Check(Get<ListView>(form, "AccountList").Items.Count == 4 && browser.Attempts.Count == 0,
@@ -167,7 +177,7 @@ internal static partial class NativeAccountBrowserFixture
         // Only use the real Startup directory on GitHub's disposable Windows runner. Leave any existing entry alone.
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted") return;
-        string startup = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "FoodHub Screens.cmd");
+        string startup = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup, Environment.SpecialFolderOption.Create), "FoodHub Screens.cmd");
         if (File.Exists(startup)) throw new InvalidOperationException("Hosted fixture unexpectedly contains an existing relay Startup entry.");
         string fakeScript = Path.Combine(temp, "Start-Screens.ps1");
         string marker = Path.Combine(temp, "unexpected-fixture-execution.txt");

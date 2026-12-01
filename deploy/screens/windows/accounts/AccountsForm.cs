@@ -303,6 +303,7 @@ namespace FoodHub.Accounts
             private readonly TextBox root = new TextBox();
             private readonly ComboBox candidates = new ComboBox();
             private readonly Label candidatesLabel = Detail("Installations trouvées sur ce PC");
+            private readonly Button useCandidate = new Button();
             private readonly Button search = new Button();
             private readonly ListView screens = new ListView();
             private readonly Button activate = new Button();
@@ -335,11 +336,20 @@ namespace FoodHub.Accounts
                 candidates.Visible = false;
                 candidates.SelectedIndexChanged += delegate
                 {
-                    if (!candidates.Visible || candidates.SelectedIndex < 0) return;
+                    useCandidate.Enabled = candidates.SelectedIndex > 0;
+                    if (candidates.Visible) root.Clear();
+                };
+                Controls.Add(candidates);
+                StyleButton(useCandidate, "UseRelayCandidateButton", "&Utiliser ce dossier");
+                useCandidate.Visible = false;
+                useCandidate.Enabled = false;
+                useCandidate.Click += delegate
+                {
+                    if (!candidates.Visible || candidates.SelectedIndex <= 0) return;
                     root.Text = (string)candidates.SelectedItem;
                     ReadScreens();
                 };
-                Controls.Add(candidates);
+                Controls.Add(useCandidate);
                 var folderLabel = Detail("Dossier du relais (contient kit.json)");
                 folderLabel.Margin = new Padding(0, 12, 0, 0);
                 Controls.Add(folderLabel);
@@ -406,7 +416,8 @@ namespace FoodHub.Accounts
 
             public async void ShowScreens()
             {
-                candidates.Visible = candidatesLabel.Visible = false;
+                useCandidate.Visible = candidates.Visible = candidatesLabel.Visible = false;
+                useCandidate.Enabled = false;
                 candidates.Items.Clear();
                 root.Clear();
                 ClearScreens();
@@ -426,11 +437,13 @@ namespace FoodHub.Accounts
                     }
                     if (found.Roots.Count > 0)
                     {
+                        // A native DropDownList may select its first row when it receives focus.
+                        candidates.Items.Add("Choisir une installation…");
                         foreach (string path in found.Roots) candidates.Items.Add(path);
-                        candidates.SelectedIndex = -1;
-                        candidates.Visible = candidatesLabel.Visible = true;
-                        feedback.Publish(found.Complete ? "Plusieurs installations ont été trouvées. Choisissez celle du restaurant."
-                            : "La recherche est incomplète. Choisissez votre installation parmi les dossiers trouvés ou indiquez un autre dossier.");
+                        candidates.SelectedIndex = 0;
+                        useCandidate.Visible = candidates.Visible = candidatesLabel.Visible = true;
+                        feedback.Publish(found.Complete ? "Plusieurs installations ont été trouvées. Sélectionnez celle du restaurant, puis cliquez sur « Utiliser ce dossier »."
+                            : "La recherche est incomplète. Sélectionnez votre installation et cliquez sur « Utiliser ce dossier », ou indiquez un autre dossier.");
                         candidates.Focus();
                     }
                     else

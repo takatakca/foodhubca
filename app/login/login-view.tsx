@@ -10,13 +10,14 @@ import { Field, Input } from '@/components/ui/form';
 import type { CloverAppListing } from '@/lib/foodhub/clover-apps';
 import { PUBLIC_MERCHANT_SIGNUP_PATHS } from '@/lib/foodhub/public-merchant-signup';
 import { HUB_HOME } from '@/lib/foodhub/public-site';
-import { api } from '@/lib/ui/api';
+import { api, ApiError } from '@/lib/ui/api';
 import { useI18n, useProduct } from '@/lib/i18n/client';
 import { cn } from '@/lib/ui/cn';
 import styles from './login.module.css';
+import { forgetChallenge, readChallenge, rememberChallenge, type PendingChallenge } from './pending-challenge';
 
 type Step = 'start' | 'code' | 'recovery' | 'setup';
-type Sent = { challengeId: string; channel: 'email' | 'sms'; sentTo: string; devCode?: string };
+type Sent = PendingChallenge & { sentTo?: string; devCode?: string };
 /** Why the Google round trip came back to /login (app/api/auth/google/callback). */
 export type GoogleNotice = 'not_on_team' | 'unverified' | 'off' | 'state' | 'google' | 'locked' | 'disabled';
 
@@ -37,11 +38,50 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
 
   useEffect(() => { if (resendIn <= 0) return; const i = setTimeout(() => setResendIn((s) => s - 1), 1000); return () => clearTimeout(i); }, [resendIn]);
 
+  useEffect(() => {
+    const navigation = performance.getEntriesByType?.('navigation')?.[0] as PerformanceNavigationTiming | undefined;
+    if (firstRun || google || error || (navigation?.type !== 'reload' && navigation?.type !== 'back_forward')
+      || navigation.name.split('#')[0] !== window.location.href.split('#')[0]) {
+      forgetChallenge();
+      return;
+    }
+    const pending = readChallenge();
+    if (pending) { setSent(pending); setStep('code'); }
+  }, [firstRun, google, error]);
+
+  useEffect(() => {
+    // A page restored from the back/forward cache retains its original React state.
+    const returning = (event: PageTransitionEvent) => {
+      if (event.persisted && sent && readChallenge()?.challengeId !== sent.challengeId) {
+        setSent(null); setContact(''); setErr(null); setStep('start');
+      }
+    };
+    window.addEventListener('pageshow', returning);
+    return () => window.removeEventListener('pageshow', returning);
+  }, [sent]);
+
+  function requestNewCode(message: string | null = null) {
+    forgetChallenge();
+    setSent(null); setStep('start'); setErr(message); setResendIn(0);
+  }
+
+  useEffect(() => {
+    if (!sent?.expiresAt) return;
+    const expires = Date.parse(sent.expiresAt);
+    if (!Number.isFinite(expires)) return;
+    const expire = () => {
+      if (Date.now() >= expires) requestNewCode('Ce code a expiré. Demandez-en un nouveau. / This code expired. Request a new one.');
+    };
+    const timer = setTimeout(expire, Math.max(0, expires - Date.now()));
+    window.addEventListener('focus', expire);
+    return () => { clearTimeout(timer); window.removeEventListener('focus', expire); };
+  }, [sent]);
+
   const start = useCallback(async (c = contact) => {
     setBusy(true); setErr(null);
     try {
       const r = await api<Sent>('/api/foodhub/auth/start', { method: 'POST', json: { contact: c, next, lang } });
-      setSent(r); setStep('code'); setResendIn(30);
+      rememberChallenge(r); setSent(r); setStep('code'); setResendIn(30);
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }, [contact, next, lang]);
 
@@ -50,16 +90,22 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
     setBusy(true); setErr(null);
     try {
       const r = await api<{ next: string }>('/api/foodhub/auth/verify', { method: 'POST', json: { challengeId: sent.challengeId, code } });
+      forgetChallenge();
       window.location.href = r.next || next;
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); setBusy(false); }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (e instanceof ApiError && (e.status === 410 || e.status === 429)) requestNewCode(message);
+      else setErr(message);
+      setBusy(false);
+    }
   }, [sent, next]);
 
   async function createOwner() {
     setBusy(true); setErr(null);
     const isEmail = setup.contact.includes('@');
     try {
-      const r = await api<Sent>('/api/foodhub/auth/setup', { method: 'POST', json: { name: setup.name, email: isEmail ? setup.contact : undefined, phone: isEmail ? undefined : setup.contact, setupKey: setup.setupKey, lang } });
-      setSent(r); setContact(setup.contact); setStep('code'); setResendIn(30);
+      const r = await api<Sent>('/api/foodhub/auth/setup', { method: 'POST', json: { name: setup.name, email: isEmail ? setup.contact : undefined, phone: isEmail ? undefined : setup.contact, setupKey: setup.setupKey, next, lang } });
+      rememberChallenge(r); setSent(r); setContact(setup.contact); setSetup({ name: '', contact: '', setupKey: '' }); setStep('code'); setResendIn(30);
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }
 
@@ -75,7 +121,7 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
   const googleHref = `/api/auth/google/start?next=${encodeURIComponent(next)}&lang=${lang}`;
   const publicHome = lang === 'fr' ? HUB_HOME : `/en${HUB_HOME}`;
   const back = (to: Step) => (
-    <button type="button" onClick={() => { setStep(to); setErr(null); }} className={styles.back}>
+    <button type="button" disabled={busy} onClick={() => { forgetChallenge(); setSent(null); setStep(to); setErr(null); }} className={styles.back}>
       <ArrowLeft size={17} aria-hidden />{t('Retour', 'Back')}
     </button>
   );
@@ -149,11 +195,12 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
 
             {step === 'code' && sent && (
               <div>
-                {back(firstRun ? 'setup' : 'start')}
+                {back('start')}
                 <h1 className={styles.title}>{t('Entrez le code', 'Enter the code')}</h1>
                 <p className={styles.intro} id="login-code-instructions">
-                  {sent.channel === 'sms' ? t('Envoyé par texto à', 'Texted to') : t('Envoyé par courriel à', 'Emailed to')}{' '}
-                  <strong>{sent.sentTo}</strong>. {t('Vous pouvez aussi utiliser le lien reçu.', 'You can also use the link in the message.')}
+                  {sent.sentTo ? <>{sent.channel === 'sms' ? t('Envoyé par texto à', 'Texted to') : t('Envoyé par courriel à', 'Emailed to')}{' '}<strong>{sent.sentTo}</strong>.</>
+                    : sent.channel === 'sms' ? t('Entrez les six chiffres reçus par texto.', 'Enter the six digits from your text message.')
+                      : t('Entrez les six chiffres reçus par courriel.', 'Enter the six digits from your email.')} {t('Vous pouvez aussi utiliser le lien reçu.', 'You can also use the link in the message.')}
                 </p>
                 <CodeInput onDone={verify} busy={busy} error={Boolean(err)} />
                 {errorText && <Banner tone="stop" className="mt-3">{errorText}</Banner>}
@@ -163,8 +210,10 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
                   </Banner>
                 )}
                 <div className={styles.codeActions}>
-                  <button type="button" disabled={resendIn > 0 || busy} onClick={() => start(contact)}>{resendIn > 0 ? t(`Renvoyer dans ${resendIn} s`, `Resend in ${resendIn}s`) : t('Renvoyer le code', 'Resend the code')}</button>
-                  <span>{t('Expire dans 10 min', 'Expires in 10 min')}</span>
+                  {contact
+                    ? <button type="button" disabled={resendIn > 0 || busy} onClick={() => start(contact)}>{resendIn > 0 ? t(`Renvoyer dans ${resendIn} s`, `Resend in ${resendIn}s`) : t('Renvoyer le code', 'Resend the code')}</button>
+                    : <button type="button" disabled={busy} onClick={() => requestNewCode()}>{t('Demander un nouveau code', 'Request a new code')}</button>}
+                  {sent.expiresAt && <span>{t('Valide jusqu’à', 'Valid until')} {new Date(sent.expiresAt).toLocaleTimeString(lang === 'fr' ? 'fr-CA' : 'en-CA', { hour: '2-digit', minute: '2-digit' })}</span>}
                 </div>
               </div>
             )}

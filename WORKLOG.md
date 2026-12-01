@@ -1,3 +1,4 @@
+- 2026-12-01 | Codex @ cloud | feat/merchant-service-experience → #305 | en revue | reprendre le code courriel ou texto après rechargement | 30 essais ciblés et parcours Chromium sur serveur local, y compris Précédent/Suivant, revue propriétaire avant publication.
 - 2026-12-01 | Codex @ cloud | test/deterministic-session-fixture | en revue | rendre déterministe le témoin de session invalide du test RC10 | vérifier ce correctif dans la CI d’intégration.
 - 2026-12-01 | Codex @ cloud | fix/reconcile-payout-store-identity → #304 | en revue | attribuer chaque versement quand des magasins distincts déclarent la même référence complète | vérifier la CI et la répétition PostgreSQL avec la commande avant et après le relevé.
 - 2026-12-01 | Codex @ cloud | fix/reconcile-payout-store-identity → #304 | en revue | conserver un dossier par écriture de relevé, ses références et la décision du propriétaire | vérifier la CI et réserver le repli à un moteur financier isolé.

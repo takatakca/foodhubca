@@ -10,7 +10,7 @@ export async function POST(req: Request) {
     const b = await readJson(req);
     const r = await startChallenge(String(b.contact || ''), { next: b.next, origin: new URL(req.url).origin, lang: b.lang === 'en' ? 'en' : 'fr' });
     if (!r.ok) return fail(r.error, r.status);
-    return ok({ challengeId: r.challengeId, channel: r.channel, sentTo: r.sentTo, ...(r.devCode ? { devCode: r.devCode, devLink: r.devLink } : {}) });
+    return ok({ challengeId: r.challengeId, channel: r.channel, sentTo: r.sentTo, expiresAt: r.expiresAt, ...(r.devCode ? { devCode: r.devCode, devLink: r.devLink } : {}) });
   } catch (e) {
     return errorResponse(e, 'auth'); // never echo database errors to someone who is not signed in
   }

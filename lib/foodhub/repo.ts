@@ -40,6 +40,7 @@ export interface FoodHubRepo {
   findStore(channel: ChannelKey, channelStoreId: string): Promise<ChannelStore | null>;
   getStore(id: string): Promise<ChannelStore | null>;
   upsertStore(store: Omit<ChannelStore, 'id'> & { id?: string }): Promise<ChannelStore>;
+  insertStoreIfAbsent(store: Omit<ChannelStore, 'id'>): Promise<ChannelStore | null>;
   /** With a snapshot, update only if the stored identity, location and metadata still match. */
   updateStore(id: string, patch: Partial<ChannelStore>, expected?: StoreSnapshot): Promise<ChannelStore | null>;
   deleteStore(id: string): Promise<void>;
@@ -110,6 +111,13 @@ function memState(): MemState {
 // Every write replaces the stored object. Keep revisions outside the public document shape.
 const memoryDocVersions = new WeakMap<Doc<unknown>, string>();
 
+function findMemoryStore(channel: ChannelKey, channelStoreId: string) {
+  for (const store of memState().stores.values()) {
+    if (store.channel === channel && store.channelStoreId === channelStoreId) return store;
+  }
+  return null;
+}
+
 const memoryRepo: FoodHubRepo = {
   mode: 'memory',
   async insertOrderIfNew(order) {
@@ -158,16 +166,19 @@ const memoryRepo: FoodHubRepo = {
     return (channel ? list.filter((s) => s.channel === channel) : list).sort((a, b) => (a.brandName + a.locationCode).localeCompare(b.brandName + b.locationCode));
   },
   async findStore(channel, channelStoreId) {
-    for (const s of memState().stores.values()) if (s.channel === channel && s.channelStoreId === channelStoreId) return s;
-    return null;
+    return findMemoryStore(channel, channelStoreId);
   },
   async getStore(id) { return memState().stores.get(id) ?? null; },
   async upsertStore(store) {
     const s = memState();
-    const existing = store.id ? s.stores.get(store.id) : await memoryRepo.findStore(store.channel, store.channelStoreId);
+    const existing = store.id ? s.stores.get(store.id) : findMemoryStore(store.channel, store.channelStoreId);
     const next: ChannelStore = { ...(existing ?? {}), ...store, id: existing?.id ?? store.id ?? crypto.randomUUID(), updatedAt: nowIso(), createdAt: existing?.createdAt ?? nowIso() } as ChannelStore;
     s.stores.set(next.id, next);
     return next;
+  },
+  async insertStoreIfAbsent(store) {
+    if (findMemoryStore(store.channel, store.channelStoreId)) return null;
+    return memoryRepo.upsertStore(store);
   },
   async updateStore(id, patch, expected) {
     const s = memState();
@@ -504,6 +515,12 @@ function supabaseRepo(): FoodHubRepo {
         ? await db.from('fh_channel_stores').update(row).eq('id', store.id).select('*').single()
         : await db.from('fh_channel_stores').upsert(row, { onConflict: 'channel,channel_store_id' }).select('*').single();
       return rowToStore(must(res));
+    },
+    async insertStoreIfAbsent(store) {
+      const data = must(await db.from('fh_channel_stores').upsert({ ...storeToRow(store), updated_at: nowIso() }, {
+        onConflict: 'channel,channel_store_id', ignoreDuplicates: true,
+      }).select('*').maybeSingle());
+      return data ? rowToStore(data) : null;
     },
     async updateStore(id, patch, expected) {
       let query = db.from('fh_channel_stores').update({ ...storeToRow(patch), updated_at: nowIso() }).eq('id', id);

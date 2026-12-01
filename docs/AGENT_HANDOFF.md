@@ -1,3 +1,9 @@
+## Destination d’un magasin ajouté manuellement
+
+Dans Magasins → Branchements, « Ajouter un magasin » demande la plateforme, la marque et la cuisine. Le groupe « Destination des commandes » réunit la marque, la cuisine et la caisse Clover. Le numéro externe et les protections du menu se trouvent dans la section dépliable. Un ancien brouillon conserve le numéro de magasin et redemande la destination. Pour modifier une liaison existante, ouvrir sa ligne avec « Modifier ». Un conflit à la création garde le brouillon et la liaison en place. Les scénarios Chromium et API utilisent des magasins fictifs. La validation de la boutique dans son portail et du ticket dans la cuisine reste suivie sur [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-12-01
+
 ## 2026-12-01 — Reprendre les avis du livreur Skip
 
 Lorsqu’un livreur arrive, emporte la commande ou la livre, Food Hub conserve désormais l’avis JET avant de répondre. Si l’enregistrement échoue, Skip reçoit HTTP 503 et peut renvoyer l’avis. Le suivi conserve l’heure rapportée et le même reçu après retransmission. Une commande absente reste à reprendre dans Réglages → Plateformes. Un gérant limité à une cuisine y retrouve uniquement les avis attribués à ses commandes Skip directes. Après une réponse de paiement Clover incertaine, comparer le règlement sur la caisse d’origine avant toute nouvelle action.

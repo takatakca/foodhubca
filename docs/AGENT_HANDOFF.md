@@ -1,3 +1,7 @@
+
+## 2026-12-01 — Test de session RC10
+
+Le test RC10 modifie systématiquement un octet de sa signature synthétique, comme le test de parité existant. Le contrôle couvre toujours le rejet du témoin invalide, l’expiration et la distinction entre sessions et appareils. Reprendre la vérification d’intégration sur le commit corrigé.
 ## 1er décembre 2026 — Dossiers issus des relevés de plateformes
 
 Dans Argent → Litiges, le magasin, la référence supplémentaire et l’identifiant de l’écriture distinguent deux transactions qui portent le même numéro de commande. Le magasin indiqué provient du relevé. Une cuisine Food Hub exige une liaison vérifiée. L’historique d’un ancien dossier reste accessible à la même adresse. Le moteur lui rattache une écriture si le canal, la référence unique dans les archives, la date et le montant concordent. Les archives ambiguës ou incomplètes laissent l’ancienne décision à examiner séparément. Une enquête se ferme automatiquement quand la même écriture est rapprochée par la référence complète, avec corroboration des renseignements de magasin et de jour présents au relevé.

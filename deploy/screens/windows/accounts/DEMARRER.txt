@@ -8,9 +8,9 @@ Retrouver une tablette déjà reliée à Food Hub
 
 1. Cliquez sur « Retrouver mes écrans du relais ». Le programme recherche
    l’installation de ce PC, y compris dans le lanceur du démarrage Windows.
-   Si plusieurs installations sont proposées, choisissez la vôtre et cliquez
-   sur « Utiliser ce dossier ». « Choisir un dossier… » permet aussi d’indiquer
-   directement le dossier qui contient kit.json.
+   Si plusieurs installations sont proposées, cliquez sur le chemin du dossier
+   de votre restaurant pour afficher ses écrans. « Choisir un dossier… » permet
+   aussi d’indiquer le dossier qui contient kit.json.
 2. Choisissez la ligne de votre succursale. Vérifiez la plateforme et
    l’identifiant de l’écran, surtout si deux restaurants ont le même nom.
    Cliquez sur « Afficher la fenêtre ».

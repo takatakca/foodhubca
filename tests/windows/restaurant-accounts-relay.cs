@@ -53,6 +53,19 @@ internal static partial class RestaurantAccountsFixture
         Check(Get<Button>(form, "SearchRelayButton").Enabled, "The discovery operation did not become ready.");
     }
 
+    private static Button[] FolderChoices(AccountsForm form)
+    {
+        return Get<TableLayoutPanel>(form, "RelayFolders").Controls.OfType<Button>()
+            .Where(button => button.Name == "RelayFolderOption").ToArray();
+    }
+
+    private static void CheckNoFolderOpened(FixtureRelay relay, int reads, ListView list, Button activate, string phase)
+    {
+        Check(relay.Reads.Count == reads, phase + " read an installation without a click.");
+        Check(list.Items.Count == 0, phase + " showed screens before choosing a folder.");
+        Check(!activate.Enabled, phase + " enabled window activation without a selected screen.");
+    }
+
     private static void RunRelayForm(string temp)
     {
         var browser = new RecordingBrowser();
@@ -89,20 +102,21 @@ internal static partial class RestaurantAccountsFixture
             int reads = relay.Reads.Count;
             Click(Get<Button>(form, "SearchRelayButton"));
             WaitForDiscovery(form);
-            var choices = Get<ComboBox>(form, "RelayCandidates");
-            var useFolder = Get<Button>(form, "UseRelayCandidateButton");
-            choices.Focus();
-            Application.DoEvents();
-            Check(choices.Items.Count == 3 && choices.SelectedIndex == 0 && !useFolder.Enabled &&
-                relay.Reads.Count == reads && list.Items.Count == 0 && !activate.Enabled, String.Format(
-                "Multiple installations must wait for a choice (candidates {0}, index {1}, new reads {2}, screen rows {3}, enabled {4}).",
-                choices.Items.Count, choices.SelectedIndex, relay.Reads.Count - reads, list.Items.Count, activate.Enabled));
+            var choices = FolderChoices(form);
+            Check(choices.Length == 2, "Expected two folder buttons, got " + choices.Length + ".");
+            CheckNoFolderOpened(relay, reads, list, activate, "Listing multiple installations");
+            foreach (var option in choices)
+            {
+                Check(option.Visible, "A folder choice was hidden.");
+                Check(option.Enabled, "A folder choice was disabled.");
+                Check(relay.Roots.Contains((string)option.Tag) && option.Text == (string)option.Tag,
+                    "The folder button did not display its installation path.");
+                Check(option.Focus(), "Windows could not focus a listed folder.");
+                Application.DoEvents();
+                CheckNoFolderOpened(relay, reads, list, activate, "Focusing a folder button");
+            }
             string chosenRoot = relay.Roots[1];
-            choices.SelectedItem = chosenRoot;
-            Application.DoEvents();
-            Check(useFolder.Enabled && relay.Reads.Count == reads && list.Items.Count == 0 && !activate.Enabled,
-                "Highlighting an installation opened it without the explicit Use folder action.");
-            Click(useFolder);
+            Click(choices.Single(option => (string)option.Tag == chosenRoot));
             Check(relay.Reads.Count == reads + 1 && relay.Reads.Last() == chosenRoot && list.Items.Count == 2 && !activate.Enabled,
                 "Confirming the chosen installation must load its inventory without choosing a screen.");
             relay.Roots.RemoveAt(1);
@@ -110,9 +124,14 @@ internal static partial class RestaurantAccountsFixture
             reads = relay.Reads.Count;
             Click(Get<Button>(form, "SearchRelayButton"));
             WaitForDiscovery(form);
-            Check(relay.Reads.Count == reads && choices.Items.Count == 2 && choices.SelectedIndex == 0 &&
-                !useFolder.Enabled && list.Items.Count == 0 && !activate.Enabled,
-                "An incomplete search silently treated its single candidate as the only installation.");
+            choices = FolderChoices(form);
+            Check(choices.Length == 1 && (string)choices[0].Tag == relay.Roots[0], "An incomplete search lost its one available folder.");
+            Check(choices[0].Focus(), "Windows could not focus the single folder from the partial search.");
+            Application.DoEvents();
+            CheckNoFolderOpened(relay, reads, list, activate, "Focusing the only candidate from an incomplete search");
+            Click(choices[0]);
+            Check(relay.Reads.Count == reads + 1 && relay.Reads.Last() == relay.Roots[0] && list.Items.Count == 2 && !activate.Enabled,
+                "Confirming the partial search's one folder did not load its screens safely.");
             Click(Get<Button>(form, "LocalProfilesButton"));
             Check(Get<ListView>(form, "AccountList").Items.Count == 4 && browser.Attempts.Count == 0,
                 "Inspecting or activating the relay changed or launched a standalone restaurant profile.");

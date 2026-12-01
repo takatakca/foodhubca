@@ -15,10 +15,10 @@ $script:DefaultPortBase = 9222
 $script:LogRotateBytes = 5MB
 $script:MaxScreens = 99 # Same slot capacity as Food Hub and the relay generator; actual capacity depends on this PC.
 $script:RequiredEnv = @('FOODHUB_URL', 'FOODHUB_SCREENS_AGENT_TOKEN')
-# Same table as deploy/screens/generate-lib.mjs (PLATFORMS): default order page per platform.
+# Operator entry points. Match only the two former defaults on the corresponding platform.
 $script:Platforms = [ordered]@{
-  uber     = @{ label = 'Uber Eats'; startUrl = 'https://merchants.ubereats.com/manager/orders' }
-  doordash = @{ label = 'DoorDash';  startUrl = 'https://order.doordash.com/' }
+  uber     = @{ label = 'Uber Eats'; startUrl = 'https://merchants.ubereats.com/orders'; legacy = '\A(?i:https://merchants\.ubereats\.com)/manager/orders/?\z' }
+  doordash = @{ label = 'DoorDash';  startUrl = 'https://merchant-portal.doordash.com/'; legacy = '\A(?i:https://order\.doordash\.com)/?\z' }
   skip     = @{ label = 'Skip';      startUrl = 'https://restaurants.skipthedishes.com/' }
 }
 # Same rule as generate-lib.mjs: a key or a value that looks like a sign-in secret refuses the whole list.
@@ -176,6 +176,15 @@ function Test-CarriesSecret {
   return $false
 }
 
+function Resolve-ScreenStartUrl {
+  param([string]$Platform, [string]$Url)
+  $provider = $script:Platforms[$Platform]
+  if ($null -ne $provider -and (-not $Url -or ($provider['legacy'] -and $Url -cmatch $provider['legacy']))) {
+    return $provider.startUrl
+  }
+  return $Url
+}
+
 function Test-StartUrl {
   # $null when fine, else the reason.
   param([string]$Url)
@@ -254,8 +263,7 @@ function Read-ScreensList {
       continue
     }
     if ($null -ne (Get-Prop $raw 'package')) { $result.errors += "${at}: package is only for mode android" }
-    $startUrl = ([string](Get-Prop $raw 'startUrl')).Trim()
-    if ($startUrl -eq '' -and $script:Platforms.Contains($platform)) { $startUrl = [string]$script:Platforms[$platform].startUrl }
+    $startUrl = Resolve-ScreenStartUrl $platform (([string](Get-Prop $raw 'startUrl')).Trim())
     $bad = $null
     if ($startUrl -eq '') { $bad = 'is required' } else { $bad = Test-StartUrl $startUrl }
     if ($bad) { $result.errors += "${at}: startUrl $bad" }

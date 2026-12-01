@@ -13,7 +13,7 @@ using FoodHub.Accounts;
 
 // Exercise WindowsAccountBrowser itself. All navigations use a private loopback port and an empty,
 // uniquely named test profile. Never open a merchant URL or close another Windows browser session.
-internal static class NativeAccountBrowserFixture
+internal static partial class NativeAccountBrowserFixture
 {
     private delegate bool EnumerateWindow(IntPtr handle, IntPtr data);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumerateWindow callback, IntPtr data);

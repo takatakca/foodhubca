@@ -5,8 +5,9 @@
 //   - nothing otherwise.
 
 import type { T } from '../i18n';
+import { webScreenIssue, type WebScreenReading } from '../foodhub/screens-reading';
 
-export type RingScreen = { id: string; name: string; status: string; mode?: 'web' | 'android' | null; titleCount?: number | null; foregroundUncertain?: boolean };
+export type RingScreen = WebScreenReading & { id: string; name: string; status: string; titleCount?: number | null };
 export type RingMemory = Record<string, string>;
 
 export interface RingDecision {
@@ -21,10 +22,6 @@ export interface RingDecision {
   memory: RingMemory;
 }
 
-export function unknownWebWindow(s: Pick<RingScreen, 'status' | 'mode' | 'foregroundUncertain'>): boolean {
-  return s.status === 'online' && s.mode !== 'android' && s.foregroundUncertain === true;
-}
-
 export function ringDecision(screens: RingScreen[], prev: RingMemory): RingDecision {
   const memory: RingMemory = {};
   const waitingOn: string[] = [];
@@ -34,7 +31,7 @@ export function ringDecision(screens: RingScreen[], prev: RingMemory): RingDecis
   for (const s of screens) {
     memory[s.id] = s.status;
     const count = s.titleCount ?? 0;
-    if (s.status === 'online' && count > 0 && !unknownWebWindow(s)) {
+    if (s.status === 'online' && count > 0 && !webScreenIssue(s, s.status)) {
       waiting += count;
       if (s.mode === 'android') androidNotifications += count;
       waitingOn.push(s.name);

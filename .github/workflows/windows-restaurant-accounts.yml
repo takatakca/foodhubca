@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'deploy/screens/windows/accounts/**'
+      - 'deploy/screens/windows/Find-Screens.*'
+      - 'deploy/screens/windows/Screens-Common.ps1'
       - 'tests/windows/restaurant-accounts*'
       - 'public/favicon.ico'
       - '.github/workflows/windows-restaurant-accounts.yml'
@@ -12,6 +14,8 @@ on:
     tags: ['windows-comptes-v*']
     paths:
       - 'deploy/screens/windows/accounts/**'
+      - 'deploy/screens/windows/Find-Screens.*'
+      - 'deploy/screens/windows/Screens-Common.ps1'
       - 'tests/windows/restaurant-accounts*'
       - 'public/favicon.ico'
       - '.github/workflows/windows-restaurant-accounts.yml'
@@ -31,6 +35,8 @@ jobs:
       run:
         shell: powershell
     steps:
+      - name: Preserve exact relay resource bytes
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -45,6 +51,9 @@ jobs:
           path: |
             ${{ runner.temp }}/FoodHub-Comptes/FoodHub-Comptes.exe
             ${{ runner.temp }}/FoodHub-Comptes/DEMARRER.txt
+            ${{ runner.temp }}/FoodHub-Comptes/Relais/Find-Screens.cmd
+            ${{ runner.temp }}/FoodHub-Comptes/Relais/Find-Screens.ps1
+            ${{ runner.temp }}/FoodHub-Comptes/Relais/Screens-Common.ps1
           if-no-files-found: error
           retention-days: 14
 

@@ -10,6 +10,9 @@ on:
       - 'app/api/foodhub/screens/windows-locator/route.ts'
       - 'tests/screens-relay-download.test.ts'
       - 'deploy/screens/windows/Screens-Common.ps1'
+      - 'deploy/screens/windows/Start-Screens.ps1'
+      - 'deploy/screens/windows/Install-Screens.ps1'
+      - 'tests/screens-relay-windows.test.ts'
       - 'tests/screens-relay-locator.test.ts'
       - '.github/workflows/windows-relay-locator.yml'
   push:
@@ -22,6 +25,9 @@ on:
       - 'app/api/foodhub/screens/windows-locator/route.ts'
       - 'tests/screens-relay-download.test.ts'
       - 'deploy/screens/windows/Screens-Common.ps1'
+      - 'deploy/screens/windows/Start-Screens.ps1'
+      - 'deploy/screens/windows/Install-Screens.ps1'
+      - 'tests/screens-relay-windows.test.ts'
       - 'tests/screens-relay-locator.test.ts'
       - '.github/workflows/windows-relay-locator.yml'
 
@@ -49,7 +55,7 @@ jobs:
           if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
             throw 'The locator must be tested with Windows PowerShell 5.1.'
           }
-          npm exec -- vitest run tests/screens-relay-locator.test.ts tests/screens-relay-download.test.ts
+          npm exec -- vitest run tests/screens-relay-locator.test.ts tests/screens-relay-download.test.ts tests/screens-relay-windows.test.ts
       - name: Stage the same files served by the authorized download
         shell: powershell
         run: |

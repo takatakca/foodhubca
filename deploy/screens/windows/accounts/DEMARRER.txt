@@ -1,28 +1,42 @@
 Food Hub — Comptes restaurants pour Windows
 
-Ouvrir un premier compte
+Sur le PC qui sert au restaurant, choisissez « Extraire tout » sur le ZIP.
+Ouvrez FoodHub-Comptes.exe dans le dossier extrait. Utilisez votre compte
+Windows habituel pour retrouver les fenêtres et les sessions de ce poste.
 
-1. Sur votre PC Windows, choisissez « Extraire tout » sur le fichier ZIP.
-2. Ouvrez FoodHub-Comptes.exe dans le dossier extrait.
-3. Donnez un nom reconnaissable au restaurant ou à la succursale et choisissez
-   DoorDash, Uber Eats ou Skip. Cliquez sur « Ajouter et ouvrir ».
-4. Dans la page officielle de la plateforme, entrez vos identifiants et
-   terminez la vérification qu’elle demande. Vérifiez le nom et l’adresse
-   du restaurant affichés par la plateforme.
-5. Répétez pour le compte suivant. Pour reprendre une session, sélectionnez
-   le compte dans « Comptes sur ce PC », puis « Ouvrir le portail ».
+Retrouver une tablette déjà reliée à Food Hub
 
-Sur le PC, utilisez le même compte Windows pour retrouver vos profils.
-Uber Eats Orders sur PC utilise Google Chrome. Pour DoorDash et Skip,
-l’application utilise Chrome ou, si disponible à sa place, Microsoft Edge.
-Chaque compte conserve sa session dans son propre profil de navigateur.
-Si la plateforme redemande une connexion, ouvrez le compte correspondant
-et authentifiez-vous à nouveau dans son portail.
+1. Cliquez sur « Retrouver mes écrans du relais ». Le programme recherche
+   l’installation de ce PC, y compris dans le lanceur du démarrage Windows.
+   Si plusieurs installations sont proposées, choisissez la vôtre. Si le
+   dossier est connu, « Choisir un dossier… » permet de l’indiquer directement.
+   Le bon dossier contient kit.json.
+2. Choisissez la ligne de votre succursale. Vérifiez la plateforme et
+   l’identifiant de l’écran, surtout si deux restaurants ont le même nom.
+   Cliquez sur « Afficher la fenêtre ».
+3. Dans la fenêtre officielle, ouvrez une session si la plateforme le
+   demande. Vérifiez le restaurant et son adresse, puis ouvrez sa file de
+   commandes. Pour reprendre plus tard, choisissez la même ligne.
+4. Si la fenêtre est fermée, utilisez le lanceur habituel du relais sur
+   ce poste. S’il y a plusieurs fenêtres possibles, identifiez celle du
+   restaurant sur le PC avant de saisir vos identifiants.
 
-Pour le service en cuisine
+Préparer un compte sur un PC sans relais
 
-Dans le portail, vérifiez que la bonne succursale accepte les commandes.
-Si la plateforme exige son application de tablette pour le service,
-utilisez l’application marchande prévue pour cette succursale.
-Le rattachement au tableau de bord Food Hub, le passage vers Clover
-et l’alerte téléphonique se vérifient séparément avec un essai autorisé.
+Dans « Mes profils locaux », donnez un nom au restaurant ou à la succursale,
+choisissez DoorDash, Uber Eats ou Skip et cliquez sur « Ajouter et ouvrir ».
+Saisissez vos identifiants et terminez la vérification sur le site officiel.
+Pour rouvrir ce profil, sélectionnez-le, puis cliquez sur « Ouvrir le portail ».
+Répétez pour chaque compte. Chaque profil conserve sa propre session locale.
+Le rattachement d’un profil à la cuisine dans Food Hub est une étape distincte.
+
+Utilisez Google Chrome pour Uber Eats Orders. DoorDash et Skip peuvent aussi
+s’ouvrir dans Microsoft Edge. Pour Skip, le portail partenaire sert au compte.
+La cuisine reçoit les commandes dans l’application Skip Partner Live Orders.
+
+Pour confirmer le service en cuisine
+
+Vérifiez l’écran et sa cuisine sur le mur des tablettes de Food Hub. Lors
+d’un essai autorisé, suivez la même commande depuis la plateforme jusqu’à
+la tablette ou au ticket de la bonne cuisine. Pour la relève téléphonique,
+vérifiez la réception sur la ligne commune et la succursale annoncée.

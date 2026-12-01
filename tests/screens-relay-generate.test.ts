@@ -18,7 +18,7 @@ describe('validateScreens', () => {
     expect('errors' in r).toBe(false);
     expect(r.screens).toHaveLength(4);
     expect(r.screens[3]).toMatchObject({ mode: 'android', package: 'com.dd.ddmerchant', startUrl: null });
-    expect(r.screens[0]).toMatchObject({ mode: 'web', startUrl: 'https://merchants.ubereats.com/manager/orders' });
+    expect(r.screens[0]).toMatchObject({ mode: 'web', startUrl: 'https://merchants.ubereats.com/orders' });
   });
 
   it('refuses any entry that carries a user name, password, token or code', () => {
@@ -76,7 +76,7 @@ describe('buildCompose', () => {
     expect(text).toContain('${SCREENS_VIEW_PASSWORD}');
     expect(doc.services['uber-1-agent'].environment.SCREEN_ID).toBe('${SCREEN_ID_UBER_1}');
     expect(doc.services['doordash-2-agent'].environment.SCREEN_ID).toBe('${SCREEN_ID_DOORDASH_2}');
-    expect(doc.services['uber-1'].environment.CHROME_CLI).toBe('--remote-debugging-port=9222 https://merchants.ubereats.com/manager/orders');
+    expect(doc.services['uber-1'].environment.CHROME_CLI).toBe('--remote-debugging-port=9222 https://merchants.ubereats.com/orders');
   });
 
   it('puts Android screens in the "android" profile: Play Store image, KVM only (never privileged), named data volume, shared adb key', () => {

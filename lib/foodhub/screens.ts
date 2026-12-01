@@ -12,6 +12,7 @@
 // their text. It never clicks, accepts or reads orders: orders keep reaching Clover through the platform's own path.
 import crypto from 'node:crypto';
 import { z } from 'zod';
+import { currentPortalEntry, isWebOrderView, PORTAL_ENTRY } from '../../deploy/screens/agent/portals.mjs';
 import { logActivity, type Actor } from './activity';
 import { isProtectedDoorDashId } from './doordash/guard';
 import { FORBIDDEN_STORE_IDS } from './public-directory';
@@ -46,9 +47,7 @@ export interface ScreenCommand { kind: 'reload' | 'open'; url?: string; at: stri
 
 /** Each platform's merchant page a screen opens on (its sign-in page while signed out). Override per environment. */
 const DEFAULT_START: Record<ScreenPlatform, string | null> = {
-  doordash: 'https://order.doordash.com/',
-  ubereats: 'https://merchants.ubereats.com/manager/orders',
-  skip: 'https://restaurants.skipthedishes.com/',
+  ...PORTAL_ENTRY,
   other: null,
 };
 const START_ENV: Record<ScreenPlatform, string> = {
@@ -74,7 +73,7 @@ export function allowedScreenUrl(raw: string | null | undefined): boolean {
 
 export function screenStartUrl(platform: ScreenPlatform, env: Record<string, string | undefined> = process.env): string | null {
   const v = env[START_ENV[platform]]?.trim() || DEFAULT_START[platform];
-  return v && allowedScreenUrl(v) ? v : null;
+  return v && allowedScreenUrl(v) ? currentPortalEntry(platform, v) : null;
 }
 
 /** Numbered screens made by "Set up screens": ids s01, s02… so the relay host's list uses the same ids (no copying). */
@@ -113,6 +112,8 @@ export interface PlatformScreen {
   waitingSince?: string | null;
   /** An attached sign-in window exists, but the web agent cannot tell which merchant window is active. */
   foregroundUncertain?: boolean;
+  /** The relay sees a web portal, but cannot verify the merchant’s live order list. */
+  orderCountUncertain?: boolean;
   /** A previously positive count needs a new uninterrupted observation before it can trigger an alert. */
   waitingReadInterrupted?: boolean;
   /** The platform's own store ids this screen shows: one account often shows several stores. */
@@ -123,14 +124,21 @@ export interface PlatformScreen {
 const PLATFORM_BY_ORDER_APP = new Map<string, ScreenPlatform>([
   ['com.dd.ddmerchant', 'doordash'], ['com.uber.restaurants', 'ubereats'], ['ca.skipthedishes.dashboard', 'skip'],
 ]);
-const EMPTY_MERCHANT_SIGNAL = { pageTitle: null, pageHost: null, titleCount: null, waitingSince: null, waitingReadInterrupted: false, foregroundUncertain: false, app: null } as const;
+const EMPTY_MERCHANT_SIGNAL = { pageTitle: null, pageHost: null, titleCount: null, waitingSince: null, waitingReadInterrupted: false, foregroundUncertain: false, orderCountUncertain: false, app: null } as const;
 
-function omitForeignSignal(screen: PlatformScreen): PlatformScreen {
-  if (screen.platform === 'other') return screen;
+function verifiedScreenSignal(screen: PlatformScreen): PlatformScreen {
   const reported = screen.mode === 'android'
     ? PLATFORM_BY_ORDER_APP.get(screen.app ?? '')
     : platformFromHost(screen.pageHost?.replace(/\.$/, ''));
-  return reported && reported !== screen.platform ? { ...screen, ...EMPTY_MERCHANT_SIGNAL, state: 'blank' } : screen;
+  if (screen.platform !== 'other' && reported && reported !== screen.platform) {
+    return { ...screen, ...EMPTY_MERCHANT_SIGNAL, state: 'blank' };
+  }
+  // Previous releases saved the host but not the route. Wait for a fresh heartbeat to qualify an old web badge.
+  if (screen.mode !== 'android' && screen.state === 'ok' && screen.orderCountUncertain === undefined) {
+    return { ...screen, orderCountUncertain: true, titleCount: null, pageTitle: null, waitingSince: null,
+      waitingReadInterrupted: !!screen.titleCount || !!screen.waitingReadInterrupted };
+  }
+  return screen;
 }
 
 export type ScreenStatus = 'online' | 'login_required' | 'error' | 'offline' | 'never';
@@ -138,8 +146,8 @@ export type ScreenStatus = 'online' | 'login_required' | 'error' | 'offline' | '
 export function screenStatus(s: PlatformScreen, now = Date.now()): ScreenStatus {
   if (!s.lastSeenAt) return 'never';
   if (now - Date.parse(s.lastSeenAt) > SCREEN_OFFLINE_AFTER_MS) return 'offline';
-  // This legacy status describes relay reachability. Newer consoles also show the uncertain foreground separately.
-  if (s.foregroundUncertain) return 'online';
+  // Reachability is independent of whether the relay can confirm the current order list.
+  if (s.foregroundUncertain || s.orderCountUncertain) return 'online';
   if (s.state === 'login') return 'login_required';
   if (s.state === 'crashed' || s.state === 'blank') return 'error';
   return 'online';
@@ -176,13 +184,13 @@ export function viewHosts(env: Record<string, string | undefined> = process.env)
 }
 
 export async function listScreens(): Promise<PlatformScreen[]> {
-  return (await getRepo().listDocs<PlatformScreen>(SCREENS, { limit: 200 })).map((d) => omitForeignSignal(d.data))
+  return (await getRepo().listDocs<PlatformScreen>(SCREENS, { limit: 200 })).map((d) => verifiedScreenSignal(d.data))
     .sort((a, b) => (a.locationCode + a.platform + a.name).localeCompare(b.locationCode + b.platform + b.name));
 }
 
 export async function getScreen(id: string): Promise<PlatformScreen | null> {
   const screen = (await getRepo().getDoc<PlatformScreen>(SCREENS, id))?.data;
-  return screen ? omitForeignSignal(screen) : null;
+  return screen ? verifiedScreenSignal(screen) : null;
 }
 
 async function save(s: PlatformScreen) {
@@ -350,6 +358,7 @@ const reportSchema = z.object({
   id: z.string().min(1).max(64),
   state: z.enum(SCREEN_STATES),
   foregroundUncertain: z.boolean().optional(),
+  orderCountUncertain: z.boolean().optional(),
   title: z.string().max(500).optional().nullable(),
   url: z.string().max(2000).optional().nullable(),
   autoReloads: z.number().int().min(0).max(1_000_000).optional().nullable(),
@@ -394,30 +403,35 @@ export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<
     if (!s) { unknown.push(r.id); continue; }
     const mode: ScreenMode = r.mode ?? 'web';
     const foregroundUncertain = mode === 'web' && r.foregroundUncertain === true;
-    const title = !foregroundUncertain && r.title ? r.title.slice(0, 120) : null;
+    // Some earlier reporting clients send an explicit count with neither title nor URL.
+    const explicitLegacyCount = r.url == null && r.title == null && r.waiting != null;
+    const orderCountUncertain = mode === 'web' && !foregroundUncertain && r.state === 'ok'
+      && (r.orderCountUncertain === true || (!explicitLegacyCount && !isWebOrderView(r.url, r.title)));
+    const webSignalUnknown = foregroundUncertain || orderCountUncertain;
+    const title = !webSignalUnknown && r.title ? r.title.slice(0, 120) : null;
     const wasLogin = s.state === 'login';
-    if (s.command?.kind === 'open' && allowedScreenUrl(s.command.url)) commands.push({ id: s.id, kind: 'open', url: s.command.url });
+    if (s.command?.kind === 'open' && allowedScreenUrl(s.command.url)) commands.push({ id: s.id, kind: 'open', url: currentPortalEntry(s.platform, s.command.url!) });
     else if (s.command?.kind === 'reload') commands.push({ id: s.id, kind: 'reload' });
-    const count = foregroundUncertain ? null : titleCount(title) ?? r.waiting ?? null;
+    const count = webSignalUnknown || (mode === 'web' && r.state !== 'ok') ? null : titleCount(title) ?? r.waiting ?? null;
     const gap = now.getTime() - Date.parse(s.lastSeenAt ?? '');
     const sameAndroidApp = mode === 'android' && s.mode === mode && r.state === 'ok' && s.state === 'ok'
       && (s.app ?? null) === (r.app ?? null) && gap >= 0 && gap <= SCREEN_OFFLINE_AFTER_MS;
     const previousCount = s.titleCount ?? 0;
     const sameWebScreen = mode === 'web' && s.mode !== 'android' && gap >= 0 && gap <= SCREEN_OFFLINE_AFTER_MS
       && (foregroundUncertain || r.state === 'ok');
-    const unreadable = foregroundUncertain || (mode === 'android' && r.waiting === null);
+    const unreadable = webSignalUnknown || (mode === 'android' && r.waiting === null);
     const waitingReadInterrupted = (sameWebScreen || sameAndroidApp) && (unreadable
       ? previousCount > 0 || s.waitingReadInterrupted === true
       : !!count && count >= previousCount && s.waitingReadInterrupted === true);
     const previous = mode === 'android' && !sameAndroidApp ? EMPTY_MERCHANT_SIGNAL : s;
     const lastWebState = s.mode === 'android' ? null : s.state;
-    const next = await save(omitForeignSignal({
-      ...s, lastSeenAt: now.toISOString(), state: foregroundUncertain ? lastWebState : r.state,
-      foregroundUncertain, pageTitle: title, pageHost: hostOf(r.url), titleCount: count,
+    const next = await save(verifiedScreenSignal({
+      ...s, lastSeenAt: now.toISOString(), state: webSignalUnknown ? lastWebState : r.state,
+      foregroundUncertain, orderCountUncertain, pageTitle: title, pageHost: hostOf(r.url), titleCount: count,
       waitingSince: nextWaitingSince(previous, count, now), waitingReadInterrupted, mode, app: mode === 'android' ? r.app ?? null : null,
       autoReloads: r.autoReloads ?? s.autoReloads ?? null, agentVersion: hb.version ?? s.agentVersion ?? null, command: null,
     }));
-    if (!next.foregroundUncertain && next.state === 'login' && !wasLogin) {
+    if (!webSignalUnknown && next.state === 'login' && !wasLogin) {
       await logActivity({ actor: 'Screen relay', source: 'automation', kind: 'device', action: 'screen_signed_out', status: 'failed', locationCode: s.locationCode, summary: `Platform screen "${s.name}" asks to sign in again` });
     }
   }

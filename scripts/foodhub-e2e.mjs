@@ -1539,7 +1539,7 @@ try {
     check('relay heartbeat refuses a wrong token', (await agent([{ id: 's01', state: 'blank' }], 'wrong-token-wrong-token-wrong')).status === 401);
     const first = await agent([{ id: 's01', state: 'blank' }, { id: 's03', state: 'blank' }, { id: 's04', state: 'blank' }, { id: 's99', state: 'ok' }]);
     const cmd = (id) => first.json?.commands?.find((c) => c.id === id);
-    check('each new screen is sent to its platform\'s sign-in page once', cmd('s01')?.kind === 'open' && cmd('s01').url === 'https://order.doordash.com/' && cmd('s03')?.url === 'https://merchants.ubereats.com/manager/orders' && cmd('s04')?.url === 'https://restaurants.skipthedishes.com/' && first.json?.unknown?.includes('s99'), first.text.slice(0, 300));
+    check('each new screen is sent to its platform\'s sign-in page once', cmd('s01')?.kind === 'open' && cmd('s01').url === 'https://merchant-portal.doordash.com/' && cmd('s03')?.url === 'https://merchants.ubereats.com/orders' && cmd('s04')?.url === 'https://restaurants.skipthedishes.com/' && first.json?.unknown?.includes('s99'), first.text.slice(0, 300));
     check('the command is handed over once', ((await agent([{ id: 's01', state: 'login' }])).json?.commands ?? []).length === 0);
     const sw = await call('PATCH', '/api/foodhub/screens/s02', { body: { platform: 'skip' } });
     const after = await agent([{ id: 's02', state: 'ok', title: '(2) Orders' }]);

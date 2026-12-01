@@ -11,6 +11,7 @@
 import { callConfigured, smsConfigured, aiConfigured } from './notify';
 import { emailConfigured, emailProvider } from './notify/email';
 import { MIN_AGENT_TOKEN, screenStatus, type PlatformScreen } from './screens';
+import { orderViewInstruction, webScreenIssue } from './screens-reading';
 import { tgtgEmailReadiness, type MailboxStatus } from './tgtg-email/settings';
 import type { Role } from './types';
 
@@ -80,13 +81,25 @@ function screensRow(screens: PlatformScreen[], now: number): ServiceHealth {
     return { key: 'screens', status: 'warn', detail: `The relay token is too short (${MIN_AGENT_TOKEN}+ characters): the relay host is refused.`, detailFr: `Le jeton du relais est trop court (${MIN_AGENT_TOKEN} caractères ou plus) : le serveur relais est refusé.`, missing: ['FOODHUB_SCREENS_AGENT_TOKEN'] };
   }
   if (!screens.length) return { key: 'screens', status: 'warn', detail: 'Relay ready: no platform screen added yet.', detailFr: 'Relais prêt : aucun écran de plateforme ajouté.', missing: [] };
-  const st = screens.map((s) => screenStatus(s, now));
-  const up = screens.filter((screen, index) => st[index] === 'online' && !screen.foregroundUncertain).length;
-  const silent = st.filter((s) => s === 'offline' || s === 'never').length;
+  const states = screens.map((screen) => {
+    const status = screenStatus(screen, now);
+    return webScreenIssue(screen, status) ?? status;
+  });
+  const up = states.filter((s) => s === 'online').length;
+  const silent = states.filter((s) => s === 'offline' || s === 'never').length;
   if (up === screens.length) return { key: 'screens', status: 'ok', detail: `${up} screen(s) reporting in.`, detailFr: `${up} écran(s) au rapport.`, missing: [] };
   if (silent === screens.length) return { key: 'screens', status: 'warn', detail: 'No heartbeat from the relay host.', detailFr: 'Aucune nouvelle du serveur relais.', missing: [] };
   const look = screens.length - up;
-  return { key: 'screens', status: 'warn', detail: `${up} of ${screens.length} screen(s) fine; ${look} need a look (sign-in, error or silent).`, detailFr: `${up} écran(s) sur ${screens.length} en ordre ; ${look} à vérifier (connexion, erreur ou silence).`, missing: [] };
+  const detail = [`${look} of ${screens.length} screens need attention.`];
+  const detailFr = [`${look} écran(s) sur ${screens.length} à vérifier.`];
+  if (states.includes('window_uncertain')) {
+    detail.push('Check the active window on the PC.');
+    detailFr.push('Vérifiez la fenêtre active sur le PC.');
+  }
+  const orderViews = screens.filter((_, index) => states[index] === 'orders_unverified');
+  detail.push(...new Set(orderViews.map((screen) => orderViewInstruction(screen.platform, (_fr, en) => en))));
+  detailFr.push(...new Set(orderViews.map((screen) => orderViewInstruction(screen.platform, (fr) => fr))));
+  return { key: 'screens', status: 'warn', detail: detail.join(' '), detailFr: detailFr.join(' '), missing: [] };
 }
 
 function tgtgRow(inputs: ServiceInputs, now: number): ServiceHealth {

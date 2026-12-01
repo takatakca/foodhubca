@@ -7,14 +7,16 @@
 import { chromium } from 'playwright-core';
 import { allowedUrl, commandsFor, matchScreenPage } from './commands.mjs';
 
+import { currentPortalEntry, isWebOrderView } from './portals.mjs';
+
 const env = (k, d = '') => (process.env[k] ?? d).trim();
 const FOODHUB_URL = env('FOODHUB_URL').replace(/\/+$/, '');
 const TOKEN = env('FOODHUB_SCREENS_AGENT_TOKEN');
 const SCREEN_ID = env('SCREEN_ID');
-const START_URL = env('SCREEN_START_URL');
+const START_URL = currentPortalEntry(null, env('SCREEN_START_URL'));
 const CDP_URL = env('CDP_URL', 'http://127.0.0.1:9222');
 const EVERY_MS = Math.max(10, Number(env('HEARTBEAT_SECONDS', '20')) || 20) * 1000;
-const VERSION = 'agent-1.1.0';
+const VERSION = 'agent-1.2.0';
 
 if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN or SCREEN_ID.');
@@ -101,7 +103,11 @@ async function inspect() {
     // If it navigated while getting the title, recheck on the next heartbeat.
     if (observed.tab.isClosed() || observed.url !== observed.tab.url()) return { p: null, state: 'blank', url: null, title: null };
     const address = new URL(observed.url);
-    return { p: root.tab, state: observed.state, url: address.origin + address.pathname, title, foregroundUncertain: match.ambiguous };
+    // Older hubs read any bracketed title as a waiting-order count. Do not send that badge on an unverified view.
+    const orderCountUncertain = observed.state === 'ok' && !isWebOrderView(observed.url, title);
+    const reportedTitle = observed.state === 'login' || orderCountUncertain ? title?.replace(/^(?:\s*\(\d{1,3}\+?\)\s*)+/, '') ?? null : title;
+    return { p: root.tab, state: observed.state, url: address.origin + address.pathname, title: reportedTitle,
+      foregroundUncertain: match.ambiguous, orderCountUncertain: orderCountUncertain || undefined };
   } catch (e) {
     return { p, state: 'crashed', url: null, title: null, error: e instanceof Error ? e.message : String(e) };
   }
@@ -136,7 +142,7 @@ async function report() {
     const res = await fetch(`${FOODHUB_URL}/api/foodhub/screens/heartbeat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
-      body: JSON.stringify({ version: VERSION, screens: [{ id: SCREEN_ID, state: r.state, title: r.title, url: r.url, autoReloads, foregroundUncertain: r.foregroundUncertain }] }),
+      body: JSON.stringify({ version: VERSION, screens: [{ id: SCREEN_ID, state: r.state, title: r.title, url: r.url, autoReloads, foregroundUncertain: r.foregroundUncertain, orderCountUncertain: r.orderCountUncertain }] }),
       signal: AbortSignal.timeout(10_000),
     });
     const body = await res.json().catch(() => ({}));

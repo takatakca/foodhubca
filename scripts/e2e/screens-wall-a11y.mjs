@@ -6,8 +6,8 @@ const KITCHENS = [
   { code: 'A11Y_WALL_B', name: 'Fixture Kitchen B' },
 ];
 const COPY = {
-  fr: { grid: '16 écrans', tabs: 'Un grand écran, les autres en onglets', online: 'Relais en ligne', login: 'Connexion requise', error: 'Erreur signalée', never: 'En attente du relais', kitchen: 'Cuisine configurée' },
-  en: { grid: '16 screens', tabs: 'One big screen, the others as tabs', online: 'Relay online', login: 'Sign-in needed', error: 'Reported error', never: 'Waiting for relay', kitchen: 'Configured kitchen' },
+  fr: { grid: '16 écrans', tabs: 'Un grand écran, les autres en onglets', online: 'Relais en ligne', unknownOrders: 'Compteur indisponible. Ouvrez la vue des commandes sur le portail.', login: 'Connexion requise', error: 'Erreur signalée', never: 'En attente du relais', kitchen: 'Cuisine configurée' },
+  en: { grid: '16 screens', tabs: 'One big screen, the others as tabs', online: 'Relay online', unknownOrders: 'Order count unavailable. Open the orders view in the portal.', login: 'Sign-in needed', error: 'Reported error', never: 'Waiting for relay', kitchen: 'Configured kitchen' },
 };
 const slots = Array.from({ length: 16 }, (_, i) => `s${String(i + 1).padStart(2, '0')}`);
 const tileAt = (slot) => `section:has(iframe[src$="/${slot}/"])`;
@@ -39,8 +39,19 @@ export async function verifyScreensWallStatus({ call, newContext, appUrl, relayU
     assert.deepEqual(pulse.json?.unknown, []);
   }
 
+  // Feed each healthy tile an actual order-view observation. A generic portal badge stays unverified.
+  function observation(id) {
+    if (id === 's01') return { id, state: 'ok', url: 'https://merchant-portal.doordash.com/merchant/', title: '(9) Merchant portal' };
+    const slot = (Number(id.slice(1)) - 1) % 8;
+    if (slot < 3) return { id, state: 'ok', url: 'https://merchant-portal.doordash.com/merchant/orders/active', title: 'Active Orders' };
+    if (slot < 6) return { id, state: 'ok', url: 'https://merchants.ubereats.com/orders', title: 'Orders' };
+    return { id, state: 'ok', mode: 'android', app: 'ca.skipthedishes.dashboard', waiting: 0 };
+  }
+
   for (const [lang, copy] of Object.entries(COPY)) {
-    await report(slots.filter((id) => id !== 's15').map((id) => ({ id, state: id === 's16' ? 'login' : id === 's04' ? 'crashed' : 'ok' })));
+    await report(slots.filter((id) => id !== 's15').map((id) => (
+      id === 's16' ? { id, state: 'login' } : id === 's04' ? { id, state: 'crashed' } : observation(id)
+    )));
     const context = await newContext('owner', { viewport: { width: 1500, height: 950 } });
     try {
       await context.addCookies([{ name: 'fh_lang', value: lang, url: appUrl }]);
@@ -52,7 +63,7 @@ export async function verifyScreensWallStatus({ call, newContext, appUrl, relayU
       assert.equal(await page.locator(`iframe[src^="${relayUrl}/s"]`).count(), 16);
       const session = await context.newCDPSession(page);
       const descriptions = slots.map((id, i) => {
-        const status = id === 's16' ? copy.login : id === 's15' ? copy.never : id === 's04' ? copy.error : copy.online;
+        const status = id === 's01' ? copy.unknownOrders : id === 's16' ? copy.login : id === 's15' ? copy.never : id === 's04' ? copy.error : copy.online;
         return `${status}. ${copy.kitchen} (${KITCHENS[Math.floor(i / 8)].name})`;
       });
       for (const [i, id] of slots.entries()) {
@@ -72,7 +83,7 @@ export async function verifyScreensWallStatus({ call, newContext, appUrl, relayU
       await focusedTile.getByText(copy.login, { exact: true }).waitFor();
       assert.equal(await accessibleDescription(session, tileAt('s16')), descriptions[15]);
 
-      await report([{ id: 's16', state: 'ok' }]);
+      await report([observation('s16')]);
       await focusedTile.getByText(copy.online, { exact: true }).waitFor({ timeout: 20000 });
       const updated = `${copy.online}. ${copy.kitchen} (${KITCHENS[1].name})`;
       assert.equal(await accessibleDescription(session, tabAt(15)), updated);

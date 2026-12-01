@@ -9,7 +9,7 @@ import type { GoLiveFacts } from '@/lib/foodhub/go-live';
 import { PUBLIC_URL_PROBLEM_TEXT, type PublicUrlProblem } from '@/lib/foodhub/public-url';
 import type { PlatformScreen, ScreenStatus } from '@/lib/foodhub/screens';
 import type { RuleSetting } from '@/lib/foodhub/watch/types';
-import { unknownWebWindow } from '@/lib/ui/screens-ring';
+import { orderViewInstruction, webScreenIssue, type WebScreenReading } from '@/lib/foodhub/screens-reading';
 import { plainTitle, splitTech } from '../tech-text';
 
 export type Step = { key: string; state: 'done' | 'todo' | 'warn'; title: string; body: string; href: string; cta: string; group: string; optional?: boolean };
@@ -102,7 +102,7 @@ export function alertSteps(n: Notify, t: T): Step[] {
 }
 
 export type RelayGoLiveInput = {
-  relay: { agentConfigured: boolean; screens: (Pick<PlatformScreen, 'platform' | 'locationCode' | 'mode'> & { status: ScreenStatus; foregroundUncertain?: boolean })[] } | null;
+  relay: { agentConfigured: boolean; screens: (Pick<PlatformScreen, 'platform' | 'locationCode'> & WebScreenReading & { status: ScreenStatus })[] } | null;
   watch: {
     enabled: boolean;
     sharedPhoneConfigured: boolean;
@@ -123,7 +123,9 @@ function relayScreenStep(relay: RelayGoLiveInput['relay'], t: T): Step {
 
   const counts: Record<ScreenStatus, number> = { online: 0, never: 0, offline: 0, login_required: 0, error: 0 };
   for (const screen of relay.screens) counts[screen.status]++;
-  const uncertain = relay.screens.filter(unknownWebWindow).length;
+  const readings = relay.screens.map((screen) => webScreenIssue(screen, screen.status));
+  const uncertain = readings.filter((issue) => issue === 'window_uncertain').length;
+  const orderViews = relay.screens.filter((_, index) => readings[index] === 'orders_unverified');
   const total = relay.screens.length;
   const headline = t(`${counts.online} sur ${total} en ligne.`, `${counts.online} of ${total} online.`);
   const platforms = ([['ubereats', 'Uber Eats'], ['doordash', 'DoorDash'], ['skip', 'SkipTheDishes']] as const).flatMap(([key, label]) => {
@@ -131,6 +133,7 @@ function relayScreenStep(relay: RelayGoLiveInput['relay'], t: T): Step {
     return screens.length ? [`${label} ${screens.filter((screen) => screen.status === 'online').length}/${screens.length}`] : [];
   });
   const problems = [
+    ...new Set(orderViews.map((s) => orderViewInstruction(s.platform, t))),
     uncertain && (uncertain === 1
       ? t('Vérifiez la fenêtre active sur le PC.', 'Check the active window on the PC.')
       : t(`Vérifiez les fenêtres actives de ${uncertain} écrans sur le PC.`, `Check the active windows for ${uncertain} screens on the PC.`)),
@@ -140,7 +143,7 @@ function relayScreenStep(relay: RelayGoLiveInput['relay'], t: T): Step {
     counts.error && t(`${counts.error} en erreur`, `${counts.error} with an error`),
   ].filter(Boolean);
   const body = [headline, [...platforms, ...problems].join(' · ')].filter(Boolean).join(' ');
-  return { ...step, state: counts.online === total && !uncertain ? 'done' : 'warn', body };
+  return { ...step, state: problems.length ? 'warn' : 'done', body };
 }
 
 function relayCallStep({ relay, watch, kitchenPhoneLocations }: RelayGoLiveInput, t: T, locName: (code: string) => string): Step {

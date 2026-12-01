@@ -13,6 +13,8 @@ export interface DocFilter { since?: string; until?: string; keys?: string[]; li
 type StoreSnapshot = Pick<ChannelStore, 'channel' | 'channelStoreId' | 'locationCode' | 'updatedAt' | 'meta' | 'cloverMerchantId'>
   & Partial<Pick<ChannelStore, 'brandName'>>;
 
+export interface StoreRemovalSnapshot { store: ChannelStore; version: string }
+
 export interface FoodHubRepo {
   mode: 'supabase' | 'memory';
   insertOrderIfNew(order: NormalizedOrder & { locationCode?: string; createdAt?: string }): Promise<{ order: StoredOrder; isNew: boolean }>;
@@ -36,6 +38,8 @@ export interface FoodHubRepo {
   /** With a snapshot, update only if the stored identity, location and metadata still match. */
   updateStore(id: string, patch: Partial<ChannelStore>, expected?: StoreSnapshot): Promise<ChannelStore | null>;
   deleteStore(id: string): Promise<void>;
+  getStoreRemovalSnapshot(id: string): Promise<StoreRemovalSnapshot | null>;
+  deleteStoreIfUnchanged(expected: StoreRemovalSnapshot): Promise<boolean>;
   getMenu(brandName: string): Promise<MasterMenu | null>;
   saveMenu(menu: MasterMenu): Promise<MasterMenu>;
   listMenus(): Promise<MasterMenu[]>;
@@ -98,6 +102,8 @@ function findMemoryStore(channel: ChannelKey, channelStoreId: string) {
   }
   return null;
 }
+
+const memoryStoreVersions = new WeakMap<ChannelStore, string>();
 
 const memoryRepo: FoodHubRepo = {
   mode: 'memory',
@@ -172,6 +178,18 @@ const memoryRepo: FoodHubRepo = {
     return next;
   },
   async deleteStore(id) { memState().stores.delete(id); },
+  async getStoreRemovalSnapshot(id) {
+    const store = memState().stores.get(id);
+    if (!store) return null;
+    const version = memoryStoreVersions.get(store) ?? crypto.randomUUID();
+    memoryStoreVersions.set(store, version);
+    return { store: structuredClone(store), version };
+  },
+  async deleteStoreIfUnchanged({ store, version }) {
+    const rows = memState().stores;
+    const current = rows.get(store.id);
+    return !!current && memoryStoreVersions.get(current) === version && rows.delete(store.id);
+  },
   async getMenu(brandName) { return memState().menus.get(brandName) ?? null; },
   async saveMenu(menu) {
     const next = { ...menu, updatedAt: nowIso() };
@@ -476,6 +494,17 @@ function supabaseRepo(): FoodHubRepo {
       return data ? rowToStore(data) : null;
     },
     async deleteStore(id) { must(await db.from('fh_channel_stores').delete().eq('id', id)); },
+    async getStoreRemovalSnapshot(id) {
+      const row = must(await db.from('fh_channel_stores').select('*,xmin').eq('id', id).maybeSingle());
+      return row ? { store: rowToStore(row), version: String(row.xmin) } : null;
+    },
+    async deleteStoreIfUnchanged({ store, version }) {
+      // xmin distinguishes same-millisecond updates; updated_at bounds transaction ID reuse.
+      if (!/^\d+$/.test(version) || !store.updatedAt) return false;
+      const rows = must(await db.from('fh_channel_stores').delete().eq('id', store.id)
+        .eq('xmin', version).eq('updated_at', store.updatedAt).select('id'));
+      return rows?.length === 1;
+    },
     async getMenu(brandName) {
       const data = must(await db.from('fh_menus').select('*').eq('brand_name', brandName).maybeSingle());
       return data ? (data.menu as MasterMenu) : null;

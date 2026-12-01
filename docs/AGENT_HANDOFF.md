@@ -1,3 +1,13 @@
+## 1er décembre 2026 — Retrait d’une liaison dans Magasins → Branchements
+
+Un retrait porte sur la liaison affichée au moment du choix. Si un collègue modifie la succursale, la marque, la caisse Clover ou une protection pendant les six secondes d’annulation, la console conserve la liaison, recharge la liste et invite à revoir la fiche. Une actualisation du statut commercial permet de terminer le retrait prévu. Deux confirmations de la même suppression créent une seule entrée dans le journal.
+
+Sur la version précédente, une réaffectation entre le choix et le retrait donnait un succès HTTP et perdait la nouvelle cuisine. Le scénario corrigé et sept autres cas de retrait ont réussi avec des restaurants fictifs dans le dépôt mémoire. Le serveur vérifie aussi la révision PostgreSQL juste avant la suppression, sans migration de table. La recette en succursale et la réception des commandes restent suivies dans [la fiche de mise en service](https://github.com/takatakca/foodhubca/issues/46).
+
+En cas de repli, la nouvelle console échoue sur le serveur précédent si un retrait était en attente, car son chemin de retrait n’y existe pas. Rafraîchir la console après avoir remplacé les instances. Les anciens clients utilisant la route par identifiant sur le nouveau serveur bénéficient du contrôle entre la lecture du serveur et la suppression. Ils ne transmettent pas la version de la fiche qu’ils avaient affichée.
+
+— Codex · 2026-12-01
+
 ## Destination d’un magasin ajouté manuellement
 
 Dans Magasins → Branchements, « Ajouter un magasin » demande la plateforme, la marque et la cuisine. Le groupe « Destination des commandes » réunit la marque, la cuisine et la caisse Clover. Le numéro externe et les protections du menu se trouvent dans la section dépliable. Un ancien brouillon conserve le numéro de magasin et redemande la destination. Pour modifier une liaison existante, ouvrir sa ligne avec « Modifier ». Un conflit à la création garde le brouillon et la liaison en place. Les scénarios Chromium et API utilisent des magasins fictifs. La validation de la boutique dans son portail et du ticket dans la cuisine reste suivie sur [#46](https://github.com/takatakca/foodhubca/issues/46).

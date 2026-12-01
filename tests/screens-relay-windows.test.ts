@@ -12,6 +12,7 @@ import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { chromium, type BrowserContext } from 'playwright';
 // @ts-expect-error plain ESM relay module without types
 import { PLATFORMS } from '../deploy/screens/generate-lib.mjs';
 
@@ -449,8 +450,8 @@ describe('windows kit: restricted installed-screen evidence (native PowerShell)'
       expect(Date.parse(evidence.capturedAt)).toBeGreaterThanOrEqual(startedAt - 1000);
       expect(Date.parse(evidence.capturedAt)).toBeLessThanOrEqual(Date.now() + 1000);
       expect(evidence.screens).toEqual([
-        { id: uber.id, platform: 'uber', browserRunning: false, agentRunning: false, portOpen: true },
-        { id: door.id, platform: 'doordash', browserRunning: false, agentRunning: false, portOpen: expect.any(Boolean) },
+        { id: uber.id, installedPlatform: 'uber', observedPlatform: null, observedAt: null, browserRunning: false, agentRunning: false, portOpen: true },
+        { id: door.id, installedPlatform: 'doordash', observedPlatform: null, observedAt: null, browserRunning: false, agentRunning: false, portOpen: expect.any(Boolean) },
       ]);
       for (const privateValue of [uber.name, door.name, stale.name, stale.id, agentValue, logLine, 'fixture-owner.invalid', '127.0.0.1', 'local-fixture-list.json', 'local-fixture-settings.env', 'Installed Fixture']) {
         expect(captured.out).not.toContain(privateValue);
@@ -462,6 +463,61 @@ describe('windows kit: restricted installed-screen evidence (native PowerShell)'
       rmSync(root, { recursive: true, force: true });
     }
   }, 60_000);
+
+  itPs('observes the single merchant page of the exact installed browser using its own loopback listener', async () => {
+    const root = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'foodhub-evidence-merchant-'));
+    const target = path.join(root, 'Installed Fixture');
+    const manifest = path.join(root, 'fixture.json');
+    const screenId = 'fixture-pc-slot';
+    let context: BrowserContext | undefined;
+    try {
+      const allocation = createServer();
+      const port = await listenAtRelayPort(allocation);
+      await new Promise<void>((resolve) => allocation.close(() => resolve()));
+      writeJson(manifest, { screens: [{ id: screenId, platform: 'doordash', name: 'Fixture' }] });
+      const install = runScript('Install-Screens.ps1', ['-NoTask', '-SkipNpm', '-Root', target, '-ScreensFile', manifest,
+        '-EnvFile', path.join(root, 'absent.env'), '-PortBase', String(port)]);
+      expect(install.status, install.out).toBe(0);
+      const profile = path.join(target, screenId, 'profile');
+      context = await chromium.launchPersistentContext(profile, { channel: 'chrome', headless: true,
+        args: [`--remote-debugging-port=${port}`, '--host-resolver-rules=MAP * ~NOTFOUND'] });
+      // Fulfil every page request in the native browser locally. No provider account is contacted.
+      await context.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<title>Private fixture merchant</title>' }));
+      const [page] = context.pages();
+      await page.goto('https://merchants.ubereats.com/orders?fixture-field=private');
+      const capture = () => {
+        const result = captureEvidence(target);
+        expect(result.status, result.out).toBe(0);
+        for (const privateValue of ['Private fixture merchant', 'fixture-field', '.com', '127.0.0.1']) {
+          expect(result.out).not.toContain(privateValue);
+        }
+        return JSON.parse(result.out.trim());
+      };
+      const observed = capture();
+      expect(observed.screens).toMatchObject([{ id: screenId, installedPlatform: 'doordash', observedPlatform: 'ubereats',
+        browserRunning: true, portOpen: true }]);
+      expect(observed.screens[0]).not.toHaveProperty('platform');
+      expect(Date.parse(observed.screens[0].observedAt)).toBeLessThanOrEqual(Date.parse(observed.capturedAt));
+      const nearby = captureEvidenceWithCim(target, [{ ProcessId: 881002, Name: 'chrome.exe',
+        CommandLine: `chrome.exe "--user-data-dir=${profile}" --remote-debugging-port=${port}` }]);
+      expect(nearby.status, nearby.out).toBe(0);
+      expect(JSON.parse(nearby.out).screens[0]).toMatchObject({ browserRunning: true, portOpen: true,
+        observedPlatform: null, observedAt: null }); // Matching flags but another PID owns the listening port.
+      const second = await context.newPage();
+      await second.goto('https://merchant-portal.doordash.com/');
+      expect(capture().screens[0]).toMatchObject({ observedPlatform: null, observedAt: null });
+      await second.close();
+      await page.goto('https://merchants.ubereats.com/login');
+      expect(capture().screens[0]).toMatchObject({ observedPlatform: null, observedAt: null });
+      await page.goto('https://restaurants.skipthedishes.com/');
+      expect(capture().screens[0]).toMatchObject({ observedPlatform: 'skip' });
+      await page.goto('https://merchant-portal.doordash.com.example.test/internal');
+      expect(capture().screens[0]).toMatchObject({ observedPlatform: null, observedAt: null });
+    } finally {
+      await context?.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   itPs('correlates only this kit’s browser and agent and refuses ambiguous or incomplete process scans', () => {
     const root = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'foodhub-evidence-cim-'));

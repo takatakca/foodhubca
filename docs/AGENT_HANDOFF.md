@@ -1,3 +1,7 @@
+## 2026-12-01 — Rapprocher un écran réaffecté avec sa tablette
+
+La [procédure sur le PC](EXISTING_PC_RELAY.md#verify-the-16-observed-screen-and-tablet-pairs) indique comment comparer le portail observé au fournisseur courant de Food Hub. Un relevé ancien qui contient seulement la plateforme d’installation doit être repris sur le poste. Après un changement de cuisine ou de magasin, confirmer le restaurant puis observer de nouveau le créneau et la tablette. Les anciens relevés conservent leur date et leur attribution. Les essais utilisent des installations et des témoins fictifs. Les commandes et les appels réels sont toujours suivis dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
 ## 1er décembre 2026 — Retrait d’une liaison dans Magasins → Branchements
 
 Un retrait porte sur la liaison affichée au moment du choix. Si un collègue modifie la succursale, la marque, la caisse Clover ou une protection pendant les six secondes d’annulation, la console conserve la liaison, recharge la liste et invite à revoir la fiche. Une actualisation du statut commercial permet de terminer le retrait prévu. Deux confirmations de la même suppression créent une seule entrée dans le journal.

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { POST } from '../app/api/foodhub/stores/route';
+import { POST as createStore } from '../app/api/foodhub/stores/create/route';
+import { POST as upsertStore } from '../app/api/foodhub/stores/route';
 import { hashPassword } from '../lib/foodhub/auth';
 import { getRepo } from '../lib/foodhub/repo';
 import type { ChannelKey } from '../lib/foodhub/types';
@@ -14,9 +15,11 @@ function mapping(channel: ChannelKey = 'skip', locationCode = kitchen) {
     autoAccept: true, online: true, meta: {} };
 }
 
-function save(body: Record<string, unknown>, username = 'owner') {
+function save(body: Record<string, unknown>, username = 'owner', legacy = false) {
   const password = username === 'owner' ? ownerPassword : managerPassword;
-  return POST(new Request('http://hub.local/api/foodhub/stores', {
+  const route = legacy ? upsertStore : createStore;
+  const path = legacy ? '/api/foodhub/stores' : '/api/foodhub/stores/create';
+  return route(new Request('http://hub.local' + path, {
     method: 'POST',
     headers: {
       authorization: 'Basic ' + Buffer.from(`${username}:${password}`).toString('base64'),
@@ -45,7 +48,7 @@ afterEach(() => {
 describe('creating a store mapping from the new-mapping form', () => {
   it('creates the chosen platform and kitchen even when another platform uses the same ID', async () => {
     const other = await getRepo().upsertStore(mapping('doordash', otherKitchen));
-    const response = await save({ ...mapping(), createOnly: true, doNotTouch: true });
+    const response = await save({ ...mapping(), doNotTouch: true });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ store: {
       channel: 'skip', locationCode: kitchen, meta: { doNotTouch: true },
@@ -59,7 +62,7 @@ describe('creating a store mapping from the new-mapping form', () => {
       ...mapping(channel), online: false, cloverMerchantId: 'TESTMERCH0001',
       meta: { doNotTouch: true, menuLocked: true, menuLockedReason: 'private demo note' },
     });
-    const response = await save({ ...mapping(channel, otherKitchen), createOnly: true,
+    const response = await save({ ...mapping(channel, otherKitchen),
       doNotTouch: false, menuLocked: false, cloverMerchantId: 'TESTMERCH0002', autoAccept: false });
     expect(response.status).toBe(409);
     const body = await response.json();
@@ -74,7 +77,7 @@ describe('creating a store mapping from the new-mapping form', () => {
 
   it('retains exactly one kitchen assignment when two creations race', async () => {
     const locations = [kitchen, otherKitchen];
-    const responses = await Promise.all(locations.map(location => save({ ...mapping('skip', location), createOnly: true })));
+    const responses = await Promise.all(locations.map(location => save({ ...mapping('skip', location) })));
     expect(responses.map(r => r.status).sort()).toEqual([200, 409]);
     const winner = locations[responses.findIndex(r => r.status === 200)];
     expect(await getRepo().listStores()).toMatchObject([{ locationCode: winner }]);
@@ -91,7 +94,7 @@ describe('creating a store mapping from the new-mapping form', () => {
       return originalInsert(entry);
     });
     for (let attempt = 0; attempt < 2; attempt++) {
-      const response = await save({ ...mapping(), createOnly: true }, 'manager');
+      const response = await save({ ...mapping() }, 'manager');
       expect(response.status).toBe(403);
       const message = await response.text();
       expect(message).not.toContain(otherKitchen);
@@ -103,18 +106,18 @@ describe('creating a store mapping from the new-mapping form', () => {
 
   it('retains normal catalog and standing menu-lock checks for a new mapping', async () => {
     vi.stubEnv('FOODHUB_MENU_LOCKED_STORES', 'skip:synthetic-store');
-    expect((await save({ ...mapping(), createOnly: true, menuLocked: false })).status).toBe(409);
-    expect((await save({ ...mapping(), createOnly: true, locationCode: 'NOT_IN_CATALOG' })).status).toBe(400);
-    expect((await save({ ...mapping(), createOnly: true, channelStoreId: '   ' })).status).toBe(400);
+    expect((await save({ ...mapping(), menuLocked: false })).status).toBe(409);
+    expect((await save({ ...mapping(), locationCode: 'NOT_IN_CATALOG' })).status).toBe(400);
+    expect((await save({ ...mapping(), channelStoreId: '   ' })).status).toBe(400);
     expect(await getRepo().listStores()).toEqual([]);
     expect(await getRepo().listActivity()).toEqual([]);
   });
 
-  it('rejects an explicit row ID for a creation and preserves legacy saves without createOnly', async () => {
+  it('rejects an explicit row ID for a creation and preserves legacy saves by platform store ID', async () => {
     const original = await getRepo().upsertStore(mapping());
-    expect((await save({ ...mapping(), id: original.id, createOnly: true, autoAccept: false })).status).toBe(400);
+    expect((await save({ ...mapping(), id: original.id, autoAccept: false })).status).toBe(400);
     expect(await getRepo().getStore(original.id)).toEqual(original);
-    expect((await save({ ...mapping(), autoAccept: false })).status).toBe(200);
+    expect((await save({ ...mapping(), autoAccept: false }, 'owner', true)).status).toBe(200);
     expect(await getRepo().getStore(original.id)).toMatchObject({ autoAccept: false });
   });
 

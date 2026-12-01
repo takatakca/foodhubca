@@ -187,7 +187,7 @@ export function MappingView() {
     if (!k.brandName || !k.locationCode) { toast.warn(t('Choisissez la marque et la cuisine.', 'Pick the brand and the kitchen.')); return; }
     if (!(await checkPrice({ brandName: k.brandName, channel: k.channel }))) return;
     setBusy(`known-${k.storeId}`);
-    try { await api('/api/foodhub/stores', { method: 'POST', json: { channel: k.channel, channelStoreId: k.storeId, brandName: k.brandName, locationCode: k.locationCode, autoAccept: true } }); toast.success(t(`${k.name} relié`, `${k.name} linked`)); load(); }
+    try { await api('/api/foodhub/stores/create', { method: 'POST', json: { channel: k.channel, channelStoreId: k.storeId, brandName: k.brandName, locationCode: k.locationCode, autoAccept: true } }); toast.success(t(`${k.name} relié`, `${k.name} linked`)); load(); }
     catch (e) { if (!(e instanceof ApiError && e.status === 499)) toast.error(e instanceof Error ? e.message : String(e)); } finally { setBusy(''); }
   }
   /** "Tout relier": every row with a brand and a kitchen, one after the other (each brand's extra price is confirmed first). */
@@ -199,7 +199,7 @@ export function MappingView() {
     try {
       for (const k of ready) {
         if (!(await checkPrice({ brandName: k.brandName, channel: k.channel }))) continue;
-        try { await api('/api/foodhub/stores', { method: 'POST', json: { channel: k.channel, channelStoreId: k.storeId, brandName: k.brandName, locationCode: k.locationCode, autoAccept: true } }); ok++; }
+        try { await api('/api/foodhub/stores/create', { method: 'POST', json: { channel: k.channel, channelStoreId: k.storeId, brandName: k.brandName, locationCode: k.locationCode, autoAccept: true } }); ok++; }
         catch (e) { if (e instanceof ApiError && e.status === 499) break; toast.error(k.name, e instanceof Error ? e.message : String(e)); }
       }
       if (ok) toast.success(t(`${countFr(ok, 'magasin relié', 'magasins reliés')}`, `${countEn(ok, 'store')} linked`));
@@ -426,11 +426,11 @@ function StoreLinkForm({ draftId, initial, sourceLocation, lock, onClose, onSave
     if (!(await checkPrice({ brandName: form.brandName, channel: form.channel, merchantId: cloverMerchantId, storeId: form.id }))) return;
     setSaving(true);
     const payload = {
-      id: initial.id, createOnly: creating || undefined, channel: form.channel, channelStoreId: form.channelStoreId, brandName: form.brandName,
+      id: initial.id, channel: form.channel, channelStoreId: form.channelStoreId, brandName: form.brandName,
       locationCode: form.locationCode, cloverMerchantId, autoAccept: form.autoAccept, doNotTouch: form.doNotTouch,
       platformStoreId: form.platformStoreId, menuLocked: fixedLock ? undefined : form.menuLocked, menuLockedReason: form.menuLockedReason,
     };
-    try { await api('/api/foodhub/stores', { method: 'POST', json: payload }); draft.clear(); toast.success(t('Magasin branché', 'Store connected')); onSaved(); }
+    try { await api(creating ? '/api/foodhub/stores/create' : '/api/foodhub/stores', { method: 'POST', json: payload }); draft.clear(); toast.success(t('Magasin branché', 'Store connected')); onSaved(); }
     catch (e) { if (!(e instanceof ApiError && e.status === 499)) toast.error(e instanceof Error ? e.message : String(e)); } finally { setSaving(false); }
   }
 

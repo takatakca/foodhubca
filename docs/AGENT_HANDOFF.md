@@ -1,5 +1,13 @@
 ## Comptes restaurants sur le PC Windows
 
+## 1er décembre 2026 — Changer la cuisine pendant qu’un relais envoie son état
+
+Un écran déplacé vers une autre cuisine ou une autre plateforme conserve sa nouvelle affectation lorsqu’un rapport du relais était déjà en cours. Une instruction d’ouverture destinée au nouveau fournisseur attend le prochain rapport. Deux rapports simultanés se partagent une seule instruction de recharge. Si le gérant retire l’écran, un rapport déjà parti laisse la fiche supprimée. Le serveur peut attribuer une instruction même si sa réponse au relais se perd. Au redémarrage, le relais retrouve le portail ouvert grâce à l’affectation officielle. La recharge ponctuelle n’a pas d’accusé d’exécution du navigateur. Vérifier la fenêtre du relais avant de redemander cette recharge.
+
+Le test local a utilisé deux processus et PostgreSQL 17 avec des écrans fictifs. Il a reproduit ces quatre cas avant le correctif, puis les a rejoués avec succès. Le serveur lit aussi les anciennes fiches. Aucune migration de données n’est nécessaire. En cas de repli, suspendre les modifications d’affectation le temps de remplacer les instances du serveur. L’ancien serveur peut écraser une modification concurrente. Le suivi de la réception en cuisine et des appels sur la ligne commune reste dans [la fiche de mise en service](https://github.com/takatakca/foodhubca/issues/46).
+
+— Codex · 2026-12-01
+
 ## 1er décembre 2026 — Retrouver le portail après une réaffectation
 
 Lorsqu’un écran passe de DoorDash à Uber Eats, le relais Web demande à Food Hub la plateforme affectée avant son premier signal. Après un redémarrage de l’agent, il retrouve le portail déjà ouvert dans le profil de cet écran. Si deux fenêtres marchandes de la même plateforme sont candidates, le mur demande une vérification sur le PC. Fermer la fenêtre étrangère permet de reprendre la lecture de l’autre. Si la fenêtre attendue est absente, utiliser **Page de connexion** depuis l’écran concerné, puis vérifier le restaurant et son adresse dans le portail.

@@ -247,13 +247,18 @@ describe('retrieving a relay screen assignment', () => {
 
     const report = { id: s.id, state: 'login' as const };
     const read = vi.spyOn(repo, 'getDoc');
+    const snapshot = vi.spyOn(repo, 'getDocSnapshot');
     try {
       expect(await recordHeartbeat({ assignmentFor: s.id, screens: [report] })).toEqual({
         assignment: { id: s.id, platform: 'ubereats', origin: 'https://merchants.ubereats.com' },
         commands: [{ id: s.id, kind: 'reload' }], unknown: [],
       });
-      expect(read.mock.calls.filter(([collection]) => collection === SCREENS)).toHaveLength(1);
-    } finally { read.mockRestore(); }
+      expect(snapshot.mock.calls).toEqual([[SCREENS, s.id]]);
+      expect(read.mock.calls.filter(([collection]) => collection === SCREENS)).toHaveLength(0);
+    } finally {
+      read.mockRestore();
+      snapshot.mockRestore();
+    }
     expect(await recordHeartbeat({ screens: [report] })).toEqual({ commands: [], unknown: [] });
   });
 

@@ -193,9 +193,26 @@ export async function getScreen(id: string): Promise<PlatformScreen | null> {
   return screen ? verifiedScreenSignal(screen) : null;
 }
 
-async function save(s: PlatformScreen) {
-  await getRepo().putDocs<PlatformScreen>(SCREENS, [{ id: s.id, key: s.locationCode, at: s.createdAt, data: s }]);
-  return s;
+type ScreenScope = (locationCode: string) => boolean;
+
+function screenDocument(s: PlatformScreen) {
+  return { id: s.id, key: s.locationCode, at: s.createdAt, data: s };
+}
+
+class ScreenWriteConflict extends Error {}
+
+async function changeScreen(id: string, edit: (s: PlatformScreen) => PlatformScreen | { error: string } | null) {
+  const repo = getRepo();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const snapshot = await repo.getDocSnapshot<PlatformScreen>(SCREENS, id);
+    if (!snapshot) return null;
+    const previous = verifiedScreenSignal(snapshot.doc.data);
+    const screen = edit(previous);
+    if (!screen || 'error' in screen) return screen;
+    if (screen === previous) return { previous, screen, changed: false };
+    if (await repo.replaceDocIfVersion(SCREENS, screenDocument(screen), snapshot.version)) return { previous, screen, changed: true };
+  }
+  throw new ScreenWriteConflict('Platform screen changed while saving. Try again.');
 }
 
 const cleanName = (v: unknown, platform: ScreenPlatform) => String(v ?? '').trim().slice(0, 60) || SCREEN_PLATFORM_LABEL[platform];
@@ -226,62 +243,69 @@ export async function addScreen(input: { name?: unknown; platform?: unknown; loc
     id: crypto.randomUUID(), name: cleanName(input.name, platform), platform, locationCode: input.locationCode, viewUrl: url.url,
     createdBy: actor.name, createdAt: new Date().toISOString(), lastSeenAt: null, state: null, storeIds: stores.ids,
   };
-  await save(screen);
+  if (!(await getRepo().insertDocIfNew(SCREENS, screenDocument(screen)))) throw new Error('Platform screen already exists.');
   await logActivity({ actor: actor.name, source: actor.source, kind: 'device', action: 'screen_added', status: 'success', locationCode: screen.locationCode, summary: `Platform screen "${screen.name}" (${SCREEN_PLATFORM_LABEL[platform]}) added` });
   return screen;
 }
 
-export async function updateScreen(id: string, patch: { name?: unknown; platform?: unknown; locationCode?: string; viewUrl?: unknown; storeIds?: unknown }, actor: Actor): Promise<PlatformScreen | { error: string } | null> {
-  const s = await getScreen(id);
-  if (!s) return null;
-  const next = { ...s };
-  if (patch.platform !== undefined) {
-    const p = asPlatform(patch.platform);
-    if (!p) return { error: 'Choisissez la plateforme. / Choose the platform.' };
-    if (p !== s.platform) {
-      // Only a heartbeat after the switch can establish readiness for the new channel.
-      const url = screenStartUrl(p);
-      Object.assign(next, EMPTY_MERCHANT_SIGNAL);
-      next.platform = p;
-      next.state = next.lastSeenAt ? 'blank' : null;
-      next.command = url ? { kind: 'open', url, at: new Date().toISOString(), by: actor.name } : null;
+export async function updateScreen(id: string, patch: { name?: unknown; platform?: unknown; locationCode?: string; viewUrl?: unknown; storeIds?: unknown }, actor: Actor, inScope?: ScreenScope): Promise<PlatformScreen | { error: string } | null> {
+  const result = await changeScreen(id, (s) => {
+    if (inScope && !inScope(s.locationCode)) return null;
+    const next = { ...s };
+    if (patch.platform !== undefined) {
+      const p = asPlatform(patch.platform);
+      if (!p) return { error: 'Choisissez la plateforme. / Choose the platform.' };
+      if (p !== s.platform) {
+        // Only a heartbeat after the switch can establish readiness for the new channel.
+        const url = screenStartUrl(p);
+        Object.assign(next, EMPTY_MERCHANT_SIGNAL);
+        next.platform = p;
+        next.state = next.lastSeenAt ? 'blank' : null;
+        next.command = url ? { kind: 'open', url, at: new Date().toISOString(), by: actor.name } : null;
+      }
     }
-  }
-  if (patch.name !== undefined) next.name = cleanName(patch.name, next.platform);
-  if (patch.locationCode) next.locationCode = patch.locationCode;
-  if (patch.viewUrl !== undefined) {
-    const url = checkViewUrl(patch.viewUrl);
-    if ('error' in url) return url;
-    next.viewUrl = url.url;
-  }
-  if (patch.storeIds !== undefined) {
-    const stores = cleanStoreIds(patch.storeIds);
-    if ('error' in stores) return stores;
-    next.storeIds = stores.ids;
-  }
-  await save(next);
-  await logActivity({ actor: actor.name, source: actor.source, kind: 'device', action: 'screen_updated', status: 'success', locationCode: next.locationCode, summary: `Platform screen "${next.name}" updated` });
-  return next;
+    if (patch.name !== undefined) next.name = cleanName(patch.name, next.platform);
+    if (patch.locationCode) next.locationCode = patch.locationCode;
+    if (patch.viewUrl !== undefined) {
+      const url = checkViewUrl(patch.viewUrl);
+      if ('error' in url) return url;
+      next.viewUrl = url.url;
+    }
+    if (patch.storeIds !== undefined) {
+      const stores = cleanStoreIds(patch.storeIds);
+      if ('error' in stores) return stores;
+      next.storeIds = stores.ids;
+    }
+    return next;
+  });
+  if (!result || 'error' in result) return result;
+  const { screen } = result;
+  await logActivity({ actor: actor.name, source: actor.source, kind: 'device', action: 'screen_updated', status: 'success', locationCode: screen.locationCode, summary: `Platform screen "${screen.name}" updated` });
+  return screen;
 }
 
-export async function removeScreen(id: string, actor: Actor): Promise<boolean> {
-  const s = await getScreen(id);
-  if (!s) return false;
-  await getRepo().deleteDocs(SCREENS, [id]);
+export async function removeScreen(id: string, actor: Actor, inScope?: ScreenScope): Promise<boolean> {
+  const repo = getRepo();
+  const snapshot = await repo.getDocSnapshot<PlatformScreen>(SCREENS, id);
+  if (!snapshot || (inScope && !inScope(snapshot.doc.data.locationCode))) return false;
+  if (!(await repo.deleteDocIfVersion(SCREENS, id, snapshot.version))) return false;
+  const s = snapshot.doc.data;
   await logActivity({ actor: actor.name, source: actor.source, kind: 'device', action: 'screen_removed', status: 'success', locationCode: s.locationCode, summary: `Platform screen "${s.name}" removed` });
   return true;
 }
 
 /** "Go to the sign-in page" from the console: the agent opens the platform's start page on its next heartbeat. */
-export async function requestOpen(id: string, actor: Actor): Promise<PlatformScreen | { error: string } | null> {
-  const s = await getScreen(id);
-  if (!s) return null;
-  const url = screenStartUrl(s.platform);
-  if (!url) return { error: 'Aucune page de départ pour cette plateforme. / No start page for this platform.' };
-  const next = { ...s, command: { kind: 'open' as const, url, at: new Date().toISOString(), by: actor.name } };
-  await save(next);
-  await logActivity({ actor: actor.name, source: actor.source, kind: 'device', action: 'screen_open', status: 'queued', locationCode: s.locationCode, summary: `Start page asked for platform screen "${s.name}"` });
-  return next;
+export async function requestOpen(id: string, actor: Actor, inScope?: ScreenScope): Promise<PlatformScreen | { error: string } | null> {
+  const result = await changeScreen(id, (s) => {
+    if (inScope && !inScope(s.locationCode)) return null;
+    const url = screenStartUrl(s.platform);
+    if (!url) return { error: 'Aucune page de départ pour cette plateforme. / No start page for this platform.' };
+    return { ...s, command: { kind: 'open', url, at: new Date().toISOString(), by: actor.name } };
+  });
+  if (!result || 'error' in result) return result;
+  const { screen } = result;
+  await logActivity({ actor: actor.name, source: actor.source, kind: 'device', action: 'screen_open', status: 'queued', locationCode: screen.locationCode, summary: `Start page asked for platform screen "${screen.name}"` });
+  return screen;
 }
 
 export type SetupCounts = Partial<Record<Exclude<ScreenPlatform, 'other'>, number>>;
@@ -316,14 +340,15 @@ export async function setupScreens(input: { baseUrl?: unknown; locationCode: str
     const id = slotId(start + i);
     const platform = plan[i];
     if (await getScreen(id)) { kept.push(id); continue; }
-    perPlatform[platform] = (perPlatform[platform] ?? 0) + 1;
+    const number = (perPlatform[platform] ?? 0) + 1;
     const url = screenStartUrl(platform);
     const screen: PlatformScreen = {
-      id, name: `${SCREEN_PLATFORM_LABEL[platform]} ${perPlatform[platform]}`, platform, locationCode: input.locationCode, viewUrl: new URL(`${id}/`, root).toString(),
+      id, name: `${SCREEN_PLATFORM_LABEL[platform]} ${number}`, platform, locationCode: input.locationCode, viewUrl: new URL(`${id}/`, root).toString(),
       createdBy: actor.name, createdAt: now, lastSeenAt: null, state: null, storeIds: [],
       command: url ? { kind: 'open', url, at: now, by: actor.name } : null,
     };
-    await save(screen);
+    if (!(await getRepo().insertDocIfNew(SCREENS, screenDocument(screen)))) { kept.push(id); continue; }
+    perPlatform[platform] = number;
     created.push(screen);
   }
   if (created.length) await logActivity({ actor: actor.name, source: actor.source, kind: 'device', action: 'screens_setup', status: 'success', locationCode: input.locationCode, summary: `${created.length} platform screen(s) set up (${created.map((x) => x.id).join(', ')})` });
@@ -331,13 +356,15 @@ export async function setupScreens(input: { baseUrl?: unknown; locationCode: str
 }
 
 /** "Reload" from the console: the agent picks it up on its next heartbeat (≤ 20 s). */
-export async function requestReload(id: string, actor: Actor): Promise<PlatformScreen | null> {
-  const s = await getScreen(id);
-  if (!s) return null;
-  const next = { ...s, command: { kind: 'reload' as const, at: new Date().toISOString(), by: actor.name } };
-  await save(next);
-  await logActivity({ actor: actor.name, source: actor.source, kind: 'device', action: 'screen_reload', status: 'queued', locationCode: s.locationCode, summary: `Reload asked for platform screen "${s.name}"` });
-  return next;
+export async function requestReload(id: string, actor: Actor, inScope?: ScreenScope): Promise<PlatformScreen | null> {
+  const result = await changeScreen(id, (s) => {
+    if (inScope && !inScope(s.locationCode)) return null;
+    return { ...s, command: { kind: 'reload', at: new Date().toISOString(), by: actor.name } };
+  });
+  if (!result || 'error' in result) return null;
+  const { screen } = result;
+  await logActivity({ actor: actor.name, source: actor.source, kind: 'device', action: 'screen_reload', status: 'queued', locationCode: screen.locationCode, summary: `Reload asked for platform screen "${screen.name}"` });
+  return screen;
 }
 
 // ---- Relay agent (deploy/screens/agent.mjs) ----
@@ -407,16 +434,22 @@ function screenAssignment(screen: PlatformScreen | null): AgentAssignment | null
   return { id: screen.id, platform: screen.platform, origin: matches ? url.origin : null };
 }
 
+function sameScreenBinding(a: PlatformScreen, b: PlatformScreen): boolean {
+  return a.createdAt === b.createdAt && a.locationCode === b.locationCode && a.platform === b.platform && a.viewUrl === b.viewUrl
+    && JSON.stringify(a.storeIds ?? []) === JSON.stringify(b.storeIds ?? []);
+}
+
 export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<{
-  commands: AgentCommand[]; unknown: string[]; assignment?: AgentAssignment | null;
+  commands: AgentCommand[]; unknown: string[]; assignment?: AgentAssignment | null; partial?: true;
 }> {
   const commands: AgentCommand[] = [];
   const unknown: string[] = [];
-  let assignedScreen: PlatformScreen | null | undefined;
+  let assignment: AgentAssignment | null | undefined;
+  let assignmentReported = false;
+  const result = () => ({ commands, unknown, ...(assignment === undefined ? {} : { assignment }) });
   for (const r of hb.screens) {
-    const s = await getScreen(r.id);
-    if (r.id === hb.assignmentFor) assignedScreen = s;
-    if (!s) { unknown.push(r.id); continue; }
+    const requested = r.id === hb.assignmentFor;
+    if (requested) assignmentReported = true;
     const mode: ScreenMode = r.mode ?? 'web';
     const foregroundUncertain = mode === 'web' && r.foregroundUncertain === true;
     // Some earlier reporting clients send an explicit count with neither title nor URL.
@@ -425,38 +458,63 @@ export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<
       && (r.orderCountUncertain === true || (!explicitLegacyCount && !isWebOrderView(r.url, r.title)));
     const webSignalUnknown = foregroundUncertain || orderCountUncertain;
     const title = !webSignalUnknown && r.title ? r.title.slice(0, 120) : null;
-    const wasLogin = s.state === 'login';
-    if (s.command?.kind === 'open' && allowedScreenUrl(s.command.url)) commands.push({ id: s.id, kind: 'open', url: currentPortalEntry(s.platform, s.command.url!) });
-    else if (s.command?.kind === 'reload') commands.push({ id: s.id, kind: 'reload' });
     const count = webSignalUnknown || (mode === 'web' && r.state !== 'ok') ? null : titleCount(title) ?? r.waiting ?? null;
-    const gap = now.getTime() - Date.parse(s.lastSeenAt ?? '');
-    const sameAndroidApp = mode === 'android' && s.mode === mode && r.state === 'ok' && s.state === 'ok'
-      && (s.app ?? null) === (r.app ?? null) && gap >= 0 && gap <= SCREEN_OFFLINE_AFTER_MS;
-    const previousCount = s.titleCount ?? 0;
-    const sameWebScreen = mode === 'web' && s.mode !== 'android' && gap >= 0 && gap <= SCREEN_OFFLINE_AFTER_MS
-      && (foregroundUncertain || r.state === 'ok');
-    const unreadable = webSignalUnknown || (mode === 'android' && r.waiting === null);
-    const waitingReadInterrupted = (sameWebScreen || sameAndroidApp) && (unreadable
-      ? previousCount > 0 || s.waitingReadInterrupted === true
-      : !!count && count >= previousCount && s.waitingReadInterrupted === true);
-    const previous = mode === 'android' && !sameAndroidApp ? EMPTY_MERCHANT_SIGNAL : s;
-    const lastWebState = s.mode === 'android' ? null : s.state;
-    const next = await save(verifiedScreenSignal({
-      ...s, lastSeenAt: now.toISOString(), state: webSignalUnknown ? lastWebState : r.state,
-      foregroundUncertain, orderCountUncertain, pageTitle: title, pageHost: hostOf(r.url), titleCount: count,
-      waitingSince: nextWaitingSince(previous, count, now), waitingReadInterrupted, mode, app: mode === 'android' ? r.app ?? null : null,
-      autoReloads: r.autoReloads ?? s.autoReloads ?? null, agentVersion: hb.version ?? s.agentVersion ?? null, command: null,
-    }));
-    if (!webSignalUnknown && next.state === 'login' && !wasLogin) {
-      await logActivity({ actor: 'Screen relay', source: 'automation', kind: 'device', action: 'screen_signed_out', status: 'failed', locationCode: s.locationCode, summary: `Platform screen "${s.name}" asks to sign in again` });
+    let observed: PlatformScreen | undefined;
+    const saved = await changeScreen(r.id, (s) => {
+      observed ??= s;
+      // An old observation cannot describe a different kitchen/account, or consume its pending command.
+      if (!sameScreenBinding(observed, s) || (s.lastSeenAt && Date.parse(s.lastSeenAt) > now.getTime())) return s;
+      const gap = now.getTime() - Date.parse(s.lastSeenAt ?? '');
+      const sameAndroidApp = mode === 'android' && s.mode === mode && r.state === 'ok' && s.state === 'ok'
+        && (s.app ?? null) === (r.app ?? null) && gap >= 0 && gap <= SCREEN_OFFLINE_AFTER_MS;
+      const previousCount = s.titleCount ?? 0;
+      const sameWebScreen = mode === 'web' && s.mode !== 'android' && gap >= 0 && gap <= SCREEN_OFFLINE_AFTER_MS
+        && (foregroundUncertain || r.state === 'ok');
+      const unreadable = webSignalUnknown || (mode === 'android' && r.waiting === null);
+      const waitingReadInterrupted = (sameWebScreen || sameAndroidApp) && (unreadable
+        ? previousCount > 0 || s.waitingReadInterrupted === true
+        : !!count && count >= previousCount && s.waitingReadInterrupted === true);
+      const previous = mode === 'android' && !sameAndroidApp ? EMPTY_MERCHANT_SIGNAL : s;
+      const lastWebState = s.mode === 'android' ? null : s.state;
+      return verifiedScreenSignal({
+        ...s, lastSeenAt: now.toISOString(), state: webSignalUnknown ? lastWebState : r.state,
+        foregroundUncertain, orderCountUncertain, pageTitle: title, pageHost: hostOf(r.url), titleCount: count,
+        waitingSince: nextWaitingSince(previous, count, now), waitingReadInterrupted, mode, app: mode === 'android' ? r.app ?? null : null,
+        autoReloads: r.autoReloads ?? s.autoReloads ?? null, agentVersion: hb.version ?? s.agentVersion ?? null, command: null,
+      });
+    }).catch((error: unknown) => {
+      if (error instanceof ScreenWriteConflict) return undefined;
+      if (!commands.length) throw error;
+      console.warn('[foodhub] Screen report could not be confirmed. Returning commands already claimed for this batch.');
+      return 'partial' as const;
+    });
+    if (saved === 'partial') return { ...result(), partial: true };
+    if (saved === undefined) continue;
+    if (!saved || 'error' in saved) {
+      unknown.push(r.id);
+      if (requested) assignment = null;
+      continue;
+    }
+    const { previous, screen } = saved;
+    if (requested) assignment = screenAssignment(screen);
+    if (!saved.changed) continue;
+    const command = previous.command;
+    if (command?.kind === 'open' && allowedScreenUrl(command.url)) commands.push({ id: screen.id, kind: 'open', url: currentPortalEntry(screen.platform, command.url!) });
+    else if (command?.kind === 'reload') commands.push({ id: screen.id, kind: 'reload' });
+    if (!webSignalUnknown && screen.state === 'login' && previous.state !== 'login') {
+      await logActivity({ actor: 'Screen relay', source: 'automation', kind: 'device', action: 'screen_signed_out', status: 'failed', locationCode: screen.locationCode, summary: `Platform screen "${screen.name}" asks to sign in again` });
     }
   }
-  if (hb.assignmentFor !== undefined) {
-    // Empty reports look up the assignment without consuming a command or changing the screen’s last observation.
-    if (assignedScreen === undefined) assignedScreen = await getScreen(hb.assignmentFor);
-    return { commands, unknown, assignment: screenAssignment(assignedScreen) };
+  // An empty lookup neither consumes a command nor invents a fresh observation.
+  if (hb.assignmentFor !== undefined && !assignmentReported) {
+    try {
+      assignment = screenAssignment(await getScreen(hb.assignmentFor));
+    } catch (error) {
+      if (!commands.length) throw error;
+      return { ...result(), partial: true };
+    }
   }
-  return { commands, unknown };
+  return result();
 }
 
 // ---- How each platform's orders reach Food Hub and Clover (shown above the screens wall) ----

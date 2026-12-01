@@ -320,7 +320,7 @@ namespace FoodHub.Accounts
                 Dock = DockStyle.Top;
                 Padding = new Padding(24, 14, 24, 12);
                 Controls.Add(Caption("Écrans du relais installé", 16, FontStyle.Bold, ColorFor(Ink, SystemColors.WindowText)));
-                Controls.Add(Detail("Choisissez l’écran de votre restaurant pour afficher sa fenêtre déjà ouverte. Le relais conserve les connexions de ce compte Windows."));
+                Controls.Add(Detail("Retrouvez l’identifiant de l’écran sur le mur des tablettes de Food Hub. Le nom et la plateforme ci-dessous datent de l’installation du relais."));
                 StyleButton(search, "SearchRelayButton", "&Rechercher sur ce PC");
                 search.Margin = new Padding(0, 7, 0, 0);
                 search.Click += delegate { ShowScreens(); };
@@ -362,14 +362,14 @@ namespace FoodHub.Accounts
                 screens.Dock = DockStyle.Fill;
                 screens.Height = 156;
                 screens.Margin = new Padding(0, 12, 0, 2);
-                screens.Columns.Add("Restaurant ou écran", 300);
-                screens.Columns.Add("Plateforme", 145);
-                screens.Columns.Add("Identifiant", 145);
+                screens.Columns.Add("Identifiant", 110);
+                screens.Columns.Add("Nom à l’installation", 300);
+                screens.Columns.Add("Plateforme initiale", 180);
                 screens.Resize += delegate
                 {
                     int width = Math.Max(120, screens.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 2);
-                    screens.Columns[0].Width = width / 2;
-                    screens.Columns[1].Width = width / 4;
+                    screens.Columns[0].Width = width / 5;
+                    screens.Columns[1].Width = width * 9 / 20;
                     screens.Columns[2].Width = width - screens.Columns[0].Width - screens.Columns[1].Width;
                 };
                 screens.SelectedIndexChanged += delegate { activate.Enabled = listedRoot != null && screens.SelectedItems.Count == 1; };
@@ -503,9 +503,9 @@ namespace FoodHub.Accounts
                 {
                     foreach (RelayScreen screen in relay.ListScreens(path))
                     {
-                        var row = new ListViewItem(screen.Name) { Tag = screen };
+                        var row = new ListViewItem(screen.Id) { Tag = screen };
+                        row.SubItems.Add(screen.Name);
                         row.SubItems.Add(Providers.Label(screen.Provider));
-                        row.SubItems.Add(screen.Id);
                         screens.Items.Add(row);
                     }
                     listedRoot = path;
@@ -535,7 +535,7 @@ namespace FoodHub.Accounts
                 try
                 {
                     relay.Activate(listedRoot, selected);
-                    feedback.Publish("Fenêtre repérée · " + selected.Name + ". Si elle reste en arrière-plan, sélectionnez-la dans la barre des tâches. " + VerifyRestaurant(selected.Provider));
+                    feedback.Publish("Fenêtre de l’écran " + selected.Id + " repérée. Vérifiez la plateforme, le restaurant et son adresse dans cette fenêtre. Si elle reste en arrière-plan, sélectionnez-la dans la barre des tâches.");
                 }
                 catch (Exception ex) { feedback.Publish(ReadableError(ex, "Impossible d’afficher la fenêtre de cet écran.")); }
             }

@@ -1,3 +1,7 @@
+## 2026-12-01 — Rapprocher un écran réaffecté avec sa tablette
+
+La [procédure sur le PC](EXISTING_PC_RELAY.md#verify-the-16-observed-screen-and-tablet-pairs) indique comment comparer le portail observé au fournisseur courant de Food Hub. Un relevé ancien qui contient seulement la plateforme d’installation doit être repris sur le poste. Après un changement de cuisine ou de magasin, confirmer le restaurant puis observer de nouveau le créneau et la tablette. Les anciens relevés conservent leur date et leur attribution. Les essais utilisent des installations et des témoins fictifs. Les commandes et les appels réels sont toujours suivis dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
 ## 2026-11-30 — Relevé du PC existant et des tablettes
 
 Le mode de relevé Windows et le comparateur local documentés dans [la relève du poste](EXISTING_PC_RELAY.md#verify-the-16-observed-screen-and-tablet-pairs) rapprochent les paires observées, les deux inventaires de console et les signaux récents. Le relevé se fait sur le poste et dans le compte qui héberge déjà les écrans. Les essais de régression emploient des données fictives. Le relevé du PC réel, la réception en cuisine et l’appel restent à vérifier dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).

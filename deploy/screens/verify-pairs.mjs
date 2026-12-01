@@ -60,6 +60,23 @@ function indexIds(rows, field) {
   return { byId, duplicates, invalid };
 }
 
+function checkBinding(screen, claim, fromPc, device, capturedAt) {
+  if (screen.bindingConfirmationId || screen.status === 'binding_unverified') return 'binding_confirmation_pending';
+  const witnessedAt = timestamp(claim?.witnessedAt);
+  if (screen.bindingRevision == null && screen.bindingConfirmedAt == null) {
+    // Older witness lists have only IDs. If a time was recorded, it must describe an observation before this capture.
+    return claim?.witnessedAt === undefined || witnessedAt <= capturedAt ? null : 'binding_witness_unverified';
+  }
+  const confirmedAt = timestamp(screen.bindingConfirmedAt);
+  if (!Number.isFinite(confirmedAt) || confirmedAt > capturedAt) return 'binding_confirmation_unverified';
+  if (!(witnessedAt > confirmedAt && witnessedAt <= capturedAt)) return 'binding_witness_unverified';
+  // A reassignment keeps the IDs. Signals from before the manager confirmed the new restaurant belong to the old binding.
+  if (![fromPc?.observedAt, screen.lastSeenAt, device?.lastSeenAt].every(time => timestamp(time) > confirmedAt)) {
+    return 'binding_observation_unverified';
+  }
+  return null;
+}
+
 /** Only the trusted owner's witness assertion establishes a physical pairing. Matching kitchens corroborate it. */
 export function verifyPairs({ pc, screens, devices, pairs, expected = DEFAULT_EXPECTED }, now = Date.now()) {
   if (!Number.isSafeInteger(expected) || expected < 1) throw new Error('Expected pair count must be a positive integer.');
@@ -104,6 +121,7 @@ export function verifyPairs({ pc, screens, devices, pairs, expected = DEFAULT_EX
     if (!screen) failures.push('missing_hub_screen');
     else {
       if (screen.status !== 'online' || screen.state !== 'ok') failures.push('hub_screen_not_online');
+      if (screen.foregroundUncertain === true) failures.push('hub_screen_foreground_unverified');
       // The legacy v1 relay was web-only. Current heartbeats record an explicit mode.
       if (screen.mode != null && screen.mode !== 'web') failures.push('hub_screen_not_web_relay');
       if (!validCapture || !fresh(screen.lastSeenAt, capturedAt, now, SCREEN_MAX_AGE_MS)) failures.push('hub_screen_heartbeat_unverified');
@@ -114,7 +132,17 @@ export function verifyPairs({ pc, screens, devices, pairs, expected = DEFAULT_EX
       if (!validCapture || !fresh(device.lastSeenAt, capturedAt, now, DEVICE_MAX_AGE_MS)) failures.push('hub_device_heartbeat_unverified');
       else if (!recordedTabletHeartbeat(device)) failures.push('hub_device_no_post_enrollment_heartbeat');
     }
-    if (fromPc && screen && (!provider(fromPc.platform) || provider(fromPc.platform) !== provider(screen.platform))) failures.push('provider_mismatch');
+    if (fromPc && screen) {
+      // Older exports have only the platform from screen.json. It stays fixed when Food Hub reassigns the slot.
+      const observed = provider(fromPc.observedPlatform);
+      const assigned = provider(screen.platform);
+      if (!observed) failures.push('pc_provider_unobserved');
+      else if (!validCapture || !fresh(fromPc.observedAt, capturedAt, now, SCREEN_MAX_AGE_MS)) failures.push('pc_provider_observation_unverified');
+      else if (!assigned) failures.push('hub_provider_unverified');
+      else if (observed !== assigned) failures.push('provider_mismatch');
+      const bindingIssue = checkBinding(screen, claim, fromPc, device, capturedAt);
+      if (bindingIssue) failures.push(bindingIssue);
+    }
     if (screen && device && (typeof screen.locationCode !== 'string' || !screen.locationCode.trim() || screen.locationCode !== device.locationCode)) failures.push('kitchen_mismatch');
     return {
       row: index + 1,

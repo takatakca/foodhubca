@@ -14,8 +14,8 @@ const running = { browserRunning: true, agentRunning: true, portOpen: true };
 function fixture(ms = now) {
   return {
     pc: { capturedAt: iso(ms - 500), screens: [
-      { id: 'uber-1', platform: 'uber', ...running },
-      { id: 'extra-pc', platform: 'skip', ...running },
+      { id: 'uber-1', installedPlatform: 'uber', observedPlatform: 'ubereats', observedAt: iso(ms - 800), ...running },
+      { id: 'extra-pc', installedPlatform: 'skip', observedPlatform: 'skip', observedAt: iso(ms - 700), ...running },
     ] },
     screens: { ok: true, screens: [
       { id: 's01', platform: 'ubereats', locationCode: 'SAME_KITCHEN', status: 'online', state: 'ok', lastSeenAt: iso(ms - 2_000), name: 'PRIVATE-FIXTURE-NAME' },
@@ -71,6 +71,75 @@ describe('offline relay pairing evidence', () => {
     expect(result.unmatchedHubScreens).toHaveLength(38);
   });
 
+  it('uses the portal observed on the running slot after its platform changes', () => {
+    const input = fixture();
+    input.pc.screens[0].installedPlatform = 'doordash';
+    expect(verifyPairs(input, now)).toMatchObject({ ok: true, counts: { verified: 1 } });
+
+    input.pc.screens[0].observedPlatform = 'doordash';
+    expect(verifyPairs(input, now).pairs[0].issues).toEqual(['provider_mismatch']);
+  });
+
+  it('retains unknown Hub assignments and ambiguous foreground reports as unverified', () => {
+    const input = fixture();
+    Object.assign(input.screens.screens[0], { platform: 'other', foregroundUncertain: true });
+    expect(verifyPairs(input, now).pairs[0].issues).toEqual(['hub_screen_foreground_unverified', 'hub_provider_unverified']);
+  });
+
+  it.each(['uber', 'doordash'])('cannot use the installation platform %s from a legacy or unreadable PC snapshot', (platform) => {
+    const input = fixture();
+    const oldRow = { id: 'uber-1', platform, ...running };
+    for (const row of [oldRow, { ...oldRow, observedPlatform: null, observedAt: null }, { ...oldRow, observedPlatform: 'other' }]) {
+      expect(verifyPairs({ ...input, pc: { ...input.pc, screens: [row] } }, now)).toMatchObject({
+        ok: false, pairs: [{ issues: ['pc_provider_unobserved'] }],
+      });
+    }
+  });
+
+  it.each([null, 'not-a-date', iso(now + 1), iso(now - 400), iso(now - 120_001)])(
+    'rejects an unavailable or stale PC observation time %s', (observedAt) => {
+      const input = fixture();
+      Object.assign(input.pc.screens[0], { observedAt });
+      expect(verifyPairs(input, now).pairs[0].issues).toEqual(['pc_provider_observation_unverified']);
+    },
+  );
+
+  it('keeps unchanged legacy witness triples and honors an explicitly recorded witness time', () => {
+    const input = fixture();
+    expect(verifyPairs(input, now).ok).toBe(true);
+    Object.assign(input.pairs.pairs[0], { witnessedAt: iso(now - 86_400_000) });
+    expect(verifyPairs(input, now).ok).toBe(true);
+    Object.assign(input.pairs.pairs[0], { witnessedAt: iso(now + 1_000) });
+    expect(verifyPairs(input, now).pairs[0].issues).toEqual(['binding_witness_unverified']);
+  });
+
+  it('requires a new physical witness and observations of the confirmed store or kitchen binding', () => {
+    const input = fixture();
+    const bindingConfirmedAt = iso(now - 10_000);
+    const screen = input.screens.screens[0];
+    Object.assign(screen, { bindingRevision: 'revision-b', bindingConfirmedAt, bindingConfirmationId: null });
+    expect(verifyPairs(input, now).pairs[0].issues).toEqual(['binding_witness_unverified']);
+    for (const witnessedAt of [iso(now - 20_000), bindingConfirmedAt, iso(now), 'bad-time']) {
+      Object.assign(input.pairs.pairs[0], { witnessedAt });
+      expect(verifyPairs(input, now).pairs[0].issues).toEqual(['binding_witness_unverified']);
+    }
+    Object.assign(input.pairs.pairs[0], { witnessedAt: iso(now - 8_000) });
+    expect(verifyPairs(input, now).ok).toBe(true);
+
+    screen.lastSeenAt = bindingConfirmedAt;
+    expect(verifyPairs(input, now).pairs[0].issues).toEqual(['binding_observation_unverified']);
+    screen.lastSeenAt = iso(now - 2_000);
+    input.pc.screens[0].observedAt = iso(now - 12_000);
+    expect(verifyPairs(input, now).pairs[0].issues).toEqual(['binding_observation_unverified']);
+    input.pc.screens[0].observedAt = iso(now - 800);
+    input.devices.devices[0].lastSeenAt = iso(now - 11_000);
+    expect(verifyPairs(input, now).pairs[0].issues).toEqual(['binding_observation_unverified']);
+    Object.assign(screen, { bindingConfirmedAt: null, bindingConfirmationId: 'pending' });
+    expect(verifyPairs(input, now).pairs[0].issues).toEqual(['binding_confirmation_pending']);
+    Object.assign(screen, { bindingConfirmationId: null });
+    expect(verifyPairs(input, now).pairs[0].issues).toEqual(['binding_confirmation_unverified']);
+  });
+
   it('rejects duplicate assignments in each witness namespace and duplicate inventory IDs', () => {
     const duplicateClaims = fixture();
     duplicateClaims.pairs.pairs.push({ ...duplicateClaims.pairs.pairs[0] });
@@ -103,7 +172,7 @@ describe('offline relay pairing evidence', () => {
       issues: ['missing_pc_screen', 'missing_hub_screen', 'missing_hub_device'],
     });
     const unhealthy = fixture();
-    Object.assign(unhealthy.pc.screens[0], { agentRunning: false, platform: 'skip' });
+    Object.assign(unhealthy.pc.screens[0], { agentRunning: false, observedPlatform: 'skip' });
     Object.assign(unhealthy.screens.screens[0], { state: 'login' });
     Object.assign(unhealthy.devices.devices[0], { locationCode: 'OTHER_KITCHEN', revoked: true });
     expect(verifyPairs(unhealthy, now).pairs[0]).toMatchObject({

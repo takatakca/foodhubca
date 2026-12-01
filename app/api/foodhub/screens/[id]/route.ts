@@ -1,7 +1,7 @@
 import { inScope, withPerm } from '@/lib/foodhub/auth';
 import { getCatalog } from '@/lib/foodhub/catalog';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
-import { getScreen, removeScreen, requestOpen, requestReload, updateScreen } from '@/lib/foodhub/screens';
+import { confirmScreenBinding, getScreen, removeScreen, requestOpen, requestReload, updateScreen } from '@/lib/foodhub/screens';
 
 export const dynamic = 'force-dynamic';
 type Ctx = { params: Promise<{ id: string }> };
@@ -12,6 +12,11 @@ export const PATCH = withPerm<Ctx>('stores:map', async (req, ctx, actor) => {
   const s = await getScreen(id);
   if (!s || !inScope(actor, s.locationCode)) return fail('Screen not found', 404);
   const b = await readJson(req);
+  if (b.action !== undefined) {
+    if (b.action !== 'confirm_binding' || Object.keys(b).some(key => key !== 'action' && key !== 'bindingConfirmationId')) return fail('Invalid screen action');
+    const result = await confirmScreenBinding(id, b.bindingConfirmationId, actor, (code) => inScope(actor, code));
+    return !result ? fail('Screen not found', 404) : 'error' in result ? fail(result.error, 409) : ok({ screen: result });
+  }
   const code = b.locationCode ? String(b.locationCode) : undefined;
   if (code) {
     const catalog = await getCatalog();

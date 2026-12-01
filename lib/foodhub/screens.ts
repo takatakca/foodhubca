@@ -91,6 +91,11 @@ export interface PlatformScreen {
   viewUrl: string;
   createdBy: string;
   createdAt: string;
+  /** New generation whenever the screen changes kitchen or merchant stores. Persists after confirmation. */
+  bindingRevision?: string | null;
+  /** The current generation the manager must confirm after checking the merchant portal. */
+  bindingConfirmationId?: string | null;
+  bindingConfirmedAt?: string | null;
   lastSeenAt?: string | null;
   state?: ScreenState | null;
   /** Page title as the agent read it, e.g. "(2) Orders". */
@@ -126,7 +131,11 @@ const PLATFORM_BY_ORDER_APP = new Map<string, ScreenPlatform>([
 ]);
 const EMPTY_MERCHANT_SIGNAL = { pageTitle: null, pageHost: null, titleCount: null, waitingSince: null, waitingReadInterrupted: false, foregroundUncertain: false, orderCountUncertain: false, app: null } as const;
 
+const EMPTY_RELAY_OBSERVATION = { ...EMPTY_MERCHANT_SIGNAL, lastSeenAt: null, state: null, mode: null, agentVersion: null, autoReloads: null } as const;
+
 function verifiedScreenSignal(screen: PlatformScreen): PlatformScreen {
+  // Mixed-version servers may have saved a heartbeat while the manager was checking the new restaurant.
+  if (screen.bindingConfirmationId) return { ...screen, ...EMPTY_RELAY_OBSERVATION };
   const reported = screen.mode === 'android'
     ? PLATFORM_BY_ORDER_APP.get(screen.app ?? '')
     : platformFromHost(screen.pageHost?.replace(/\.$/, ''));
@@ -221,10 +230,17 @@ const asPlatform = (v: unknown): ScreenPlatform | null => (SCREEN_PLATFORMS as r
 /** "27870472, 28040070" or ['27870472'] → unique store ids. Store ids only: digits, letters, ':', '_' or '-'. */
 export function cleanStoreIds(v: unknown): { ids: string[] } | { error: string } {
   const parts = (Array.isArray(v) ? v : String(v ?? '').split(/[\s,;]+/)).map((x) => String(x ?? '').trim()).filter(Boolean);
-  if (parts.length > 30) return { error: '30 magasins au plus par écran. / 30 stores at most per screen.' };
-  const bad = parts.find((x) => !/^[A-Za-z0-9:_-]{1,40}$/.test(x));
+  const ids = [...new Set(parts)];
+  if (ids.length > 30) return { error: '30 magasins au plus par écran. / 30 stores at most per screen.' };
+  const bad = ids.find((x) => !/^[A-Za-z0-9:_-]{1,40}$/.test(x));
   if (bad) return { error: `Numéro de magasin invalide : ${bad.slice(0, 40)} / Invalid store id.` };
-  return { ids: [...new Set(parts)] };
+  return { ids };
+}
+
+function sameStoreIds(left: string[] = [], right: string[] = []): boolean {
+  const a = new Set(left);
+  const b = new Set(right);
+  return a.size === b.size && [...a].every(id => b.has(id));
 }
 
 /** Store ids on this screen that nobody may act on from Food Hub (Po Poulet NDG and every locked DoorDash store). */
@@ -274,13 +290,37 @@ export async function updateScreen(id: string, patch: { name?: unknown; platform
     if (patch.storeIds !== undefined) {
       const stores = cleanStoreIds(patch.storeIds);
       if ('error' in stores) return stores;
-      next.storeIds = stores.ids;
+      if (!sameStoreIds(s.storeIds, stores.ids)) next.storeIds = stores.ids;
+    }
+    const merchantChanged = next.locationCode !== s.locationCode || !sameStoreIds(next.storeIds, s.storeIds);
+    if (merchantChanged || (s.bindingConfirmationId && (next.platform !== s.platform || next.viewUrl !== s.viewUrl))) {
+      const revision = crypto.randomUUID();
+      Object.assign(next, EMPTY_RELAY_OBSERVATION, { bindingRevision: revision, bindingConfirmationId: revision, bindingConfirmedAt: null });
+      // A platform switch explicitly queues the new start page; never carry an instruction from the previous binding.
+      if (next.platform === s.platform) next.command = null;
     }
     return next;
   });
   if (!result || 'error' in result) return result;
   const { screen } = result;
   await logActivity({ actor: actor.name, source: actor.source, kind: 'device', action: 'screen_updated', status: 'success', locationCode: screen.locationCode, summary: `Platform screen "${screen.name}" updated` });
+  return screen;
+}
+
+/** Only the console may confirm the exact restaurant binding displayed to an authorized manager. */
+export async function confirmScreenBinding(id: string, expected: unknown, actor: Actor, inScope: ScreenScope) {
+  const stale = { error: 'Cette affectation a changé. Rouvrez l’écran. / This assignment changed. Reopen the screen.' };
+  const result = await changeScreen(id, (screen) => {
+    if (!inScope(screen.locationCode)) return null;
+    if (!screen.bindingConfirmationId || screen.bindingConfirmationId !== expected) return stale;
+    return { ...screen, ...EMPTY_RELAY_OBSERVATION, bindingConfirmationId: null, bindingConfirmedAt: new Date().toISOString() };
+  }).catch((error: unknown) => {
+    if (error instanceof ScreenWriteConflict) return stale;
+    throw error;
+  });
+  if (!result || 'error' in result) return result;
+  const { screen } = result;
+  await logActivity({ actor: actor.name, source: actor.source, kind: 'device', action: 'screen_binding_confirmed', status: 'success', locationCode: screen.locationCode, summary: `Restaurant binding confirmed for platform screen "${screen.name}"` });
   return screen;
 }
 
@@ -434,9 +474,10 @@ function screenAssignment(screen: PlatformScreen | null): AgentAssignment | null
   return { id: screen.id, platform: screen.platform, origin: matches ? url.origin : null };
 }
 
-function sameScreenBinding(a: PlatformScreen, b: PlatformScreen): boolean {
+export function sameScreenBinding(a: PlatformScreen, b: PlatformScreen): boolean {
   return a.createdAt === b.createdAt && a.locationCode === b.locationCode && a.platform === b.platform && a.viewUrl === b.viewUrl
-    && JSON.stringify(a.storeIds ?? []) === JSON.stringify(b.storeIds ?? []);
+    && sameStoreIds(a.storeIds, b.storeIds) && a.bindingRevision === b.bindingRevision
+    && a.bindingConfirmationId === b.bindingConfirmationId;
 }
 
 export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<{
@@ -464,6 +505,9 @@ export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<
       observed ??= s;
       // An old observation cannot describe a different kitchen/account, or consume its pending command.
       if (!sameScreenBinding(observed, s) || (s.lastSeenAt && Date.parse(s.lastSeenAt) > now.getTime())) return s;
+      if (s.bindingConfirmationId) return s.command ? { ...s, command: null } : s;
+      // A delayed request received by the server before confirmation cannot establish post-confirmation readiness.
+      if (s.bindingConfirmedAt && now.getTime() <= Date.parse(s.bindingConfirmedAt)) return s;
       const gap = now.getTime() - Date.parse(s.lastSeenAt ?? '');
       const sameAndroidApp = mode === 'android' && s.mode === mode && r.state === 'ok' && s.state === 'ok'
         && (s.app ?? null) === (r.app ?? null) && gap >= 0 && gap <= SCREEN_OFFLINE_AFTER_MS;

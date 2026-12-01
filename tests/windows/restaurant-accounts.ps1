@@ -12,11 +12,13 @@ try {
     # Keep the fixture and its referenced managed assembly together for the CLR loader.
     $app = Join-Path $tempRoot 'FoodHub-Comptes.exe'
     Copy-Item -LiteralPath $exe -Destination $app
+    Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $exe) 'Relais') -Destination $tempRoot -Recurse
     $compiler = Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe'
     $driver = Join-Path $tempRoot 'RestaurantAccountsFixture.exe'
     $fixture = Join-Path $PSScriptRoot 'restaurant-accounts-fixture.cs'
     $native = Join-Path $PSScriptRoot 'restaurant-accounts-native.cs'
-    & $compiler /nologo /codepage:65001 /target:exe /platform:anycpu /r:System.Management.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$app" "/out:$driver" $fixture $native
+    $relay = Join-Path $PSScriptRoot 'restaurant-accounts-relay.cs'
+    & $compiler /nologo /codepage:65001 /target:exe /platform:anycpu /r:System.Management.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$app" "/out:$driver" $fixture $native $relay
     if ($LASTEXITCODE -ne 0) { throw 'Could not build the isolated Windows fixture.' }
 
     # Start the actual entry point, without switches or saved accounts. It must open and close normally.
@@ -38,6 +40,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The account creation and official launch contract failed.' }
     & $driver reopen $tempRoot
     if ($LASTEXITCODE -ne 0) { throw 'A new process could not reopen the saved restaurant profile.' }
+    & $driver relay-form $tempRoot
+    if ($LASTEXITCODE -ne 0) { throw 'The relay selection and error recovery workflow failed.' }
+    & $driver relay-native $tempRoot
+    if ($LASTEXITCODE -ne 0) { throw 'The installed relay window identity did not match the selected screen.' }
     & $driver native $tempRoot
     if ($LASTEXITCODE -ne 0) { throw 'The installed browser could not reuse a local test session.' }
 } finally {

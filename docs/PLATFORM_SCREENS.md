@@ -113,7 +113,6 @@ its sign-in loses orders without anyone noticing.
 ## Windows instead of Docker
 
 Run Chrome once per screen with its own profile and debugging port, e.g.
-`chrome.exe --user-data-dir=C:\screens\uber-1 --remote-debugging-port=9222 https://merchants.ubereats.com/manager/orders`,
+`chrome.exe --user-data-dir=C:\screens\uber-1 --remote-debugging-port=9222 https://merchants.ubereats.com/orders`,
 run `deploy/screens/agent/agent.mjs` with Node 22 for each (`CDP_URL=http://127.0.0.1:9222`, `SCREEN_START_URL` set to the browser's merchant order URL),
-and expose the desktop to Food Hub with Apache Guacamole (RDP → https web view). Docker on Linux is simpler and cheaper;
-use Windows only if the platform's app is Windows-only.
+and use the existing private HTTPS desktop view if the store has one. On an installed PC, keep its assigned profile and port. If an old launch left a browser error on screen, use **Sign-in page** for the intended restaurant after the update. See the [provider entry points and instructions for Skip live orders](ORDER_SCREENS_RESCUE.md).

@@ -59,6 +59,9 @@ if ($ScreensFile) {
   if ($null -ne $kit) { $wanted = @(Get-Prop $kit 'ids') }
   foreach ($c in @(Get-ScreenConfigs $root)) {
     if ($null -ne $wanted -and $wanted.Count -gt 0 -and ($wanted -notcontains $c.id)) { continue }
+    # Update the in-memory launch target only. The watchdog adopts an existing browser on this profile.
+    $launchUrl = Resolve-ScreenStartUrl ([string]$c.platform) ([string](Get-Prop $c 'startUrl'))
+    $c | Add-Member -NotePropertyName startUrl -NotePropertyValue $launchUrl -Force
     $screens += $c
   }
 }

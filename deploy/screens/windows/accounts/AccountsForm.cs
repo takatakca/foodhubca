@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace FoodHub.Accounts
@@ -8,22 +9,25 @@ namespace FoodHub.Accounts
     public sealed class AccountsForm : Form
     {
         private readonly IAccountService service;
+        private RelayPanel relayPanel;
         private readonly ListView accounts = new ListView();
         private readonly TextBox nickname = new TextBox();
         private readonly ComboBox provider = new ComboBox();
         private readonly Button add = new Button();
         private readonly Button open = new Button();
         private readonly StatusLabel status = new StatusLabel();
-        private readonly Label guidance = new Label();
         private readonly string[] providerKeys = { "ubereats", "doordash", "skip" };
         private static readonly Color Navy = Color.FromArgb(6, 13, 31);
         private static readonly Color Brand = Color.FromArgb(21, 101, 216);
         private static readonly Color Ink = Color.FromArgb(20, 37, 58);
         private static readonly Color Secondary = Color.FromArgb(57, 76, 96);
 
-        public AccountsForm(IAccountService accountService)
+        public AccountsForm(IAccountService accountService) : this(accountService, new InstalledRelay()) { }
+
+        public AccountsForm(IAccountService accountService, IInstalledRelay installedRelay)
         {
             if (accountService == null) throw new ArgumentNullException("accountService");
+            if (installedRelay == null) throw new ArgumentNullException("installedRelay");
             service = accountService;
             Text = "Food Hub · Comptes restaurants";
             AccessibleName = Text;
@@ -56,9 +60,33 @@ namespace FoodHub.Accounts
             body.Dock = DockStyle.Top;
             body.Padding = new Padding(24, 14, 24, 12);
             viewport.Controls.Add(body);
-            body.Controls.Add(Caption("Comptes sur ce PC", 14, FontStyle.Bold, ForeColor));
+            var findRelay = new Button();
+            StyleButton(findRelay, "FindRelayButton", "&Retrouver mes écrans du relais");
+            body.Controls.Add(findRelay);
+            body.Controls.Add(Detail("Si ce PC servait déjà aux tablettes du restaurant, retrouvez la fenêtre ouverte par le relais."));
+            findRelay.Click += delegate
+            {
+                if (relayPanel == null)
+                {
+                    relayPanel = new RelayPanel(installedRelay, delegate
+                    {
+                        relayPanel.Visible = false;
+                        body.Visible = true;
+                        viewport.AutoScrollPosition = Point.Empty;
+                        findRelay.Focus();
+                    });
+                    viewport.Controls.Add(relayPanel);
+                }
+                body.Visible = false;
+                relayPanel.Visible = true;
+                viewport.AutoScrollPosition = Point.Empty;
+                relayPanel.ShowScreens();
+            };
+            var localTitle = Caption("Mes profils locaux", 14, FontStyle.Bold, ForeColor);
+            localTitle.Margin = new Padding(0, 12, 0, 0);
+            body.Controls.Add(localTitle);
             accounts.Name = "AccountList";
-            accounts.AccessibleName = "Comptes sur ce PC";
+            accounts.AccessibleName = "Mes profils locaux";
             accounts.View = View.Details;
             accounts.FullRowSelect = true;
             accounts.MultiSelect = false;
@@ -118,7 +146,13 @@ namespace FoodHub.Accounts
             browserHint.Margin = new Padding(0, 3, 0, 0);
             entry.Controls.Add(browserHint, 0, 2);
             entry.SetColumnSpan(browserHint, 2);
-            provider.SelectedIndexChanged += delegate { browserHint.Visible = provider.SelectedIndex == 0; };
+            provider.SelectedIndexChanged += delegate
+            {
+                browserHint.Visible = provider.SelectedIndex != 1;
+                browserHint.Text = provider.SelectedIndex == 2
+                    ? "Les commandes Skip se consultent dans l’application Skip Partner Live Orders."
+                    : "Google Chrome est requis pour Uber Eats.";
+            };
             body.Controls.Add(entry);
             StyleButton(add, "AddAccountButton", "&Ajouter et ouvrir");
             add.Margin = new Padding(0, 7, 0, 0);
@@ -132,30 +166,14 @@ namespace FoodHub.Accounts
             status.Dock = DockStyle.Fill;
             status.Margin = new Padding(0, 12, 0, 0);
             body.Controls.Add(status);
-            var help = new LinkLabel
-            {
-                Text = "Vous utilisiez déjà le relais Food Hub sur ce PC ?",
-                AutoSize = true, TabStop = true, Margin = new Padding(0, 12, 0, 0),
-                LinkColor = ColorFor(Brand, SystemColors.HotTrack),
-                ActiveLinkColor = ColorFor(Ink, SystemColors.HotTrack)
-            };
-            guidance.Text = "Pour retrouver les sessions de votre relais, ouvrez les écrans depuis son installation habituelle, avec le même compte Windows. Les comptes ajoutés ici utilisent leurs propres profils sur ce PC.";
-            guidance.AutoSize = true;
-            guidance.Dock = DockStyle.Fill;
-            guidance.ForeColor = ColorFor(Secondary, SystemColors.WindowText);
-            guidance.Margin = new Padding(0, 4, 0, 0);
-            guidance.Visible = false;
-            help.LinkClicked += delegate { guidance.Visible = !guidance.Visible; };
-            body.Controls.Add(help);
-            body.Controls.Add(guidance);
 
             try
             {
                 LoadAccounts(null);
-                Report(accounts.Items.Count == 0 ? "Ajoutez votre premier compte pour ouvrir son portail." : "Sélectionnez un compte pour retrouver son portail sur ce PC.", false);
+                Report(accounts.Items.Count == 0 ? "Aucun profil local enregistré sur ce PC." : "Sélectionnez un compte pour retrouver son portail sur ce PC.", false);
             }
             catch (Exception ex) { ReportError("Lecture des comptes impossible.", ex); }
-            Shown += delegate { if (accounts.Items.Count == 0) nickname.Focus(); else accounts.Focus(); };
+            Shown += delegate { if (accounts.Items.Count == 0) findRelay.Focus(); else accounts.Focus(); };
         }
 
         private static Color ColorFor(Color normal, Color highContrast)
@@ -245,7 +263,7 @@ namespace FoodHub.Accounts
             {
                 var result = service.Open(account);
                 string action = result == OpenResult.AlreadyOpen ? "Fenêtre déjà ouverte" : "Ouverture du portail demandée";
-                Report(action + " · " + account.Nickname + ". Dans " + Providers.Label(account.Provider) + ", vérifiez le restaurant affiché et ouvrez ses commandes.", false);
+                Report(action + " · " + account.Nickname + ". " + VerifyRestaurant(account.Provider), false);
             }
             catch (Exception ex) { ReportError("Le compte est enregistré. Le portail n’a pas pu s’ouvrir.", ex); }
         }
@@ -254,6 +272,13 @@ namespace FoodHub.Accounts
         {
             string detail = ex is ArgumentException || ex is InvalidOperationException ? " " + ex.Message : "";
             Report(message + detail, true);
+        }
+
+        private static string VerifyRestaurant(string platform)
+        {
+            return platform == "skip"
+                ? "Vérifiez le restaurant dans le portail Skip. Consultez ses commandes dans l’application Skip Partner Live Orders."
+                : "Dans " + Providers.Label(platform) + ", vérifiez le restaurant affiché et son écran de commandes.";
         }
 
         private void Report(string text, bool error)
@@ -269,6 +294,235 @@ namespace FoodHub.Accounts
                 Text = text;
                 AccessibleName = text;
                 if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+            }
+        }
+
+        private sealed class RelayPanel : TableLayoutPanel
+        {
+            private readonly IInstalledRelay relay;
+            private readonly TextBox root = new TextBox();
+            private readonly ComboBox candidates = new ComboBox();
+            private readonly Label candidatesLabel = Detail("Installations trouvées sur ce PC");
+            private readonly Button search = new Button();
+            private readonly ListView screens = new ListView();
+            private readonly Button activate = new Button();
+            private readonly StatusLabel feedback = new StatusLabel();
+            private string listedRoot;
+            private int revision;
+            private Task<RelayDiscovery> pending;
+
+            public RelayPanel(IInstalledRelay installed, Action goBack)
+            {
+                relay = installed;
+                AutoSize = true;
+                ColumnCount = 1;
+                ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                Dock = DockStyle.Top;
+                Padding = new Padding(24, 14, 24, 12);
+                Controls.Add(Caption("Écrans du relais installé", 16, FontStyle.Bold, ColorFor(Ink, SystemColors.WindowText)));
+                Controls.Add(Detail("Choisissez l’écran de votre restaurant pour afficher sa fenêtre déjà ouverte. Le relais conserve les connexions de ce compte Windows."));
+                StyleButton(search, "SearchRelayButton", "&Rechercher sur ce PC");
+                search.Margin = new Padding(0, 7, 0, 0);
+                search.Click += delegate { ShowScreens(); };
+                Controls.Add(search);
+                candidatesLabel.Visible = false;
+                candidatesLabel.Margin = new Padding(0, 9, 0, 0);
+                Controls.Add(candidatesLabel);
+                candidates.Name = "RelayCandidates";
+                candidates.AccessibleName = candidatesLabel.Text;
+                candidates.DropDownStyle = ComboBoxStyle.DropDownList;
+                candidates.Dock = DockStyle.Fill;
+                candidates.Visible = false;
+                candidates.SelectedIndexChanged += delegate
+                {
+                    if (!candidates.Visible || candidates.SelectedIndex < 0) return;
+                    root.Text = (string)candidates.SelectedItem;
+                    ReadScreens();
+                };
+                Controls.Add(candidates);
+                var folderLabel = Detail("Dossier du relais (contient kit.json)");
+                folderLabel.Margin = new Padding(0, 12, 0, 0);
+                Controls.Add(folderLabel);
+                root.Name = "RelayRootInput";
+                root.AccessibleName = "Dossier du relais";
+                root.Dock = DockStyle.Fill;
+                root.Margin = new Padding(0, 3, 0, 3);
+                root.TextChanged += delegate { revision++; ClearScreens(); feedback.Publish("Affichez les écrans pour lire ce dossier."); };
+                Controls.Add(root);
+                var actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = Padding.Empty };
+                var read = new Button();
+                StyleButton(read, "ReadRelayButton", "&Afficher les écrans");
+                read.Click += delegate { ReadScreens(); };
+                actions.Controls.Add(read);
+                var browse = new Button();
+                StyleButton(browse, "BrowseRelayButton", "&Choisir un dossier…");
+                browse.Click += delegate { PickFolder(); };
+                actions.Controls.Add(browse);
+                Controls.Add(actions);
+
+                screens.Name = "RelayScreenList";
+                screens.AccessibleName = "Écrans de ce relais";
+                screens.View = View.Details;
+                screens.MultiSelect = false;
+                screens.FullRowSelect = true;
+                screens.HideSelection = false;
+                screens.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+                screens.Dock = DockStyle.Fill;
+                screens.Height = 156;
+                screens.Margin = new Padding(0, 12, 0, 2);
+                screens.Columns.Add("Restaurant ou écran", 300);
+                screens.Columns.Add("Plateforme", 145);
+                screens.Columns.Add("Identifiant", 145);
+                screens.Resize += delegate
+                {
+                    int width = Math.Max(120, screens.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 2);
+                    screens.Columns[0].Width = width / 2;
+                    screens.Columns[1].Width = width / 4;
+                    screens.Columns[2].Width = width - screens.Columns[0].Width - screens.Columns[1].Width;
+                };
+                screens.SelectedIndexChanged += delegate { activate.Enabled = listedRoot != null && screens.SelectedItems.Count == 1; };
+                screens.DoubleClick += delegate { ActivateScreen(); };
+                screens.KeyDown += delegate(object sender, KeyEventArgs e)
+                {
+                    if (e.KeyCode != Keys.Enter) return;
+                    e.SuppressKeyPress = true;
+                    ActivateScreen();
+                };
+                Controls.Add(screens);
+                StyleButton(activate, "ActivateRelayButton", "Afficher la &fenêtre");
+                activate.Enabled = false;
+                activate.Click += delegate { ActivateScreen(); };
+                Controls.Add(activate);
+                feedback.Name = "RelayStatusMessage";
+                feedback.AccessibleRole = AccessibleRole.StatusBar;
+                feedback.AutoSize = true;
+                feedback.Dock = DockStyle.Fill;
+                feedback.Margin = new Padding(0, 9, 0, 14);
+                Controls.Add(feedback);
+                var back = new Button { Name = "LocalProfilesButton", Text = "Retour aux &profils locaux", AutoSize = true, Anchor = AnchorStyles.Left };
+                back.Click += delegate { revision++; goBack(); };
+                Controls.Add(back);
+            }
+
+            public async void ShowScreens()
+            {
+                candidates.Visible = candidatesLabel.Visible = false;
+                candidates.Items.Clear();
+                root.Clear();
+                ClearScreens();
+                int request = ++revision;
+                search.Enabled = false;
+                feedback.Publish("Recherche des installations du relais sur ce PC…");
+                var task = pending ?? (pending = Task.Run(() => relay.Discover()));
+                try
+                {
+                    RelayDiscovery found = await task;
+                    if (request != revision || IsDisposed) return;
+                    if (found.Complete && found.Roots.Count == 1)
+                    {
+                        root.Text = found.Roots[0];
+                        ReadScreens();
+                        return;
+                    }
+                    if (found.Roots.Count > 0)
+                    {
+                        foreach (string path in found.Roots) candidates.Items.Add(path);
+                        candidates.SelectedIndex = -1;
+                        candidates.Visible = candidatesLabel.Visible = true;
+                        feedback.Publish(found.Complete ? "Plusieurs installations ont été trouvées. Choisissez celle du restaurant."
+                            : "La recherche est incomplète. Choisissez votre installation parmi les dossiers trouvés ou indiquez un autre dossier.");
+                        candidates.Focus();
+                    }
+                    else
+                    {
+                        feedback.Publish(found.Complete ? "Aucun relais trouvé sur ce PC. Choisissez son dossier si vous le connaissez ou ouvrez Food Hub sur le PC des tablettes."
+                            : "La recherche est incomplète. Vous pouvez choisir le dossier du relais ou ouvrir Relais\\Find-Screens.cmd pour le repérer.");
+                        root.Focus();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (request != revision || IsDisposed) return;
+                    feedback.Publish(ReadableError(ex, "Recherche du relais indisponible. Choisissez son dossier ou ouvrez Relais\\Find-Screens.cmd pour le repérer."));
+                    root.Focus();
+                }
+                finally
+                {
+                    if (pending == task)
+                    {
+                        pending = null;
+                        if (!IsDisposed) search.Enabled = true;
+                    }
+                }
+            }
+
+            private void PickFolder()
+            {
+                using (var picker = new FolderBrowserDialog { ShowNewFolderButton = false, Description = "Choisissez le dossier de votre relais qui contient kit.json." })
+                {
+                    if (picker.ShowDialog(this) != DialogResult.OK) return;
+                    root.Text = picker.SelectedPath;
+                    ReadScreens();
+                }
+            }
+
+            private void ClearScreens()
+            {
+                listedRoot = null;
+                activate.Enabled = false;
+                screens.Items.Clear();
+            }
+
+            private void ReadScreens()
+            {
+                revision++;
+                ClearScreens();
+                string path = root.Text.Trim();
+                if (path.Length == 0) { feedback.Publish("Choisissez le dossier qui contient kit.json."); root.Focus(); return; }
+                try
+                {
+                    foreach (RelayScreen screen in relay.ListScreens(path))
+                    {
+                        var row = new ListViewItem(screen.Name) { Tag = screen };
+                        row.SubItems.Add(Providers.Label(screen.Provider));
+                        row.SubItems.Add(screen.Id);
+                        screens.Items.Add(row);
+                    }
+                    listedRoot = path;
+                    bool found = screens.Items.Count > 0;
+                    feedback.Publish(found
+                        ? "Sélectionnez votre écran dans la liste, puis affichez sa fenêtre."
+                        : "Ce relais ne contient aucun écran de restaurant.");
+                    if (found)
+                    {
+                        screens.Focus();
+                        screens.SelectedIndices.Clear();
+                    }
+                    else root.Focus();
+                }
+                catch (Exception ex)
+                {
+                    ClearScreens();
+                    feedback.Publish(ReadableError(ex, "Lecture du relais impossible.") + " Vous pouvez choisir un autre dossier de relais sur ce PC.");
+                    root.Focus();
+                }
+            }
+
+            private void ActivateScreen()
+            {
+                if (listedRoot == null || screens.SelectedItems.Count != 1) return;
+                var selected = (RelayScreen)screens.SelectedItems[0].Tag;
+                try
+                {
+                    relay.Activate(listedRoot, selected);
+                    feedback.Publish("Fenêtre repérée · " + selected.Name + ". Si elle reste en arrière-plan, sélectionnez-la dans la barre des tâches. " + VerifyRestaurant(selected.Provider));
+                }
+                catch (Exception ex) { feedback.Publish(ReadableError(ex, "Impossible d’afficher la fenêtre de cet écran.")); }
+            }
+
+            private static string ReadableError(Exception ex, string fallback)
+            {
+                return ex is InvalidOperationException || ex is ArgumentException ? ex.Message : fallback;
             }
         }
     }

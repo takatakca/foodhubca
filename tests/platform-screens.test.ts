@@ -99,7 +99,7 @@ describe('relay agent heartbeat', () => {
     const s = await newScreen();
     expect((await heartbeatRoute(hbReq({ screens: [{ id: s.id, state: 'ok' }] }))).status).toBe(401);
     expect((await heartbeatRoute(hbReq({ screens: [{ id: s.id, state: 'dancing' }] }, `Bearer ${TOKEN}`))).status).toBe(400);
-    const res = await heartbeatRoute(hbReq({ version: 'agent-1.0.0', screens: [{ id: s.id, state: 'ok', title: '(2) Orders', url: 'https://merchants.ubereats.com/manager/orders?x=1', autoReloads: 1 }, { id: 'nope', state: 'ok' }] }, `Bearer ${TOKEN}`));
+    const res = await heartbeatRoute(hbReq({ version: 'agent-1.0.0', screens: [{ id: s.id, state: 'ok', title: '(2) Orders', url: 'https://merchants.ubereats.com/orders?x=1', autoReloads: 1 }, { id: 'nope', state: 'ok' }] }, `Bearer ${TOKEN}`));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.unknown).toEqual(['nope']);
@@ -126,7 +126,7 @@ describe('relay agent heartbeat', () => {
 
   it('does not make the old merchant page ready after a platform switch if the open reply is lost', async () => {
     const s = await newScreen();
-    const old = { id: s.id, state: 'ok' as const, url: 'https://merchants.ubereats.com/manager/orders', title: '(2) Previous orders' };
+    const old = { id: s.id, state: 'ok' as const, url: 'https://merchants.ubereats.com/orders', title: '(2) Orders' };
     expect((await signedBeat(old)).status).toBe(200);
     const before = (await getScreen(s.id))!;
     expect(screenStatus(before)).toBe('online');
@@ -159,7 +159,7 @@ describe('relay agent heartbeat', () => {
     expect(screenStatus((await getScreen(s.id))!)).toBe('login_required');
     expect((await signedBeat({ ...matching, state: 'ok', title: 'Orders' })).status).toBe(200);
     const online = (await getScreen(s.id))!;
-    expect(online).toMatchObject({ state: 'ok', pageHost: 'restaurants.skipthedishes.com', titleCount: null, waitingSince: null });
+    expect(online).toMatchObject({ orderCountUncertain: true, pageHost: 'restaurants.skipthedishes.com', titleCount: null, waitingSince: null });
     expect(screenStatus(online)).toBe('online');
   });
 
@@ -176,11 +176,10 @@ describe('relay agent heartbeat', () => {
     expect(await getScreen(s.id)).toMatchObject({ mode: 'android', state: 'ok', app: 'com.uber.restaurants', titleCount: 4, waitingSince: expect.any(String) });
   });
 
-  it('preserves signals without a recognized provider identity and same-provider sign-in aliases', async () => {
+  it('preserves older explicit counts and recognizes same-provider sign-in aliases', async () => {
     const s = await newScreen();
     for (const report of [
       { mode: 'web' as const },
-      { url: 'https://order.doordash.com.relay.example.test/orders' },
       { mode: 'android' as const, app: 'com.example.legacy' },
     ]) {
       expect((await signedBeat({ id: s.id, state: 'ok', waiting: 2, ...report })).status).toBe(200);
@@ -188,8 +187,25 @@ describe('relay agent heartbeat', () => {
       expect(screenStatus(stored)).toBe('online');
       expect(stored.titleCount).toBe(2);
     }
+    expect((await signedBeat({ id: s.id, state: 'ok', url: 'https://order.doordash.com.relay.example.test/orders', title: '(2) Orders', waiting: 2 })).status).toBe(200);
+    expect(await getScreen(s.id)).toMatchObject({ orderCountUncertain: true, titleCount: null });
     expect((await signedBeat({ id: s.id, state: 'login', url: 'https://auth.uber.com/v2/' })).status).toBe(200);
     expect(screenStatus((await getScreen(s.id))!)).toBe('login_required');
+  });
+
+  it('waits for a fresh order view before using a pre-upgrade web badge', async () => {
+    const s = await newScreen();
+    const now = new Date();
+    const lastSeenAt = now.toISOString();
+    await getRepo().putDocs<PlatformScreen>(SCREENS, [{ id: s.id, data: {
+      ...s, lastSeenAt, state: 'ok', pageHost: 'merchants.ubereats.com', pageTitle: '(9) Orders', titleCount: 9, waitingSince: lastSeenAt,
+    } }]);
+    for (const row of [await getScreen(s.id), ...(await listScreens())]) {
+      expect(row).toMatchObject({ orderCountUncertain: true, titleCount: null, waitingSince: null, waitingReadInterrupted: true });
+    }
+    const next = new Date(now.getTime() + 10_000);
+    await recordHeartbeat({ screens: [{ id: s.id, state: 'ok', url: 'https://merchants.ubereats.com/orders', title: '(2) Orders' }] }, next);
+    expect(await getScreen(s.id)).toMatchObject({ orderCountUncertain: false, titleCount: 2, waitingSince: next.toISOString() });
   });
 
   it('does not expose mismatched evidence stored before this release', async () => {
@@ -434,8 +450,8 @@ describe('screens wall: when the one device rings', () => {
 
 describe('numbered screens and the open command (contract v2.1)', () => {
   it('start pages are the platforms\' own https sites; anything else is never sent', () => {
-    expect(screenStartUrl('doordash', {})).toBe('https://order.doordash.com/');
-    expect(screenStartUrl('ubereats', {})).toBe('https://merchants.ubereats.com/manager/orders');
+    expect(screenStartUrl('doordash', {})).toBe('https://merchant-portal.doordash.com/');
+    expect(screenStartUrl('ubereats', {})).toBe('https://merchants.ubereats.com/orders');
     expect(screenStartUrl('skip', {})).toBe('https://restaurants.skipthedishes.com/');
     expect(screenStartUrl('other', {})).toBeNull();
     expect(screenStartUrl('skip', { FOODHUB_SCREEN_START_SKIP: 'https://partner.skipthedishes.com/orders' })).toBe('https://partner.skipthedishes.com/orders');
@@ -452,12 +468,12 @@ describe('numbered screens and the open command (contract v2.1)', () => {
     expect(r.created.map((x) => x.id)).toEqual(Array.from({ length: 18 }, (_, i) => `s${String(i + 1).padStart(2, '0')}`));
     const s1 = await getScreen('s01');
     expect(s1).toMatchObject({ platform: 'doordash', name: 'DoorDash 1', viewUrl: 'https://screens.example.ca/s01/' });
-    expect(s1?.command).toMatchObject({ kind: 'open', url: 'https://order.doordash.com/' });
+    expect(s1?.command).toMatchObject({ kind: 'open', url: 'https://merchant-portal.doordash.com/' });
     expect(await getScreen('s09')).toMatchObject({ platform: 'ubereats', name: 'Uber Eats 1' });
     expect(await getScreen('s18')).toMatchObject({ platform: 'skip', name: 'SkipTheDishes 4', viewUrl: 'https://screens.example.ca/s18/' });
     // The agent with SCREEN_ID=s01 gets the open command once, with the URL.
     const hb = await recordHeartbeat({ screens: [{ id: 's01', state: 'blank' }] });
-    expect(hb).toEqual({ commands: [{ id: 's01', kind: 'open', url: 'https://order.doordash.com/' }], unknown: [] });
+    expect(hb).toEqual({ commands: [{ id: 's01', kind: 'open', url: 'https://merchant-portal.doordash.com/' }], unknown: [] });
     expect((await recordHeartbeat({ screens: [{ id: 's01', state: 'login' }] })).commands).toEqual([]);
     const again = await setupScreens({ baseUrl: 'https://screens.example.ca/', locationCode: 'NDG_6284', counts: { doordash: 20 } }, ACTOR);
     if ('error' in again) throw new Error(again.error);

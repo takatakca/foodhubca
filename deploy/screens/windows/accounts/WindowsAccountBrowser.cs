@@ -2,6 +2,8 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Globalization;
+using System.Security.Principal;
 using System.Management;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -66,22 +68,39 @@ namespace FoodHub.Accounts
         // session must never be mistaken for this restaurant's window. Neither cookies nor page contents are read.
         public static bool UsesProfile(string commandLine, string profile)
         {
+            return MatchesBrowserArguments(commandLine, profile, null);
+        }
+
+        private static bool MatchesBrowserArguments(string commandLine, string profile, int? port)
+        {
             if (String.IsNullOrEmpty(commandLine)) return false;
             int count;
             IntPtr args = CommandLineToArgvW(commandLine, out count);
             if (args == IntPtr.Zero) return false;
             try
             {
-                string found = null;
+                string found = null, debugPort = null;
                 for (int i = 1; i < count; i++)
                 {
                     string arg = Marshal.PtrToStringUni(Marshal.ReadIntPtr(args, i * IntPtr.Size));
                     if (arg.StartsWith("--type=", StringComparison.OrdinalIgnoreCase)) return false;
                     if (arg.StartsWith("--user-data-dir=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (found != null) return false;
                         found = arg.Substring("--user-data-dir=".Length);
+                    }
                     else if (arg.Equals("--user-data-dir", StringComparison.OrdinalIgnoreCase) && i + 1 < count)
+                    {
+                        if (found != null) return false;
                         found = Marshal.PtrToStringUni(Marshal.ReadIntPtr(args, ++i * IntPtr.Size));
+                    }
+                    else if (port.HasValue && arg.StartsWith("--remote-debugging-port=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (debugPort != null) return false;
+                        debugPort = arg.Substring("--remote-debugging-port=".Length);
+                    }
                 }
+                if (port.HasValue && debugPort != port.Value.ToString(CultureInfo.InvariantCulture)) return false;
                 if (String.IsNullOrEmpty(found) || !Path.IsPathRooted(found)) return false;
                 try { return String.Equals(Path.GetFullPath(found).TrimEnd('\\'), Path.GetFullPath(profile).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase); }
                 catch (ArgumentException) { return false; }
@@ -121,10 +140,61 @@ namespace FoodHub.Accounts
             return 0;
         }
 
-        private static bool ActivateWindow(int pid)
+        internal static void ActivateRelay(string profile, int port)
+        {
+            int found = 0;
+            string createdAt = null;
+            try
+            {
+                using (var current = Process.GetCurrentProcess())
+                using (var identity = WindowsIdentity.GetCurrent())
+                using (var search = new ManagementObjectSearcher(
+                    "SELECT Handle,ProcessId,CreationDate,CommandLine FROM Win32_Process WHERE (Name='chrome.exe' OR Name='msedge.exe') AND SessionId=" +
+                    current.SessionId.ToString(CultureInfo.InvariantCulture)))
+                using (var results = search.Get())
+                {
+                    foreach (ManagementObject process in results)
+                    using (process)
+                    {
+                        string args = process["CommandLine"] as string;
+                        if (!UsesProfile(args, profile)) continue;
+                        if (!MatchesBrowserArguments(args, profile, port))
+                            throw new InvalidOperationException("Le port de cette fenêtre ne correspond pas à l’écran installé. Vérifiez le diagnostic du relais.");
+                        using (var owner = process.InvokeMethod("GetOwnerSid", null, null))
+                        {
+                            if (identity.User == null || owner == null || Convert.ToUInt32(owner["ReturnValue"]) != 0 ||
+                                !String.Equals(owner["Sid"] as string, identity.User.Value, StringComparison.OrdinalIgnoreCase))
+                                throw new InvalidOperationException("Cette fenêtre ne peut pas être attribuée à votre session Windows. Utilisez la session du restaurant.");
+                        }
+                        if (found != 0) throw new InvalidOperationException("Plusieurs navigateurs utilisent ce profil. Vérifiez le diagnostic du relais avant de choisir sa fenêtre.");
+                        found = Convert.ToInt32(process["ProcessId"]);
+                        createdAt = process["CreationDate"] as string;
+                    }
+                }
+            }
+            catch (ManagementException) { throw new InvalidOperationException("Windows ne peut pas vérifier le navigateur. Ouvrez l’application dans la session du restaurant et actualisez."); }
+            catch (UnauthorizedAccessException) { throw new InvalidOperationException("Windows refuse la lecture de la session du relais. Utilisez la session du restaurant."); }
+            const string stopped = "Aucune fenêtre active pour cet écran. Vérifiez le relais installé sur ce PC puis actualisez la liste.";
+            if (found == 0 || String.IsNullOrEmpty(createdAt)) throw new InvalidOperationException(stopped);
+            try
+            {
+                // Holding a handle prevents Windows from recycling this PID while we locate its top-level window.
+                using (var candidate = Process.GetProcessById(found))
+                {
+                    if (candidate.Handle == IntPtr.Zero || candidate.HasExited ||
+                        Math.Abs((candidate.StartTime.ToUniversalTime() - ManagementDateTimeConverter.ToDateTime(createdAt).ToUniversalTime()).Ticks) > TimeSpan.TicksPerMillisecond ||
+                        !ActivateWindow(found, true)) throw new InvalidOperationException(stopped);
+                }
+            }
+            catch (ArgumentException) { throw new InvalidOperationException(stopped); }
+            catch (Win32Exception) { throw new InvalidOperationException("Windows ne permet pas d’afficher cette fenêtre. Utilisez la session du restaurant puis actualisez."); }
+        }
+
+        private static bool ActivateWindow(int pid, bool requireSingle = false)
         {
             if (pid == 0) return false;
             IntPtr found = IntPtr.Zero;
+            int count = 0;
             EnumWindows(delegate(IntPtr window, IntPtr context) {
                 uint owner;
                 GetWindowThreadProcessId(window, out owner);
@@ -132,8 +202,12 @@ namespace FoodHub.Accounts
                 var kind = new StringBuilder(64);
                 GetClassName(window, kind, kind.Capacity);
                 if (!String.Equals(kind.ToString(), "Chrome_WidgetWin_1", StringComparison.Ordinal)) return true;
-                found = window; return false;
+                found = window;
+                count++;
+                return requireSingle && count < 2;
             }, IntPtr.Zero);
+            if (requireSingle && count > 1)
+                throw new InvalidOperationException("Plusieurs fenêtres appartiennent à cet écran. Choisissez la fenêtre du restaurant dans la barre des tâches Windows.");
             if (found == IntPtr.Zero) return false;
             if (IsIconic(found)) ShowWindowAsync(found, 9);
             if (!SetForegroundWindow(found)) FlashWindow(found, true);

@@ -226,6 +226,54 @@ describe('Screen relay alerts without a console open', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('holds the same kitchen incident on a management page and resumes one call on a verified order list', async () => {
+    const { incident } = await openScreenIncident({ platform: 'ubereats', kind: 'screen_waiting', detectedAt: 2 });
+    const id = incident.deviceId!;
+    await saveWatchSettings({ screenAlertPhone: SHARED_PHONE }, OWNER);
+    const orders = 'https://merchants-beta.ubereats.com/';
+    async function poll(minute: number, fields: Partial<Heartbeat['screens'][number]>) {
+      advanceTo(minute);
+      expect((await relayRequest({ id, state: 'ok', ...fields })).status).toBe(200);
+      return runCron();
+    }
+    // Older browser agents report the raw title. A page of past orders and unread inbox messages both have badges.
+    for (const [index, title] of ['(6) Orders', '(15) Messages', ''].entries()) {
+      expect(await poll(3 + index, { url: 'https://merchants.ubereats.com/manager/orders', title, waiting: 6 }))
+        .toMatchObject({ opened: 0, escalated: 0, resolved: 0 });
+      expect(await getScreen(id)).toMatchObject({ orderCountUncertain: true, titleCount: null, waitingSince: null });
+    }
+    // A current agent saw a history filter that it omitted from the URL before sending its report.
+    expect(await poll(6, { url: orders, title: '(3) Orders', orderCountUncertain: true }))
+      .toMatchObject({ opened: 0, escalated: 0, resolved: 0 });
+    expect(await poll(7, { url: orders, title: '(2) Orders' })).toMatchObject({ opened: 0, escalated: 0, resolved: 0 });
+    expect(await getScreen(id)).toMatchObject({ orderCountUncertain: false, waitingSince: new Date(START + 7 * 60_000).toISOString() });
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+    expect(await poll(8, { url: orders, title: '(2) Orders' })).toMatchObject({ opened: 0, escalated: 1 });
+    expect(await poll(9, { url: orders, title: '(2) Orders' })).toMatchObject({ opened: 0, escalated: 0 });
+    expect(await poll(10, { url: orders, title: 'Orders' })).toMatchObject({ resolved: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await readOutbox()).toMatchObject([{ incidentId: incident.id, purpose: 'alert_shared_screen' }]);
+    expect(await getIncident(incident.id)).toMatchObject({ locationCode: KITCHEN });
+  });
+
+  it('keeps an enrolled Skip portal reachable without opening a waiting incident and still detects a lost heartbeat', async () => {
+    await saveLocation({ code: KITCHEN, name: 'Test kitchen', address: '', active: true });
+    await saveHours({ locations: { [KITCHEN]: allDayWeek() }, brands: {}, holidays: [] });
+    await saveWatchSettings({ enabled: true, screenAlertPhone: SHARED_PHONE, unacceptedAfterSec: 60, postToChat: false }, OWNER);
+    const screen = await addScreen({ platform: 'skip', locationCode: KITCHEN, viewUrl: 'https://relay.example.test/s05/' }, OWNER);
+    if ('error' in screen) throw new Error(screen.error);
+    for (let minute = 0; minute <= 5; minute++) {
+      advanceTo(minute);
+      await relayRequest({ id: screen.id, state: 'ok', url: 'https://restaurants.skipthedishes.com/', title: '(8) Orders' });
+      expect(await runCron()).toMatchObject({ opened: 0, escalated: 0 });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    advanceTo(11);
+    expect(await runCron()).toMatchObject({ opened: 1 });
+    expect(await listIncidents({ status: ['open'] })).toMatchObject([{ kind: 'screen_down', locationCode: KITCHEN }]);
+  });
+
   it('preserves the login incident while the active web window is unknown and calls once on confirmed login', async () => {
     await saveLocation({ code: KITCHEN, name: 'Test kitchen', address: '', active: true });
     await saveHours({ locations: { [KITCHEN]: allDayWeek() }, brands: {}, holidays: [] });
@@ -493,7 +541,11 @@ describe('Screen relay alerts without a console open', () => {
     expect(await readOutbox()).toMatchObject([{ purpose: 'alert_shared_screen', incidentId: incidents[0].id }]);
 
     advanceTo(4);
-    const current = { id: screen.id, state: 'ok' as const, title: 'Orders', url: 'https://merchants.ubereats.com/manager/orders' };
+    const manager = { id: screen.id, state: 'ok' as const, title: 'Orders', url: 'https://merchants.ubereats.com/manager/orders' };
+    expect((await relayRequest(manager)).status).toBe(200);
+    expect(await runCron()).toMatchObject({ resolved: 0, escalated: 0 });
+    advanceTo(5);
+    const current = { ...manager, url: 'https://merchants.ubereats.com/orders' };
     expect((await relayRequest(current)).status).toBe(200);
     expect(await runCron()).toMatchObject({ resolved: 1, escalated: 0 });
     expect(fetchMock).toHaveBeenCalledTimes(1);

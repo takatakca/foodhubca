@@ -295,8 +295,8 @@ async function detect(s: WatchSettings, now: number) {
   // shows its sign-in page or a crashed page rings like a tablet that is off. A screen never set up (no heartbeat yet) waits.
   for (const sc of screens) {
     const st = screenStatus(sc, now);
-    if (st === 'online' && sc.foregroundUncertain) {
-      // The relay answered. Only a definite foreground observation can resolve or escalate the kitchen's open alert.
+    if (st === 'online' && (sc.foregroundUncertain || sc.orderCountUncertain)) {
+      // A reachable browser may be on a management page. Give an existing incident a chance to resume on a known order view.
       if (locationOpen(hours, sc.locationCode, brandsAt(sc.locationCode), now, tz)) {
         for (const kind of ['screen_down', 'screen_waiting'] as const) {
           if (on(kind)) suspendedScreenAlerts.set(`${kind}:${sc.id}`, sc.locationCode);
@@ -321,7 +321,7 @@ async function detect(s: WatchSettings, now: number) {
   // longer than the "order waiting" delay, during opening hours: nobody is answering that screen. Only an online screen
   // counts — a screen that is down rings as screen_down instead.
   for (const sc of screens) {
-    if (!on('screen_waiting') || sc.foregroundUncertain || screenStatus(sc, now) !== 'online') continue;
+    if (!on('screen_waiting') || sc.foregroundUncertain || sc.orderCountUncertain || screenStatus(sc, now) !== 'online') continue;
     const key = `screen_waiting:${sc.id}`;
     const waitedSec = sc.waitingSince ? (now - Date.parse(sc.waitingSince)) / 1000 : 0;
     const qualifies = !!sc.titleCount && waitedSec >= s.unacceptedAfterSec;

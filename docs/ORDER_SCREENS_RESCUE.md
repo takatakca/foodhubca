@@ -111,17 +111,18 @@ POST /api/foodhub/screens/heartbeat        Authorization: Bearer <FOODHUB_SCREEN
 ### v2.1 (owner's ask 2026-10-29 04:20: "18 screens side by side, choose DoorDash / Uber Eats / Skip, ready to sign in")
 
 - **Numbered screens.** Food Hub → Stores → Platform screens → **Set up screens** creates screens with fixed ids
-  `s01`, `s02`… `s18` (up to 32) for one location, with so many DoorDash, Uber Eats and Skip. Each one's view address is
+  `s01`, `s02`… `s18` (up to 99 numbered slots) for one location, with so many DoorDash, Uber Eats and Skip. Each one's view address is
   `<base>/sNN/` (e.g. `https://screens.example.ca/s01/`). The relay host uses the same ids: `SCREEN_ID=s01`…, local
   port `31NN` (s01 → 127.0.0.1:3101 … s18 → 3118), reverse-proxy path `/sNN/` → that port. Nobody copies ids by hand.
-- **Command `open`.** `commands: [{ "id": "s03", "kind": "open", "url": "https://order.doordash.com/" }]`. Sent when the
+- **Command `open`.** `commands: [{ "id": "s03", "kind": "open", "url": "https://merchant-portal.doordash.com/" }]`. Sent when the
   owner sets up a screen or switches its channel, or taps "Sign-in page". The agent goes to `url` **only** if it is
   https on `doordash.com`, `ubereats.com`, `uber.com` or `skipthedishes.com` (or a sub-domain); otherwise it ignores it.
   Android: `open` launches the order app of that platform (`deploy/screens/agent/commands.mjs`, shared by both
   agents and tested against Food Hub's own list in `tests/screens-relay-commands.test.ts`).
-- **Start pages** (Food Hub sends them; override with `FOODHUB_SCREEN_START_DOORDASH|UBEREATS|SKIP`):
-  DoorDash `https://order.doordash.com/` · Uber Eats `https://merchants.ubereats.com/manager/orders` ·
-  Skip `https://restaurants.skipthedishes.com/` (to confirm with the owner's Skip account).
+- **DoorDash.** Open `https://merchant-portal.doordash.com/`, select the intended restaurant, then choose **Orders → Active**. The relay can read a supported active-orders view. The merchant landing page also serves other business functions. [DoorDash order guide](https://help.doordash.com/en-ca/merchants/article/merchant-portal-orders)
+- **Uber Eats.** Open `https://merchants.ubereats.com/orders` in Google Chrome, sign in to the restaurant and allow the order notifications if prompted. Uber may redirect through `merchants-beta.ubereats.com` and its identity service. [Uber Eats Orders for web](https://merchants.ubereats.com/ca/en/technology/manage-orders/uber-eats-orders-app/)
+- **Skip.** Open `https://restaurants.skipthedishes.com/` for the Partner Portal. For live orders, open the **Partner Live Orders App** in the assigned tablet's Android profile. Verify the displayed restaurant and the kitchen receipt through the approved order exercise. [Skip's partner guide](https://partners.skipthedishes.com/) · [Partner Portal](https://square.skipthedishes.com/)
+- Food Hub accepts a configured entry in `FOODHUB_SCREEN_START_DOORDASH`, `FOODHUB_SCREEN_START_UBEREATS` or `FOODHUB_SCREEN_START_SKIP`. On relay update, the exact former DoorDash and Uber defaults resolve to the current entry at the next launch or requested open. Keep existing profile directories, screen IDs, volumes and ports.
 - **One relay host for 18 screens:** about 0.5–0.8 GB RAM per Chromium screen → 8 vCPU / 16 GB for 18 (lane B states
   the real numbers it measures).
 

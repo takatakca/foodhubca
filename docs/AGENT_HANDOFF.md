@@ -1,10 +1,12 @@
 ## Comptes restaurants sur le PC Windows
 
-Distribuer l’archive **FoodHub-Comptes-Windows.zip**. L’utilisateur l’extrait et ouvre **FoodHub-Comptes.exe**, ajoute le nom de la succursale et choisit sa plateforme. Le portail officiel s’ouvre dans un profil de navigateur réservé à ce compte. Sur un PC qui héberge aussi le relais, les écrans déjà rattachés restent accessibles dans leur installation d’origine. [Guide de démarrage du programme](../deploy/screens/windows/accounts/DEMARRER.txt)
+Sur le PC qui héberge le relais, extraire **FoodHub-Comptes-Windows.zip**, ouvrir **FoodHub-Comptes.exe** et choisir **Retrouver mes écrans du relais**. Sélectionner la plateforme et l’identifiant de la succursale, puis **Afficher la fenêtre**. La recherche utilise également le lanceur de démarrage du relais pour retrouver un dossier personnalisé. Si plusieurs installations apparaissent, l’opérateur choisit la sienne. Le programme réaffiche le navigateur déjà ouvert pour cet écran. L’opérateur vérifie ensuite l’adresse et la succursale dans le portail officiel. Sur un nouveau poste, **Mes profils locaux** sert à préparer des sessions indépendantes. [Guide du programme Windows](../deploy/screens/windows/accounts/DEMARRER.txt)
 
-Le workflow **Windows restaurant accounts** compile le programme et conserve l’archive de test. Le mur des tablettes propose le téléchargement d’une version publiée par le propriétaire. Le kit **Find-Screens** est réservé au diagnostic. Vérifier ensuite l’identité de la succursale dans le portail, son rattachement au bon écran Food Hub et la réception d’une commande autorisée en cuisine.
+Pour le service Web, Uber Eats Orders s’ouvre dans Chrome. DoorDash s’ouvre dans son portail marchand. Le portail partenaire Skip sert à la gestion du compte et Skip oriente la cuisine vers **Partner Live Orders** pour recevoir les commandes. Un compteur de notifications sur une page de gestion ne permet pas de dire si une commande attend. [Uber Eats Orders](https://merchants.ubereats.com/orders) · [DoorDash](https://merchant-portal.doordash.com/) · [Skip Partner](https://partners.skipthedishes.com/)
 
-— signé : Codex @ cloud · 2026-12-01 00:06 UTC
+Le workflow **Windows restaurant accounts** produit le ZIP testé. Le propriétaire peut le publier depuis le workflow existant. Pour le changement de surveillance, publier d’abord le serveur et le mur, puis mettre à jour le relais. Pour revenir en arrière, rétablir le relais avant le serveur. Pour la preuve marchande, rapprocher une commande autorisée du ticket ou de la tablette de la cuisine et vérifier le reçu d’appel et l’attribution sur la ligne commune.
+
+— signé : Codex @ cloud · 2026-12-01
 
 ## 30 novembre 2026 — Reprendre la connexion depuis le mur des tablettes
 

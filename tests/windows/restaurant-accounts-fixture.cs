@@ -6,7 +6,7 @@ using System.Windows.Forms;
 using FoodHub.Accounts;
 
 // Separate test executable. The installed application has no test switches and receives no fixture configuration.
-internal static class RestaurantAccountsFixture
+internal static partial class RestaurantAccountsFixture
 {
     private sealed class Launch
     {
@@ -102,7 +102,7 @@ internal static class RestaurantAccountsFixture
             Application.DoEvents();
             Check(form.Visible, "Merchant account form is not visible.");
             Check(browser.Attempts.Count == 0, "Starting the form must not launch a provider.");
-            var inputs = Descendants(form).OfType<TextBox>().ToList();
+            var inputs = Descendants(form).OfType<TextBox>().Where(input => input.Visible).ToList();
             Check(inputs.Count == 1 && inputs[0].Name == "NicknameInput" && !inputs[0].UseSystemPasswordChar,
                 "The sign-in launcher must not ask the user for credentials.");
             Check(Get<ComboBox>(form, "ProviderSelect").DropDownStyle == ComboBoxStyle.DropDownList,
@@ -192,6 +192,8 @@ internal static class RestaurantAccountsFixture
             Environment.SetEnvironmentVariable("FOODHUB_SCREENS_ROOT", LegacyRoot(args[1]));
             if (args[0] == "seed") Seed(args[1]);
             else if (args[0] == "reopen") Reopen(args[1]);
+            else if (args[0] == "relay-form") RunRelayForm(args[1]);
+            else if (args[0] == "relay-native") NativeAccountBrowserFixture.RunRelay(args[1]);
             else if (args[0] == "native") NativeAccountBrowserFixture.Run(args[1]);
             else throw new ArgumentException("Unknown fixture action.");
             return 0;

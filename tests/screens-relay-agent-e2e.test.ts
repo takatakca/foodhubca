@@ -83,7 +83,7 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
   const profile = mkdtempSync(path.join(tmpdir(), 'fh-screen-'));
   const login = 'https://auth.uber.com/v2/';
   const flowUrl = login + '?state=fixture-flow#fixture-step';
-  const uberOrders = 'https://merchants.ubereats.com/manager/orders';
+  const uberOrders = 'https://merchants-beta.ubereats.com/';
   const merchantStart = 'https://merchants.ubereats.com/manager';
 
   beforeAll(async () => {
@@ -102,7 +102,8 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
     await browser.route('**/*', (route) => {
       const url = route.request().url();
       if (url === login || url === flowUrl.split('#')[0]) return route.fulfill({ contentType: 'text/html', body: '<title>Sign in</title>' });
-      if (url === uberOrders || url === merchantStart) return route.fulfill({ contentType: 'text/html', body: '<title>Orders</title>' });
+      if (url === uberOrders) return route.fulfill({ contentType: 'text/html', body: '<title>(2) Orders</title>' });
+      if (url === merchantStart) return route.fulfill({ contentType: 'text/html', body: '<title>(9) Messages</title>' });
       if (url === `http://127.0.0.1:${hubPort}/other`) return route.fulfill({ contentType: 'text/html', body: '<title>(9) Unrelated</title>' });
       return url.startsWith(`http://127.0.0.1:${sitePort}/`) ? route.continue() : route.abort();
     });
@@ -136,7 +137,7 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
     await orderPage.goto(`http://127.0.0.1:${sitePort}/orders`);
     const b = await hub.waitFor((x) => x.body.screens?.[0]?.state === 'ok', 25_000);
     const s = b.body.screens[0];
-    expect(s).toMatchObject({ id: 'SCREEN_ID_TEST_1', state: 'ok', title: '(2) Orders', autoReloads: 0 });
+    expect(s).toMatchObject({ id: 'SCREEN_ID_TEST_1', state: 'ok', title: 'Orders', orderCountUncertain: true, autoReloads: 0 });
     expect(s.url).toContain(`127.0.0.1:${sitePort}/orders`);
     expect(b.body.version).toMatch(/^agent-/);
   }, 50_000);
@@ -164,8 +165,27 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
     expect(providerPage).toBeDefined();
     await providerPage!.goto(uberOrders);
     const idle = await hub.waitFor((x) => x.body.screens[0].url === uberOrders, 20_000);
-    expect(idle.body.screens[0]).toMatchObject({ state: 'ok', title: 'Orders', url: uberOrders });
+    expect(idle.body.screens[0]).toMatchObject({ state: 'ok', title: '(2) Orders', url: uberOrders });
+    expect(idle.body.screens[0]).not.toHaveProperty('orderCountUncertain');
   }, 55_000);
+
+  it('withholds an old orders badge while an unreported fragment selects history, then resumes the order view', async ({ skip }) => {
+    if (launchRefused) skip();
+    if (!browser.pages().some(p => p.url() === uberOrders)) {
+      const from = hub.beats.length;
+      hub.queue.push({ id: 'SCREEN_ID_TEST_1', kind: 'open', url: uberOrders });
+      await hub.waitFor(x => x.body.screens[0].url === uberOrders, 30_000, from);
+    }
+    const merchant = browser.pages().find(p => p.url() === uberOrders)!;
+    const beforeHistory = hub.beats.length;
+    await merchant.goto(uberOrders + '#/history');
+    const history = (await hub.waitFor(x => x.body.screens[0].orderCountUncertain === true, 27_000, beforeHistory)).body.screens[0];
+    expect(history).toMatchObject({ state: 'ok', title: 'Orders', url: uberOrders, autoReloads: 0 });
+    const beforeRestore = hub.beats.length;
+    await merchant.goto(uberOrders);
+    const current = (await hub.waitFor(x => x.body.screens[0].title === '(2) Orders', 20_000, beforeRestore)).body.screens[0];
+    expect(current).not.toHaveProperty('orderCountUncertain');
+  }, 80_000);
 
   it('follows the merchant’s sign-in popup and returns to its opener when the popup closes', async ({ skip }) => {
     if (launchRefused) skip();
@@ -203,12 +223,12 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
     expect(logs.join('')).toContain('foreground unconfirmed');
     await merchant.bringToFront();
     const resumed = await nextScreen();
-    expect(resumed).toMatchObject({ state: 'ok', url: merchantStart, title: 'Orders', autoReloads: 0 });
+    expect(resumed).toMatchObject({ state: 'ok', url: merchantStart, title: 'Messages', orderCountUncertain: true, autoReloads: 0 });
     expect(resumed).not.toHaveProperty('foregroundUncertain');
     await linked.bringToFront();
     expect(await nextScreen()).toMatchObject({ state: 'login', url: login, title: 'Merchant sign-in', autoReloads: 0 });
     await linked.close();
-    expect(await nextScreen()).toMatchObject({ state: 'ok', url: merchantStart, title: 'Orders', autoReloads: 0 });
+    expect(await nextScreen()).toMatchObject({ state: 'ok', url: merchantStart, title: 'Messages', orderCountUncertain: true, autoReloads: 0 });
     const lastLogin = await signInWindow(merchant, 'Merchant sign-in');
     expect(await nextScreen()).toMatchObject({ state: 'login', title: 'Merchant sign-in' });
     await merchant.close();

@@ -18,7 +18,8 @@ import { ago, api, ApiError } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
 import { cn } from '@/lib/ui/cn';
 import { playSound, unlockAudio } from '@/lib/ui/sound';
-import { ringDecision, screenCountLabel, unknownWebWindow, wallCountLabel, type RingMemory } from '@/lib/ui/screens-ring';
+import { ringDecision, screenCountLabel, wallCountLabel, type RingMemory } from '@/lib/ui/screens-ring';
+import { orderViewInstruction, webScreenIssue, type WebScreenReading } from '@/lib/foodhub/screens-reading';
 import { initialScreenObservation, observeScreens, screenAssignmentKey } from '@/lib/ui/screens-observation';
 import { missingScreenCounts, nextScreenNumber } from '@/lib/ui/screens-setup';
 import { resetVisibleScreenTiles, revealScreenScope, screenInScope, screenWallState } from '@/lib/ui/screens-scope';
@@ -35,13 +36,12 @@ import {
 // Plan: docs/ORDER_SCREENS_RESCUE.md. The layout is saved on each device.
 
 type Platform = 'ubereats' | 'doordash' | 'skip' | 'other';
-type Status = 'online' | 'login_required' | 'error' | 'offline' | 'never' | 'unverified' | 'window_uncertain';
-type Screen = {
+type Status = 'online' | 'login_required' | 'error' | 'offline' | 'never' | 'unverified' | 'window_uncertain' | 'orders_unverified';
+type Screen = WebScreenReading & {
   id: string; name: string; platform: Platform; locationCode: string; viewUrl: string; createdBy: string; createdAt: string;
   lastSeenAt?: string | null; pageTitle?: string | null; pageHost?: string | null; titleCount?: number | null; autoReloads?: number | null;
   command?: { kind: 'reload' | 'open'; url?: string; at: string; by: string } | null; status: Status;
-  foregroundUncertain?: boolean;
-  mode?: 'web' | 'android' | null; app?: string | null; waitingSince?: string | null; storeIds?: string[]; protectedStoreIds?: string[];
+  app?: string | null; waitingSince?: string | null; storeIds?: string[]; protectedStoreIds?: string[];
 };
 type ScreenDialogState = { kind: 'edit' | 'enter' | 'remove'; screen: Screen } | { kind: 'setup' | 'new' | 'changed' } | null;
 type OrderPath = { platform: Platform; mode: 'via_clover' | 'direct' | 'none'; cloverReady: boolean; lastOrderAt: string | null };
@@ -80,7 +80,8 @@ function WindowsAccountDownload() {
   return <details className="mb-3 rounded-lg border border-line px-4 py-2 text-sm text-ink"
     onToggle={e => { if (e.currentTarget.open && (download === null || download === 'error')) void load(); }}>
     <summary className="cursor-pointer py-1 font-semibold">{t('Connecter mes comptes sur un PC Windows', 'Sign in to my restaurant accounts on Windows')}</summary>
-    <p className="my-2 text-ink-2">{t('Extrayez le ZIP et ouvrez FoodHub-Comptes.exe. Ajoutez le restaurant, choisissez la plateforme et connectez-vous dans la fenêtre officielle.', 'Extract the ZIP and open FoodHub-Comptes.exe. Add the restaurant, choose a platform, then sign in through its official window.')}</p>
+    <p className="my-2 text-ink-2">{t('Extrayez le ZIP et ouvrez FoodHub-Comptes.exe.', 'Extract the ZIP and open FoodHub-Comptes.exe.')}</p>
+    <p className="my-2 text-ink-2">{t('Sur le PC des tablettes, choisissez « Retrouver mes écrans du relais », puis sélectionnez le restaurant et la plateforme. Sur un nouveau poste, ajoutez un profil local par compte et connectez-vous sur le site officiel de la plateforme.', 'On the tablet PC, choose “Retrouver mes écrans du relais” to find existing screens, then select the restaurant and platform. On a new PC, add a local profile for each account and sign in on the platform’s official site.')}</p>
     {download === 'error' ? <Button size="sm" variant="outline" onClick={load}>{t('Réessayer le téléchargement', 'Check the download again')}</Button>
       : download && typeof download === 'object' && download.url ? <a href={download.url} className="inline-flex items-center gap-2 py-2 font-semibold text-brand underline underline-offset-4"><Download className="size-4" aria-hidden="true" />{t('Télécharger FoodHub-Comptes pour Windows (ZIP)', 'Download FoodHub-Comptes for Windows (ZIP)')}</a>
       : <p className="my-2 text-ink-2" role="status">{download && typeof download === 'object' ? t('La version Windows pour les restaurants attend sa publication.', 'The Windows release for restaurants is awaiting publication.') : t('Recherche de la version publiée…', 'Looking up the published version…')}</p>}
@@ -267,7 +268,7 @@ export default function PlatformScreensPage() {
   });
   const order = orderIds(natural.map((s) => s.id), wall.order);
   const byId = new Map(screens.map((s) => {
-    const status: Status = !current ? 'unverified' : unknownWebWindow(s) ? 'window_uncertain' : s.status;
+    const status: Status = current ? webScreenIssue(s, s.status) ?? s.status : 'unverified';
     return [s.id, status === s.status ? s : { ...s, status, titleCount: null }];
   }));
   const allOrdered = order.map((id) => byId.get(id)).filter((s): s is Screen => !!s);
@@ -739,12 +740,17 @@ function ListRow({ s, locations, manage, canAct, t, lang, canWrite, onSaved, onF
 
 // ---- One screen ----
 
-const statusTone = (s: Status) => (s === 'online' ? 'go' : (s === 'never' || s === 'unverified' || s === 'window_uncertain') ? 'neutral' : s === 'login_required' ? 'wait' : 'stop') as 'go' | 'neutral' | 'wait' | 'stop';
+function statusTone(s: Status): 'go' | 'neutral' | 'wait' | 'stop' {
+  if (s === 'online') return 'go';
+  if (s === 'login_required') return 'wait';
+  return s === 'offline' || s === 'error' ? 'stop' : 'neutral';
+}
 
 function statusText(s: Screen, t: T, lang: 'fr' | 'en') {
   switch (s.status) {
     case 'unverified': return t('État non vérifié', 'Status unverified');
     case 'window_uncertain': return t('Fenêtre active à vérifier sur le PC', 'Check the active window on the PC');
+    case 'orders_unverified': return `${t('Compteur indisponible.', 'Order count unavailable.')} ${orderViewInstruction(s.platform, t)}`;
     case 'online': return t('En ligne', 'Online');
     case 'login_required': return t('Connexion requise', 'Sign-in needed');
     case 'error': return t('Page plantée', 'Page crashed');
@@ -764,6 +770,7 @@ type TileProps = {
 function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReload, onOpen, onPlatform, onFocus, onEdit, onRemove, onEnter }: TileProps) {
   const { t } = useI18n();
   const tone = statusTone(s.status);
+  const showReadingNote = s.status === 'window_uncertain' || s.status === 'orders_unverified';
   const waiting = s.status === 'online' && (s.titleCount ?? 0) > 0 ? s.titleCount ?? 0 : 0;
   const protectedIds = s.protectedStoreIds ?? [];
   return (
@@ -781,7 +788,7 @@ function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReload, o
         {s.mode === 'android' && <Badge tone="info" icon={<Smartphone className="size-3" />} title={s.app ?? undefined}>{compact ? '' : 'Android'}</Badge>}
         {protectedIds.length > 0 && <Badge tone="stop" icon={<ShieldAlert className="size-3" />} title={t(`Magasin protégé ${protectedIds.join(', ')} : personne n’agit dessus depuis Food Hub.`, `Protected store ${protectedIds.join(', ')}: nobody acts on it from Food Hub.`)}>{compact ? '' : t('protégé', 'protected')}</Badge>}
         <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] text-ink-3">
-          <StatusDot tone={tone} pulse={s.status === 'online'} />{!compact && s.status !== 'window_uncertain' && <span className="whitespace-nowrap">{statusText(s, t, lang)}</span>}
+          <StatusDot tone={tone} pulse={s.status === 'online'} />{!compact && !showReadingNote && <span className="whitespace-nowrap">{statusText(s, t, lang)}</span>}
         </span>
         <span className="inline-flex shrink-0">
           {canAct && s.platform !== 'other' && (compact
@@ -796,7 +803,7 @@ function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReload, o
           {manage && !compact && <TileButton label={t('Retirer', 'Remove')} onClick={onRemove}><Trash2 className="size-3.5" /></TileButton>}
         </span>
       </header>
-      {s.status === 'window_uncertain' && <p className="border-b border-line bg-sunken px-2 py-1 text-xs text-ink-2">{statusText(s, t, lang)}</p>}
+      {showReadingNote && <p className="border-b border-line bg-sunken px-2 py-1 text-xs text-ink-2">{statusText(s, t, lang)}</p>}
       <div className="relative min-h-0 flex-1 bg-black">
         {/* The relay host's own page (KasmVNC / noVNC). It needs scripts and its own storage, so it is not sandboxed;
             it is a separate origin, so it cannot read Food Hub. */}

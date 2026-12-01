@@ -9,6 +9,8 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+// @ts-expect-error plain ESM relay module without types
+import { PLATFORMS } from '../deploy/screens/generate-lib.mjs';
 
 const KIT = path.join(__dirname, '../deploy/screens/windows');
 const SCRIPTS = ['Screens-Common.ps1', 'Install-Screens.ps1', 'Start-Screens.ps1', 'Stop-Screens.ps1', 'Status-Screens.ps1'];
@@ -51,11 +53,9 @@ describe('windows kit: files and rules (always)', () => {
 
   it('refuses the same secret-looking keys as the generator and shares its platform table', () => {
     const common = read('Screens-Common.ps1');
-    const lib = readFileSync(path.join(__dirname, '../deploy/screens/generate-lib.mjs'), 'utf8');
     for (const key of ['pass(word|wd)?', 'pwd', 'secret', 'token', 'api[_-]?key', 'credential', 'otp', '2fa', 'sms[_-]?code', 'cookie', 'session']) expect(common).toContain(key);
-    for (const url of ['https://merchants.ubereats.com/manager/orders', 'https://order.doordash.com/', 'https://restaurants.skipthedishes.com/']) {
-      expect(lib).toContain(url);
-      expect(common).toContain(url);
+    for (const key of ['uber', 'doordash', 'skip']) {
+      expect(common).toContain(`startUrl = '${PLATFORMS[key].startUrl}'`);
     }
     expect(common).toMatch(/\$script:DefaultPortBase = 9222/);
     expect(common).toMatch(/LogRotateBytes = 5MB/);
@@ -235,6 +235,73 @@ describe('windows kit: PowerShell parse and dry runs (when powershell is on PATH
       }
       expect(readdirSync(root)).toEqual(['screens.json']);
     } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  itPs('opens the current provider portal on installation and restart while preserving custom destinations and saved profiles', () => {
+    const folder = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'foodhub-portal-'));
+    const target = path.join(folder, 'installed');
+    const manifest = path.join(folder, 'screens.json');
+    const uber = 'https://merchants.ubereats.com/orders';
+    const doorDash = 'https://merchant-portal.doordash.com/';
+    const skip = 'https://restaurants.skipthedishes.com/';
+    const oldUber = 'https://merchants.ubereats.com/manager/orders';
+    const oldDoorDash = 'https://order.doordash.com';
+    const cases = [
+      { platform: 'uber', url: undefined, expected: uber },
+      { platform: 'doordash', url: undefined, expected: doorDash },
+      { platform: 'skip', url: undefined, expected: skip },
+      { platform: 'uber', url: oldUber, expected: uber },
+      { platform: 'uber', url: 'HTTPS://MERCHANTS.UBEREATS.COM/manager/orders/', expected: uber },
+      { platform: 'doordash', url: oldDoorDash + '/', expected: doorDash },
+      { platform: 'doordash', url: 'HTTPS://ORDER.DOORDASH.COM', expected: doorDash },
+      { platform: 'skip', url: oldDoorDash, expected: oldDoorDash },
+      ...['/restaurant', ':443/', '/?store=fixture', '/#orders'].map(suffix => ({
+        platform: 'doordash', url: oldDoorDash + suffix, expected: oldDoorDash + suffix,
+      })),
+      { platform: 'uber', url: oldUber.replace('/manager/', '/Manager/'), expected: oldUber.replace('/manager/', '/Manager/') },
+    ];
+    const screens = cases.map(({ platform, url }, i) => ({ id: `fixture${i}`, platform, name: `Screen ${i}`, startUrl: url }));
+    try {
+      writeFileSync(manifest, JSON.stringify({ screens }));
+      const install = runScript('Install-Screens.ps1', ['-NoTask', '-SkipNpm', '-ScreensFile', manifest, '-Root', target]);
+      expect(install.status, install.out).toBe(0);
+      const before = screens.map((screen, i) => {
+        const filename = path.join(target, screen.id, 'screen.json');
+        const config = JSON.parse(readFileSync(filename, 'utf8'));
+        expect(config.startUrl).toBe(cases[i].expected);
+        // Recreate an existing install whose stored URL still names the old portal.
+        if (screen.startUrl) config.startUrl = screen.startUrl;
+        const bytes = JSON.stringify(config);
+        writeFileSync(filename, bytes);
+        return { filename, bytes };
+      });
+      const profile = path.join(target, screens[3].id, 'profile', 'session-fixture.txt');
+      writeFileSync(profile, 'retained');
+      const start = runScript('Start-Screens.ps1', ['-DryRun', '-Root', target]);
+      expect(start.status, start.out).toBe(0);
+      const lines = start.out.split(/\r?\n/).filter(line => line.startsWith('WOULD START browser'));
+      expect(lines).toHaveLength(cases.length);
+      screens.forEach((screen, i) => {
+        const line = lines.find(value => value.includes(` ${screen.id}:`));
+        expect(line?.trimEnd().endsWith(` ${cases[i].expected}`), screen.id).toBe(true);
+        expect(readFileSync(before[i].filename, 'utf8')).toBe(before[i].bytes);
+      });
+      // Model the browser for one existing profile as still running. Updating the watchdog must leave its tab alone.
+      const command = [
+        'function Get-CimInstance {',
+        '[pscustomobject]@{ ProcessId = 4321; Name = "chrome.exe"; CommandLine = (\'chrome.exe "--user-data-dir=\' + $env:FOODHUB_TEST_PROFILE + \'"\') }',
+        '}',
+        "& (Join-Path $env:FOODHUB_TEST_KIT 'Start-Screens.ps1') -Root $env:FOODHUB_TEST_ROOT -DryRun",
+      ].join('\n');
+      const running = spawnSync(ps!, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], {
+        encoding: 'utf8', timeout: 30_000,
+        env: { ...process.env, FOODHUB_TEST_KIT: KIT, FOODHUB_TEST_ROOT: target, FOODHUB_TEST_PROFILE: path.dirname(profile) },
+      });
+      expect(running.status, running.stdout + running.stderr).toBe(0);
+      expect(running.stdout).not.toMatch(/WOULD START browser\s+fixture3:/);
+      expect(running.stdout).toMatch(/WOULD START browser\s+fixture5:.*https:\/\/merchant-portal\.doordash\.com\//);
+      expect(readFileSync(profile, 'utf8')).toBe('retained');
+    } finally { rmSync(folder, { recursive: true, force: true }); }
   });
 
   itPs('a real install into a scratch root (-NoTask -SkipNpm) writes configs without any secret; Start/Stop/Status dry-run from them', () => {

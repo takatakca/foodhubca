@@ -1,7 +1,8 @@
 import { withPerm } from '@/lib/foodhub/auth';
 import { fail, ok } from '@/lib/foodhub/http';
 import { listWatchtowerCallOutcomes, maskedHistoryPhone, OUTBOX, type OutboxEntry } from '@/lib/foodhub/notify';
-import { CALL_HISTORY_ID, watchtowerCallSid, type WatchtowerCallReceipt } from '@/lib/foodhub/notify/call-status';
+import { CALL_HISTORY_ID, canCompareWatchtowerDestination, watchtowerCallSid, type WatchtowerCallReceipt } from '@/lib/foodhub/notify/call-status';
+import { getIncident } from '@/lib/foodhub/watch/engine';
 import { getRepo } from '@/lib/foodhub/repo';
 
 export const dynamic = 'force-dynamic';
@@ -14,11 +15,15 @@ const history = withPerm('admin', async (req, _ctx, actor) => {
   // The outbox indexes messages by their incident before the history limit is applied.
   const rows = await getRepo().listDocs<OutboxEntry>(OUTBOX, { keys: [incidentId] });
   const accepted = rows.filter(({ id, data }) => data?.id === id && data.incidentId === incidentId && watchtowerCallSid(data));
-  const outcomes = await listWatchtowerCallOutcomes(accepted);
+  const [outcomes, incident] = await Promise.all([
+    listWatchtowerCallOutcomes(accepted), accepted.length ? getIncident(incidentId).catch(() => null) : null,
+  ]);
   const receipts: WatchtowerCallReceipt[] = accepted.map(({ id, data }) => {
     const destination = typeof data.to === 'string' ? data.to : '';
     const outcome = outcomes.get(id);
-    return { id, at: data.at, to: maskedHistoryPhone(destination), ...(outcome ? { outcome } : {}) };
+    const comparable = incident?.id === incidentId && canCompareWatchtowerDestination(incident.kind, data.purpose);
+    return { id, at: data.at, to: maskedHistoryPhone(destination), ...(outcome && { outcome }),
+      ...(comparable && { canCompareDestination: true as const }) };
   });
   return ok({ receipts });
 });

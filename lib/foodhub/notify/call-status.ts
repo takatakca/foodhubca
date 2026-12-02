@@ -4,7 +4,20 @@ const TERMINAL_CALL_STATUSES = ['completed', 'busy', 'failed', 'no-answer', 'can
 export const CALL_STATUSES = ['queued', 'ringing', 'in-progress', ...TERMINAL_CALL_STATUSES] as const;
 export type CallStatus = typeof CALL_STATUSES[number];
 export type WatchtowerCallOutcome = { status: typeof TERMINAL_CALL_STATUSES[number]; verifiedAt: string };
-export type WatchtowerCallReceipt = Pick<OutboxEntry, 'id' | 'at' | 'to'> & { outcome?: WatchtowerCallOutcome };
+export type WatchtowerDestinationCheck = {
+  result: 'matches' | 'differs' | 'unavailable';
+  source: 'shared' | 'kitchen' | null;
+  checkedAt: string;
+};
+export type WatchtowerCallReceipt = Pick<OutboxEntry, 'id' | 'at' | 'to'> & {
+  outcome?: WatchtowerCallOutcome;
+  canCompareDestination?: true;
+};
+
+export function canCompareWatchtowerDestination(kind: unknown, purpose: unknown): boolean {
+  return (kind === 'device_offline' || kind === 'screen_down' || kind === 'screen_waiting')
+    && (purpose === 'alert_shared_screen' || purpose === 'alert_kitchen');
+}
 
 export const CALL_HISTORY_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 

@@ -6,7 +6,7 @@ import { getRepo, type Doc } from '../repo';
 import { chunk } from '../adapters/common';
 import { dryRun, recordDry } from '../dry-run';
 import { neverSent, timedFetch } from '../env-utils';
-import { isCallStatus, isTerminalCallStatus, isTwilioCallSid, watchtowerCallSid, type CallStatus, type WatchtowerCallOutcome } from './call-status';
+import { canCompareWatchtowerDestination, isCallStatus, isTerminalCallStatus, isTwilioCallSid, watchtowerCallSid, type CallStatus, type WatchtowerCallOutcome, type WatchtowerDestinationCheck } from './call-status';
 import { emailConfigured, emailFrom, emailProvider, emailSetupMessage, sendMail } from './email';
 
 // The shared email helpers live in ./email; re-exported so existing imports from '../notify' keep working.
@@ -212,6 +212,63 @@ function watchtowerCallBinding(entry: Doc<OutboxEntry> | null) {
     entry.id, entry.key ?? null, entry.at ?? null, data.id, data.at, data.incidentId, data.purpose, data.to, sid,
   ])).digest('hex');
   return { id, sid };
+}
+
+/** Only telephone numbers may be compared. Stripping letters or masking characters can manufacture a match. */
+function completePhone(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^\+?[\d(][\d ().-]*\d$/.test(value.trim())) return null;
+  const number = normalizePhone(value);
+  if (!number || !/^\+[1-9]\d{7,14}$/.test(number)) return null;
+  return number.startsWith('+1') && number.length !== 12 ? null : number;
+}
+
+async function firstCallDestination(id: string, incidentId: string) {
+  const { firstAlertCallTarget, getIncident, readStoredWatchSettings } = await import('../watch/engine');
+  const { getCatalog } = await import('../catalog');
+  const [receipt, incident] = await Promise.all([getRepo().getDoc<OutboxEntry>(OUTBOX, id), getIncident(incidentId)]);
+  const binding = watchtowerCallBinding(receipt);
+  if (!binding || receipt?.id !== id || receipt.key !== incidentId || receipt.data.incidentId !== incidentId || receipt.data.ok !== true
+    || incident?.id !== incidentId || !incident.locationCode || !canCompareWatchtowerDestination(incident.kind, receipt.data.purpose)) return null;
+
+  const [settings, catalog] = await Promise.all([readStoredWatchSettings(), getCatalog({ strict: true })]);
+  const kitchen = catalog.locations.find((location) => location.code === incident.locationCode && location.active);
+  const shared = settings?.screenAlertPhone;
+  const target = kitchen && (shared == null || typeof shared === 'string')
+    ? firstAlertCallTarget(incident.kind, shared?.trim() || null, kitchen.phone ?? undefined) : null;
+  const expected = completePhone(target?.to);
+  const source: WatchtowerDestinationCheck['source'] = expected ? (target?.purpose === 'alert_shared_screen' ? 'shared' : 'kitchen') : null;
+  // Keep the incident's identity and attribution stable even when two kitchens share the same phone.
+  const identity = JSON.stringify([binding.id, incident.key, incident.openedAt, incident.kind, incident.locationCode, incident.deviceId,
+    incident.storeId, incident.brandName, incident.channel]);
+  return { identity, sid: binding.sid, expected, source };
+}
+
+/** Compare a provider's complete dialled number with today's eligible destination. No number or comparison is persisted. */
+export async function compareWatchtowerCallDestination(id: string, incidentId: string): Promise<WatchtowerDestinationCheck | { error: 'not_found' | 'not_configured' | 'unavailable' }> {
+  try {
+    const before = await firstCallDestination(id, incidentId);
+    if (!before) return { error: 'not_found' };
+    if (!before.expected) return { result: 'unavailable', source: null, checkedAt: new Date().toISOString() };
+    const account = process.env.TWILIO_ACCOUNT_SID;
+    if (!account || !process.env.TWILIO_AUTH_TOKEN) return { error: 'not_configured' };
+    const response = await timedFetch(twilioUrl(`Calls/${before.sid}.json`), {
+      method: 'GET', headers: { Authorization: twilioAuth() }, redirect: 'error',
+    });
+    if (!response.ok) return { error: 'unavailable' };
+    const call = await response.json();
+    if (call?.sid !== before.sid || (call.account_sid !== undefined && call.account_sid !== account)
+      || (call.direction !== undefined && call.direction !== 'outbound-api')) return { error: 'unavailable' };
+
+    const current = await firstCallDestination(id, incidentId);
+    if (!current || current.identity !== before.identity || current.source !== before.source || current.expected !== before.expected) {
+      return { error: 'unavailable' };
+    }
+    const dialled = completePhone(call.to);
+    const result = dialled ? (dialled === current.expected ? 'matches' : 'differs') : 'unavailable';
+    return { result, source: current.source, checkedAt: new Date().toISOString() };
+  } catch {
+    return { error: 'unavailable' };
+  }
 }
 
 function visibleOutcome(data?: WatchtowerCallOutcome | null): WatchtowerCallOutcome | undefined {

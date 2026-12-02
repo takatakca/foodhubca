@@ -1,3 +1,9 @@
+## 2 décembre 2026 — Comparer la destination d’un appel de relève
+
+Dans Alertes, ouvrir la fiche puis « Voir les reçus d’appel ». Sur le reçu du premier appel d’une tablette hors ligne, d’un écran indisponible ou d’un écran en attente, un propriétaire ayant accès à toutes les cuisines peut choisir « Comparer le numéro appelé ». Le serveur lit l’appel existant dans Twilio et compare le numéro complet à la ligne commune actuelle ou, à défaut, à la ligne de la cuisine de l’incident. La réponse contient le résultat, l’origine du réglage et l’heure de lecture. La comparaison reste en mémoire pour cette consultation.
+
+Les essais locaux utilisent des reçus fictifs, dont deux numéros avec les mêmes quatre derniers chiffres. Une destination masquée, une réponse Twilio indisponible et un changement de réglage ou de cuisine pendant la lecture laissent la comparaison indéterminée. L’ancien serveur continue de proposer la vérification du statut. Après revue et publication par le propriétaire, utiliser un appel existant pour la comparaison et recueillir séparément la confirmation de la personne ayant répondu. [Suivi marchand #46](https://github.com/takatakca/foodhubca/issues/46)
+
 ## 2 décembre 2026 — Garde tablette et demande manuelle Skip dans la même cuisine
 
 La recette réunit #293 et #301 avec le tableau de bord de #292 et le suivi des signaux de #303. Dans un essai isolé sur PostgreSQL 17 et PostgREST, deux magasins fictifs ont été mis en pause. Une réécriture de l’inscription de la tablette les a laissés en pause jusqu’au premier signal comportant sa télémétrie. À la reprise, un magasin a accepté la réouverture. Le second a d’abord refusé puis a reçu une seule nouvelle demande après le délai prévu.

@@ -1,7 +1,7 @@
 import { withPerm } from '@/lib/foodhub/auth';
 import { fail, ok } from '@/lib/foodhub/http';
 import { CALL_HISTORY_ID } from '@/lib/foodhub/notify/call-status';
-import { lookupWatchtowerCall } from '@/lib/foodhub/notify';
+import { compareWatchtowerCallDestination, lookupWatchtowerCall } from '@/lib/foodhub/notify';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,7 +14,12 @@ const lookup = withPerm('admin', async (req, _ctx, actor) => {
 
   const incidentId = searchParams.get('incidentId');
   if (incidentId !== null && !CALL_HISTORY_ID.test(incidentId)) return fail('A valid incident ID is required.');
-  const result = await lookupWatchtowerCall(id, incidentId ?? undefined);
+  const compare = searchParams.get('compareDestination') === '1';
+  if (compare && !incidentId) return fail('An incident ID is required to compare the destination.');
+  const result = compare && incidentId
+    ? await compareWatchtowerCallDestination(id, incidentId)
+    : await lookupWatchtowerCall(id, incidentId ?? undefined);
+  if ('checkedAt' in result) return ok({ destination: result });
   if ('status' in result) {
     const outcome = searchParams.get('includeOutcome') === '1' ? result.outcome : undefined;
     return ok({ status: result.status, ...(outcome ? { outcome } : {}) });

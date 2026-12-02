@@ -1,3 +1,9 @@
+## 2 décembre 2026 — Brouillons de branchement sur la version Uber en production
+
+La branche de #312 intègre le main `5d2ff67`. Quand un gérant rouvre un ancien brouillon de création, la console redemande sa marque et sa cuisine. Si la fiche vient de la découverte Uber, la console vérifie ensuite si l’adresse reçue correspond encore à une seule cuisine. Un changement efface la caisse précédemment saisie. Le retrait conserve sa vérification de la liaison affichée.
+
+Les 64 tests ciblés de création, de retrait et de rapprochement Uber ont réussi avec des données fictives. Les preuves de réception en succursale se trouvent dans la [fiche de mise en service](https://github.com/takatakca/foodhubca/issues/46).
+
 ## 2026-12-01 — Composition des protections de destination et de la preuve Uber
 
 La composition conserve les deux protections du formulaire : `explicitDestination` neutralise d’abord les anciennes présélections générales, puis `uberAddressEvidence` écarte une destination issue d’une ancienne découverte. Une découverte ouvre la liaison existante ou la cuisine prouvée de la nouvelle liaison. La création utilise toujours sa route dédiée ; le retrait conserve sa condition `If-Match`. Les scénarios de connexion par code courriel et texto sont conservés avec le choix facultatif d’un exécutable Chromium pour la validation locale. La revue indépendante de la résolution n’a trouvé aucun défaut bloquant.

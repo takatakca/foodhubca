@@ -75,8 +75,8 @@ export function deviceForView(d: Device, now = Date.now()) {
   };
 }
 
-export async function listDevices(): Promise<Device[]> {
-  return (await getRepo().listDocs<Device>(DEVICES, { limit: 500 })).map((d) => d.data).sort((a, b) => (a.locationCode + a.name).localeCompare(b.locationCode + b.name));
+export async function listDevices(opts: { all?: boolean } = {}): Promise<Device[]> {
+  return (await getRepo().listDocs<Device>(DEVICES, opts.all ? {} : { limit: 500 })).map((d) => d.data).sort((a, b) => (a.locationCode + a.name).localeCompare(b.locationCode + b.name));
 }
 
 export async function getDevice(id: string): Promise<Device | null> {

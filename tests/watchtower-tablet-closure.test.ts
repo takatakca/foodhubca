@@ -243,6 +243,72 @@ describe('Native tablet automatic closure evidence', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])('keeps one attributed call when the catalog fails during dispatch (shared destination: %s)', async (shared) => {
+    if (shared) await saveWatchSettings({ screenAlertPhone: FALLBACK_PHONE }, OWNER);
+    const { incident } = await openOfflineAlert();
+    const repo = getRepo();
+    const read = repo.getKv.bind(repo);
+    let firstCatalog = true;
+    const failure = vi.spyOn(repo, 'getKv').mockImplementation(async (key) => {
+      if (key === 'catalog') {
+        if (!firstCatalog) throw new Error('Phone lookup unavailable during dispatch');
+        firstCatalog = false;
+      }
+      return read(key);
+    });
+    fetchMock.mockImplementation(async (_, init) => {
+      expect(new URLSearchParams(String(init?.body)).get('To')).toBe(shared ? FALLBACK_PHONE : '+15145550103');
+      return Response.json({ sid: CALL_SID }, { status: 201 });
+    });
+    vi.setSystemTime(OPEN_AT + 60_000);
+    expect(await runWatch({ force: true })).toMatchObject({ catalogUnavailable: true });
+    expect(fetchMock).toHaveBeenCalledTimes(shared ? 1 : 0);
+    failure.mockRestore();
+    vi.setSystemTime(OPEN_AT + 65_000);
+    await runWatch({ force: true });
+    await runWatch({ force: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await listOutbox()).toMatchObject([{
+      incidentId: incident.id, channel: 'call', purpose: shared ? 'alert_shared_screen' : 'alert_kitchen', ref: CALL_SID,
+    }]);
+  });
+
+  it('accepts a same-millisecond heartbeat as recovery when the next tick is already late', async () => {
+    await saveWatchSettings({ quietFrom: '00:00', quietTo: '00:00' }, OWNER);
+    fetchMock.mockImplementation(async () => Response.json({ sid: CALL_SID }, { status: 201 }));
+    const { cookie, device, incident } = await openOfflineAlert();
+    expect((await sendHeartbeat(cookie)).status).toBe(200);
+    expect((await getDevice(device.id))?.lastSeenAt).toBe(incident.lastSeenAt);
+    vi.setSystemTime(OPEN_AT + 95_000);
+    expect(await runWatch({ force: true })).toMatchObject({ opened: 0, resolved: 1 });
+    expect((await getIncident(incident.id))?.steps.at(-1)?.deviceOfflineResolution).toBe('heartbeat-restored');
+    expect(await runWatch({ force: true })).toMatchObject({ opened: 1, resolved: 0 });
+    vi.setSystemTime(OPEN_AT + 155_000);
+    await runWatch({ force: true });
+    await runWatch({ force: true });
+    const records = (await listIncidents()).filter((i) => i.deviceId === device.id);
+    expect(records).toHaveLength(2);
+    expect(records.find((i) => i.id === incident.id)?.status).toBe('resolved');
+    const next = records.find((i) => i.id !== incident.id);
+    expect(next?.status).toBe('open');
+    expect(await listOutbox()).toMatchObject([{ ref: CALL_SID, incidentId: next?.id, purpose: 'alert_kitchen' }]);
+    expect(await getRepo().getKv('watch:first-screen-call:' + next?.id)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('observes recovery past the first 500 registrations', async () => {
+    const { device, cookie, incident } = await openOfflineAlert();
+    const at = new Date(OPEN_AT).toISOString();
+    await getRepo().putDocs(DEVICES, Array.from({ length: 500 }, (_, index) => {
+      const id = `retired-fixture-${index}`;
+      return { id, at, key: KITCHEN, data: { ...device, id, enrolledAt: at, revoked: true } };
+    }));
+    vi.setSystemTime(OPEN_AT + 60_000);
+    expect((await sendHeartbeat(cookie)).status).toBe(200);
+    expect(await runWatch({ force: true })).toMatchObject({ opened: 0, resolved: 1 });
+    expect((await getIncident(incident.id))?.steps.at(-1)?.deviceOfflineResolution).toBe('heartbeat-restored');
+  });
+
   it('preserves the overnight incident and its accepted fallback call across an hours read failure', async () => {
     const openAt = OPEN_AT - 30 * 60_000;
     vi.setSystemTime(openAt - 10 * 60_000);

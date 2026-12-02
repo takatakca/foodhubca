@@ -179,7 +179,6 @@ interface TabletObservation {
   locationCode: string;
   revoked: boolean;
   heartbeatAt: number;
-  online: boolean;
 }
 
 const TABLET_RESOLUTION: Record<TabletResolution, string> = {
@@ -197,8 +196,8 @@ function tabletResolution(i: Incident, tablets: Map<string, TabletObservation>, 
   if (!tablet) return;
   if (tablet.revoked) return 'revoked';
   if (tablet.locationCode !== i.locationCode) return 'reassigned';
-  const detectedAt = Date.parse(i.lastSeenAt);
-  if (tablet.heartbeatAt > detectedAt || (tablet.online && tablet.heartbeatAt === detectedAt)) return 'heartbeat-restored';
+  // The signal which caused the outage was already at least 90 seconds old at detection.
+  if (tablet.heartbeatAt >= Date.parse(i.lastSeenAt)) return 'heartbeat-restored';
 }
 
 async function detect(s: WatchSettings, now: number) {
@@ -207,7 +206,7 @@ async function detect(s: WatchSettings, now: number) {
   const tz = foodhubTimeZone();
   const [savedCatalog, savedHours, orders, stores, devices, jobs, sync, screens] = await Promise.all([
     getCatalog({ strict: true }).catch(() => null), getHours({ strict: true }).catch(() => null), repo.listOrders({ since: new Date(now - 24 * 3600_000).toISOString(), limit: 3000 }),
-    repo.listStores(), listDevices(), repo.listJobs(200), repo.getKv<{ at: string }>('sync:last').catch(() => null), listScreens().catch(() => []),
+    repo.listStores(), listDevices({ all: true }), repo.listJobs(200), repo.getKv<{ at: string }>('sync:last').catch(() => null), listScreens().catch(() => []),
   ]);
   const catalog = savedCatalog ?? seedCatalog();
   const loc = (code?: string | null) => (code ? catalog.locations.find((l) => l.code === code)?.name ?? code : 'magasin non relié');
@@ -329,7 +328,7 @@ async function detect(s: WatchSettings, now: number) {
   for (const d of devices) {
     const observed = deviceHeartbeatAt(d, now);
     const heartbeatAt = Date.parse(observed ?? '');
-    tablets.set(d.id, { locationCode: d.locationCode, revoked: Boolean(d.revoked), heartbeatAt, online: now - heartbeatAt <= DEVICE_OFFLINE_AFTER_MS });
+    tablets.set(d.id, { locationCode: d.locationCode, revoked: Boolean(d.revoked), heartbeatAt });
     if (d.revoked || inactive.has(d.locationCode) || !locationOpen(hours, d.locationCode, brandsAt(d.locationCode), now, tz)) continue;
     const silentSince = deviceSilentSince(d, now);
     const silentFor = now - (silentSince ?? now);
@@ -481,8 +480,7 @@ async function detect(s: WatchSettings, now: number) {
         detail: `${j.lastError ?? j.wait ?? ''}`.slice(0, 200) || undefined, detailEn: `${j.lastError ?? j.wait ?? ''}`.slice(0, 200) || undefined });
     }
   }
-  const kitchenPhones = new Map(catalog.locations.filter((l) => l.phone).map((l) => [l.code, l.phone!] as const));
-  return { detections: out, suspendedScreenAlerts, screenBindings: new Map(screens.map(sc => [sc.id, sc])), tablets, inactive, kitchenPhones, hoursUnavailable: savedHours === null, catalogUnavailable: savedCatalog === null };
+  return { detections: out, suspendedScreenAlerts, screenBindings: new Map(screens.map(sc => [sc.id, sc])), tablets, inactive, hoursUnavailable: savedHours === null, catalogUnavailable: savedCatalog === null };
 }
 
 // ---------- escalation ----------
@@ -520,7 +518,7 @@ export function firstAlertCallTarget(kind: IncidentKind, sharedPhone: string | n
   return to ? { to, purpose: shared ? 'alert_shared_screen' : 'alert_kitchen' } : null;
 }
 
-async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now: number, quiet: boolean, kitchenPhones: Map<string, string> = new Map()): Promise<boolean> {
+async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now: number, quiet: boolean, kitchenPhones: Map<string, string> | null): Promise<boolean> {
   if (i.status !== 'open') return false;
   const rule = s.rules[i.kind] ?? { enabled: true, escalate: false };
   if (!rule.escalate || i.severity === 'info') return false;
@@ -550,29 +548,27 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
 
   const firstStageDue = elapsed >= s.smsAfterMin;
   const smsDue = firstStageDue && i.level < 1;
-  if (firstStageDue && (smsDue || i.screenFirstCallPending)) {
-    const screenAlert = SHARED_PHONE_KINDS.includes(i.kind);
-    const kitchen = i.locationCode ? kitchenPhones.get(i.locationCode) : undefined;
+  const screenAlert = SHARED_PHONE_KINDS.includes(i.kind);
+  const pending = screenAlert ? 'screenFirstCallPending' : 'kitchenFirstCallPending';
+  if (firstStageDue && (smsDue || i[pending])) {
+    const kitchen = i.locationCode ? kitchenPhones?.get(i.locationCode) : undefined;
     const target = firstAlertCallTarget(i.kind, s.screenAlertPhone, kitchen);
-    const waitingForVoice = screenAlert && Boolean(target) && !callConfigured();
+    const needsCatalog = !target && !kitchenPhones && Boolean(i.locationCode) && KITCHEN_KINDS.includes(i.kind);
+    const waitingForVoice = (screenAlert || Boolean(i[pending])) && Boolean(target) && !callConfigured();
+    let retry = needsCatalog || waitingForVoice || (screenAlert && !target);
     if (target && !waitingForVoice) {
-      // Keep the claim across ticks and restarts, including when Twilio's reply is uncertain.
-      const claimed = screenAlert
-        ? await getRepo().claimKv(`watch:first-screen-call:${i.id}`, { at: new Date(now).toISOString() }).catch(() => null)
-        : true;
-      if (claimed === null) {
-        if (!i.screenFirstCallPending) { i.screenFirstCallPending = true; changed = true; }
-      } else {
-        if (i.screenFirstCallPending) { delete i.screenFirstCallPending; changed = true; }
-        if (claimed) await call(target.to, target.purpose === 'alert_shared_screen' ? 'screen hotline' : i.locationCode ?? 'kitchen', 'fr', target.purpose);
-        else called.add(normalizePhone(target.to) ?? target.to);
-      }
-    } else if (screenAlert) {
-      if (!i.screenFirstCallPending) { i.screenFirstCallPending = true; changed = true; }
-      if (waitingForVoice && !i.steps.some((entry) => entry.kind === 'note' && entry.message === FIRST_SCREEN_CALL_NEEDS_VOICE)) {
-        i.steps.push({ at: new Date(now).toISOString(), kind: 'note', by: 'Watchtower', message: FIRST_SCREEN_CALL_NEEDS_VOICE });
-        changed = true;
-      }
+      // Keep the same reservation on a retry, including when the provider's reply is uncertain.
+      const claim = screenAlert ? `watch:first-screen-call:${i.id}` : `watch:first-kitchen-call:${i.id}`;
+      const claimed = await getRepo().claimKv(claim, { at: new Date(now).toISOString() }).catch(() => null);
+      retry = claimed === null;
+      if (claimed) await call(target.to, target.purpose === 'alert_shared_screen' ? 'screen hotline' : i.locationCode ?? 'kitchen', 'fr', target.purpose);
+      else if (claimed === false) called.add(normalizePhone(target.to) ?? target.to);
+    }
+    if (retry && !i[pending]) { i[pending] = true; changed = true; }
+    if (!retry && i[pending]) { delete i[pending]; changed = true; }
+    if (waitingForVoice && !i.steps.some((entry) => entry.kind === 'note' && entry.message === FIRST_SCREEN_CALL_NEEDS_VOICE)) {
+      i.steps.push({ at: new Date(now).toISOString(), kind: 'note', by: 'Watchtower', message: FIRST_SCREEN_CALL_NEEDS_VOICE });
+      changed = true;
     }
   }
   if (smsDue) {
@@ -615,7 +611,8 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
 export interface WatchReport { catalogUnavailable?: true; hoursUnavailable?: true; at: string; trigger: string; ran: boolean; detections: number; opened: number; updated: number; resolved: number; escalated: number; open: number }
 
 function canReopen(i: Incident, now: number, latest: Map<string, Incident>) {
-  if (i.status !== 'resolved' || i.resolvedBy !== 'auto' || !i.resolvedAt || now - Date.parse(i.resolvedAt) >= 10 * 60_000) return false;
+  const recent = i.resolvedAt && now - Date.parse(i.resolvedAt) < 10 * 60_000;
+  if (i.status !== 'resolved' || i.resolvedBy !== 'auto' || !recent) return false;
   if (i.kind !== 'device_offline') return true;
   return latest.get(i.key)?.id === i.id && !i.steps.some((step) => step.at === i.resolvedAt && step.deviceOfflineResolution);
 }
@@ -634,7 +631,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
   try {
     await repo.setKv(LAST_KEY, { at: new Date(now).toISOString() });
     const report = empty(true);
-    const { detections, suspendedScreenAlerts, screenBindings, tablets, inactive, kitchenPhones, hoursUnavailable, catalogUnavailable } = await detect(s, now);
+    const { detections, suspendedScreenAlerts, screenBindings, tablets, inactive, hoursUnavailable, catalogUnavailable } = await detect(s, now);
     if (catalogUnavailable) report.catalogUnavailable = true;
     if (hoursUnavailable) report.hoursUnavailable = true;
     const resolutionFor = (incident: Incident) => tabletResolution(incident, tablets, inactive, s.rules.device_offline.enabled);
@@ -756,7 +753,10 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     }
 
     const quiet = inQuietHours(s, now, foodhubTimeZone());
-    const users = await repo.listUsers();
+    // Re-read kitchen destinations at dispatch. A failed lookup leaves just that call pending.
+    const [users, dispatchCatalog] = await Promise.all([repo.listUsers(), getCatalog({ strict: true }).catch(() => null)]);
+    if (!dispatchCatalog) report.catalogUnavailable = true;
+    const kitchenPhones = dispatchCatalog && new Map(dispatchCatalog.locations.filter((l) => l.phone).map((l) => [l.code, l.phone!] as const));
     for (const i of dirty.values()) if (await escalate(i, s, users, now, quiet, kitchenPhones)) report.escalated++;
     // Open incidents not touched this run can still need the next escalation step.
     for (const i of live.values()) if (i.kind !== 'device_offline' && !dirty.has(i.id) && !suspendedScreenAlerts.has(i.key) && (await escalate(i, s, users, now, quiet, kitchenPhones))) dirty.set(i.id, i);
@@ -766,7 +766,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
       await logActivity({ actor: 'Watchtower', source: 'automation', kind: 'incident', action: i.kind, status: 'info', locationCode: i.locationCode, brandName: i.brandName, orderId: i.orderId, summary: i.titleEn });
     }
     report.open = [...live.values(), ...fresh].filter((i) => i.status === 'open' || i.status === 'acknowledged').length;
-    if (!hoursUnavailable && !catalogUnavailable && (report.trigger === 'timer' || report.trigger === 'cron')) {
+    if (!hoursUnavailable && !report.catalogUnavailable && (report.trigger === 'timer' || report.trigger === 'cron')) {
       const completion: WatchBackgroundCompletion = { at: new Date().toISOString(), trigger: report.trigger };
       // Diagnostic only. The existing watch:last marker still controls throttling and liveness.
       await repo.setKv(WATCH_BACKGROUND_COMPLETION_KEY, completion).catch(() => undefined);

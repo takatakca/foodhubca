@@ -8,7 +8,7 @@ export interface OrderFilter { limit?: number; statuses?: OrderStatus[]; since?:
 export interface ActivityFilter { limit?: number; since?: string; until?: string; kinds?: ActivityKind[]; locationCodes?: string[] }
 /** Generic document store (payout lines, statement imports, reconciliation cases, ledger approvals…). */
 export interface Doc<T = Record<string, unknown>> { id: string; key?: string | null; at?: string | null; data: T }
-export interface DocFilter { since?: string; until?: string; keys?: string[]; limit?: number }
+export interface DocFilter { reference?: string; since?: string; until?: string; keys?: string[]; limit?: number }
 
 type StoreSnapshot = Pick<ChannelStore, 'channel' | 'channelStoreId' | 'locationCode' | 'updatedAt' | 'meta' | 'cloverMerchantId'>
   & Partial<Pick<ChannelStore, 'brandName'>>;
@@ -62,7 +62,7 @@ export interface FoodHubRepo {
   /** Insert atomically and return whether this caller created the document. */
   insertDocIfNew<T>(collection: string, doc: Doc<T>): Promise<boolean>;
   /** Replace exactly the document revision previously read, without putting its body in the query. */
-  replaceDocRevision<T extends { revision: string }>(collection: string, doc: Doc<T>, expectedRevision: string): Promise<boolean>;
+  replaceDocRevision<T extends { revision: string }>(collection: string, doc: Doc<T>, expectedRevision: string | null, expectedKey: string): Promise<boolean>;
   listDocs<T>(collection: string, filter?: DocFilter): Promise<Doc<T>[]>;
   getDoc<T>(collection: string, id: string): Promise<Doc<T> | null>;
   deleteDocs(collection: string, ids: string[], onlyIf?: { keys: string[]; until: string }): Promise<void>;
@@ -222,15 +222,17 @@ const memoryRepo: FoodHubRepo = {
     st.docs.set(collection, col);
     return true;
   },
-  async replaceDocRevision(collection, doc, expectedRevision) {
+  async replaceDocRevision(collection, doc, expectedRevision, expectedKey) {
     const col = memState().docs.get(collection);
-    if (!col || col.get(doc.id)?.data?.revision !== expectedRevision) return false;
+    const previous = col?.get(doc.id);
+    if (!col || previous?.key !== expectedKey || (previous.data?.revision ?? null) !== expectedRevision) return false;
     col.set(doc.id, JSON.parse(JSON.stringify(doc)));
     return true;
   },
   async listDocs<T>(collection: string, filter: DocFilter = {}) {
     const col = memState().docs?.get(collection);
     let list = col ? [...col.values()] as Doc<T>[] : [];
+    if (filter.reference !== undefined) list = list.filter((d) => (d.data as { reference?: string })?.reference === filter.reference);
     if (filter.since) list = list.filter((d) => (d.at ?? '') >= filter.since!);
     if (filter.until) list = list.filter((d) => (d.at ?? '') < filter.until!);
     if (filter.keys?.length) list = list.filter((d) => d.key && filter.keys!.includes(d.key));
@@ -561,11 +563,11 @@ function supabaseRepo(): FoodHubRepo {
       must(res);
       return true;
     },
-    async replaceDocRevision(collection, doc, expectedRevision) {
+    async replaceDocRevision(collection, doc, expectedRevision, expectedKey) {
       const row = { key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso() };
-      const res = await db.from('fh_docs').update(row).eq('collection', collection).eq('id', doc.id)
-        .eq('data->>revision', expectedRevision).select('id').maybeSingle();
-      return Boolean(must(res));
+      const update = db.from('fh_docs').update(row).eq('collection', collection).eq('id', doc.id).eq('key', expectedKey);
+      const matching = expectedRevision === null ? update.is('data->>revision', null) : update.eq('data->>revision', expectedRevision);
+      return Boolean(must(await matching.select('id').maybeSingle()));
     },
     async listDocs<T>(collection: string, filter: DocFilter = {}) {
       const limit = filter.limit ?? 100_000;
@@ -574,6 +576,7 @@ function supabaseRepo(): FoodHubRepo {
       for (let from = 0; from < limit; from += 1000) {
         const to = Math.min(limit, from + 1000) - 1;
         let q = db.from('fh_docs').select('id,key,at,data').eq('collection', collection).order('at', { ascending: false, nullsFirst: false }).order('id').range(from, to);
+        if (filter.reference !== undefined) q = q.eq('data->>reference', filter.reference);
         if (filter.since) q = q.gte('at', filter.since);
         if (filter.until) q = q.lt('at', filter.until);
         if (keys) q = q.in('key', keys.slice(0, 500));

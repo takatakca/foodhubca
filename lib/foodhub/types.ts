@@ -17,6 +17,8 @@ export interface OrderTimeline {
   /** Results of direct JET fallback requests and notices. Neither observes a physical tablet. */
   skipHandoffRequest?: 'acknowledged' | 'unconfirmed';
   skipBackupReported?: boolean;
+  /** Direct JET cancellation after the order left the kitchen. Reconcile the original Clover ticket manually. */
+  skipCancelledAfterFulfillment?: 'dispatched' | 'completed';
   /** Courier receipt that first moved a direct Skip order out of its kitchen. */
   skipDriverHandoffReceipt?: string;
   acceptedAt?: string;

@@ -3,13 +3,14 @@ import { parseGenericOrder } from '@/lib/foodhub/adapters/partner';
 import { parseRelayOrder } from '@/lib/foodhub/adapters/relay';
 import { parseSkipOrder } from '@/lib/foodhub/adapters/skip';
 import { skipDriverReceipt } from '@/lib/foodhub/webhooks/skip-driver';
+import { skipBackupReceipt, skipCancelReceipt } from '@/lib/foodhub/webhooks/skip';
 import { logActivity } from '@/lib/foodhub/activity';
 import { withPerm } from '@/lib/foodhub/auth';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
 import { inboxSummary, inboxVisibleTo, receiveWebhook, replayInboxEntry, runInboxEntry, type InboxKind } from '@/lib/foodhub/inbox';
 import { getRepo } from '@/lib/foodhub/repo';
 import { can } from '@/lib/foodhub/session';
-import type { ChannelKey } from '@/lib/foodhub/types';
+import type { FoodHubJob } from '@/lib/foodhub/types';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -23,7 +24,22 @@ export const GET = withPerm('stores:map', async (req, _ctx, actor) => {
 });
 
 /** A kept "unparsed" payload, read again with today's readers: which inbox handler takes it (null = still unreadable). */
-function asInbox(channel: ChannelKey, body: any): { kind: InboxKind; body: unknown; reference: string | null; id?: string } | null {
+function asInbox(job: FoodHubJob): { kind: InboxKind; body: unknown; reference: string | null; id?: string } | null {
+  const { channel, reference, request } = job;
+  const body: any = request?.body;
+  if (channel === 'skip') {
+    const reason = job.result?.reason;
+    if (request?.notice === 'skip_backup' || (reference && request?.label === `skip failed order ${reference}`)
+        || reason === 'Skip backup notice names a different mapped store than the stored order.'
+        || reason === 'Skip failed-order notice without order details') {
+      const receipt = skipBackupReceipt(body);
+      return receipt && (!reference || receipt.reference === reference) ? receipt : null;
+    }
+    if (reference && request?.label === `skip cancel ${reference}`) {
+      const receipt = skipCancelReceipt(body);
+      return receipt?.reference === reference ? receipt : null;
+    }
+  }
   if (channel === 'uber_eats') {
     if (body?.event_type) return { kind: 'uber', body, reference: String(body?.meta?.resource_id || '') || null };
     const o = parseUberOrder(body);
@@ -55,7 +71,7 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
     const repo = getRepo();
     const job = (await repo.listJobs(500)).find((j) => j.id === String(b.jobId) && j.kind === 'webhook_unparsed');
     if (!job) return fail('No kept payload with that id.', 404);
-    const target = asInbox(job.channel, (job.request as { body?: unknown })?.body);
+    const target = asInbox(job);
     if (!target) return fail('Food Hub still cannot read this payload — send it to your developer (nothing was lost).', 422);
     if (!(await inboxVisibleTo({ channel: job.channel, ...target }, actor.locations))) return fail('No kept payload with that id.', 404);
     const entry = await receiveWebhook({ channel: job.channel, ...target });

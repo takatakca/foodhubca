@@ -1,3 +1,9 @@
+## 2026-12-02 — Signal d’impression des commandes web Clover
+
+À l’import et à la relecture, le miroir utilise les articles non remboursés du billet de cuisine. Le premier article que Clover marque comme imprimé ajoute un événement et son horodatage. Le journal d’activité distingue l’import du signal d’impression. Une nouvelle lecture du même signal conserve le premier événement.
+
+En simulation, deux caisses partageaient le même compte Clover. La commande est apparue dans la cuisine configurée. Une marque limitée à un article remboursé a laissé le billet sans signal. Après le marquage d’un article encore à préparer, la relecture a conservé un seul événement. L’observation du billet sur le matériel prévu reste à obtenir pendant l’essai autorisé. Les anciennes entrées restent des traces de la version qui les a écrites. [Checklist marchande](https://github.com/takatakca/foodhubca/issues/46)
+
 ## 2026-11-30 — Références et preuves des commandes importées de Clover
 
 Les quatre rapports par commande gardent leurs colonnes. Pour un import Clover, les colonnes d’identifiants fournisseur restent vides. Le rapport de transactions conserve la référence affichée et le numéro de commande Clover. Le paiement de l’import porte la mention « Not verified ». Le rapport d’étapes omet l’acceptation que l’importateur déduisait de l’heure de création Clover.

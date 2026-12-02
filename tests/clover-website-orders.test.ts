@@ -64,7 +64,7 @@ beforeEach(async () => {
   // One kitchen uses this Clover: website orders go there.
   await getRepo().upsertStore({ channel: 'doordash', channelStoreId: 'dd-ppp', brandName: 'PPP Pizzeria', locationCode: 'NDG_6284', cloverMerchantId: MID, autoAccept: true, online: true, meta: {} });
 });
-afterEach(() => { globalThis.fetch = realFetch; });
+afterEach(() => { globalThis.fetch = realFetch; vi.unstubAllEnvs(); });
 
 describe('recognising a website order in Clover', () => {
   const types = new Map(ORDER_TYPES.map((t) => [t.id, t.label]));
@@ -154,6 +154,9 @@ describe('poller: Clover → Food Hub kitchen screen', () => {
     });
     expect(o.number).toMatch(/^WEB-\d+$/);
     expect(o.posPrintedAt).toBeTruthy();
+    expect(o.events.find((e) => e.type === 'clover_printed')?.message).toBe('Clover marked at least one kitchen item as printed.');
+    const activity = (await getRepo().listActivity()).find((a) => a.action === 'clover_website_order');
+    expect(activity?.summary).toContain('Clover marked at least one kitchen item as printed.');
     expect(o.lines[0]).toMatchObject({ name: 'Pizza Pepperoni', posItemRef: 'clv-pizza', unitPrice: 15.99, total: 17.99 });
     expect(o.events[0].message).toMatch(/accepted in Clover/);
     // Read-only: no Clover order created, no print event, nothing written.
@@ -165,6 +168,46 @@ describe('poller: Clover → Food Hub kitchen screen', () => {
     expect((await listDirectOrders()).filter((d) => d.sourceRef === 'WEB1')).toHaveLength(1);
     expect((await listOpenWebsiteOrders({ locationCodes: ['NDG_6284'], now: now + 2 * min })).map((d) => d.sourceRef)).toEqual(['WEB1', 'TOOFRESH']);
     expect(await listOpenWebsiteOrders({ locationCodes: ['HOCHELAGA'], now: now + 2 * min })).toEqual([]);
+  });
+
+  it.each([
+    ['Clover Online Ordering', '', false],
+    ['brand Hosted Checkout', '🌐 Site web · PPP-AB12C · Test', true],
+  ])('records only kitchen item print markers when importing from %s', async (_source, title, refundedMarker) => {
+    const now = Date.now();
+    await getRepo().upsertStore({ channel: 'uber_eats', channelStoreId: 'sim-second-register', brandName: 'Test',
+      locationCode: 'HOCHELAGA', cloverMerchantId: MID, autoAccept: true, online: true, meta: {} });
+    vi.stubEnv('CLOVER_PRINT_DEVICES', JSON.stringify({ [MID + '|NDG_6284']: 'register-a', [MID + '|HOCHELAGA']: 'register-b' }));
+    vi.stubEnv('FOODHUB_CLOVER_WEBSITE_LOCATION', JSON.stringify({ [MID]: 'HOCHELAGA' }));
+    const co = webOrder('PRINTREVIEW', now - 2 * min, { title });
+    const [first, second] = co.lineItems.elements;
+    Object.assign(first, { refunded: refundedMarker, printed: refundedMarker });
+    second.printed = false;
+    cloverOrders = [co];
+
+    expect((await importCloverWebsiteOrders(MID, { now })).imported).toBe(1);
+    const getOrder = () => getDirectOrder(websiteOrderDocId(co.id));
+    const order = (await getOrder())!;
+    expect(order).toMatchObject({ posOrderId: co.id, posMerchantId: MID, locationCode: 'HOCHELAGA', payment: 'paid' });
+    expect(order.lines).toHaveLength(refundedMarker ? 1 : 2);
+    expect(order.posPrintedAt).toBeUndefined();
+    expect(order.events.map((e) => e.type)).not.toContain('clover_printed');
+    expect(order.events.find((e) => e.type === 'received')?.message).not.toMatch(/print|KDS/i);
+    const activity = (await getRepo().listActivity()).find((a) => a.action === 'clover_website_order');
+    expect(activity?.locationCode).toBe('HOCHELAGA');
+    expect(activity?.summary).not.toMatch(/print|KDS/i);
+
+    second.printed = true;
+    await importCloverWebsiteOrders(MID, { now: now + min });
+    const later = (await getOrder())!;
+    expect(later.posPrintedAt).toBeTruthy();
+    expect(later.events.filter((e) => e.type === 'clover_printed').map((e) => e.message))
+      .toEqual(['Clover marked at least one kitchen item as printed.']);
+    await importCloverWebsiteOrders(MID, { now: now + 2 * min });
+    const replay = (await getOrder())!;
+    expect(replay.posPrintedAt).toBe(later.posPrintedAt);
+    expect(replay.events.filter((e) => e.type === 'clover_printed')).toHaveLength(1);
+    expect(posts()).toEqual([]);
   });
 
   it('an order Clover dated a little before the last run (its clock differs from ours) is still read', async () => {

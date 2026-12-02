@@ -4,7 +4,7 @@ import { brandKitsOf } from './brand-kit';
 import { getCatalog } from './catalog';
 import { getDevice } from './identity/devices';
 import { getRepo } from './repo';
-import { ownerSeedStores } from './owner-seed';
+import { groupDoorDashArchives, ownerSeedStores } from './owner-seed';
 import { buildScopeCatalog, channelsOf, type StorePoint } from './scope';
 import { basicOwner, ownerSessionVersion, readCookie, ROLE_PERMISSIONS, SESSION_COOKIE, userSessionVersion, verifySession, type Permission } from './session';
 import type { Role } from './types';
@@ -65,10 +65,17 @@ export async function viewerCatalog(v: Viewer) {
   const points: StorePoint[] = stores
     .filter((s) => visible.has(s.locationCode) && known.has(s.brandName))
     .map((s) => ({ brandName: s.brandName, locationCode: s.locationCode, channel: s.channel }));
-  const ddMapped = new Set(points.filter((p) => p.channel === 'doordash').map((p) => `${p.brandName}|${p.locationCode}`));
-  for (const s of seed) {
-    if (!visible.has(s.location_code) || !known.has(s.brand_name) || ddMapped.has(`${s.brand_name}|${s.location_code}`)) continue;
-    points.push({ brandName: s.brand_name, locationCode: s.location_code, channel: 'doordash' });
+  const mappedGroups = new Map(points.filter((p) => p.channel === 'doordash').map((p) => [JSON.stringify([p.brandName, p.locationCode]), p]));
+  for (const [key, archive] of groupDoorDashArchives(seed)) {
+    const { brand_name: brandName, location_code: locationCode } = archive[0];
+    if (!visible.has(locationCode) || !known.has(brandName)) continue;
+    const mapped = mappedGroups.get(key);
+    if (mapped) {
+      // Attach the count once to the group, even if it already has several saved mappings.
+      if (archive.length > 1) mapped.historicalListings = archive.length;
+    } else {
+      points.push(...archive.map(() => ({ brandName, locationCode, channel: 'doordash' })));
+    }
   }
   // Each brand's colour and logo (docs/BRAND_KIT.md), validated again on the way out; brands without one are left out.
   return { locations, brands, brandsByKitchen, channels: channelsOf(points), stores: points, brandKits: brandKitsOf(c.brands) };

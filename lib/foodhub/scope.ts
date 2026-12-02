@@ -40,6 +40,8 @@ export interface StorePoint {
   brandName: string;
   locationCode: string;
   channel: string;
+  /** Attached to one saved point per brand and kitchen. Excluded from store totals. */
+  historicalListings?: number;
 }
 
 /** What the person may pick: their kitchens, the brands each kitchen sells, and the platforms they have stores on. */

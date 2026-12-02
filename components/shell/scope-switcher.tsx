@@ -12,7 +12,7 @@ import { Modal } from '@/components/ui/overlay';
 import { usePulse } from '@/components/live/pulse';
 import { shortLoc, useViewer } from './viewer';
 import { useWide } from './use-wide';
-import { channelCounts, channelName, countStores, isAllRestaurants, isEverything, sameScope, type Scope } from '@/lib/foodhub/scope';
+import { channelCounts, channelName, countStores, inScope, isAllRestaurants, isEverything, sameScope, type Scope } from '@/lib/foodhub/scope';
 import { useI18n } from '@/lib/i18n/client';
 import type { T } from '@/lib/i18n';
 import { cn } from '@/lib/ui/cn';
@@ -20,6 +20,7 @@ import { cn } from '@/lib/ui/cn';
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 export const storesText = (t: T, n: number) => t(`${n} magasin${n > 1 ? 's' : ''}`, `${n} store${n > 1 ? 's' : ''}`);
+export const historicalListingsText = (t: T, n: number) => t(`${n} fiches DoorDash historiques à rapprocher`, `${n} historical DoorDash listings to reconcile`);
 export const brandsText = (t: T, n: number) => t(`${n} marque${n > 1 ? 's' : ''}`, `${n} brand${n > 1 ? 's' : ''}`);
 export const locationsText = (t: T, n: number) => t(`${n} succursale${n > 1 ? 's' : ''}`, `${n} location${n > 1 ? 's' : ''}`);
 
@@ -42,7 +43,7 @@ const Heading = ({ children }: { children: ReactNode }) => <div className="px-3 
 export function useScopeLabel(): { title: string; sub: string; words: string } {
   const { t } = useI18n();
   const { site } = usePulse();
-  const { locations, brands, brandsByKitchen, locName, allLocations, stores } = useViewer();
+  const { viewer, locations, brands, brandsByKitchen, locName, allLocations, stores } = useViewer();
   const ch = site.channel ? channelName(site.channel) : null;
   const counted = stores.length > 0;
   const n = countStores({ stores }, site);
@@ -58,6 +59,8 @@ export function useScopeLabel(): { title: string; sub: string; words: string } {
     title = allLocations ? t('Tous les restaurants', 'All restaurants') : t('Mes restaurants', 'My restaurants');
     sub = [ch, locationsText(t, locations.length), counted ? storesText(t, n) : brandsText(t, brands.length)].filter(Boolean).join(' · ');
   }
+  const historical = viewer.device ? 0 : stores.reduce((sum, p) => sum + (inScope(p, site) ? p.historicalListings ?? 0 : 0), 0);
+  if (historical) sub = [sub, site.brand && storesText(t, n), historicalListingsText(t, historical)].filter(Boolean).join(' · ');
   return { title, sub, words: sub ? `${title} · ${sub}` : title };
 }
 

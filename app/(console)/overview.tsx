@@ -19,7 +19,7 @@ import { BrandList, PLATFORM_ORDER, PlatformCellDetail, PlatformLegend, Platform
 import { ExpansionTiles } from '@/components/expansion/overview-tiles';
 import { GettingStarted } from '@/components/home/getting-started';
 import { BrandMark } from '@/components/ui/brand-mark';
-import { useScopeLabel } from '@/components/shell/scope-switcher';
+import { historicalListingsText, useScopeLabel } from '@/components/shell/scope-switcher';
 import { plurals } from '@/components/live/words';
 import { countEn, countFr } from '@/lib/ui/count-label';
 import { shortLoc, useViewer } from '@/components/shell/viewer';
@@ -329,13 +329,18 @@ function BrandPlatforms({ cc, brand }: { cc: CommandCenter | null; brand: string
             {rows.length > 1 && <div className="eyebrow bg-raised px-5 py-2 text-ink-3">{shortLoc(locName(r.locationCode))}</div>}
             <div className={cn('grid grid-cols-1 divide-y divide-line sm:divide-y-0', platforms.length > 1 && 'sm:grid-cols-2 xl:grid-cols-4')}>
               {platforms.map((ch) => {
-                const cell = cellPresentation(r.cells[ch]);
+                const group = r.cells[ch];
+                const cell = cellPresentation(group);
                 return (
                   <div key={ch} className="flex items-center gap-3 px-5 py-3.5">
                     <PlatformStateDot channel={ch} cell={cell} />
                     <span className="min-w-0">
                       <span className="text-body block font-bold text-ink">{channelName(ch)}</span>
                       <PlatformCellDetail cell={cell} />
+                      {group?.historicalListings && <span className="text-small block text-ink-3">
+                        {group.stores === 1 ? t('1 liaison enregistrée', '1 saved mapping') : t(`${group.stores} liaisons enregistrées`, `${group.stores} saved mappings`)}
+                        {' · '}{historicalListingsText(t, group.historicalListings)}
+                      </span>}
                     </span>
                   </div>
                 );

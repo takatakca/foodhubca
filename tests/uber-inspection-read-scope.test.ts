@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST as saveMapping } from '../app/api/foodhub/stores/route';
 import { POST } from '../app/api/foodhub/uber-connect/check/route';
 import { pushPrepTimeToUber } from '../lib/foodhub/adapters/uber-api';
-import { fetchUberPosData, fetchUberStoreStatus, forgetUberTokenMemory, uberAccessToken, uberEatsAdapter } from '../lib/foodhub/adapters/uber-eats';
+import { fetchUberStoreDetails, fetchUberPosData, fetchUberStoreStatus, forgetUberTokenMemory, uberAccessToken, uberEatsAdapter } from '../lib/foodhub/adapters/uber-eats';
 import { recoverMissedUberOrders } from '../lib/foodhub/adapters/uber-events';
 import { hashPassword } from '../lib/foodhub/auth';
 import { saveBrand, saveLocation } from '../lib/foodhub/catalog';
@@ -89,6 +89,9 @@ beforeEach(async () => {
         return new Response(null, { status: 204 });
       }
     }
+    if (url.origin === API && url.pathname === `/v1/eats/stores/${STORE}` && method === 'GET') {
+      return Response.json({ location: { address: '42 Rue Exemple', city: 'Montréal', state: 'Québec', postal_code: 'H1H 1H1', country_code: 'CA' } });
+    }
     if (url.origin === API && url.pathname === STATUS_PATH && method === 'GET') {
       statusBearers.push(new Headers(init?.headers).get('authorization'));
       return Response.json({ status: 'ONLINE' });
@@ -110,6 +113,11 @@ afterEach(() => {
 });
 
 describe('manual Uber store inspection', () => {
+  it('reads a known address and its postal code with the store inspection grant', async () => {
+    expect(await fetchUberStoreDetails(STORE)).toMatchObject({ ok: true, address: '42 Rue Exemple, Montréal, QC, H1H 1H1, CA' });
+    expect(tokenScopes).toEqual([READ_SCOPE]);
+  });
+
   it('clears the former Uber identity evidence on a remap and retains the row protections', async () => {
     const repo = getRepo();
     const mapped = (await repo.findStore('uber_eats', STORE))!;

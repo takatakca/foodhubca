@@ -1,3 +1,13 @@
+## 2 décembre 2026 — Première réception DoorDash avant une réaffectation
+
+Food Hub conserve la première livraison de la commande dans la boîte de réception avant de répondre HTTP 202. Le traitement différé, les relances et les tickets planifiés se fondent sur la liaison enregistrée à cet instant. Si le magasin a changé de cuisine ou de caisse, la commande attend une vérification. La ligne d’origine reste visible pour la cuisine concernée. Une fiche sans liaison à la réception reste à examiner par le propriétaire. La commande stable d’un magasin configuré pour Food Hub seul garde son circuit.
+
+Sur deux cuisines fictives, l’ancienne version envoyait à la seconde cuisine la commande reçue pour la première. Les 15 scénarios de réception et les 122 tests voisins couvrent la réaffectation, le double envoi, le changement de caisse par défaut, le ticket planifié et la perte d’un accusé de stockage. Dans PostgreSQL 17 et PostgREST isolés, le nouveau worker a retenu la commande après redémarrage. Une ancienne instance qui reçoit la rediffusion peut encore créer son propre reçu et l’envoyer à la cuisine réaffectée.
+
+Pour la publication et le repli, suspendre les livraisons et les rediffusions DoorDash vers les anciennes instances, laisser terminer les traitements en cours et rapprocher les reçus ouverts avec les commandes et caisses d’origine avant la remise en trafic. Une seule version doit alors recevoir les livraisons. La vérification sur une cuisine, une tablette et une caisse réelles reste suivie dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-12-02
+
 ## 2026-12-02 — Signal d’impression des commandes web Clover
 
 À l’import et à la relecture, le miroir utilise les articles non remboursés du billet de cuisine. Le premier article que Clover marque comme imprimé ajoute un événement et son horodatage. Le journal d’activité distingue l’import du signal d’impression. Une nouvelle lecture du même signal conserve le premier événement.

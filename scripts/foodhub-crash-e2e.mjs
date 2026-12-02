@@ -114,6 +114,24 @@ try {
   const storeRows = await rest('fh_channel_stores?channel=eq.uber_eats&channel_store_id=eq.uber-store-uuid-1&select=id');
   check('the app writes to Postgres, not to memory (store mapping row in fh_channel_stores)', !!store?.id && storeRows.length === 1, JSON.stringify({ store: store?.id, storeRows }));
 
+  // Move a DoorDash listing after its first 202, while boot 1 still holds all deferred processing.
+  const ddId = `dd-crash-${RUN}`;
+  const listing = { channel: 'doordash', channelStoreId: `dd-store-${RUN}`, brandName: 'Po Poulet' };
+  const mapDoorDash = (locationCode) => call('POST', '/api/foodhub/stores', { body: { ...listing, locationCode } });
+  const ddBody = { id: ddId, store: { merchant_supplied_id: listing.channelStoreId }, subtotal: 500,
+    categories: [{ name: 'Test', items: [{ name: 'Test item', quantity: 1, price: 500 }] }] };
+  const deliverDoorDash = () => call('POST', '/api/foodhub/webhooks/doordash', {
+    auth: false, headers: { authorization: 'dd-hook-e2e' }, body: ddBody,
+  });
+  const ddReceipts = () => rest(`fh_docs?collection=eq.doordash_order_inbox&data->>reference=eq.${q(ddId)}&select=id,data`);
+  const originalStore = (await mapDoorDash('NDG_MAIN')).json?.store;
+  const firstDelivery = await deliverDoorDash();
+  const beforeMove = await ddReceipts();
+  const movedStore = (await mapDoorDash('HOCHELAGA')).json?.store;
+  check('DoorDash receives 202 with its original kitchen saved before the listing is reassigned',
+    firstDelivery.status === 202 && beforeMove.length === 1 && beforeMove[0].data.doorDashRoute?.target?.locationCode === 'NDG_MAIN'
+    && !!originalStore?.id && originalStore.id === movedStore?.id && movedStore.locationCode === 'HOCHELAGA');
+
   console.log('\n1. Server killed between the 200 and the end of processing → the order is replayed exactly once');
   const mid = `uber-crash-mid-${RUN}`;
   const midEvent = `evt-${mid}`;
@@ -173,6 +191,19 @@ try {
   check('the recovered Skip order is cancelled at its mapped kitchen with a recorded fallback and no Clover order',
     skipRows.length === 1 && skipRows[0].status === 'cancelled' && skipRows[0].location_code === 'NDG_MAIN'
     && skipRows[0].timeline?.skipBackupReported === true && skipRows[0].pos_order_id === null);
+  const heldDoorDash = await waitFor(async () => {
+    const [receipt] = await ddReceipts();
+    return receipt?.data.status === 'failed' && !receipt.data.nextAt ? receipt : null;
+  }, 30_000);
+  check('the restarted worker holds the reassigned DoorDash order for the original kitchen',
+    !!heldDoorDash && heldDoorDash.id === beforeMove[0]?.id && heldDoorDash.data.doorDashRoute?.target?.locationCode === 'NDG_MAIN');
+  const repeatedDelivery = await deliverDoorDash();
+  const afterRepeat = await ddReceipts();
+  const ddOrders = await rest(`fh_orders?channel=eq.doordash&external_order_id=eq.${q(ddId)}&select=id`);
+  check('redelivery finds the same held receipt and creates no kitchen order or DoorDash confirmation',
+    repeatedDelivery.status === 202 && !!heldDoorDash && afterRepeat.length === 1 && afterRepeat[0].id === heldDoorDash.id
+    && afterRepeat[0].data.status === 'failed' && afterRepeat[0].data.attempts === heldDoorDash.data.attempts
+    && ddOrders.length === 0 && !log.some((entry) => entry.method === 'PATCH' && entry.path === `/dd/api/v1/orders/${ddId}`));
   const events1 = rows1[0] ? await orderEvents(rows1[0].id) : [];
   check('no duplicate: no "duplicate_delivery" event, no unique-key error in the logs', !events1.some((e) => e.type === 'duplicate_delivery') && !/duplicate key|23505/i.test(appLog), JSON.stringify(events1.map((e) => e.type)));
   await hardKill(app); app = null;

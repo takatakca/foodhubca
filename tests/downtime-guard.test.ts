@@ -25,7 +25,7 @@ vi.mock('../lib/foodhub/adapters', async (orig) => {
 
 import { GUARD_REASON } from '../lib/foodhub/store-availability/common';
 import { DEFAULT_GUARD, GUARD_KEY, GUARD_STATE_KEY, getGuardConfigs, getGuardState, saveGuardConfig, tickDowntimeGuard } from '../lib/foodhub/store-availability/downtime-guard';
-import { statusHistory } from '../lib/foodhub/store-availability/history';
+import { statusHistory, toCsv } from '../lib/foodhub/store-availability/history';
 import { saveHours } from '../lib/foodhub/hours';
 import { reopenExpiredPauses, setStoresOnline } from '../lib/foodhub/ops';
 import { getRepo } from '../lib/foodhub/repo';
@@ -312,6 +312,35 @@ describe('tablet-off guard', () => {
     expect((await backAt(OPEN + 17 * MIN)).resumed).toEqual([]);
     expect(h.calls.map((c) => [c.id, c.online])).toEqual([[ids.alphaUber, true]]);
     expect((await get('alphaUber')).online).toBe(false);
+  });
+
+  it.each([
+    { httpStatus: 400, retry: true }, { httpStatus: 403, retry: true },
+    { httpStatus: 404, retry: true }, { httpStatus: 429, retry: true },
+    { httpStatus: 401, retry: false }, { httpStatus: 405, retry: false },
+    { httpStatus: 415, retry: false }, { httpStatus: 422, retry: false },
+  ])('uses only documented Skip refusals for guard and timer retries (HTTP $httpStatus)', async ({ httpStatus, retry }) => {
+    await on({ channels: ['skip'], pauseMin: 15 });
+    await tablet(OPEN - 10 * MIN);
+    expect((await tickDowntimeGuard(OPEN)).paused).toEqual([ids.betaSkip]);
+    h.calls.length = 0;
+    h.reply = async (s) => ({ ...refused(s), httpStatus });
+    const first = OPEN + MIN;
+    expect((await backAt(first)).resumed).toEqual([]);
+    const history = (await statusHistory({ locationCode: LOC, channel: 'skip' })).filter((entry) => entry.event === 'guard_resume');
+    await backAt(first + 5 * MIN - 1);
+    expect(h.calls.map((c) => [c.id, c.online])).toEqual([[ids.betaSkip, true]]);
+    await backAt(first + 5 * MIN);
+    const callsAfterFiveMinutes = h.calls.length;
+    // The initial pause has now expired and the second refusal's fifteen-minute wait has elapsed.
+    h.reply = undefined;
+    await reopenExpiredPauses(first + 20 * MIN);
+    expect(callsAfterFiveMinutes).toBe(retry ? 2 : 1);
+    expect(h.calls.map((c) => c.id)).toEqual(retry ? [ids.betaSkip, ids.betaSkip, ids.betaSkip] : [ids.betaSkip]);
+    expect((await get('betaSkip')).online).toBe(retry);
+    const expectedHistory = retry ? 'failed' : 'unconfirmed';
+    expect(history.map((entry) => entry.result)).toEqual([expectedHistory]);
+    expect(toCsv(history)).toContain(`,${expectedHistory},`);
   });
 
   it('sends one reopening when a returning tablet and the timed expiry overlap', async () => {

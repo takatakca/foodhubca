@@ -12,7 +12,7 @@ import { setStoresOnline, storesFor, type FanOut } from '../ops';
 import { getRepo } from '../repo';
 import { foodhubTimeZone } from '../time';
 import type { ChannelKey, ChannelStore, HoursConfig } from '../types';
-import { AVAILABILITY_CHANNELS, BilingualError, GUARD_ACTOR, GUARD_REASON, isLockedStore, isStoreOnline, platformStatusOf } from './common';
+import { AVAILABILITY_CHANNELS, BilingualError, GUARD_ACTOR, GUARD_REASON, isLockedStore, isStoreOnline, platformStatusOf, safely } from './common';
 
 export const GUARD_KEY = 'downtime_guard_v1';
 export const GUARD_STATE_KEY = 'downtime_guard_state_v1';
@@ -37,10 +37,23 @@ export interface GuardState {
   pausedAt: string; extendedAt: string; untilMs: number; blocked?: number; failed?: number;
 }
 
-export async function getGuardConfigs(): Promise<Record<string, GuardConfig>> {
-  const raw = (await getRepo().getKv<Record<string, Partial<GuardConfig>>>(GUARD_KEY).catch(() => null)) ?? {};
-  return Object.fromEntries(Object.entries(raw).map(([loc, c]) => {
-    const parsed = guardConfigSchema.safeParse(c ?? {});
+type GuardReadOptions = { strict?: boolean };
+
+async function readGuardMap<T>(key: string, opts: GuardReadOptions): Promise<Record<string, T>> {
+  const read = getRepo().getKv<Record<string, T>>(key);
+  const stored = (await (opts.strict ? read : read.catch(() => null))) ?? {};
+  if (opts.strict && (typeof stored !== 'object' || Array.isArray(stored))) throw new Error(`Invalid tablet guard data (${key}).`);
+  return stored;
+}
+
+async function readGuardConfigEntries(opts: GuardReadOptions) {
+  const raw = await readGuardMap<unknown>(GUARD_KEY, opts);
+  return Object.entries(raw).map(([loc, config]) => [loc, guardConfigSchema.safeParse(opts.strict ? config : config ?? {})] as const);
+}
+
+export async function getGuardConfigs(opts: GuardReadOptions = {}): Promise<Record<string, GuardConfig>> {
+  return Object.fromEntries((await readGuardConfigEntries(opts)).map(([loc, parsed]) => {
+    if (opts.strict && !parsed.success) throw new Error(`Invalid tablet guard settings for ${loc}.`);
     return [loc, parsed.success ? parsed.data : { ...DEFAULT_GUARD }];
   }));
 }
@@ -49,8 +62,8 @@ export async function guardConfigFor(locationCode: string): Promise<GuardConfig>
   return (await getGuardConfigs())[locationCode] ?? { ...DEFAULT_GUARD };
 }
 
-export async function getGuardState(): Promise<Record<string, GuardState>> {
-  return (await getRepo().getKv<Record<string, GuardState>>(GUARD_STATE_KEY).catch(() => null)) ?? {};
+export function getGuardState(opts: GuardReadOptions = {}): Promise<Record<string, GuardState>> {
+  return readGuardMap<GuardState>(GUARD_STATE_KEY, opts);
 }
 
 export async function saveGuardConfig(locationCode: string, input: unknown, actor: Actor): Promise<GuardConfig> {
@@ -60,7 +73,7 @@ export async function saveGuardConfig(locationCode: string, input: unknown, acto
       'Réglages invalides : délai de 3 à 30 min, pause de 15 à 120 min, au moins une plateforme.');
   }
   const cfg: GuardConfig = { ...parsed.data, channels: [...new Set(parsed.data.channels)] };
-  const all = (await getRepo().getKv<Record<string, GuardConfig>>(GUARD_KEY).catch(() => null)) ?? {};
+  const all = await readGuardMap<unknown>(GUARD_KEY, { strict: true });
   await getRepo().setKv(GUARD_KEY, { ...all, [locationCode]: cfg });
   await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: 'downtime_guard', status: 'success', locationCode,
     summary: `Tablet-off guard ${locationCode}: ${cfg.enabled ? `ON — after ${cfg.graceMin} min, pause ${cfg.pauseMin} min on ${cfg.channels.join(', ')}` : 'OFF'}` });
@@ -125,16 +138,19 @@ async function logNotPaused(loc: string, rows: FanOut): Promise<void> {
 export async function tickDowntimeGuard(now = Date.now()): Promise<GuardTick> {
   const out: GuardTick = { paused: [], extended: [], resumed: [], blocked: 0 };
   try {
-    const configs = await getGuardConfigs();
-    const state = await getGuardState();
-    const enabledLocs = Object.entries(configs).filter(([, c]) => c.enabled).map(([loc]) => loc);
+    const entries = await readGuardConfigEntries({ strict: true });
+    const configs = new Map(entries);
+    const state = await getGuardState({ strict: true });
+    const enabledLocs = entries.filter(([, config]) => config.success && config.data.enabled).map(([loc]) => loc);
     if (!enabledLocs.length && !Object.keys(state).length) return out;
     const devices = await listDevices();
-    const hours = await getHours();
+    const hours = await safely('tablet-off guard hours read', () => getHours({ strict: true }), null);
     let changed = false;
     for (const loc of new Set([...enabledLocs, ...Object.keys(state)])) {
       try {
-        const cfg = configs[loc] ?? { ...DEFAULT_GUARD };
+        const parsed = configs.get(loc);
+        if (parsed && !parsed.success) throw new Error('Invalid tablet guard settings.');
+        const cfg = parsed?.data ?? DEFAULT_GUARD;
         const st = state[loc];
         const kitchen = devices.filter((d) => d.locationCode === loc && !d.revoked);
         const anyOnline = kitchen.some((d) => deviceStatus(d, now) === 'online');
@@ -144,7 +160,7 @@ export async function tickDowntimeGuard(now = Date.now()): Promise<GuardTick> {
           delete state[loc]; changed = true;
           continue;
         }
-        if (!cfg.enabled || !kitchen.length || anyOnline) continue;
+        if (!cfg.enabled || !kitchen.length || anyOnline || !hours) continue;
         // Brands open right now (unknown hours never count as open: the guard acts only when someone should be cooking).
         const brands = [...new Set((await storesFor({ locationCode: loc })).map((s) => s.brandName))];
         const opened = brands.flatMap((b) => { const since = openSince(hours, b, loc, now); return since === null ? [] : [{ brand: b, since }]; });

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CalendarDays, Download, Flame, Lock, Plus, ShieldAlert, Tablet, Trash2 } from 'lucide-react';
 import { Badge, PlatformTag, type Tone } from '@/components/ui/badge';
 import { Button, ButtonLink } from '@/components/ui/button';
@@ -304,36 +304,64 @@ function WeekGrid({ windows }: { windows: DraftWindow[] }) {
 
 // ---------------------------------------------------------------- Garde tablette éteinte
 
+type GuardEditor =
+  | { status: 'loading' | 'unavailable' | 'retrying' }
+  | { status: 'ready'; cfg: GuardConfig; state: GuardState | null; tz?: string };
+
 function GuardSettings({ code }: { code: string }) {
   const { t, loc } = useI18n();
   const { can } = useViewer();
   const toast = useToast();
   const editable = can('stores:map');
-  const [cfg, setCfg] = useState<GuardConfig | null>(null);
-  const [state, setState] = useState<GuardState | null>(null);
-  const [tz, setTz] = useState<string | undefined>();
+  const [editor, setEditor] = useState<GuardEditor>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  const recoveredSettings = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    api<{ guard: Record<string, GuardConfig>; state: Record<string, GuardState>; timeZone?: string }>('/api/foodhub/store-availability/guard')
-      .then((r) => { setCfg(r.guard[code] ?? { enabled: false, graceMin: 5, pauseMin: 30, channels: [...CHANNELS] }); setState(r.state[code] ?? null); setTz(r.timeZone); })
-      .catch(() => setCfg({ enabled: false, graceMin: 5, pauseMin: 30, channels: [...CHANNELS] }));
-  }, [code]);
+    const controller = new AbortController();
+    api<{ guard: Record<string, GuardConfig>; state: Record<string, GuardState>; timeZone?: string }>('/api/foodhub/store-availability/guard', { signal: controller.signal })
+      .then((r) => {
+        if (controller.signal.aborted) return;
+        const cfg = r.guard[code];
+        setEditor(cfg ? { status: 'ready', cfg, state: r.state[code] ?? null, tz: r.timeZone } : { status: 'unavailable' });
+      })
+      .catch(() => { if (!controller.signal.aborted) setEditor({ status: 'unavailable' }); });
+    return () => controller.abort();
+  }, [code, attempt]);
+
+  const ready = editor.status === 'ready';
+  useEffect(() => {
+    if (ready && attempt > 0 && document.activeElement === document.body) recoveredSettings.current?.focus();
+  }, [ready, attempt]);
 
   async function save(next: GuardConfig) {
     setSaving(true);
     try {
       const r = await api<{ guard: GuardConfig }>('/api/foodhub/store-availability/guard', { method: 'PUT', json: { locationCode: code, config: next } });
-      setCfg(r.guard);
+      setEditor((current) => current.status === 'ready' ? { ...current, cfg: r.guard } : current);
       toast.success(r.guard.enabled ? t('Garde tablette activée', 'Tablet guard on') : t('Garde tablette arrêtée', 'Tablet guard off'));
     } catch (e) { if (!cancelled(e)) toast.error(errText(t, e)); } finally { setSaving(false); }
   }
-  if (!cfg) return <Skeleton className="h-64" />;
-  const set = (p: Partial<GuardConfig>) => setCfg({ ...cfg, ...p });
+  const header = <CardHeader icon={<ShieldAlert className="size-4" />} title={t('Garde tablette éteinte', 'Tablet-off guard')}
+    subtitle={t('Si toutes les tablettes de la cuisine sont éteintes pendant les heures d’ouverture, les commandes arrivent sans que personne les voie.', 'If every kitchen tablet is off during opening hours, orders arrive and nobody sees them.')} />;
+  if (editor.status !== 'ready') return (
+    <Card>
+      {header}
+      <div className="space-y-3 px-5 pb-5">
+        {editor.status === 'loading' ? <div role="status"><span className="sr-only">{t('Chargement des réglages de la garde tablette…', 'Loading tablet guard settings…')}</span><Skeleton className="h-64" /></div> : <>
+          <Banner tone="stop">{t('Impossible de charger les réglages de la garde tablette.', 'Could not load the tablet guard settings.')}</Banner>
+          <Button variant="outline" loading={editor.status === 'retrying'} onClick={() => { setEditor({ status: 'retrying' }); setAttempt((n) => n + 1); }}>{t('Réessayer', 'Try again')}</Button>
+        </>}
+      </div>
+    </Card>
+  );
+
+  const { cfg, state, tz } = editor;
+  const set = (p: Partial<GuardConfig>) => setEditor({ ...editor, cfg: { ...cfg, ...p } });
   return (
     <Card>
-      <CardHeader icon={<ShieldAlert className="size-4" />} title={t('Garde tablette éteinte', 'Tablet-off guard')}
-        subtitle={t('Si toutes les tablettes de la cuisine sont éteintes pendant les heures d’ouverture, les commandes arrivent sans que personne les voie.', 'If every kitchen tablet is off during opening hours, orders arrive and nobody sees them.')} />
-      <div className="space-y-5 px-5 pb-5">
+      {header}
+      <div ref={recoveredSettings} tabIndex={-1} role="group" aria-label={t('Réglages de la garde tablette', 'Tablet guard settings')} className="space-y-5 px-5 pb-5">
         <Banner tone="warn">{t('Attention : une fois activée, la garde met vos magasins en pause automatiquement, pour une durée limitée. Elle rouvre seulement ce qu’elle a mis en pause, dès qu’une tablette revient. Les magasins « ne pas toucher » ne sont jamais touchés.', 'Careful: once on, the guard pauses your stores automatically, for a limited time. It reopens only what it paused, as soon as a tablet is back. “Do not touch” stores are never touched.')}</Banner>
         <Switch checked={cfg.enabled} disabled={!editable} onChange={(v) => set({ enabled: v })} label={t('Activer la garde pour cette cuisine', 'Turn on the guard for this kitchen')} description={t('Éteinte par défaut.', 'Off by default.')} />
         <div><div className="mb-2 text-body font-semibold text-ink-2">{t('Tablettes éteintes depuis', 'Tablets off for')}</div>

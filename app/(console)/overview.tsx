@@ -15,7 +15,7 @@ import { BrandList, PLATFORM_ORDER, PlatformCellDetail, PlatformLegend, Platform
 import { ExpansionTiles } from '@/components/expansion/overview-tiles';
 import { GettingStarted } from '@/components/home/getting-started';
 import { BrandMark } from '@/components/ui/brand-mark';
-import { brandsText, storesText, useScopeLabel } from '@/components/shell/scope-switcher';
+import { brandsText, historicalListingsText, storesText, useScopeLabel } from '@/components/shell/scope-switcher';
 import { plurals } from '@/components/live/words';
 import { countEn, countFr } from '@/lib/ui/count-label';
 import { shortLoc, useViewer } from '@/components/shell/viewer';
@@ -351,6 +351,10 @@ function KitchenBrands({ rows, title, loading, failed, onOpen }: { rows: BrandRo
 /** A stored store mapping, a historical screenshot and an absent link are different states. */
 function storeMapping(cell: MatrixCell | undefined, t: ReturnType<typeof useI18n>['t']) {
   if (cell?.source === 'screenshot') return t('Liaison à vérifier', 'Mapping to verify');
+  if (cell?.historicalListings) {
+    const saved = cell.stores === 1 ? t('1 liaison enregistrée', '1 saved mapping') : t(`${cell.stores} liaisons enregistrées`, `${cell.stores} saved mappings`);
+    return `${saved} · ${historicalListingsText(t, cell.historicalListings)}`;
+  }
   return cell?.storeIds.length ? t('Magasin relié', 'Store mapped') : t('Magasin à relier', 'Store to map');
 }
 
@@ -373,13 +377,14 @@ function BrandPlatforms({ cc, brand, failed }: { cc: CommandCenter | null; brand
             {rows.length > 1 && <div className="eyebrow bg-raised px-5 py-2 text-ink-3">{shortLoc(locName(r.locationCode))}</div>}
             <div className={cn('grid grid-cols-1 gap-px bg-line', platforms.length > 1 && 'sm:grid-cols-2')}>
               {platforms.map((ch) => {
-                const cell = cellPresentation(r.cells[ch]);
+                const group = r.cells[ch];
+                const cell = cellPresentation(group);
                 return (
                   <div key={ch} className="flex min-w-0 items-center gap-3 bg-surface px-5 py-3.5">
                     <PlatformStateDot channel={ch} cell={cell} />
                     <span className="min-w-0">
                       <span className="text-body block font-bold text-ink">{channelName(ch)}</span>
-                      <span className="text-small block text-ink-3">{storeMapping(r.cells[ch], t)}</span>
+                      <span className="text-small block text-ink-3">{storeMapping(group, t)}</span>
                       <PlatformCellDetail cell={cell} />
                     </span>
                   </div>

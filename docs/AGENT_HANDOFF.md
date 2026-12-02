@@ -1,3 +1,9 @@
+## 2 décembre 2026 — Fiches DoorDash historiques après la première liaison (#292)
+
+Dans un groupe de plusieurs fiches DoorDash archivées pour une même marque et une même cuisine, enregistrer un magasin faisait disparaître toutes les captures du tableau de bord et du sélecteur. La fiche de la plateforme indique maintenant le nombre de liaisons enregistrées et le nombre de captures à rapprocher. Le statut marchand continue de dépendre du relevé fournisseur. Chaque liaison compte pour un magasin et le sélecteur compte les captures ambiguës une fois par groupe.
+
+Deux tests reproduisent la perte des captures sur `63eab980`. Les 102 tests ciblés couvrent notamment une puis deux liaisons pour trois captures fictives, un groupe à une seule capture, la portée de la cuisine et celle de l’organisation. Le rapprochement individuel avec les fiches marchandes réelles attend le relevé fournisseur. [Suivi marchand #46](https://github.com/takatakca/foodhubca/issues/46)
+
 ## 2 décembre 2026 — Recette des incidents de tablette et de leurs appels
 
 La branche de test réunit #303 (`75ae0735`) et #307 (`5339ae22`) avec la composition `f2820aa0`. Les essais sur PostgreSQL 17 utilisent un service vocal simulé. Deux appels vers la même ligne fictive sont rattachés à deux incidents distincts, hors des 500 dossiers les plus récents. Une seule consultation du fournisseur a enregistré « sans réponse » sur le premier reçu. Au retour à `5d2ff67`, les deux reçus restent présents. Le résultat et les liens vers ces anciens dossiers redeviennent visibles après restauration du candidat, sans nouvel appel au fournisseur.

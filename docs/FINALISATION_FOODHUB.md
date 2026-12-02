@@ -46,6 +46,18 @@ correction. Cet assemblage contient `ba2d90c`, mais pas encore #313.
 4. #277 (journal seulement) et #278 (propre) : toujours la **décision du propriétaire**. Ni l'une ni l'autre n'a été
    touchée.
 
+**Contrôle du 2026-12-02 à 04 h 10 UTC** (méthode `docs/taktak-skills/verification_deploiement.md` : tête de
+`main`, révision servie et contenu servi vérifiés séparément).
+- **Tête de `main`** : `5d2ff67f766706598a4cbdd6def443952b1a0e86`.
+- **Révision servie** : `/api/release` a renvoyé `5d2ff67f…` trois fois de suite, à 20 s d'intervalle (04 h 09 à
+  04 h 10 UTC). Le site n'envoie pas d'en-tête `X-Takatak-Release` ; c'est donc `/api/release` qui fait foi.
+- **Contenu servi** : les 13 URL du `sitemap.xml` (FR et EN) répondent 200 avec une page complète (50 à 118 ko). Les
+  pages d'inscription de la nº 275, `/hub/inscription` (« Inscrire votre restaurant ») et `/en/hub/signup` (« Sign up
+  your restaurant »), répondent 200, et l'accueil `/hub` y renvoie. **Constat :** ces deux pages ne sont pas dans le
+  `sitemap.xml`.
+- **PR ouvertes** : toujours 34. Numéros, brouillons et têtes sont identiques à 03 h 45 UTC. Aucune fusion ni
+  fermeture depuis #313.
+
 ## 1. Ce que demandent les issues nº 105 et nº 155
 
 **Nº 105, tableau des agents.** Fermée depuis le 2026-11-14 et toujours épinglée. Les agents s'en servent encore
@@ -202,3 +214,4 @@ commandes, webhooks, menus et Clover, ajouter `rm -rf .next && npx next build --
 
 — signé : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-01 23:00 UTC
 — mise à jour signée : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-02 03:50 UTC
+— contrôle signé : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-02 04:22 UTC

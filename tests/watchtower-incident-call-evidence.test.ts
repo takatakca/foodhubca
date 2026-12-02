@@ -6,6 +6,7 @@ import { hashPassword, sessionCookieFor } from '../lib/foodhub/auth';
 import { enrollDevice } from '../lib/foodhub/identity/devices';
 import { OUTBOX, type OutboxEntry } from '../lib/foodhub/notify';
 import { getRepo } from '../lib/foodhub/repo';
+import { INCIDENTS } from '../lib/foodhub/watch/engine';
 
 const incidentId = '405d7552-025b-8417-915f-2cea49cec634';
 const otherIncidentId = 'ba7bc1b3-9021-835a-b02a-f686ab991a89';
@@ -176,7 +177,7 @@ it('restricts an incident-specific check and returns only its exact durable obse
   expect(verified).toEqual({ ok: true, status: 'busy', outcome: { status: 'busy', verifiedAt: expect.any(String) } });
   expect((await (await receiptsRequest()).json()).receipts[0].outcome).toEqual(verified.outcome);
   const globalHistory = await (await getMessageHistory(request('?includeOutcome=1'), undefined)).json();
-  expect(globalHistory.messages[0]).not.toHaveProperty('outcome');
+  expect(globalHistory.messages[0].outcome).toEqual(verified.outcome);
 
   await repo.putDocs(OUTBOX, [callReceipt(oldReceiptId, otherIncidentId, { incidentId: otherIncidentId })]);
   expect((await check(incidentId)).status).toBe(404);
@@ -211,4 +212,50 @@ it('rejects invalid incident identifiers and returns an empty list when no call 
   expect((await receiptsRequest(undefined, '?incidentId=invalid')).status).toBe(400);
   expect(await (await receiptsRequest()).json()).toEqual({ ok: true, receipts: [] });
   expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('shows the same terminal proof immediately and when the owner reopens message history', async () => {
+  const repo = getRepo();
+  const secondId = '00000000-0000-4000-8000-000000000002';
+  await repo.putDocs(OUTBOX, [
+    callReceipt(oldReceiptId, incidentId),
+    callReceipt(secondId, otherIncidentId, { incidentId: otherIncidentId, ref: otherSid }),
+  ]);
+  const check = () => getCallStatus(request(`/call-status?id=${oldReceiptId}&includeOutcome=1`), undefined);
+  const history = (headers?: HeadersInit) => getMessageHistory(request('?includeOutcome=1', headers), undefined).then((response) => response.json());
+
+  fetchMock.mockResolvedValueOnce(Response.json({ sid, status: 'ringing' }));
+  expect(await (await check()).json()).toEqual({ ok: true, status: 'ringing' });
+  expect((await history()).messages[0]).not.toHaveProperty('outcome');
+
+  fetchMock.mockResolvedValueOnce(Response.json({ sid, status: 'no-answer' }));
+  const proof = { status: 'no-answer', verifiedAt: expect.any(String) };
+  const observed = await (await check()).json();
+  expect(observed).toEqual({ ok: true, status: 'no-answer', outcome: proof });
+  const entries = (await history()).messages;
+  const saved = entries.find((entry: OutboxEntry) => entry.id === oldReceiptId);
+  expect(entries.find((entry: OutboxEntry) => entry.id === secondId)).not.toHaveProperty('outcome');
+  expect(saved).toMatchObject({ id: oldReceiptId, to: '+1••••••0124', outcome: observed.outcome });
+  expect((await (await getMessageHistory(request(''), undefined)).json()).messages[0]).not.toHaveProperty('outcome');
+  expect(await (await check()).json()).toEqual(observed);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+
+  const passwordHash = hashPassword(password);
+  await repo.saveUser({ username: 'manager', name: 'Manager', role: 'manager', locations: [], active: true, passwordHash });
+  await repo.saveUser({ username: 'scoped-owner', name: 'Scoped owner', role: 'owner', locations: ['FIXTURE'], active: true, passwordHash });
+  const owner = await repo.saveUser({ username: 'tablet-owner', name: 'Tablet owner', role: 'owner', locations: [], active: true, passwordHash });
+  const { device } = await enrollDevice({ name: 'Fixture tablet', locationCode: 'FIXTURE' }, { username: 'owner', name: 'Owner', source: 'dashboard' });
+  const cookie = (await sessionCookieFor(owner, 'pin', device.id)).split(';')[0];
+  await repo.putDocs(INCIDENTS, [{ id: incidentId, at: oldTime, data: { locationCode: 'FIXTURE' } }]);
+  const reads = vi.spyOn(repo, 'listDocs');
+  for (const headers of [basic('manager'), basic('scoped-owner'), { cookie }]) {
+    const { messages } = await history(headers);
+    expect(messages.length).toBeGreaterThan(0);
+    expect(messages.every((entry: OutboxEntry) => !('outcome' in entry))).toBe(true);
+  }
+  expect(reads.mock.calls.some(([collection]) => collection === 'watchtower_call_outcomes')).toBe(false);
+
+  await repo.putDocs(OUTBOX, [callReceipt(oldReceiptId, incidentId, { ref: otherSid })]);
+  expect((await history()).messages[0]).not.toHaveProperty('outcome');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });

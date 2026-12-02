@@ -1,6 +1,6 @@
 import { withPerm } from '@/lib/foodhub/auth';
 import { fail, ok } from '@/lib/foodhub/http';
-import { listWatchtowerCallOutcomes, maskPhone, normalizePhone, OUTBOX, type OutboxEntry } from '@/lib/foodhub/notify';
+import { listWatchtowerCallOutcomes, maskedHistoryPhone, OUTBOX, type OutboxEntry } from '@/lib/foodhub/notify';
 import { CALL_HISTORY_ID, watchtowerCallSid, type WatchtowerCallReceipt } from '@/lib/foodhub/notify/call-status';
 import { getRepo } from '@/lib/foodhub/repo';
 
@@ -17,9 +17,8 @@ const history = withPerm('admin', async (req, _ctx, actor) => {
   const outcomes = await listWatchtowerCallOutcomes(accepted);
   const receipts: WatchtowerCallReceipt[] = accepted.map(({ id, data }) => {
     const destination = typeof data.to === 'string' ? data.to : '';
-    const phone = /^\+\d•{3,10}\d{4}$/.test(destination) ? destination : normalizePhone(destination);
     const outcome = outcomes.get(id);
-    return { id, at: data.at, to: phone ? maskPhone(phone) : '?', ...(outcome ? { outcome } : {}) };
+    return { id, at: data.at, to: maskedHistoryPhone(destination), ...(outcome ? { outcome } : {}) };
   });
   return ok({ receipts });
 });

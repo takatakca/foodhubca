@@ -90,8 +90,12 @@ export async function saveWatchSettings(patch: Partial<WatchSettings>, actor: Ac
 
 // ---------- incidents store ----------
 
-export async function listIncidents(filter: { status?: IncidentStatus[]; since?: string; limit?: number; locationCodes?: string[] } = {}): Promise<Incident[]> {
-  let list = (await getRepo().listDocs<Incident>(INCIDENTS, { since: filter.since, limit: filter.limit ?? 500 })).map((d) => d.data);
+export async function listIncidents(filter: { id?: string; status?: IncidentStatus[]; since?: string; limit?: number; locationCodes?: string[] } = {}): Promise<Incident[]> {
+  const docs = await getRepo().listDocs<Incident>(INCIDENTS, {
+    since: filter.since, ids: filter.id ? [filter.id] : undefined, limit: filter.limit ?? 500,
+  });
+  let list = docs.map((d) => d.data);
+  if (filter.id) list = list.filter((i) => i.id === filter.id);
   if (filter.status?.length) list = list.filter((i) => filter.status!.includes(i.status));
   if (filter.locationCodes?.length) list = list.filter((i) => !i.locationCode || filter.locationCodes!.includes(i.locationCode));
   return list.sort((a, b) => SEV[b.severity] - SEV[a.severity] || b.openedAt.localeCompare(a.openedAt));

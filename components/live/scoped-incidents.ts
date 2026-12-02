@@ -4,7 +4,7 @@
 // then brand and platform are filtered here, loosely — an alert that names no brand or platform (a tablet offline, a
 // sync problem) always shows. The alert a link points at (`/alerts?i=…`) always shows, whatever the scope. The bell, the
 // nav badges and the alarms keep counting every alert of the location.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePulse, useRefreshOn } from './pulse';
 import { useViewer } from '@/components/shell/viewer';
 import { scopedAlerts } from '@/lib/foodhub/scope';
@@ -19,9 +19,11 @@ export function useScopedIncidents({ status = 'open,acknowledged', days = 3, pol
   const { pulse, site } = usePulse();
   const { viewer } = useViewer();
   const [all, setAll] = useState<Incident[] | null>(null);
-  const [focused, setFocused] = useState<Incident | null>(null);
+  const [focused, setFocused] = useState<Incident | null>();
+  const latestRead = useRef(0);
   const kitchen = site.kitchen;
   const load = useCallback(async () => {
+    const read = ++latestRead.current;
     const q = new URLSearchParams({ days: String(days) });
     if (status) q.set('status', status);
     if (kitchen) q.set('locations', kitchen);
@@ -31,8 +33,9 @@ export function useScopedIncidents({ status = 'open,acknowledged', days = 3, pol
       api<{ incidents: Incident[] }>(`/api/foodhub/incidents?${q}`).catch(() => null),
       focusId ? api<{ incidents: Incident[] }>(`/api/foodhub/incidents?${new URLSearchParams({ days: '30', id: focusId })}`).catch(() => null) : null,
     ]);
+    if (read !== latestRead.current) return;
     if (d) setAll(d.incidents);
-    setFocused(one?.incidents[0] ?? null);
+    setFocused(one?.incidents.find((incident) => incident.id === focusId) ?? null);
   }, [status, days, kitchen, focusId]);
   const count = pulse ? `${pulse.incidents.open}|${pulse.incidents.critical}` : '';
   useEffect(() => { void load(); }, [load, count]);
@@ -42,7 +45,12 @@ export function useScopedIncidents({ status = 'open,acknowledged', days = 3, pol
     return () => clearInterval(i);
   }, [load, poll]);
   useRefreshOn(load);
-  const list = useMemo(() => (all ? scopedAlerts(all, site, focused) : null), [all, site, focused]);
+  const list = useMemo(() => {
+    if (!focusId) return all ? scopedAlerts(all, site) : null;
+    if (focused === undefined) return null;
+    // Only the current exact lookup can supply the linked card, even when the general feed still contains it.
+    return scopedAlerts((all ?? []).filter((incident) => incident.id !== focusId), site, focused);
+  }, [all, site, focusId, focused]);
   return {
     /** The alerts of the scope (null while loading), the linked one (`focusId`) first whatever the scope. */
     list,

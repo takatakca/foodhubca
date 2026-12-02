@@ -484,6 +484,15 @@ describe('settings: the answer never reaches the browser', () => {
 describe('the webhook route', () => {
   const post = (body: unknown, auth = 'Bearer web-order-test') => websiteOrderRoute(new Request('https://hub.example.test/api/foodhub/webhooks/website-order', { method: 'POST', headers: { authorization: auth, 'content-type': 'application/json' }, body: JSON.stringify(body) }));
 
+  it('a body over 128 KiB gets 413 once the token is checked (an order weighs a few KB)', async () => {
+    const huge = (auth: string) => websiteOrderRoute(new Request('https://hub.example.test/api/foodhub/webhooks/website-order', { method: 'POST', headers: { authorization: auth, 'content-type': 'application/json' }, body: JSON.stringify({ ...payload(), note: 'x'.repeat(130 * 1024) }) }));
+    expect((await huge('Bearer nope')).status).toBe(401); // the token still comes first
+    const res = await huge('Bearer web-order-test');
+    expect(res.status).toBe(413);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect((await post(payload())).status).toBe(200); // a normal order still goes through
+  });
+
   it('answers an Interac order with the instructions (contract B) and the tracking link; the same id twice → the same instructions', async () => {
     expect((await post(payload(), 'Bearer nope')).status).toBe(401);
     const body = payload();

@@ -23,17 +23,18 @@ import { useI18n } from '@/lib/i18n/client';
 import { countEn, countFr, enWord, frWord } from '@/lib/ui/count-label';
 import type { ChannelStore } from '@/lib/foodhub/types';
 
-type Form = { id?: string; explicitDestination?: true; channel: string; channelStoreId: string; brandName: string; locationCode: string; cloverMerchantId: string; destinationCloverLocation?: string; autoAccept: boolean; doNotTouch: boolean; platformStoreId?: string; menuLocked?: boolean; menuLockedReason?: string };
+type Form = { id?: string; explicitDestination?: true; channel: string; channelStoreId: string; brandName: string; locationCode: string; cloverMerchantId: string; destinationCloverLocation?: string; uberAddressEvidence?: string; autoAccept: boolean; doNotTouch: boolean; platformStoreId?: string; menuLocked?: boolean; menuLockedReason?: string };
 /** Whether Food Hub may change this store's menu (menu/lock.ts): built-in and environment locks cannot be lifted here. */
 type MenuLock = { locked: boolean; source?: 'built_in' | 'env' | 'store'; reason?: string; reasonFr?: string };
 type StoreRow = ChannelStore & { menuLock?: MenuLock; removalVersion?: string };
 /** The link form being shown: its draft id (one per store, per discovered Uber store, or 'new') and starting values. */
 type OpenForm = { draftId: string; initial: Form; sourceLocation?: string; lock?: MenuLock };
 type OrderManager = 'foodhub' | 'pending' | 'other' | 'unknown';
-type Pick = { storeId: string; name: string; address?: string; brandName: string; locationCode: string; cloverMerchantId: string; orderManager?: OrderManager; include: boolean };
+type UberSuggestion = { id: string; name: string; address?: string; suggestedBrand?: string; suggestedLocation?: string; suggestedClover?: string; confirmedByPlatform?: boolean; orderManager?: OrderManager };
+type Pick = { storeId: string; name: string; address?: string; brandName: string; locationCode: string; cloverMerchantId: string; confirmedByPlatform: boolean; orderManager?: OrderManager; include: boolean };
 type CloverMerchant = { id: string; name: string | null; isDefault: boolean };
 type UberResult = { ok: boolean; message: string; orderManager?: OrderManager | null; disconnected?: boolean; mappingConflict?: boolean };
-type Known = { channel: string; storeId: string; name: string; address: string | null; suggestedBrand: string | null; suggestedLocation: string | null; confirmedByPlatform: boolean; mapped: { id: string; brandName: string; locationCode: string } | null; expectedLocation: string | null; locationMismatch: boolean };
+type Known = import('@/lib/foodhub/known-stores').KnownStore;
 
 export function MappingView() {
   const { t } = useI18n();
@@ -50,32 +51,60 @@ export function MappingView() {
   const uberConnectionBusy = useRef(false);
   const [uberConnectionAction, setUberConnectionAction] = useState<'activate' | 'check' | 'enable' | `disconnect:${string}` | null>(null);
   const uberConnectionWorking = uberConnectionAction !== null;
-  const [discovered, setDiscovered] = useState<Array<{ id: string; name: string; address?: string }>>([]);
+  const [discovered, setDiscovered] = useState<UberSuggestion[]>([]);
   const [connectId, setConnectId] = useState('');
+  const [connectActive, setConnectActive] = useState(false);
+  const connectRequest = useRef(0);
   const [picks, setPicks] = useState<Pick[]>([]);
   const [results, setResults] = useState<Record<string, UberResult>>({});
   const [cloverMerchants, setCloverMerchants] = useState<CloverMerchant[]>([]);
   const [checks, setChecks] = useState<Record<string, UberResult & { integrationEnabled?: boolean | null }>>({});
   const [known, setKnown] = useState<Array<Known & { brandName: string; locationCode: string }>>([]);
 
+  const [knownUnavailable, setKnownUnavailable] = useState(false);
+  const knownRequest = useRef(0);
+
   const load = useCallback(() => {
-    api<{ stores: Known[] }>('/api/foodhub/stores/known').then((d) => setKnown(d.stores.map((k) => ({ ...k, brandName: k.suggestedBrand ?? '', locationCode: k.suggestedLocation ?? '' })))).catch(() => undefined);
+    const request = ++knownRequest.current;
+    api<{ stores: Known[]; evidenceVersion?: number }>('/api/foodhub/stores/known').then((d) => {
+      if (request !== knownRequest.current) return;
+      // After a server rollback the older response labels historical suggestions as confirmed.
+      const current = d.evidenceVersion === 1;
+      setKnown(current ? d.stores.map((k) => ({ ...k, brandName: k.suggestedBrand ?? '', locationCode: k.suggestedLocation ?? '' })) : []);
+      setKnownUnavailable(!current);
+    }).catch(() => {
+      if (request !== knownRequest.current) return;
+      setKnown([]);
+      setKnownUnavailable(true);
+    });
     return api<{ stores: StoreRow[] }>('/api/foodhub/stores').then((d) => setStores(d.stores)).catch((e) => toast.error(e.message));
   }, [toast]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
+    const request = ++connectRequest.current;
     const err = params.get('uber_error');
     if (err) toast.error('Uber Eats', err);
     const id = params.get('uber_connect');
     if (!id) return;
     setConnectId(id);
-    api<{ stores: Array<{ id: string; name: string; address?: string; suggestedBrand?: string; suggestedLocation?: string; suggestedClover?: string; orderManager?: OrderManager }>; error: string | null; active: boolean; cloverMerchants?: CloverMerchant[] }>(`/api/foodhub/uber-connect/session?id=${id}`)
+    setConnectActive(false);
+    setPicks([]);
+    setResults({});
+    setCloverMerchants([]);
+    let current = true;
+    api<{ stores: UberSuggestion[]; evidenceVersion?: number; error: string | null; active: boolean; cloverMerchants?: CloverMerchant[] }>(`/api/foodhub/uber-connect/session?id=${id}`)
       .then((d) => {
+        if (!current || connectRequest.current !== request) return;
         if (d.error) toast.error(d.error);
+        setConnectActive(d.active === true);
         setCloverMerchants(d.cloverMerchants ?? []);
-        setPicks(d.stores.map((x) => ({ storeId: x.id, name: x.name, address: x.address, brandName: x.suggestedBrand || '', locationCode: x.suggestedLocation || '', cloverMerchantId: x.suggestedClover || '', orderManager: x.orderManager, include: Boolean(x.suggestedBrand && x.suggestedLocation) })));
+        setPicks(d.stores.map((x) => {
+          const matched = d.evidenceVersion === 1 && x.confirmedByPlatform === true;
+          return { storeId: x.id, name: x.name, address: x.address, brandName: x.suggestedBrand || '', locationCode: matched ? x.suggestedLocation || '' : '', cloverMerchantId: matched ? x.suggestedClover || '' : '', confirmedByPlatform: matched, orderManager: x.orderManager, include: Boolean(matched && x.suggestedBrand && x.suggestedLocation) };
+        }));
       })
-      .catch((e) => toast.error(e.message));
+      .catch((e) => { if (current) toast.error(e.message); });
+    return () => { current = false; };
   }, [params, toast]);
 
   const blank = (): Form => ({ channel: '', channelStoreId: '', explicitDestination: true, brandName: '', locationCode: '', cloverMerchantId: '', autoAccept: true, doNotTouch: false });
@@ -122,8 +151,19 @@ export function MappingView() {
   }
   async function discover() {
     setBusy('discover');
-    try { const d = await api<{ stores: Array<{ id: string; name: string; address?: string }> }>('/api/foodhub/stores/discover', { method: 'POST', json: { channel: 'uber_eats' } }); setDiscovered(d.stores); if (!d.stores.length) toast.info(t('Uber n’a renvoyé aucun magasin.', 'Uber returned no store.')); }
-    catch (e) { toast.error(e instanceof Error ? e.message : String(e)); } finally { setBusy(''); }
+    setDiscovered([]);
+    try {
+      const d = await api<{ stores: UberSuggestion[]; evidenceVersion?: number }>('/api/foodhub/stores/discover', { method: 'POST', json: { channel: 'uber_eats' } });
+      setDiscovered(d.stores.map((store) => d.evidenceVersion === 1 ? store : { id: store.id, name: store.name, address: store.address }));
+      if (!d.stores.length) toast.info(t('Uber n’a renvoyé aucun magasin.', 'Uber returned no store.'));
+    }
+    catch (e) {
+      if (e instanceof ApiError && e.body.code === 'incomplete_uber_store_list') {
+        toast.error(t('Liste de magasins Uber incomplète', 'Incomplete Uber store list'), t('Relancez la découverte avant de choisir une cuisine.', 'Run discovery again before choosing a kitchen.'));
+      } else {
+        toast.error(e instanceof Error ? e.message : String(e));
+      }
+    } finally { setBusy(''); }
   }
 
   function activationMovesKitchen(pick: Pick) {
@@ -131,7 +171,8 @@ export function MappingView() {
   }
 
   async function activate() {
-    if (uberConnectionBusy.current) return;
+    if (uberConnectionBusy.current || !connectActive) return;
+    const request = connectRequest.current;
     const chosen = picks.filter((p) => p.include);
     if (chosen.some((p) => !p.brandName || !p.locationCode)) { toast.warn(t('Choisissez une marque et une cuisine pour chaque magasin coché.', 'Pick a brand and a kitchen for every selected store.')); return; }
     if (chosen.some((p) => activationMovesKitchen(p) && !p.cloverMerchantId)) {
@@ -139,11 +180,12 @@ export function MappingView() {
       return;
     }
     const confirmed = await checkPrice(chosen.map((p) => ({ brandName: p.brandName, channel: 'uber_eats', merchantId: p.cloverMerchantId })));
-    if (!confirmed || uberConnectionBusy.current) return;
+    if (!confirmed || uberConnectionBusy.current || connectRequest.current !== request) return;
     uberConnectionBusy.current = true;
     setUberConnectionAction('activate');
     try {
       const d = await api<{ results: Array<{ storeId: string } & UberResult> }>('/api/foodhub/uber-connect/activate', { method: 'POST', json: { id: connectId, stores: chosen.map((p) => ({ storeId: p.storeId, brandName: p.brandName, locationCode: p.locationCode, cloverMerchantId: p.cloverMerchantId || undefined })) } });
+      if (connectRequest.current !== request) return;
       setResults((all) => ({ ...all, ...Object.fromEntries(d.results.map((r) => [r.storeId, r])) }));
       const okN = d.results.filter((r) => r.ok).length;
       const elsewhere = d.results.filter((r) => r.orderManager === 'other').length;
@@ -159,16 +201,18 @@ export function MappingView() {
 
   /** "Disconnect from Uber": DELETE pos_data for one store (offboarding), with the merchant login of this session. */
   async function disconnect(p: Pick) {
-    if (uberConnectionBusy.current) return;
+    if (uberConnectionBusy.current || !connectActive) return;
+    const request = connectRequest.current;
     const yes = await confirm({
       title: t(`Débrancher ${p.name} d’Uber ?`, `Disconnect ${p.name} from Uber?`), tone: 'danger', confirmLabel: t('Débrancher', 'Disconnect'),
       body: t('Uber cessera d’envoyer les commandes et les appels de menu de ce magasin à Food Hub. Pour le rebrancher, il faudra une nouvelle activation.', 'Uber stops sending this store’s orders and menu calls to Food Hub. Linking it again needs a new activation.'),
     });
-    if (!yes || uberConnectionBusy.current) return;
+    if (!yes || uberConnectionBusy.current || connectRequest.current !== request) return;
     uberConnectionBusy.current = true;
     setUberConnectionAction(`disconnect:${p.storeId}`);
     try {
       const d = await api<{ message: string; mappingConflict?: boolean }>('/api/foodhub/uber-connect/disconnect', { method: 'POST', json: { id: connectId, storeId: p.storeId } });
+      if (connectRequest.current !== request) return;
       const message = d.mappingConflict
         ? t('Uber a accepté le débranchement. Vérifiez la liaison enregistrée dans Food Hub.', 'Uber accepted the disconnect. Review the saved Food Hub link.')
         : d.message;
@@ -243,13 +287,22 @@ export function MappingView() {
       },
     });
   }
+  function openDiscovered(store: UberSuggestion) {
+    const existing = stores?.find((row) => row.channel === 'uber_eats' && row.channelStoreId === store.id);
+    if (existing) { editStore(existing); return; }
+    setForm({
+      draftId: formDraftId('store-link', `uber-${store.id}`),
+      initial: { ...blank(), channel: 'uber_eats', channelStoreId: store.id, brandName: store.suggestedBrand ?? '', locationCode: store.confirmedByPlatform ? store.suggestedLocation ?? '' : '', cloverMerchantId: '', uberAddressEvidence: JSON.stringify([store.id, store.address ?? null, store.confirmedByPlatform ? store.suggestedLocation ?? null : null]) },
+    });
+  }
 
   function moveKnown(k: Known) {
     const store = stores?.find((s) => s.id === k.mapped?.id);
-    if (store && k.expectedLocation) editStore(store, k.expectedLocation);
+    if (store) editStore(store, k.confirmedByPlatform && k.expectedLocation ? k.expectedLocation : store.locationCode);
   }
   const unlinked = known.filter((k) => !k.mapped);
-  const misplaced = known.filter((k) => k.locationMismatch);
+  const kitchenReviews = known.filter((k) => k.locationMismatch || k.historicalLocationMismatch);
+  const unresolved = known.filter((k) => k.mapped && k.address && !k.confirmedByPlatform && !k.historicalLocationMismatch);
   const shown = (stores ?? []).filter((s) => !leaving.includes(s.id));
 
   return (
@@ -259,8 +312,8 @@ export function MappingView() {
 
       {connectId && picks.length > 0 && (
         <Card className="mb-5 border-uber/40">
-          <CardHeader icon={<PlatformMark channel="uber_eats" size="sm" />} title={t(`Magasins de votre compte Uber Eats (${picks.length})`, `Stores on your Uber Eats account (${picks.length})`)} subtitle={t('Marque, cuisine et caisse Clover pré-remplies d’après le nom et l’adresse Uber — vérifiez, puis activez. Un magasin encore chez UrbanPiper peut être activé : ses commandes passent à Food Hub quand UrbanPiper le libère.', 'Brand, location and Clover register pre-filled from the Uber name and address — check, then activate. A store still on UrbanPiper can be activated: its orders move to Food Hub once UrbanPiper lets it go.')}
-            right={<Hint id="mapping.activate"><Button variant="brand" loading={uberConnectionAction === 'activate'} disabled={uberConnectionWorking || !picks.some((p) => p.include)} onClick={activate}>{t('Activer et relier', 'Activate & link')}</Button></Hint>} />
+          <CardHeader icon={<PlatformMark channel="uber_eats" size="sm" />} title={t(`Magasins de votre compte Uber Eats (${picks.length})`, `Stores on your Uber Eats account (${picks.length})`)} subtitle={t('La marque vient du nom Uber. La cuisine et sa caisse sont proposées quand l’adresse reçue correspond à une seule cuisine active. Vérifiez chaque magasin avant de l’activer.', 'The brand comes from the Uber name. A kitchen and register are suggested when the supplied address matches one active kitchen. Review each store before activating it.')}
+            right={<Hint id="mapping.activate"><Button variant="brand" loading={uberConnectionAction === 'activate'} disabled={uberConnectionWorking || !connectActive || !picks.some((p) => p.include)} onClick={activate}>{t('Activer et relier', 'Activate & link')}</Button></Hint>} />
           <Table cards>
             <thead><tr><Th><span className="sr-only">{t('Choisir', 'Pick')}</span></Th><Th>{t('Magasin Uber', 'Uber store')}</Th><Th>{t('Marque', 'Brand')}</Th><Th>{t('Cuisine', 'Kitchen')}</Th><Th>Clover</Th><Th>{t('Commandes vont à', 'Orders go to')}</Th><Th><span className="sr-only">{t('Résultat', 'Result')}</span></Th></tr></thead>
             <tbody>{picks.map((p, i) => {
@@ -269,7 +322,7 @@ export function MappingView() {
               return (<Fragment key={p.storeId}>
                 <Tr>
                   <Td label={t('Activer', 'Activate')}><input type="checkbox" className="size-5" aria-label={t(`Activer ${p.name}`, `Activate ${p.name}`)} checked={p.include} onChange={(e) => upd({ include: e.target.checked })} /></Td>
-                  <Td primary><div className="font-semibold">{p.name}</div><div className="text-small text-ink-3">{p.address}</div></Td>
+                  <Td primary><div className="font-semibold">{p.name}</div><UberAddress address={p.address} confirmedByPlatform={p.confirmedByPlatform} /></Td>
                   <Td label={t('Marque', 'Brand')}><Select selectSize="sm" aria-label={t(`Marque de ${p.name}`, `${p.name} brand`)} value={p.brandName} onChange={(e) => upd({ brandName: e.target.value })}><option value="">—</option>{brands.map((b) => <option key={b}>{b}</option>)}</Select></Td>
                   <Td label={t('Cuisine', 'Kitchen')}><Select selectSize="sm" aria-label={t(`Cuisine de ${p.name}`, `${p.name} kitchen`)} value={p.locationCode} onChange={(e) => upd({ locationCode: e.target.value, cloverMerchantId: '' })}><option value="">—</option>{locations.map((l) => <option key={l.code} value={l.code}>{shortLoc(l.name)}</option>)}</Select></Td>
                   <Td label="Clover"><Select selectSize="sm" value={p.cloverMerchantId} onChange={(e) => upd({ cloverMerchantId: e.target.value })} aria-label="Clover"><option value="">{activationMovesKitchen(p) ? t('Choisir la caisse de destination', 'Choose the destination register') : t('par défaut', 'default')}</option>{cloverMerchants.map((m) => <option key={m.id} value={m.id}>{m.name ? `${m.name} · ${m.id}` : m.id}{m.isDefault ? t(' (défaut)', ' (default)') : ''}</option>)}</Select></Td>
@@ -278,7 +331,7 @@ export function MappingView() {
                     ? <Badge tone={r.mappingConflict ? 'wait' : 'neutral'} title={r.message}>{r.mappingConflict ? t('Liaison à vérifier', 'Review link') : t('Débranché', 'Disconnected')}</Badge>
                     : r && <Badge tone={r.ok ? (r.orderManager === 'other' ? 'wait' : 'go') : 'stop'} title={r.message}>{r.ok ? t('activé', 'activated') : t('échec', 'failed')}</Badge>}
                     {((r?.orderManager ?? p.orderManager) === 'foodhub' || (r?.orderManager ?? p.orderManager) === 'pending') && (
-                      <Button variant="ghost" size="sm" className="text-stop" loading={uberConnectionAction === `disconnect:${p.storeId}`} disabled={uberConnectionWorking} onClick={() => disconnect(p)}>{t('Débrancher d’Uber', 'Disconnect from Uber')}</Button>
+                      <Button variant="ghost" size="sm" className="text-stop" loading={uberConnectionAction === `disconnect:${p.storeId}`} disabled={uberConnectionWorking || !connectActive} onClick={() => disconnect(p)}>{t('Débrancher d’Uber', 'Disconnect from Uber')}</Button>
                     )}</Td>
                 </Tr>
                 {r && <tr><td colSpan={7} className={`px-4 pb-3 text-small ${r.ok ? 'text-ink-2' : 'text-stop-2'}`}>{r.message}</td></tr>}
@@ -288,14 +341,29 @@ export function MappingView() {
         </Card>
       )}
 
-      {misplaced.length > 0 && (
+      {knownUnavailable && <Banner tone="warn" className="mb-5">{t('Les adresses Uber sont indisponibles. Actualisez la page pour reprendre la vérification.', 'Uber address records are unavailable. Refresh the page to check again.')}</Banner>}
+
+      {unresolved.length > 0 && (
         <Banner tone="warn" className="mb-5">
-          <strong>{t(`${countFr(misplaced.length, 'magasin Uber relié', 'magasins Uber reliés')} à la mauvaise cuisine`, `${countEn(misplaced.length, 'Uber store')} linked to the wrong kitchen`)}</strong> — {t('Uber les place dans une autre cuisine (même quand leur nom Uber dit « Hochelaga »).', 'Uber puts them in another kitchen (even when their Uber name says “Hochelaga”).')}
-          <ul className="mt-2 space-y-1.5">{misplaced.map((k) => (
+          <strong>{t('Adresses Uber à rapprocher', 'Uber addresses to match')}</strong>
+          <ul>{unresolved.map((store) => <li key={store.storeId}>{store.name} · {store.address}</li>)}</ul>
+        </Banner>
+      )}
+
+      {kitchenReviews.length > 0 && (
+        <Banner tone="warn" className="mb-5">
+          <strong>{t(`Cuisines à rapprocher pour ${countFr(kitchenReviews.length, 'magasin Uber', 'magasins Uber')}`, `Reconcile kitchen records for ${countEn(kitchenReviews.length, 'Uber store')}`)}</strong>
+          <ul className="mt-2 space-y-1.5">{kitchenReviews.map((k) => (
             <li key={k.storeId} className="flex flex-wrap items-center gap-2">
               <span className="font-semibold text-ink">{k.name}</span><span className="font-mono text-micro text-ink-3">{k.storeId}</span>
-              <span>{shortLoc(locName(k.mapped?.locationCode))} → <strong>{shortLoc(locName(k.expectedLocation))}</strong></span>
-              <Button size="sm" variant="outline" disabled={!stores?.some((s) => s.id === k.mapped?.id)} onClick={() => moveKnown(k)}>{t('Déplacer', 'Move')}</Button>
+              <span>{t('Cuisine actuelle', 'Mapped kitchen')} · {shortLoc(locName(k.mapped?.locationCode))}</span>
+              {k.recordedLocation && <span>{t('Selon le registre historique', 'From the historical register')} · <strong>{shortLoc(locName(k.recordedLocation))}</strong></span>}
+              {k.confirmedByPlatform && k.expectedLocation
+                ? <span>{t('Selon l’adresse Uber', 'From the Uber address')} · <strong>{shortLoc(locName(k.expectedLocation))}</strong></span>
+                : k.address
+                  ? <span>{t('Adresse Uber à rapprocher', 'Uber address to match')} · {k.address}</span>
+                  : <span>{t('Adresse Uber indisponible', 'Uber address unavailable')}</span>}
+              <Button size="sm" variant="outline" disabled={!stores?.some((s) => s.id === k.mapped?.id)} onClick={() => moveKnown(k)}>{k.confirmedByPlatform && k.locationMismatch ? t('Déplacer', 'Move') : t('Vérifier la liaison', 'Review mapping')}</Button>
             </li>
           ))}</ul>
         </Banner>
@@ -304,7 +372,7 @@ export function MappingView() {
       {unlinked.length > 0 && (
         <Card className="mb-5">
           <CardHeader icon={<PlatformMark channel="uber_eats" size="sm" />} title={t(`Vos magasins Uber Eats à relier (${unlinked.length}/${known.length})`, `Your Uber Eats stores to link (${unlinked.length}/${known.length})`)}
-            subtitle={t('Les magasins que vous nous avez donnés. Choisissez la marque et la cuisine de chacun, puis reliez-les. Une fois Uber Eats branché, l’adresse Uber confirme la cuisine.', 'The stores you gave us. Pick each one’s brand and kitchen, then link them. Once Uber Eats is connected, Uber’s address confirms the kitchen.')}
+            subtitle={t('Vérifiez la marque et la cuisine de chaque magasin avant de le relier.', 'Check each store’s brand and kitchen before linking it.')}
             right={<Button variant="primary" loading={busy === 'known-all'} disabled={!unlinked.some((k) => k.brandName && k.locationCode)} onClick={linkAllKnown}>{t('Tout relier', 'Link all')}</Button>} />
           <Table cards>
             <thead><tr><Th>{t('Magasin Uber', 'Uber store')}</Th><Th>{t('Marque', 'Brand')}</Th><Th>{t('Cuisine', 'Kitchen')}</Th><Th><span className="sr-only">{t('Relier', 'Link')}</span></Th></tr></thead>
@@ -312,7 +380,7 @@ export function MappingView() {
               const upd = (patch: Partial<Known & { brandName: string; locationCode: string }>) => setKnown((all) => all.map((x) => (x.storeId === k.storeId ? { ...x, ...patch } : x)));
               return (
                 <Tr key={k.storeId}>
-                  <Td primary><div className="font-semibold">{k.name}</div><div className="font-mono text-micro text-ink-3">{k.storeId}</div>{k.address ? <div className="text-small text-go-2">✓ {k.address}</div> : <div className="text-small text-ink-3">{t('adresse confirmée par Uber quand les clés seront en place', 'address confirmed by Uber once the keys are in')}</div>}</Td>
+                  <Td primary><div className="font-semibold">{k.name}</div><div className="font-mono text-micro text-ink-3">{k.storeId}</div><KnownAddress store={k} /></Td>
                   <Td label={t('Marque', 'Brand')}><Select selectSize="sm" aria-label={t(`Marque de ${k.name}`, `${k.name} brand`)} value={k.brandName} onChange={(e) => upd({ brandName: e.target.value })}><option value="">—</option>{brands.map((b) => <option key={b}>{b}</option>)}</Select></Td>
                   <Td label={t('Cuisine', 'Kitchen')}><Select selectSize="sm" aria-label={t(`Cuisine de ${k.name}`, `${k.name} kitchen`)} value={k.locationCode} onChange={(e) => upd({ locationCode: e.target.value })}><option value="">{t('— choisir —', '— choose —')}</option>{locations.map((l) => <option key={l.code} value={l.code}>{shortLoc(l.name)}</option>)}</Select></Td>
                   <Td align="right"><Button size="sm" variant="outline" loading={busy === `known-${k.storeId}`} disabled={!k.brandName || !k.locationCode} onClick={() => linkKnown(k)}>{t('Relier', 'Link')}</Button></Td>
@@ -333,8 +401,8 @@ export function MappingView() {
           <div className="mx-5 mb-4 rounded-lg border border-line bg-raised">
             {discovered.map((d) => (
               <div key={d.id} className="flex items-center gap-3 border-b border-line px-4 py-2 last:border-0">
-                <div className="min-w-0 flex-1"><div className="text-body font-semibold">{d.name}</div><div className="truncate font-mono text-small text-ink-3">{d.id}</div></div>
-                <Button size="sm" variant="outline" onClick={() => setForm({ draftId: formDraftId('store-link', `uber-${d.id}`), initial: { ...blank(), channel: 'uber_eats', channelStoreId: d.id } })}>{t('Utiliser', 'Use')}</Button>
+                <div className="min-w-0 flex-1"><div className="text-body font-semibold">{d.name}</div><div className="truncate font-mono text-small text-ink-3">{d.id}</div><UberAddress address={d.address} confirmedByPlatform={d.confirmedByPlatform === true} /></div>
+                <Button size="sm" variant="outline" onClick={() => openDiscovered(d)}>{t('Utiliser', 'Use')}</Button>
               </div>
             ))}
           </div>
@@ -345,6 +413,7 @@ export function MappingView() {
             <tbody>
               {shown.map((s) => {
                 const st = stateOf(s);
+                const knownStore = known.find((k) => k.mapped?.id === s.id);
                 return (
                   <Tr key={s.id}>
                     <Td primary className="font-semibold">{s.brandName}</Td>
@@ -352,6 +421,7 @@ export function MappingView() {
                     <Td label={t('Cuisine', 'Kitchen')} className="text-ink-2">{shortLoc(locName(s.locationCode))}</Td>
                     <Td label={t('Numéro', 'Number')} className="max-w-48 font-mono text-small" title={s.channelStoreId}>
                       <div className="truncate">{s.channelStoreId}</div>
+                      {knownStore && <KnownAddress store={knownStore} />}
                       {s.meta?.platformStoreId ? <div className="truncate text-micro text-ink-3">#{String(s.meta.platformStoreId)}</div> : null}
                       {s.menuLock?.locked && <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-wait/15 px-2 py-0.5 font-sans text-micro font-bold text-wait-2" title={t(s.menuLock.reasonFr ?? s.menuLock.reason ?? '', s.menuLock.reason ?? '')}><Lock className="size-3" />{t('Menu verrouillé', 'Menu locked')}</span>}
                     </Td>
@@ -381,6 +451,31 @@ export function MappingView() {
   );
 }
 
+function UberAddress({ address, confirmedByPlatform }: { address?: string; confirmedByPlatform: boolean }) {
+  const { t } = useI18n();
+  return (
+    <div className="whitespace-normal break-words text-small text-ink-2">
+      {address
+        ? <>{confirmedByPlatform ? t('Adresse Uber rapprochée', 'Uber address matched') : t('Adresse Uber à rapprocher', 'Uber address to match')} · {address}</>
+        : t('Adresse Uber indisponible — vérifiez la cuisine avant de la choisir.', 'Uber address unavailable — verify the kitchen before selecting it.')}
+    </div>
+  );
+}
+
+function KnownAddress({ store }: { store: Known }) {
+  const { t } = useI18n();
+  const { locName } = useViewer();
+  const showRegister = store.recordedLocation && (!store.confirmedByPlatform || store.recordedLocation !== store.expectedLocation);
+  return (
+    <div className="whitespace-normal font-sans text-small text-ink-2">
+      {store.address
+        ? <span className={store.confirmedByPlatform ? 'text-go-2' : undefined}>{store.confirmedByPlatform ? t('Adresse Uber confirmée', 'Uber address matched') : t('Adresse Uber à rapprocher', 'Uber address to match')} · {store.address}</span>
+        : t('Adresse Uber indisponible', 'Uber address unavailable')}
+      {showRegister && <div>{t('Registre historique', 'Historical register')} · {shortLoc(locName(store.recordedLocation))}</div>}
+    </div>
+  );
+}
+
 /** Who receives an Uber store's orders (from Uber's pos_data): Food Hub, pending, or still another integration. */
 function ManagerBadge({ value, title }: { value?: OrderManager | null; title?: string }) {
   const { t } = useI18n();
@@ -401,12 +496,16 @@ function StoreLinkForm({ draftId, initial, sourceLocation, lock, onClose, onSave
   const draft = useFormDraft<Form>(draftId, viewer.username, initial);
   // Older creation drafts saved the first catalog entries even when nobody chose them.
   const creating = !initial.id;
-  const form: Form = creating && !draft.value.explicitDestination
+  const creationForm: Form = creating && !draft.value.explicitDestination
     ? {
       ...draft.value, explicitDestination: true, brandName: '', locationCode: '', cloverMerchantId: '', destinationCloverLocation: undefined,
       channel: !initial.channel && draft.value.channel === 'uber_eats' ? '' : draft.value.channel,
     }
     : draft.value;
+  // Apply current address evidence after the creation guard; an older discovery cannot restore its destination.
+  const form: Form = initial.uberAddressEvidence && creationForm.uberAddressEvidence !== initial.uberAddressEvidence
+    ? { ...creationForm, locationCode: initial.locationCode, cloverMerchantId: '', destinationCloverLocation: undefined, uberAddressEvidence: initial.uberAddressEvidence }
+    : creationForm;
   const setForm = draft.set;
   const movingUber = form.channel === 'uber_eats' && Boolean(sourceLocation) && form.locationCode !== sourceLocation;
   // Require a choice for the destination kitchen, including when restoring an older draft.

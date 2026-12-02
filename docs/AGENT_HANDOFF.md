@@ -1,3 +1,15 @@
+## 2 décembre 2026 — Composition de la branche de test marchand
+
+La composition reprend `d78a910` et les têtes de revue #292 (`7e0c57db`), #306 (`fc280013`) et #312 (`3c72ec24`) sur le main `5d2ff67`. La page de branchement conserve exactement son contenu testé dans `d78a910`, y compris les deux vérifications du brouillon et la source du statut marchand. Le kit Windows inclut le convertisseur du format historique, le test du portail actif après réaffectation et le comparateur d’observations de la composition.
+
+La vérification locale du même arbre a réussi pour TypeScript, ESLint et 152 tests ciblés portant sur les branchements, le kit du relais, la comparaison des écrans et les commandes web. Quinze tests ont été ignorés sous Linux. Voir les exécutions Windows et Ubuntu de cette branche pour la recette finale sur runners. Un retour à un ancien kit exige de reprendre une observation du portail avant de confirmer sa plateforme. La réception sur le poste du restaurant et l’alerte physique sont suivies dans la [fiche de mise en service](https://github.com/takatakca/foodhubca/issues/46).
+
+## 2 décembre 2026 — Relevé portable du relais Windows
+
+Le localisateur de #306 conserve la plateforme d’installation même dans un ancien relevé. La plateforme observée et son heure restent inconnues avec cet exporteur. Le ZIP restitue le relevé complet d’un exporteur capable d’identifier le portail ouvert, y compris après un changement de plateforme. La confirmation du compte marchand et du ticket de cuisine se fait sur le poste du restaurant. [Guide du poste Windows](EXISTING_PC_RELAY.md)
+
+— signé : Codex @ cloud · 2026-12-02
+
 ## 2 décembre 2026 — Statut marchand et adresse Uber dans les branchements (#292)
 
 Dans la même ligne de magasin, le statut conserve sa source et sa date, et la cuisine peut afficher la correspondance d’adresse reçue d’Uber. Une lecture de statut en erreur affiche « Statut à vérifier » même lorsque le registre contient un ancien état en ligne. Si le serveur d’adresses répond dans l’ancien format ou échoue, la page indique que les adresses sont indisponibles et demande une actualisation.

@@ -43,6 +43,23 @@ try {
   [void](Get-LocatorItem (Get-WatchdogFile $root))
   $captured = & (Join-Path $PSScriptRoot 'Status-Screens.ps1') -Root $root -EvidenceJson
   if ($LASTEXITCODE -ne 0 -or -not $captured) { throw 'Status unavailable.' }
+  # Older status exporters only know the configured platform. Keep the original JSON from
+  # a portal-aware exporter, including its precise observation times.
+  $report = ($captured -join [Environment]::NewLine) | ConvertFrom-Json
+  $upgraded = $false
+  foreach ($screen in $report.screens) {
+    if ($screen.PSObject.Properties['platform']) {
+      if ($screen.PSObject.Properties['installedPlatform'] -or $screen.PSObject.Properties['observedPlatform'] -or $screen.PSObject.Properties['observedAt']) {
+        throw 'Inconsistent platform evidence.'
+      }
+      Add-Member -InputObject $screen -NotePropertyName 'installedPlatform' -NotePropertyValue $screen.platform
+      Add-Member -InputObject $screen -NotePropertyName 'observedPlatform' -NotePropertyValue $null
+      Add-Member -InputObject $screen -NotePropertyName 'observedAt' -NotePropertyValue $null
+      $screen.PSObject.Properties.Remove('platform')
+      $upgraded = $true
+    }
+  }
+  if ($upgraded) { $captured = ConvertTo-Json -InputObject $report -Depth 4 }
 } catch {
   Write-Host 'Releve indisponible. Verifiez la session Windows et le dossier du relais. / Snapshot unavailable. Check the Windows session and relay folder.'
   exit 1

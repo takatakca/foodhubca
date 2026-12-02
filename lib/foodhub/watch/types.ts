@@ -79,6 +79,8 @@ export interface Incident {
   level: number;
   /** The first screen call is still due and has not been claimed for sending. */
   screenFirstCallPending?: true;
+  /** A kitchen call is still due after a failed phone lookup or reservation. */
+  kitchenFirstCallPending?: true;
   steps: IncidentStep[];
   /** Plain-language explanation and what to do (rule text, or Claude when ANTHROPIC_API_KEY is set). */
   explanation?: string | null;

@@ -2,7 +2,7 @@
 
 Dans la même ligne de magasin, le statut conserve sa source et sa date, et la cuisine peut afficher la correspondance d’adresse reçue d’Uber. Une lecture de statut en erreur affiche « Statut à vérifier » même lorsque le registre contient un ancien état en ligne. Si le serveur d’adresses répond dans l’ancien format ou échoue, la page indique que les adresses sont indisponibles et demande une actualisation.
 
-Sur la base de production `5d2ff67`, six essais Chromium ont vérifié ces combinaisons en français et en anglais avec deux restaurants fictifs. Les 100 tests ciblés, TypeScript et ESLint ont réussi. La [recette marchande](https://github.com/takatakca/foodhubca/issues/46) suit les relevés de comptes, les tablettes et les commandes réelles.
+Sur la base de production `5d2ff67`, six essais Chromium ont vérifié ces combinaisons en français et en anglais avec deux restaurants fictifs. Les 100 tests ciblés, TypeScript et ESLint ont réussi. À 0 h 00 à Montréal, trois essais de ventes par marque ont échoué, car la fixture créait les commandes une minute avant minuit. La simulation du service du midi conserve les commandes de la journée et les 39 tests de portée passent aussi à minuit. La [recette marchande](https://github.com/takatakca/foodhubca/issues/46) suit les relevés de comptes, les tablettes et les commandes réelles.
 
 ## 2026-11-30 — Origine des statuts dans la console
 

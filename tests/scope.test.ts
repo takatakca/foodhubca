@@ -180,9 +180,12 @@ describe('brand list', () => {
   });
 });
 
+// The sample orders and their prep timelines belong to the same Montréal business day.
+const dashboardNoon = Date.parse('2026-12-02T12:00:00-05:00');
+
 describe('the dashboard for a scope', () => {
   const mem = () => (globalThis as unknown as { __foodhubMem?: { orders: Map<string, StoredOrder> } }).__foodhubMem;
-  const now = Date.now();
+  const now = dashboardNoon;
   const order = (id: string, brandName: string, locationCode: string, total: number, timeline: StoredOrder['timeline'] = {}): StoredOrder => ({
     id, channel: 'uber_eats', marketplace: 'uber_eats', externalOrderId: id, displayId: id, channelStoreId: 's', fulfillment: 'delivery',
     placedAt: new Date(now).toISOString(), currency: 'CAD', subtotal: total, tax: 0, total, deliveryFee: 0, tip: 0, discount: 0, lines: [], raw: {},
@@ -386,7 +389,7 @@ describe('platform scope (?channel=)', () => {
 
 describe('the dashboard for a platform scope', () => {
   const mem = () => (globalThis as unknown as { __foodhubMem?: { orders: Map<string, StoredOrder>; stores: Map<string, ChannelStore> } }).__foodhubMem;
-  const now = Date.now();
+  const now = dashboardNoon;
   const order = (id: string, channel: StoredOrder['channel'], brandName: string, total: number): StoredOrder => ({
     id, channel, marketplace: channel, externalOrderId: id, displayId: id, channelStoreId: 's', fulfillment: 'delivery',
     placedAt: new Date(now).toISOString(), currency: 'CAD', subtotal: total, tax: 0, total, deliveryFee: 0, tip: 0, discount: 0, lines: [], raw: {},

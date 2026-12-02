@@ -1,3 +1,9 @@
+## 2 décembre 2026 — Statut marchand et adresse Uber dans les branchements (#292)
+
+Dans la même ligne de magasin, le statut conserve sa source et sa date, et la cuisine peut afficher la correspondance d’adresse reçue d’Uber. Une lecture de statut en erreur affiche « Statut à vérifier » même lorsque le registre contient un ancien état en ligne. Si le serveur d’adresses répond dans l’ancien format ou échoue, la page indique que les adresses sont indisponibles et demande une actualisation.
+
+Sur la base de production `5d2ff67`, six essais Chromium ont vérifié ces combinaisons en français et en anglais avec deux restaurants fictifs. Les 100 tests ciblés, TypeScript et ESLint ont réussi. La [recette marchande](https://github.com/takatakca/foodhubca/issues/46) suit les relevés de comptes, les tablettes et les commandes réelles.
+
 ## 2 décembre 2026 — Brouillons de branchement sur la version Uber en production
 
 La branche de #312 intègre le main `5d2ff67`. Quand un gérant rouvre un ancien brouillon de création, la console redemande sa marque et sa cuisine. Si la fiche vient de la découverte Uber, la console vérifie ensuite si l’adresse reçue correspond encore à une seule cuisine. Un changement efface la caisse précédemment saisie. Le retrait conserve sa vérification de la liaison affichée.

@@ -1,8 +1,8 @@
 ## 2 décembre 2026 — Composition de la branche de test marchand
 
-La composition reprend `d78a910` et les têtes de revue #292 (`7e0c57db`), #306 (`fc280013`) et #312 (`3c72ec24`) sur le main `5d2ff67`. La page de branchement conserve exactement son contenu testé dans `d78a910`, y compris les deux vérifications du brouillon et la source du statut marchand. Le kit Windows inclut le convertisseur du format historique, le test du portail actif après réaffectation et le comparateur d’observations de la composition.
+La composition reprend `d78a910` et les têtes de revue #292 (`63eab980`), #306 (`fc280013`) et #312 (`3c72ec24`) sur le main `5d2ff67`. La page de branchement conserve exactement son contenu testé dans `d78a910`, y compris les deux vérifications du brouillon et la source du statut marchand. Le kit Windows inclut le convertisseur du format historique. Après réaffectation, le comparateur accepte le fichier du portail actuel et garde le rapport historique en attente, même avec un témoin et deux signaux de présence récents.
 
-La vérification locale du même arbre a réussi pour TypeScript, ESLint et 152 tests ciblés portant sur les branchements, le kit du relais, la comparaison des écrans et les commandes web. Quinze tests ont été ignorés sous Linux. Voir les exécutions Windows et Ubuntu de cette branche pour la recette finale sur runners. Un retour à un ancien kit exige de reprendre une observation du portail avant de confirmer sa plateforme. La réception sur le poste du restaurant et l’alerte physique sont suivies dans la [fiche de mise en service](https://github.com/takatakca/foodhubca/issues/46).
+La vérification locale du même arbre a réussi pour TypeScript, ESLint et 191 tests ciblés portant sur les branchements, le kit du relais, la comparaison des écrans et les commandes web. Quinze tests ont été ignorés sous Linux. Voir les exécutions Windows et Ubuntu de cette branche pour la recette finale sur runners. Un retour à un ancien kit exige de reprendre une observation du portail avant de confirmer sa plateforme. La réception sur le poste du restaurant et l’alerte physique sont suivies dans la [fiche de mise en service](https://github.com/takatakca/foodhubca/issues/46).
 
 ## 2 décembre 2026 — Relevé portable du relais Windows
 
@@ -14,7 +14,7 @@ Le localisateur de #306 conserve la plateforme d’installation même dans un an
 
 Dans la même ligne de magasin, le statut conserve sa source et sa date, et la cuisine peut afficher la correspondance d’adresse reçue d’Uber. Une lecture de statut en erreur affiche « Statut à vérifier » même lorsque le registre contient un ancien état en ligne. Si le serveur d’adresses répond dans l’ancien format ou échoue, la page indique que les adresses sont indisponibles et demande une actualisation.
 
-Sur la base de production `5d2ff67`, six essais Chromium ont vérifié ces combinaisons en français et en anglais avec deux restaurants fictifs. Les 100 tests ciblés, TypeScript et ESLint ont réussi. La [recette marchande](https://github.com/takatakca/foodhubca/issues/46) suit les relevés de comptes, les tablettes et les commandes réelles.
+Sur la base de production `5d2ff67`, six essais Chromium ont vérifié ces combinaisons en français et en anglais avec deux restaurants fictifs. Les 100 tests ciblés, TypeScript et ESLint ont réussi. À 0 h 00 à Montréal, trois essais de ventes par marque ont échoué, car la fixture créait les commandes une minute avant minuit. La simulation du service du midi conserve les commandes de la journée et les 39 tests de portée passent aussi à minuit. La [recette marchande](https://github.com/takatakca/foodhubca/issues/46) suit les relevés de comptes, les tablettes et les commandes réelles.
 
 ## 2 décembre 2026 — Brouillons de branchement sur la version Uber en production
 

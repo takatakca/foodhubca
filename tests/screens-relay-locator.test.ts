@@ -5,6 +5,8 @@ import { chromium } from 'playwright';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+// @ts-expect-error plain ESM module without types
+import { verifyPairs } from '../deploy/screens/verify-pairs.mjs';
 
 const kit = path.join(__dirname, '../deploy/screens/windows');
 const ps = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
@@ -258,6 +260,18 @@ exit 0
   return { status: result.status, output, records: texts.map(text => JSON.parse(text)), texts };
 }
 
+// Compare each portable report against the same witnessed Uber slot and fresh Hub heartbeats.
+function verifyPortableReport(pc: unknown) {
+  const lastSeenAt = '2026-01-10T08:00:03Z';
+  return verifyPairs({
+    pc, expected: 1,
+    screens: { ok: true, screens: [{ id: 'hub-slot', platform: 'ubereats', locationCode: 'test-kitchen', status: 'online', mode: 'web', state: 'ok', lastSeenAt }] },
+    devices: { ok: true, devices: [{ id: 'test-tablet', locationCode: 'test-kitchen', status: 'online',
+      enrolledAt: '2026-01-10T07:00:00Z', lastSeenAt, visible: true, soundOn: true }] },
+    pairs: { pairs: [{ pcScreenId: 'fixture-screen', screenId: 'hub-slot', deviceId: 'test-tablet' }] },
+  }, Date.parse('2026-01-10T08:00:06Z'));
+}
+
 describe.skipIf(!available && process.platform !== 'win32')('Local process snapshot in the portable kit', () => {
   it.each([
     { first: true, second: false, incomplete: false, choice: '', platform: 'uber', prompt: false },
@@ -278,6 +292,7 @@ describe.skipIf(!available && process.platform !== 'win32')('Local process snaps
     const result = capture(folder, { first: true, statusJson });
     expect(result.status, result.output).toBe(0);
     expect(result.texts).toEqual([statusJson]);
+    expect(verifyPortableReport(result.records[0])).toMatchObject({ ok: true, counts: { verified: 1 } });
   }), 30_000);
 
   it('keeps a running screen from a legacy exporter unobserved', () => isolate(folder => {
@@ -288,6 +303,8 @@ describe.skipIf(!available && process.platform !== 'win32')('Local process snaps
     expect(result.status, result.output).toBe(0);
     expect(result.records).toEqual([{ capturedAt, screens: [{ id: 'fixture-screen', installedPlatform: 'uber',
       observedPlatform: null, observedAt: null, ...processes }] }]);
+    expect(verifyPortableReport(result.records[0])).toMatchObject({ ok: false, counts: { verified: 0 },
+      pairs: [{ status: 'unverified', issues: ['pc_provider_unobserved'] }] });
   }), 30_000);
 
   it('refuses a report that combines the ambiguous platform alias with portal evidence', () => isolate(folder => {

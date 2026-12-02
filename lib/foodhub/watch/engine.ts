@@ -7,7 +7,7 @@ import { getAdapter } from '../adapters';
 import { isRelayStore } from '../adapters/relay';
 import { CHANNEL_LABELS, publicBaseUrl } from '../config';
 import { lastOrderTimes } from '../order-retry';
-import { getCatalog } from '../catalog';
+import { getCatalog, seedCatalog } from '../catalog';
 import { deadlineFor } from '../deadline';
 import { inboxSummary } from '../inbox';
 import { effectiveHours, getHours, holidaysFor, isOpenAt, localDate, openIntervals } from '../hours';
@@ -21,7 +21,7 @@ import { foodhubTimeZone, localParts, localTimestamp } from '../time';
 import type { ChannelKey, ChannelStore, FoodHubUser, HoursConfig, PlatformStatus, StoredOrder } from '../types';
 import { explainIncident, PLAYBOOK } from './ai';
 import { customerContact, lateMessage } from './customer';
-import { DEFAULT_RULES, DEFAULT_WATCH, INCIDENT_KINDS, KIND_LABEL, WATCH_BACKGROUND_COMPLETION_KEY, type Incident, type IncidentKind, type IncidentStatus, type Severity, type WatchBackgroundCompletion, type WatchSettings } from './types';
+import { DEFAULT_RULES, DEFAULT_WATCH, INCIDENT_KINDS, KIND_LABEL, WATCH_BACKGROUND_COMPLETION_KEY, type Incident, type IncidentKind, type IncidentStatus, type Severity, type WatchBackgroundCompletion, type WatchSettings, type TabletResolution } from './types';
 
 export const INCIDENTS = 'incidents';
 const SETTINGS_KEY = 'watch:settings';
@@ -128,7 +128,11 @@ function sameBinding(previous: ScreenBinding, current: ScreenBinding) {
 
 function resolveReassigned(incident: Incident, at: string) {
   Object.assign(incident, { status: 'resolved', resolvedAt: at, resolvedBy: 'Watchtower', updatedAt: at });
-  incident.steps.push({ at, kind: 'resolved', by: 'Watchtower', message: 'Affectation de l’appareil modifiée. / Device assignment changed.' });
+  incident.steps.push({
+    at, kind: 'resolved', by: 'Watchtower',
+    message: incident.kind === 'device_offline' ? TABLET_RESOLUTION.reassigned : 'Affectation de l’appareil modifiée. / Device assignment changed.',
+    ...(incident.kind === 'device_offline' ? { deviceOfflineResolution: 'reassigned' } : {}),
+  });
 }
 
 function minutesSince(iso: string | null | undefined, now: number) { return iso ? (now - Date.parse(iso)) / 60000 : 0; }
@@ -171,15 +175,45 @@ function coveredMinutes(spans: Array<[number, number]>): number {
   return total / 60000;
 }
 
+interface TabletObservation {
+  locationCode: string;
+  revoked: boolean;
+  heartbeatAt: number;
+  online: boolean;
+}
+
+const TABLET_RESOLUTION: Record<TabletResolution, string> = {
+  'heartbeat-restored': 'Signal reçu de la tablette. / Tablet checked in.',
+  reassigned: 'Appareil réaffecté à une autre cuisine. / Device reassigned to another kitchen.',
+  revoked: 'Inscription de la tablette révoquée. / Tablet enrollment revoked.',
+  'inactive-kitchen': 'Cuisine désactivée. / Kitchen deactivated.',
+  'disabled-rule': 'Surveillance des tablettes désactivée. / Tablet monitoring disabled.',
+};
+
+function tabletResolution(i: Incident, tablets: Map<string, TabletObservation>, inactive: Set<string>, enabled: boolean): TabletResolution | undefined {
+  if (!enabled) return 'disabled-rule';
+  if (i.locationCode && inactive.has(i.locationCode)) return 'inactive-kitchen';
+  const tablet = i.deviceId && tablets.get(i.deviceId);
+  if (!tablet) return;
+  if (tablet.revoked) return 'revoked';
+  if (tablet.locationCode !== i.locationCode) return 'reassigned';
+  const detectedAt = Date.parse(i.lastSeenAt);
+  if (tablet.heartbeatAt > detectedAt || (tablet.online && tablet.heartbeatAt === detectedAt)) return 'heartbeat-restored';
+}
+
 async function detect(s: WatchSettings, now: number) {
   const suspendedScreenAlerts = new Map<string, PlatformScreen>();
   const repo = getRepo();
   const tz = foodhubTimeZone();
-  const [catalog, hours, orders, stores, devices, jobs, sync, screens] = await Promise.all([
-    getCatalog(), getHours(), repo.listOrders({ since: new Date(now - 24 * 3600_000).toISOString(), limit: 3000 }),
+  const [savedCatalog, savedHours, orders, stores, devices, jobs, sync, screens] = await Promise.all([
+    getCatalog({ strict: true }).catch(() => null), getHours({ strict: true }).catch(() => null), repo.listOrders({ since: new Date(now - 24 * 3600_000).toISOString(), limit: 3000 }),
     repo.listStores(), listDevices(), repo.listJobs(200), repo.getKv<{ at: string }>('sync:last').catch(() => null), listScreens().catch(() => []),
   ]);
+  const catalog = savedCatalog ?? seedCatalog();
   const loc = (code?: string | null) => (code ? catalog.locations.find((l) => l.code === code)?.name ?? code : 'magasin non relié');
+  const hours = savedHours ?? { locations: {}, brands: {}, holidays: [] };
+  const inactive = new Set(catalog.locations.filter((l) => l.active === false).map((l) => l.code));
+  const tablets = new Map<string, TabletObservation>();
   const brandsAt = (code: string) => [...new Set(stores.filter((x) => x.locationCode === code).map((x) => x.brandName))];
   const out: Detection[] = [];
   const on = (k: IncidentKind) => s.rules[k]?.enabled !== false;
@@ -292,14 +326,15 @@ async function detect(s: WatchSettings, now: number) {
     }
   }
 
-  for (const d of devices.filter((x) => !x.revoked)) {
-    const open = locationOpen(hours, d.locationCode, brandsAt(d.locationCode), now, tz);
-    if (!open) continue;
+  for (const d of devices) {
     const observed = deviceHeartbeatAt(d, now);
+    const heartbeatAt = Date.parse(observed ?? '');
+    tablets.set(d.id, { locationCode: d.locationCode, revoked: Boolean(d.revoked), heartbeatAt, online: now - heartbeatAt <= DEVICE_OFFLINE_AFTER_MS });
+    if (d.revoked || inactive.has(d.locationCode) || !locationOpen(hours, d.locationCode, brandsAt(d.locationCode), now, tz)) continue;
     const silentSince = deviceSilentSince(d, now);
     const silentFor = now - (silentSince ?? now);
     const base = { locationCode: d.locationCode, deviceId: d.id };
-    if (on('device_offline') && silentFor > DEVICE_OFFLINE_AFTER_MS) {
+    if (savedCatalog && savedHours && on('device_offline') && silentFor > DEVICE_OFFLINE_AFTER_MS) {
       const min = Math.round(silentFor / 60000);
       out.push({ ...base, key: `device_offline:${d.id}`, kind: 'device_offline', severity: silentFor > 5 * 60_000 ? 'critical' : 'warning',
         title: observed ? `Tablette « ${d.name} » éteinte — ${loc(d.locationCode)}` : `Tablette « ${d.name} » sans premier signal — ${loc(d.locationCode)}`,
@@ -446,7 +481,8 @@ async function detect(s: WatchSettings, now: number) {
         detail: `${j.lastError ?? j.wait ?? ''}`.slice(0, 200) || undefined, detailEn: `${j.lastError ?? j.wait ?? ''}`.slice(0, 200) || undefined });
     }
   }
-  return { detections: out, suspendedScreenAlerts, screenBindings: new Map(screens.map(sc => [sc.id, sc])) };
+  const kitchenPhones = new Map(catalog.locations.filter((l) => l.phone).map((l) => [l.code, l.phone!] as const));
+  return { detections: out, suspendedScreenAlerts, screenBindings: new Map(screens.map(sc => [sc.id, sc])), tablets, inactive, kitchenPhones, hoursUnavailable: savedHours === null, catalogUnavailable: savedCatalog === null };
 }
 
 // ---------- escalation ----------
@@ -576,13 +612,19 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
 
 // ---------- the run ----------
 
-export interface WatchReport { at: string; trigger: string; ran: boolean; detections: number; opened: number; updated: number; resolved: number; escalated: number; open: number }
+export interface WatchReport { catalogUnavailable?: true; hoursUnavailable?: true; at: string; trigger: string; ran: boolean; detections: number; opened: number; updated: number; resolved: number; escalated: number; open: number }
+
+function canReopen(i: Incident, now: number, latest: Map<string, Incident>) {
+  if (i.status !== 'resolved' || i.resolvedBy !== 'auto' || !i.resolvedAt || now - Date.parse(i.resolvedAt) >= 10 * 60_000) return false;
+  if (i.kind !== 'device_offline') return true;
+  return latest.get(i.key)?.id === i.id && !i.steps.some((step) => step.at === i.resolvedAt && step.deviceOfflineResolution);
+}
 
 export async function runWatch(opts: { trigger?: string; force?: boolean; now?: number } = {}): Promise<WatchReport> {
   const now = opts.now ?? Date.now();
   const repo = getRepo();
   const empty = (ran: boolean): WatchReport => ({ at: new Date(now).toISOString(), trigger: opts.trigger ?? 'manual', ran, detections: 0, opened: 0, updated: 0, resolved: 0, escalated: 0, open: 0 });
-  const s = await getWatchSettings();
+  const s = await getWatchSettings({ strict: true });
   if (!s.enabled) return empty(false);
   const last = await repo.getKv<{ at: string }>(LAST_KEY).catch(() => null);
   if (!opts.force && last && now - Date.parse(last.at) < 20_000) return empty(false);
@@ -592,19 +634,39 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
   try {
     await repo.setKv(LAST_KEY, { at: new Date(now).toISOString() });
     const report = empty(true);
-    const { detections, suspendedScreenAlerts, screenBindings } = await detect(s, now);
+    const { detections, suspendedScreenAlerts, screenBindings, tablets, inactive, kitchenPhones, hoursUnavailable, catalogUnavailable } = await detect(s, now);
+    if (catalogUnavailable) report.catalogUnavailable = true;
+    if (hoursUnavailable) report.hoursUnavailable = true;
+    const resolutionFor = (incident: Incident) => tabletResolution(incident, tablets, inactive, s.rules.device_offline.enabled);
     report.detections = detections.length;
-    const all = (await repo.listDocs<Incident>(INCIDENTS, { since: new Date(now - 3 * 86400_000).toISOString(), limit: 2000 })).map((d) => d.data);
-    const live = new Map(all.filter((i) => i.status !== 'resolved').map((i) => [i.key, i]));
-    const recentlyResolved = new Map(all.filter((i) => i.status === 'resolved' && i.resolvedAt && now - Date.parse(i.resolvedAt) < 10 * 60_000 && i.resolvedBy === 'auto').map((i) => [i.key, i]));
+    const since = new Date(now - 3 * 86400_000).toISOString();
+    const [recent, activeTablets] = await Promise.all([
+      repo.listDocs<Incident>(INCIDENTS, { since, limit: 2000 }),
+      repo.listDocs<Incident>(INCIDENTS, { kinds: ['device_offline'], statuses: ['open', 'snoozed', 'acknowledged'] }),
+    ]);
+    const all = recent.map((d) => d.data);
+    const live = new Map(all.filter((i) => i.status !== 'resolved' && i.kind !== 'device_offline').map((i) => [i.key, i]));
+    // A tablet can remain silent for longer than the report window. Retain its call claim on the latest occurrence.
+    const latest = new Map([...all].reverse().map((i) => [i.key, i]));
+    for (const { data } of activeTablets) {
+      if (!latest.has(data.key)) {
+        const [record] = await repo.listDocs<Incident>(INCIDENTS, { keys: [data.key], limit: 1 });
+        if (record) latest.set(data.key, record.data);
+      }
+      const newest = latest.get(data.key);
+      if (!live.has(data.key) && newest && data.openedAt >= newest.openedAt) live.set(data.key, data);
+    }
+    const recentlyResolved = new Map(all.filter((i) => canReopen(i, now, latest)).map((i) => [i.key, i]));
     const seen = new Set<string>();
     const iso = new Date(now).toISOString();
     const fresh: Incident[] = [];
     const dirty = new Map<string, Incident>();
 
     for (const d of detections) {
-      seen.add(d.key);
       let cur = live.get(d.key) ?? recentlyResolved.get(d.key);
+      // A signed check-in between ticks separates two outages even if the tablet is already silent again.
+      if (cur && cur.status !== 'resolved' && d.kind === 'device_offline' && resolutionFor(cur) === 'heartbeat-restored') continue;
+      seen.add(d.key);
       if (cur && d.deviceId && !sameBinding(cur, d)) {
         // The device ID stays the same after a move, but its alert history and phone belong to the original kitchen.
         if (cur.status !== 'resolved') {
@@ -656,8 +718,11 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
       if (current && !sameBinding(i, current)) {
         resolveReassigned(i, iso);
       } else {
+        const reason = i.kind === 'device_offline' ? resolutionFor(i) : undefined;
+        // Closing time, an unreadable schedule and a missing observation cannot confirm a recovery.
+        if (i.kind === 'device_offline' && !reason) continue;
         Object.assign(i, { status: 'resolved', resolvedAt: iso, resolvedBy: 'auto', updatedAt: iso });
-        i.steps.push({ at: iso, kind: 'resolved', by: 'auto', message: 'Réglé / Fixed' });
+        i.steps.push({ at: iso, kind: 'resolved', by: 'auto', message: reason ? TABLET_RESOLUTION[reason] : 'Réglé / Fixed', ...(reason ? { deviceOfflineResolution: reason } : {}) });
       }
       dirty.set(i.id, i);
       report.resolved++;
@@ -692,17 +757,16 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
 
     const quiet = inQuietHours(s, now, foodhubTimeZone());
     const users = await repo.listUsers();
-    const kitchenPhones = new Map((await getCatalog()).locations.filter((l) => l.phone).map((l) => [l.code, l.phone!] as const));
     for (const i of dirty.values()) if (await escalate(i, s, users, now, quiet, kitchenPhones)) report.escalated++;
     // Open incidents not touched this run can still need the next escalation step.
-    for (const i of live.values()) if (!dirty.has(i.id) && !suspendedScreenAlerts.has(i.key) && (await escalate(i, s, users, now, quiet, kitchenPhones))) dirty.set(i.id, i);
+    for (const i of live.values()) if (i.kind !== 'device_offline' && !dirty.has(i.id) && !suspendedScreenAlerts.has(i.key) && (await escalate(i, s, users, now, quiet, kitchenPhones))) dirty.set(i.id, i);
 
     for (const i of dirty.values()) await saveIncident(i);
     for (const i of fresh.filter((x) => x.severity === 'critical')) {
       await logActivity({ actor: 'Watchtower', source: 'automation', kind: 'incident', action: i.kind, status: 'info', locationCode: i.locationCode, brandName: i.brandName, orderId: i.orderId, summary: i.titleEn });
     }
     report.open = [...live.values(), ...fresh].filter((i) => i.status === 'open' || i.status === 'acknowledged').length;
-    if (report.trigger === 'timer' || report.trigger === 'cron') {
+    if (!hoursUnavailable && !catalogUnavailable && (report.trigger === 'timer' || report.trigger === 'cron')) {
       const completion: WatchBackgroundCompletion = { at: new Date().toISOString(), trigger: report.trigger };
       // Diagnostic only. The existing watch:last marker still controls throttling and liveness.
       await repo.setKv(WATCH_BACKGROUND_COMPLETION_KEY, completion).catch(() => undefined);

@@ -1,3 +1,11 @@
+## 2026-12-02 — Panne de tablette entre deux services (#303)
+
+Un horaire fermé ou illisible conserve le dossier de la tablette et suspend la relève. La prochaine ouverture retrouve le dossier et la réservation du premier appel, y compris après plusieurs jours. Un signal signé de la tablette dans sa cuisine ferme le dossier avec son motif. Une nouvelle perte de signal ouvre alors un autre dossier. La désactivation de la règle ou de la cuisine, la révocation et le déplacement gardent chacun une trace distincte.
+
+Le rejeu local du dossier hérité utilise une tablette sans télémétrie, la même heure d’inscription et de dernière activité, une réécriture par un ancien serveur et un reçu d’appel simulé. Le dossier conserve ce reçu après quatre jours, puis se ferme au premier signal signé. Les erreurs de lecture des horaires, du catalogue, des tablettes et des réglages ont aussi été simulées. Les 228 tests ciblés passent.
+
+La branche intègre la version publiée `5d2ff67f` sans migration de données. Le code antérieur peut refermer une alerte hors horaires et déclencher un autre premier appel au service suivant. La revue du propriétaire, la vérification du retour de version et la réception sur la tablette physique et le téléphone commun restent suivies dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
 ## 2 décembre 2026 — Retrouver l’alerte d’un appel
 
 La branche #307 reprend le main `5d2ff67`. Dans Alertes → Messages envoyés, le propriétaire peut ouvrir l’incident qui a suscité un appel et retrouver son résultat vérifié après rechargement. Le résultat est lié au reçu, à la demande fournisseur et à l’incident. Un second appel vers le même numéro garde son propre état. Ouvrir une fiche ou consulter l’historique lit les données enregistrées. « Vérifier l’appel » consulte le fournisseur si une issue terminale n’a pas encore été enregistrée.

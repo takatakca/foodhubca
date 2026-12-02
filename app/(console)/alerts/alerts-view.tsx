@@ -22,7 +22,7 @@ import { api, ApiError, ago, timeOf } from '@/lib/ui/api';
 import { useI18n, useProduct } from '@/lib/i18n/client';
 import type { Incident } from '@/lib/foodhub/watch/types';
 import type { OutboxHistoryEntry } from '@/lib/foodhub/notify';
-import { CALL_HISTORY_ID, watchtowerCallSid, type CallStatus, type WatchtowerCallOutcome, type WatchtowerCallReceipt } from '@/lib/foodhub/notify/call-status';
+import { CALL_HISTORY_ID, watchtowerCallSid, type CallStatus, type WatchtowerCallOutcome, type WatchtowerCallReceipt, type WatchtowerDestinationCheck } from '@/lib/foodhub/notify/call-status';
 import { cn } from '@/lib/ui/cn';
 
 type Channels = AlertChannels;
@@ -309,10 +309,60 @@ function IncidentCallReceipts({ incidentId }: { incidentId: string }) {
                 <time dateTime={receipt.at} className="num text-ink-3">{timeOf(receipt.at, loc, true)}</time>
               </div>
               <CallStatusCheck id={receipt.id} incidentId={incidentId} outcome={receipt.outcome} />
+              {receipt.canCompareDestination === true && <CallDestinationCheck id={receipt.id} incidentId={incidentId} />}
             </li>
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+function CallDestinationCheck({ id, incidentId }: { id: string; incidentId: string }) {
+  const { t, loc } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [check, setCheck] = useState<WatchtowerDestinationCheck | 'unavailable' | null>(null);
+
+  async function compare() {
+    setBusy(true);
+    setCheck(null);
+    try {
+      const query = new URLSearchParams({ id, incidentId, compareDestination: '1' });
+      const { destination } = await api<{ destination?: WatchtowerDestinationCheck }>(`/api/foodhub/messages/call-status?${query}`);
+      if (destination && Number.isFinite(Date.parse(destination.checkedAt))
+        && (destination.result === 'unavailable' || ((destination.result === 'matches' || destination.result === 'differs')
+          && (destination.source === 'shared' || destination.source === 'kitchen')))) {
+        setCheck(destination);
+      } else {
+        setCheck('unavailable');
+      }
+    } catch {
+      setCheck('unavailable');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  let message = '';
+  if (check === 'unavailable' || check?.result === 'unavailable') {
+    message = t('Comparaison indisponible. Réessayez.', 'Comparison unavailable. Try again.');
+  } else if (check?.result === 'matches') {
+    message = check.source === 'shared'
+      ? t('Le numéro appelé correspond à la ligne commune actuelle.', 'The number called matches the current shared line.')
+      : t('Le numéro appelé correspond à la ligne actuelle de la cuisine.', 'The number called matches the current kitchen line.');
+  } else if (check?.result === 'differs') {
+    message = check.source === 'shared'
+      ? t('Le numéro appelé diffère de la ligne commune actuelle.', 'The number called differs from the current shared line.')
+      : t('Le numéro appelé diffère de la ligne actuelle de la cuisine.', 'The number called differs from the current kitchen line.');
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant="outline" size="sm" loading={busy} onClick={compare}>{t('Comparer le numéro appelé', 'Compare the number called')}</Button>
+      <span role="status" aria-atomic="true" className="text-small text-ink-2">
+        {message}
+        {check && check !== 'unavailable' && <time dateTime={check.checkedAt} className="mt-0.5 block text-ink-3">{t('Comparé le', 'Compared on')} {timeOf(check.checkedAt, loc, true)}</time>}
+      </span>
     </div>
   );
 }

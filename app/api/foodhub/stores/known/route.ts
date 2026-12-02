@@ -8,7 +8,8 @@ export const dynamic = 'force-dynamic';
 // and whether each one is linked yet. Read-only.
 export const GET = withPerm('stores:map', async (_req, _ctx, actor) => {
   const stores = await knownStores();
-  return ok({ stores: stores.filter((store) =>
+  return ok({ evidenceVersion: 1, stores: stores.filter((store) =>
+    (!actor.locations.length || !store.address || store.confirmedByPlatform) &&
     uberStoreInScope(actor, store.storeId, store.mapped?.locationCode, store.expectedLocation),
   ) });
 });

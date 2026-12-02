@@ -13,6 +13,7 @@
 // FOODHUB_A11Y_PAGES=alert,kitchen checks only the page states whose name holds one of those words (quicker while fixing).
 //
 // Needs a build first (`npm run build` or `npx next build --webpack`) and Chromium: `npx playwright install --only-shell chromium`.
+// FOODHUB_A11Y_CHROMIUM_EXECUTABLE may select an already installed Chromium when the browser download is unavailable.
 // Ports: FOODHUB_A11Y_MOCK_PORT / FOODHUB_A11Y_APP_PORT (default 4797 / 4798; else FOODHUB_E2E_MOCK_PORT / _APP_PORT).
 // Nothing leaves the machine: the platforms, Clover, texts and e-mails all answer from the local stand-in below.
 import { spawn } from 'node:child_process';
@@ -163,7 +164,7 @@ try {
     { name: 'Settings → Autopilot', path: '/settings/autopilot', who: 'owner' },
   ];
 
-  browser = await chromium.launch();
+  browser = await chromium.launch({ executablePath: process.env.FOODHUB_A11Y_CHROMIUM_EXECUTABLE || undefined });
   /**
    * A browser context: 'anon', or signed in as the owner (recovery sign-in → HttpOnly session cookie). 'owner' has
    * already met TakTak (the everyday console); 'first' is the owner's very first sign-in, with the welcome dialog open.
@@ -375,6 +376,117 @@ try {
         }
         await ctx.close();
       }
+    }
+  }
+
+  if (picked([{ name: 'Uber kitchen mapping' }]).length) {
+    const ctx = await newContext('owner', { viewport: { width: 390, height: 844 } }, { reduceMotion: true });
+    try {
+      await ctx.addCookies([{ name: 'fh_lang', value: 'fr', url: APP }]);
+      // The recorded kitchen and the saved mapping disagree. An unreadable current address must
+      // never turn that difference into a suggested move or enable the bulk link button.
+      const stored = { id: 'demo-saved', brandName: BRAND, locationCode: 'NDG_MAIN', channel: 'uber_eats', channelStoreId: 'demo-archive', online: true, autoAccept: false, meta: {} };
+      const record = { channel: 'uber_eats', name: 'Cuisine témoin', storeId: 'demo-archive', recordedLocation: 'SAINT_LEONARD', expectedLocation: 'SAINT_LEONARD', suggestedLocation: 'SAINT_LEONARD', suggestedBrand: BRAND, address: null, confirmedByPlatform: false, locationMismatch: false, historicalLocationMismatch: true, mapped: stored };
+      const unresolved = { ...record, name: 'Adresse à vérifier', storeId: 'demo-new', address: '12 rue de Démonstration', expectedLocation: null, suggestedLocation: null, historicalLocationMismatch: false, mapped: null };
+      let version = 1;
+      await ctx.route('**/api/foodhub/stores', (route) => route.fulfill({ json: { stores: [stored] } }));
+      await ctx.route('**/api/foodhub/stores/known', (route) => route.fulfill({ json: { evidenceVersion: version, stores: [record, unresolved] } }));
+      const page = await ctx.newPage();
+      await page.goto(APP + '/stores/mapping');
+      const review = page.getByRole('button', { name: 'Vérifier la liaison', exact: true });
+      await review.waitFor();
+      if (await page.getByRole('button', { name: 'Déplacer', exact: true }).count()) throw new Error('Historical kitchen was presented as a confirmed move');
+      const unlinked = page.getByRole('row').filter({ hasText: 'demo-new' });
+      if (await unlinked.getByRole('combobox').last().inputValue() !== '' || !await unlinked.getByRole('button', { name: 'Relier', exact: true }).isDisabled() || !await page.getByRole('button', { name: 'Tout relier', exact: true }).isDisabled()) throw new Error('Unmatched Uber address can preselect or link a kitchen');
+      await review.focus();
+      await page.keyboard.press('Enter');
+      const dialog = page.getByRole('dialog');
+      await dialog.waitFor();
+      if (await dialog.getByRole('combobox', {name: 'Cuisine', exact: true}).inputValue() !== stored.locationCode) throw new Error('Review opened on the historical kitchen');
+      await page.keyboard.press('Escape');
+      version = 0;
+      await page.reload();
+      await page.getByText('Les adresses Uber sont indisponibles. Actualisez la page pour reprendre la vérification.').waitFor();
+      if (await review.count()) throw new Error('The previous address API can still offer a kitchen move');
+      console.log('  PASS  Uber kitchen mapping: history, unmatched address, keyboard review and older API');
+    } finally {
+      await ctx.close();
+    }
+  }
+
+  if (picked([{ name: 'Uber kitchen mapping' }]).length) {
+    for (const lang of ['fr', 'en']) {
+      const ctx = await newContext('owner', { viewport: lang === 'fr' ? { width: 390, height: 844 } : { width: 1440, height: 900 } }, { reduceMotion: true });
+      try {
+        await ctx.addCookies([{ name: 'fh_lang', value: lang, url: APP }]);
+        const rows = [
+          { id: 'demo-verified', name: 'Synthetic matched store', address: '6284 Avenue Somerled, Montréal, QC, H3X 2B6, CA', suggestedBrand: BRAND, suggestedLocation: 'NDG_6284', suggestedClover: 'TESTMERCH0002', confirmedByPlatform: true },
+          { id: 'demo-unmatched', name: 'Synthetic unmatched store', address: '6284 Avenue Somerled, Montréal, ON, H3X 2B6, CA', suggestedBrand: BRAND, confirmedByPlatform: false },
+          { id: 'demo-missing', name: 'Synthetic missing address', suggestedBrand: BRAND, confirmedByPlatform: false },
+        ];
+        let version = 1;
+        let active = true;
+        let releaseLate;
+        let sawLate = false;
+        const late = new Promise((resolve) => { releaseLate = resolve; });
+        await ctx.route('**/api/foodhub/stores', (route) => route.fulfill({ json: { stores: [] } }));
+        await ctx.route('**/api/foodhub/stores/known', (route) => route.fulfill({ json: { evidenceVersion: 1, stores: [] } }));
+        await ctx.route('**/api/foodhub/stores/discover', (route) => route.fulfill({ json: { evidenceVersion: version, stores: rows } }));
+        await ctx.route('**/api/foodhub/uber-connect/session?*', async (route) => {
+          const id = new URL(route.request().url()).searchParams.get('id');
+          if (id === 'b'.repeat(36)) { sawLate = true; await late; }
+          if (id === 'c'.repeat(36)) return route.fulfill({ status: 503, json: { error: 'Synthetic session unavailable' } });
+          return route.fulfill({ json: { evidenceVersion: version, stores: rows, active, error: null, cloverMerchants: [{ id: 'TESTMERCH0002', name: 'Synthetic register', isDefault: false }] } });
+        });
+        const page = await ctx.newPage();
+        await page.goto(APP + '/stores/mapping?uber_connect=' + 'a'.repeat(36));
+        const matched = page.getByRole('row').filter({ hasText: rows[0].name });
+        await matched.getByRole('checkbox').waitFor();
+        if (!await matched.getByRole('checkbox').isChecked() || await matched.getByRole('combobox').nth(1).inputValue() !== 'NDG_6284' || await matched.getByRole('combobox').nth(2).inputValue() !== 'TESTMERCH0002') throw new Error('A matched current Uber address did not suggest its kitchen and register');
+        for (const item of rows.slice(1)) {
+          const row = page.getByRole('row').filter({ hasText: item.name });
+          if (await row.getByRole('checkbox').isChecked() || await row.getByRole('combobox').nth(1).inputValue() !== '' || await row.getByRole('combobox').nth(2).inputValue() !== '') throw new Error('Unmatched Uber evidence preselected a kitchen, Clover or activation');
+        }
+        await page.getByText(rows[1].address, { exact: false }).waitFor();
+        version = 0;
+        await page.reload();
+        await matched.getByRole('checkbox').waitFor();
+        if (await matched.getByRole('checkbox').isChecked() || await matched.getByRole('combobox').nth(1).inputValue() !== '' || await matched.getByRole('combobox').nth(2).inputValue() !== '') throw new Error('An older Uber session API retained automatic activation suggestions');
+        version = 1;
+        active = false;
+        await page.reload();
+        await matched.getByRole('checkbox').waitFor();
+        if (!await page.getByRole('button', { name: lang === 'fr' ? 'Activer et relier' : 'Activate & link', exact: true }).isDisabled()) throw new Error('An inactive Uber session can still activate its selected stores');
+        active = true;
+        await page.reload();
+        await matched.getByRole('checkbox').waitFor();
+        await page.evaluate((id) => window.history.pushState(null, '', '?uber_connect=' + id), 'b'.repeat(36));
+        if (!await waitFor(() => sawLate)) throw new Error('The replacement Uber session did not start loading');
+        await matched.getByRole('checkbox').waitFor({ state: 'hidden' });
+        await page.evaluate((id) => window.history.pushState(null, '', '?uber_connect=' + id), 'c'.repeat(36));
+        await page.getByText('Synthetic session unavailable', { exact: true }).waitFor();
+        const oldResponse = page.waitForResponse((response) => new URL(response.url()).searchParams.get('id') === 'b'.repeat(36));
+        releaseLate();
+        await oldResponse;
+        await page.waitForTimeout(100);
+        if (await matched.count()) throw new Error('A late Uber session response replaced the failed current session');
+        await page.goto(APP + '/stores/mapping');
+        await page.evaluate(({ brand }) => {
+          localStorage.setItem('takatak.draft.v1:owner:form:store-link:uber-demo-unmatched', JSON.stringify({ v: 1, at: new Date().toISOString(), value: { explicitDestination: true, channel: 'uber_eats', channelStoreId: 'demo-unmatched', brandName: brand, locationCode: 'NDG_MAIN', cloverMerchantId: 'TESTMERCH0002', autoAccept: false, doNotTouch: false } }));
+        }, { brand: BRAND });
+        await page.getByRole('button', { name: lang === 'fr' ? 'Découvrir les magasins Uber' : 'Discover Uber stores', exact: true }).click();
+        await page.getByText(rows[1].address, { exact: false }).waitFor();
+        await page.getByRole('button', { name: lang === 'fr' ? 'Utiliser' : 'Use', exact: true }).nth(1).click();
+        const dialog = page.getByRole('dialog');
+        await dialog.waitFor();
+        if (await dialog.getByRole('combobox', { name: lang === 'fr' ? 'Cuisine' : 'Kitchen', exact: true }).inputValue() !== '') throw new Error('Discovery defaulted an unmatched Uber store to the first kitchen');
+        if (await dialog.getByRole('textbox', { name: lang === 'fr' ? /^Marchand Clover/ : /^Clover merchant/ }).inputValue() !== '') throw new Error('An old discovery draft restored its Clover destination');
+        await page.keyboard.press('Escape');
+        await page.getByRole('button', { name: lang === 'fr' ? 'Utiliser' : 'Use', exact: true }).first().click();
+        await dialog.waitFor();
+        if (await dialog.getByRole('combobox', { name: lang === 'fr' ? 'Cuisine' : 'Kitchen', exact: true }).inputValue() !== 'NDG_6284') throw new Error('Discovery lost the verified kitchen suggestion');
+        console.log('  PASS  Uber discovery and connection: complete address, explicit kitchen choice, older API (' + lang + ')');
+      } finally { await ctx.close(); }
     }
   }
 

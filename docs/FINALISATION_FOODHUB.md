@@ -4,6 +4,48 @@ Audit seulement : aucun code modifié, aucune PR fusionnée, aucune migration ni
 Les PR nº 277 et nº 278 attendent la décision du propriétaire et n'ont pas été touchées.
 Données relevées le 2026-12-01 entre 22 h 45 et 23 h 00 UTC (17 h 45 à 18 h 00 à Montréal).
 
+## 0. Mise à jour du 2026-12-02, vers 03 h 45 UTC (22 h 45 à Montréal, le 1er décembre). Elle remplace les chiffres plus bas.
+
+**Production = `main` = `5d2ff67f766706598a4cbdd6def443952b1a0e86`.**
+- `GET /api/release` renvoie `"sha":"5d2ff67f…"` (relevé du 2026-12-02 à 03 h 43 UTC), et `/api/health` répond 200.
+- **La PR nº 160 est servie : oui.** `39871ee9` est un ancêtre de `5d2ff67`, qui a 66 commits de plus.
+- L'écart d'hier (B6) est donc fermé. #275, #276, #309 et #313 sont en ligne.
+
+**Fusions depuis l'audit d'hier** (faites par le compte du propriétaire, aucune par cette session) :
+- #309 « Vérifier l'inventaire Uber et la cuisine proposée », le 2026-12-01 à 23 h 16 UTC (`ba2d90cd`) ;
+- #313 « security: cap the website-order webhook body at 128 KiB », le 2026-12-01 à 23 h 46 UTC (`5d2ff67f`).
+
+Sur `5d2ff67`, `Food Hub CI` et `Food Hub image` sont au vert. Les workflows `Deploy Food Hub to Coolify` et
+`Verify Food Hub production release` ont été ignorés. La mise en ligne n'est donc pas passée par GitHub Actions :
+selon l'agent busy-cannon (tableau nº 105), c'est le propriétaire qui publie.
+
+**34 PR ouvertes** (35 moins #309). Aucune tête n'a bougé depuis hier. Chaque PR a 6 commits de retard sur `main`, et
+sa CI date d'avant les fusions #309 et #313.
+
+| Avec `main` 5d2ff67 | PR |
+|---|---|
+| Fusion propre (GitHub `clean`) | 278, 280, 281, 282, 283, 284, 285, 287, 288 |
+| Conflit dans les journaux seulement (`WORKLOG.md`, `docs/AGENT_HANDOFF.md`) | 277, 286, 289, 290, 291, 293, 294, 295, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 310, 311 |
+| **Conflit de code** avec `main` | **312** et **292** (`app/(console)/stores/mapping/mapping-view.tsx`, apporté par #309), **296** (`scripts/a11y-check.mjs`) |
+
+Les conflits de code entre PR (section 3) ne changent pas, puisque les têtes sont les mêmes. Seule la paire 309 × 292
+disparaît : la nº 292 est maintenant en conflit avec `main`.
+
+**B2, nuance importante.** L'assemblage `test/merchant-tablet-readiness-20261130` est maintenant en `d78a910`, et
+`verify`, `locate` et `Crash replay` sont au vert. Mais la correction des tests du localisateur Windows
+(`tests/screens-relay-locator.test.ts`, `tests/screens-relay-windows.test.ts`, `scripts/a11y-check.mjs`) se trouve
+**seulement dans le commit d'assemblage** « Integrate verified Uber kitchen evidence and relay locator tests ». Elle
+n'est ni dans la tête de #294 ni dans celle de #306. Fusionner ces deux PR une par une demanderait de reporter cette
+correction. Cet assemblage contient `ba2d90c`, mais pas encore #313.
+
+**Ordre de fusion révisé** (sections 5 et 6 toujours valables, #309 retirée) :
+1. PR propres et prêtes après passage en « prêt » : 280 à 285, 287 et 288. Toutes sont en brouillon.
+2. Mettre à jour les 22 autres branches sur `5d2ff67` (journaux), et reconcilier 312, 292 et 296 sur le code.
+3. Préférer une PR d'assemblage tirée de `d78a910` après une remise à niveau sur `5d2ff67`, plutôt que des fusions
+   une par une de #294 et #306.
+4. #277 (journal seulement) et #278 (propre) : toujours la **décision du propriétaire**. Ni l'une ni l'autre n'a été
+   touchée.
+
 ## 1. Ce que demandent les issues nº 105 et nº 155
 
 **Nº 105, tableau des agents.** Fermée depuis le 2026-11-14 et toujours épinglée. Les agents s'en servent encore
@@ -159,3 +201,4 @@ commandes, webhooks, menus et Clover, ajouter `rm -rf .next && npx next build --
 6. Relire #286 (`ci.yml`, doc de publication) et #306 (Dockerfile et docker-compose du relais) avant leur fusion.
 
 — signé : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-01 23:00 UTC
+— mise à jour signée : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-02 03:50 UTC

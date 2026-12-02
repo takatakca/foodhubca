@@ -14,7 +14,13 @@ export const GET = withPerm('view', async (_req, _ctx, actor) => {
     const locs = catalog.locations.filter((l) => l.active && inScope(actor, l.code)).map((l) => l.code);
     return ok({
       guard: Object.fromEntries(locs.map((c) => [c, configs[c] ?? { ...DEFAULT_GUARD }])),
-      state: Object.fromEntries(Object.entries(state).filter(([c]) => locs.includes(c))),
+      state: Object.fromEntries(Object.entries(state).filter(([c]) => locs.includes(c)).map(([code, episode]) => {
+        const { storeIds, attemptedIds, pendingIds, pausedAt, extendedAt, untilMs, blocked, failed, unconfirmed, resume, holds } = episode;
+        return [code, { storeIds, attemptedIds, pendingIds, pausedAt, extendedAt, untilMs, blocked, failed, unconfirmed,
+          ...(!resume && holds && { heldReopenCount: Object.values(holds).filter((hold) => hold.action === 'resume').length }),
+          ...(resume && { resume: { retryCount: resume.retryIds.length, heldCount: resume.heldIds.length, nextAt: resume.nextAt } }),
+        }];
+      })),
       timeZone: foodhubTimeZone(),
     });
   } catch {

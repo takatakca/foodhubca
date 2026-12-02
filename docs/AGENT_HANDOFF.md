@@ -1,10 +1,20 @@
+## 2 décembre 2026 — Recette DoorDash, caisse Clover et ligne de relève
+
+La branche de recette réunit #314 à `84ea596b`, #295 à `d29330a3` et #307 à `0acb9870`. Les anciennes livraisons DoorDash, les notifications de relève Skip et les messages génériques gardent leurs règles de reprise et d’accès par cuisine. Le tableau conserve les libellés d’import Clover, les essais opérateur et les résultats distincts de la relève Skip. La comparaison d’un reçu téléphonique reste disponible au propriétaire à la demande.
+
+La publication et la remise en trafic exigent la revue propriétaire. En cas de repli, rapprocher les reçus DoorDash des commandes en cours et vérifier les demandes d’impression planifiées avant de réactiver l’ancienne version. Les quatre fournisseurs, la deuxième caisse et la réception de la ligne commune restent suivis dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-12-02
+
 ## 2 décembre 2026 — Première réception DoorDash avant une réaffectation
 
 Food Hub conserve la première livraison de la commande dans la boîte de réception avant de répondre HTTP 202. Le traitement différé, les relances et les tickets planifiés se fondent sur la liaison enregistrée à cet instant. Si le magasin a changé de cuisine ou de caisse, la commande attend une vérification. La ligne d’origine reste visible pour la cuisine concernée. Une fiche sans liaison à la réception reste à examiner par le propriétaire. La commande stable d’un magasin configuré pour Food Hub seul garde son circuit.
 
-Sur deux cuisines fictives, l’ancienne version envoyait à la seconde cuisine la commande reçue pour la première. Les 15 scénarios de réception et les 122 tests voisins couvrent la réaffectation, le double envoi, le changement de caisse par défaut, le ticket planifié et la perte d’un accusé de stockage. Dans PostgreSQL 17 et PostgREST isolés, le nouveau worker a retenu la commande après redémarrage. Une ancienne instance qui reçoit la rediffusion peut encore créer son propre reçu et l’envoyer à la cuisine réaffectée.
+Sur deux cuisines fictives, l’ancienne version envoyait à la seconde cuisine la commande reçue pour la première. Les 22 scénarios de réception et les 122 tests voisins couvrent la réaffectation, le double envoi, le changement de caisse par défaut, le ticket planifié et la perte d’un accusé de stockage. Dans PostgreSQL 17 et PostgREST isolés, le nouveau worker a retenu la commande après redémarrage. Une ancienne instance qui reçoit la rediffusion peut encore créer son propre reçu et l’envoyer à la cuisine réaffectée.
 
-Pour la publication et le repli, suspendre les livraisons et les rediffusions DoorDash vers les anciennes instances, laisser terminer les traitements en cours et rapprocher les reçus ouverts avec les commandes et caisses d’origine avant la remise en trafic. Une seule version doit alors recevoir les livraisons. La vérification sur une cuisine, une tablette et une caisse réelles reste suivie dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+Une livraison ancienne dépourvue de destination enregistrée attend une vérification, y compris si la plateforme la rediffuse. Dans Réglages → Plateformes, le propriétaire vérifie que la commande reste à préparer et confirme la cuisine et la caisse d’origine. Le serveur écarte une proposition périmée et rattache les copies identiques à la commande déjà traitée. Avec une ancienne version du serveur, la nouvelle action est refusée avant tout envoi. Vingt parcours Chromium en français et en anglais ont exercé le formulaire, ses restrictions et le retour de version.
+
+Pour la publication et le repli, suspendre les livraisons et les rediffusions DoorDash vers les anciennes instances, laisser terminer les traitements en cours et rapprocher les reçus ouverts avec les commandes et caisses d’origine avant la remise en trafic. Vérifier aussi les tickets planifiés avant de réactiver l’ancien planificateur. En simulation, il a envoyé une demande d’impression sur la caisse d’origine après la réaffectation. Une seule version doit alors recevoir les livraisons. La vérification sur une cuisine, une tablette et une caisse réelles reste suivie dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé Codex @ cloud · 2026-12-02
 

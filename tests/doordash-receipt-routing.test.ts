@@ -1,7 +1,9 @@
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GET as inboxGet, POST as inboxPost } from '../app/api/foodhub/inbox/route';
 import { POST } from '../app/api/foodhub/webhooks/doordash/route';
-import { getInboxEntry, inboxSummary, replayInboxEntry, runInboxEntry } from '../lib/foodhub/inbox';
+import { doorDashOrderReceiptId } from '../lib/foodhub/doordash/order-receipt';
+import { doorDashReceiptProposal, getInboxEntry, inboxSummary, replayInboxEntry, runInboxEntry, sweepInbox } from '../lib/foodhub/inbox';
 import { getRepo } from '../lib/foodhub/repo';
 import { fireDueScheduled } from '../lib/foodhub/scheduling';
 
@@ -48,6 +50,18 @@ async function accepted(body = order()) {
   expect(await getRepo().findOrder('doordash', body.order.id)).toBeNull();
   expect(calls).toEqual([]);
   return entries[0];
+}
+
+async function oldReceipt(status: 'received' | 'processing' | 'failed' | 'done' = 'received') {
+  const body = order('historical-dd-order');
+  const at = new Date(Date.now() - 125_000).toISOString();
+  const entry = {
+    id: 'old-webhook-id', channel: 'doordash' as const, kind: 'doordash' as const,
+    reference: body.order.id, body, status, attempts: status === 'received' ? 0 : 1,
+    ...(status === 'failed' ? { nextAt: at } : {}), receivedAt: at, updatedAt: at,
+  };
+  await getRepo().putDocs('webhook_inbox', [{ id: entry.id, key: status, at, data: entry }]);
+  return entry;
 }
 
 function withoutClover() {
@@ -187,6 +201,7 @@ describe('DoorDash order-create receipt and kitchen assignment', () => {
     expect((await getInboxEntry(receipt.id))?.body).toEqual(receipt.body);
     expect(posCreates()).toEqual([`/v3/merchants/${FIRST}/atomic_order/orders`]);
   });
+
   it('holds a deleted and recreated store row even at the same location and register', async () => {
     const first = await mapOriginal();
     const receipt = await accepted();
@@ -215,6 +230,7 @@ describe('DoorDash order-create receipt and kitchen assignment', () => {
     expect(posCreates()).toHaveLength(1);
     expect((await getInboxEntry(receipt.id))?.status).toBe('done');
   });
+
   it('preserves a mapped Food Hub kitchen without Clover configured', async () => {
     withoutClover();
     await mapOriginal(null);
@@ -268,6 +284,7 @@ describe('DoorDash order-create receipt and kitchen assignment', () => {
     await finishResponseWork();
     expect(posCreates()).toEqual([`/v3/merchants/${FIRST}/atomic_order/orders`]);
   });
+
   it('retains the original assignment if the initial write landed but the database reply was lost', async () => {
     const original = await mapOriginal();
     const repo = getRepo();
@@ -291,8 +308,8 @@ describe('DoorDash order-create receipt and kitchen assignment', () => {
     await mapOriginal();
     const repo = getRepo();
     const replace = repo.replaceDocRevision.bind(repo);
-    vi.spyOn(repo, 'replaceDocRevision').mockImplementationOnce(async (collection, doc, previous) => {
-      await replace(collection, doc, previous);
+    vi.spyOn(repo, 'replaceDocRevision').mockImplementationOnce(async (collection, doc, previous, expectedKey) => {
+      await replace(collection, doc, previous, expectedKey);
       throw new Error('test lost promotion reply');
     });
 
@@ -301,5 +318,145 @@ describe('DoorDash order-create receipt and kitchen assignment', () => {
     await finishResponseWork();
     expect((await getInboxEntry(receipt.id))?.status).toBe('done');
     expect(posCreates()).toEqual([`/v3/merchants/${FIRST}/atomic_order/orders`]);
+  });
+});
+
+describe('historical DoorDash order receipts without a saved assignment', () => {
+  it('holds the interrupted receipt after a reassignment until the owner reviews it', async () => {
+    const store = await mapOriginal();
+    const old = await oldReceipt();
+    await getRepo().updateStore(store.id, { locationCode: 'TEST_SOUTH', cloverMerchantId: SECOND });
+    const scopedView = () => inboxSummary({ locations: ['TEST_SOUTH'], withBodies: true });
+    expect((await scopedView()).entries).toEqual([]);
+    await sweepInbox();
+    expect((await scopedView()).entries).toEqual([]);
+    expect(await getInboxEntry(old.id)).toMatchObject({
+      status: 'failed', nextAt: null, body: old.body, requiresDoorDashRouteConfirmation: true,
+    });
+    expect(await getRepo().findOrder('doordash', old.reference)).toBeNull();
+    expect(calls).toEqual([]);
+    const current = await doorDashReceiptProposal(old.id);
+    expect(current).toMatchObject({ locationCode: 'TEST_SOUTH', merchantId: SECOND, brandName: 'Test brand' });
+    if (!current) throw new Error('Expected the current mapping for review');
+    await replayInboxEntry(old.id, { ...OWNER, role: 'manager' }, current);
+    await replayInboxEntry(old.id, { ...OWNER, locations: ['TEST_SOUTH'] }, current);
+    await replayInboxEntry(old.id, OWNER);
+    await replayInboxEntry(old.id, OWNER, { ...current, locationCode: 'TEST_NORTH' });
+    await replayInboxEntry(old.id, OWNER, { ...current, merchantId: FIRST });
+    expect(calls).toEqual([]);
+    expect(await getRepo().findOrder('doordash', old.reference)).toBeNull();
+
+    await getRepo().updateStore(store.id, { brandName: 'Brand changed during review' });
+    await replayInboxEntry(old.id, OWNER, current);
+    expect(await getRepo().findOrder('doordash', old.reference)).toBeNull();
+    expect(calls).toEqual([]);
+
+    await mapOriginal();
+    const reviewed = await doorDashReceiptProposal(old.id);
+    expect(reviewed).toMatchObject({ locationCode: 'TEST_NORTH', merchantId: FIRST });
+    if (!reviewed) throw new Error('Expected the restored mapping for review');
+    vi.stubEnv('DASHBOARD_PASSWORD', 'Test-Owner-Password');
+    const authorization = 'Basic ' + Buffer.from('owner:Test-Owner-Password').toString('base64');
+    const endpoint = 'http://hub.test/api/foodhub/inbox';
+    const proposalResponse = await inboxGet(new Request(endpoint + '?doorDashReceiptProposal=' + old.id, {
+      headers: { authorization },
+    }), {} as never);
+    expect(proposalResponse.status).toBe(200);
+    expect((await proposalResponse.json()).proposal).toEqual(reviewed);
+    const reviewRequest = (confirmation: typeof current) => new Request(endpoint, {
+      method: 'POST', headers: { authorization, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        confirmDoorDashReceiptId: old.id,
+        confirmedDoorDashRoute: { locationCode: confirmation.locationCode, merchantId: confirmation.merchantId, revision: confirmation.revision },
+      }),
+    });
+    expect((await inboxPost(reviewRequest(current), {} as never)).status).toBe(409);
+    expect(calls).toEqual([]);
+    const review = await inboxPost(reviewRequest(reviewed), {} as never);
+    expect(review.status).toBe(200);
+    expect((await review.json()).entry.status).toBe('done');
+    expect((await getInboxEntry(old.id))?.status).toBe('done');
+    expect(await getRepo().findOrder('doordash', old.reference)).toMatchObject({
+      brandName: 'Test brand', locationCode: 'TEST_NORTH', posOrderId: 'test-pos-order',
+    });
+    expect(posCreates()).toEqual([`/v3/merchants/${FIRST}/atomic_order/orders`]);
+    await getRepo().updateStore(store.id, { locationCode: 'TEST_SOUTH', cloverMerchantId: SECOND });
+    const boundId = doorDashOrderReceiptId(old.reference);
+    const bound = await getInboxEntry(boundId);
+    expect(bound?.status).toBe('done');
+    const verifiedTarget = bound?.resolvedDoorDashRoute?.target ?? bound?.doorDashRoute?.target;
+    expect(verifiedTarget).toMatchObject({ locationCode: 'TEST_NORTH', merchant: FIRST });
+    await replayInboxEntry(old.id, OWNER, current);
+    expect((await submit(old.body)).status).toBe(202);
+    await finishResponseWork();
+    expect((await getInboxEntry(old.id))?.body).toEqual(old.body);
+    expect(await getInboxEntry(boundId)).toEqual(bound);
+    expect(posCreates()).toEqual([`/v3/merchants/${FIRST}/atomic_order/orders`]);
+  });
+
+  it.each(['failed', 'processing'] as const)('holds a prior %s receipt when its automatic retry is due', async (status) => {
+    const store = await mapOriginal();
+    const old = await oldReceipt(status);
+    await getRepo().updateStore(store.id, { locationCode: 'TEST_SOUTH', cloverMerchantId: SECOND });
+    await sweepInbox();
+    expect(await getInboxEntry(old.id)).toMatchObject({
+      status: 'failed', nextAt: null, requiresDoorDashRouteConfirmation: true,
+    });
+    expect(await getRepo().findOrder('doordash', old.reference)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('a normal redelivery cannot reroute a still-pending historical order before review', async () => {
+    const store = await mapOriginal();
+    const old = await oldReceipt();
+    await getRepo().updateStore(store.id, { locationCode: 'TEST_SOUTH', cloverMerchantId: SECOND });
+    expect((await submit(old.body)).status).toBe(202);
+    await finishResponseWork();
+    await sweepInbox();
+    expect(await getRepo().findOrder('doordash', old.reference)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('allows reviewed recovery when a matching newer bound receipt already exists after an upgrade', async () => {
+    await mapOriginal();
+    // The previous build saved the redelivery separately from the older generic receipt.
+    // Restore that deployment's two persisted documents before running any work.
+    const bound = await accepted(order('historical-dd-order'));
+    queued.length = 0;
+    const old = await oldReceipt();
+    await runInboxEntry(bound.id);
+    await runInboxEntry(old.id);
+    expect(await getRepo().findOrder('doordash', old.reference)).toBeNull();
+    expect(calls).toEqual([]);
+    const proposal = await doorDashReceiptProposal(old.id);
+    if (!proposal) throw new Error('Expected an owner-reviewable mapping');
+    const resumed = await replayInboxEntry(old.id, OWNER, proposal);
+    expect(resumed?.status).toBe('done');
+    expect((await getInboxEntry(bound.id))?.status).toBe('done');
+    expect(posCreates()).toEqual([`/v3/merchants/${FIRST}/atomic_order/orders`]);
+  });
+
+  it('reconciles two historical deliveries of the same order after one confirmed send', async () => {
+    await mapOriginal();
+    const first = await oldReceipt();
+    const laterAt = new Date(Date.parse(first.receivedAt) + 1000).toISOString();
+    const second = { ...first, id: 'old-redelivery-id', receivedAt: laterAt, updatedAt: laterAt };
+    await getRepo().putDocs('webhook_inbox', [{ id: second.id, key: second.status, at: laterAt, data: second }]);
+    await sweepInbox();
+    for (const receipt of [first, second]) {
+      const confirmed = await doorDashReceiptProposal(receipt.id);
+      if (!confirmed) throw new Error('Expected an owner-reviewable receipt');
+      expect((await replayInboxEntry(receipt.id, OWNER, confirmed))?.status).toBe('done');
+    }
+    expect(posCreates()).toEqual([`/v3/merchants/${FIRST}/atomic_order/orders`]);
+    expect((await getInboxEntry(first.id))?.orderId).toBe((await getInboxEntry(second.id))?.orderId);
+  });
+
+  it('leaves a completed historical order receipt intact during automatic recovery', async () => {
+    await mapOriginal();
+    const old = await oldReceipt('done');
+    await sweepInbox();
+    expect(await getInboxEntry(old.id)).toEqual(old);
+    expect(calls).toEqual([]);
   });
 });

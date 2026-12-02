@@ -13,13 +13,17 @@ for ((attempt = 1; attempt <= 30; attempt++)); do
 done
 
 run_sql() {
-  docker exec -i "$container" psql -XAtq -v ON_ERROR_STOP=1 -U postgres
+  docker exec -i "$container" psql -XAtq -v ON_ERROR_STOP=1 -U postgres "$@"
+}
+
+run_readonly_sql() {
+  docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' "$container" \
+    psql -XAtq -v ON_ERROR_STOP=1 -U postgres "$@"
 }
 
 assert_counts() {
   local scenario=$1 expected=$2 actual
-  actual=$(docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' "$container" \
-    psql -XAtq -v ON_ERROR_STOP=1 -U postgres < scripts/preflight-device-heartbeat-rollback.sql)
+  actual=$(run_readonly_sql < scripts/preflight-device-heartbeat-rollback.sql)
   if [[ "$actual" != "$expected" ]]; then
     printf '%s: expected %s, got %s\n' "$scenario" "$expected" "$actual" >&2
     return 1
@@ -85,3 +89,6 @@ update public.fh_kv set value = 'null' where key = 'downtime_guard_v1';
 update public.fh_kv set value = '[]' where key = 'downtime_guard_state_v1';
 SQL
 assert_counts 'Malformed guard snapshots' '2|2|0|0|3|0|1'
+
+# Uses the same disposable database and RLS-filtered role.
+source scripts/e2e/preflight-tablet-first-call.sh

@@ -51,14 +51,15 @@ describe('bounded request bodies (lib/foodhub/http.ts)', () => {
     expect(await readJson(new Request(URL_, { method: 'POST' }))).toEqual({});
     expect(await readJson(post('{}', { 'content-length': String(BODY_MAX_BYTES + 1) }))).toEqual({});
   });
-  it('no API route or helper reads a request body without a cap (website-order has its own in PR #104)', () => {
+  it('no API route or helper reads a request body without a cap, the website-order webhook included', () => {
     const files: string[] = [];
     const walk = (dir: string) => { for (const f of readdirSync(dir)) { const p = join(dir, f); if (statSync(p).isDirectory()) walk(p); else if (/\.tsx?$/.test(f)) files.push(p); } };
     walk('app/api');
     walk('lib');
     const unbounded = files
-      .filter((f) => !f.includes(join('webhooks', 'website-order')) && f !== join('lib', 'foodhub', 'http.ts'))
+      .filter((f) => f !== join('lib', 'foodhub', 'http.ts'))
       .filter((f) => /await (req|request)\.(text|json)\(\)/.test(readFileSync(f, 'utf8')));
     expect(unbounded).toEqual([]);
+    expect(readFileSync('app/api/foodhub/webhooks/website-order/route.ts', 'utf8')).toMatch(/readTextOr413\(req, WEBSITE_ORDER_MAX_BYTES\)/);
   });
 });

@@ -28,6 +28,25 @@ Package visibility is independent of repository visibility. Test an anonymous pu
 4. Start the known-good revision against the replacement database. Verify its full release SHA, the database check in `/api/health` and anonymous denial on the orders API. Record the HTTP status and individual check results. Disabled workers can leave the rehearsal’s Watchtower or recovery checks stale. Keep them disabled and investigate any database or read-back failure. Sign in to read the saved fixture and note, repeat the kitchen and protected-store checks, and download the image through its original media path. Compare the returned bytes to the saved SHA-256. Repeat the applicable checks after starting the candidate on the restored data.
 5. Keep the source and target identities, elapsed recovery time, build identities and check results in the private release record. The production checklist also requires a current native Coolify deployment record, an approved backup of the live resources and an owner-controlled cutover. [Deployment procedure](DEPLOYMENT.md) · [Go-live checklist](https://github.com/takatakca/foodhubca/issues/46)
 
+## Compare a tablet’s last incident before restarting Watchtower
+
+Use the same consistent source snapshot and isolated restore as in the rehearsal above. The older Watchtower on `5d2ff67f` recorded the same automatic closure for the end of service and a tablet coming back online. If it closed an incident before the upgrade or during rollback, a later run may create another incident and call the kitchen again. The aggregate inventory below counts only open incidents. Include tablets whose last incident is already closed. [Observed service-hour cycles](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7336228119) · [Tablet recovery change](https://github.com/takatakca/foodhubca/pull/303)
+
+In a private `psql -X` session on the source snapshot, run the check from the repository root with an authorized read-only connection that can see the relevant records. Enter the device ID from the private inventory and the incident ID from the release record. Use the same inputs on the isolated target while its workers and provider outputs are still stopped.
+
+```psql
+\set ON_ERROR_STOP on
+\prompt 'Device ID from private inventory: ' device_id
+\prompt 'Expected incident ID from source: ' expected_incident_id
+\i scripts/preflight-tablet-first-call.sql
+```
+
+The check reads the most recent offline incident for that device, including a resolved incident. Supplying the expected ID checks whether that incident is still the latest. A mismatch can reveal a newer incident and a separate first-call reservation. Blank input, no result, a database permission error, or an ambiguous or inconsistent record leaves the comparison inconclusive. Use PostgreSQL 16 or later. [Read-only SQL](../scripts/preflight-tablet-first-call.sql)
+
+Compare all columns on the two snapshots, keeping the fingerprints in the private release record. For a tablet still assigned to the same kitchen, look for `checkpoint = match` and `kitchen_match = same` on both sides. The fingerprints compare the recorded assignment and signal fields, the incident’s history, its first-call reservation and the attributed first-call receipts. A change to the heartbeat or the latest Watchtower tick can change this comparison on a running source. Take the two readings against the captured snapshot and its restore.
+
+A `generic_auto` closure leaves physical recovery unproven. A reservation alone shows that Watchtower claimed an attempt. An accepted receipt identifies the route used at dispatch (`shared_line` or `kitchen_fallback`). Later escalation calls and SMS are recorded separately. A missing receipt after a reservation, multiple receipts, or inconsistent evidence needs private reconciliation before resuming calls. If the stored destination is masked, matching stored values still requires checking the configured destination, provider outcome and receipt at the kitchen. The owner decides when to resume the worker.
+
 ## Restoring 42ab0a4 with tablet data written before or after #303
 
 Use this check when the owner considers restoring `42ab0a4e477c99bf4ae53a3cfa1dc496f97ca439` against a database that retains kitchen tablet registrations. This image can interpret a recent enrollment timestamp as a heartbeat and reopen a store that the tablet guard paused. It can also interpret a new registration with an empty `lastSeenAt` as indefinitely offline, open a critical incident and call when escalation is due. Both effects occurred against a simulated provider. [Two rollback cases](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7288335769)

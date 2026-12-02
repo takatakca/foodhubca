@@ -68,7 +68,11 @@ export function isGuardPause(s: ChannelStore) {
 }
 
 export function isGuardRefusal(r: ChannelResult) {
-  return r.status === 'blocked' || (r.status === 'error' && [400, 401, 403, 404, 405, 415, 422, 429].includes(r.httpStatus ?? 0));
+  if (r.status === 'blocked') return true;
+  if (r.status !== 'error') return false;
+  // JET documents these four codes as refused restaurant status changes. Other responses can be ambiguous.
+  const refused = r.channel === 'skip' ? [400, 403, 404, 429] : [400, 401, 403, 404, 405, 415, 422, 429];
+  return refused.includes(r.httpStatus ?? 0);
 }
 
 export function guardDone(r: ChannelResult) {

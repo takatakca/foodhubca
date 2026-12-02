@@ -43,7 +43,7 @@ const Heading = ({ children }: { children: ReactNode }) => <div className="px-3 
 export function useScopeLabel(): { title: string; sub: string; words: string } {
   const { t } = useI18n();
   const { site } = usePulse();
-  const { viewer, locations, brands, brandsByKitchen, locName, allLocations, stores } = useViewer();
+  const { locations, brands, brandsByKitchen, locName, allLocations, stores } = useViewer();
   const ch = site.channel ? channelName(site.channel) : null;
   const counted = stores.length > 0;
   const n = countStores({ stores }, site);
@@ -59,8 +59,6 @@ export function useScopeLabel(): { title: string; sub: string; words: string } {
     title = allLocations ? t('Tous les restaurants', 'All restaurants') : t('Mes restaurants', 'My restaurants');
     sub = [ch, locationsText(t, locations.length), counted ? storesText(t, n) : brandsText(t, brands.length)].filter(Boolean).join(' · ');
   }
-  const historical = viewer.device ? 0 : stores.reduce((sum, p) => sum + (inScope(p, site) ? p.historicalListings ?? 0 : 0), 0);
-  if (historical) sub = [sub, site.brand && storesText(t, n), historicalListingsText(t, historical)].filter(Boolean).join(' · ');
   return { title, sub, words: sub ? `${title} · ${sub}` : title };
 }
 
@@ -132,6 +130,7 @@ function ScopePanel({ onDone }: { onDone: () => void }) {
   useEffect(() => { if (wide) input.current?.focus({ preventScroll: true }); }, [wide]);
   const counted = stores.length > 0;
   const count = (s: Scope) => countStores({ stores }, s);
+  const historical = stores.reduce((sum, point) => sum + (inScope(point, site) ? point.historicalListings ?? 0 : 0), 0);
   const ch = site.channel;
   // Pick a location / a brand: keeps the platform, closes the picker.
   const pick = (patch: Pick<Scope, 'kitchen' | 'brand'>) => { setSite(patch); onDone(); };
@@ -169,6 +168,9 @@ function ScopePanel({ onDone }: { onDone: () => void }) {
           <Search className="size-4 text-ink-3" />
           <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('Chercher une succursale, une marque ou une plateforme', 'Search a location, a brand or a platform')} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink-3" />
         </label>
+        {!results && historical > 0 && <p className="px-2 pt-2 text-small text-ink-3">
+          {storesText(t, count(site))}{' · '}{historicalListingsText(t, historical)}
+        </p>}
       </div>
       {!results && channels.length >= 2 && (
         <div className="border-b border-line px-2 py-2.5">

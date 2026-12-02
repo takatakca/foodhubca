@@ -2,7 +2,7 @@
 
 Dans un groupe de plusieurs fiches DoorDash archivées pour une même marque et une même cuisine, enregistrer un magasin faisait disparaître toutes les captures du tableau de bord et du sélecteur. La fiche de la plateforme indique maintenant le nombre de liaisons enregistrées et le nombre de captures à rapprocher. Le statut marchand continue de dépendre du relevé fournisseur. Chaque liaison compte pour un magasin et le sélecteur compte les captures ambiguës une fois par groupe.
 
-Deux tests reproduisent la perte des captures sur `63eab980`. Les 102 tests ciblés couvrent notamment une puis deux liaisons pour trois captures fictives, un groupe à une seule capture, la portée de la cuisine et celle de l’organisation. Le rapprochement individuel avec les fiches marchandes réelles attend le relevé fournisseur. [Suivi marchand #46](https://github.com/takatakca/foodhubca/issues/46)
+Deux tests reproduisent la perte des captures sur `63eab980`. Les 102 tests ciblés couvrent notamment une puis deux liaisons pour trois captures fictives, un groupe à une seule capture, la portée de la cuisine et celle de l’organisation. Sur PostgreSQL isolé, le sélecteur conserve les trois captures quand une deuxième liaison est enregistrée. Un retour à l’ancien code masque les captures et la reprise les retrouve sans écriture. Le panneau du sélecteur ouvert laisse le texte de rapprochement revenir à la ligne sur mobile. Le rapprochement individuel avec les fiches marchandes réelles attend le relevé fournisseur. [Suivi marchand #46](https://github.com/takatakca/foodhubca/issues/46)
 
 ## 2 décembre 2026 — Recette des incidents de tablette et de leurs appels
 

@@ -23,8 +23,9 @@ import { isViaClover } from './adapters/via-clover';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { deadlineFor, ORDER_DEADLINE_MIN } from './deadline';
 import { e2eHookMs } from './e2e-hooks';
-import { getRepo } from './repo';
-import type { ChannelKey, NormalizedOrder } from './types';
+import { getRepo, type Doc, type DocFilter } from './repo';
+import { completeDoorDashTarget, DOORDASH_ORDER_INBOX, doorDashOrderReceiptId, DoorDashRouteHold, readDoorDashRoute, receiptPrefix, type DoorDashOrderRoute } from './doordash/order-receipt';
+import type { ChannelKey, NormalizedOrder, Role } from './types';
 
 export const INBOX = 'webhook_inbox';
 export type InboxKind = 'uber' | 'doordash' | 'order';
@@ -51,6 +52,10 @@ export interface InboxEntry {
    * replayed, and the answer-window cutoff never applies to it.
    */
   sandbox?: string | null;
+  /** Server-captured only, never read from a webhook payload. */
+  doorDashRoute?: DoorDashOrderRoute;
+  resolvedDoorDashRoute?: DoorDashOrderRoute;
+  revision?: string;
   body: unknown;
 }
 
@@ -117,22 +122,25 @@ async function storeLocations(): Promise<Map<string, string>> {
 }
 
 /** A manager limited to some locations sees an entry when its store is mapped to one of them; unmapped stores only the unrestricted. */
-function visibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body'>, locations: string[] | undefined, where: Map<string, string>): boolean {
+function visibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body' | 'doorDashRoute' | 'resolvedDoorDashRoute'>, locations: string[] | undefined, where: Map<string, string>): boolean {
   if (!locations?.length) return true;
-  const loc = where.get(`${e.channel}:${inboxStoreRef(e) ?? ''}`);
+  const loc = e.doorDashRoute ? (e.resolvedDoorDashRoute ?? e.doorDashRoute).target?.locationCode : where.get(`${e.channel}:${inboxStoreRef(e) ?? ''}`);
   return Boolean(loc && locations.includes(loc));
 }
 
 type Handler = (body: any) => Promise<{ result: string; orderId?: string | null }>;
 
-async function handlerFor(kind: InboxKind, sandbox?: string | null): Promise<Handler> {
+async function handlerFor(kind: InboxKind, sandbox?: string | null, route?: DoorDashOrderRoute): Promise<Handler> {
   // Tagged as a DoorDash sandbox test when it arrived: the test list only, never processIncomingOrder.
   if (kind === 'doordash' && sandbox) {
     const { handleDoorDashSandboxWebhook } = await import('./webhooks/doordash-sandbox');
     return (body) => handleDoorDashSandboxWebhook(body, sandbox);
   }
   if (kind === 'uber') return (await import('./webhooks/uber')).handleUberWebhook;
-  if (kind === 'doordash') return (await import('./webhooks/doordash')).handleDoorDashWebhook;
+  if (kind === 'doordash') {
+    const { handleDoorDashWebhook } = await import('./webhooks/doordash');
+    return (body) => handleDoorDashWebhook(body, route);
+  }
   const { pipelineOutcomeText, processIncomingOrder } = await import('./pipeline');
   return async (body: NormalizedOrder) => {
     const out = await processIncomingOrder(body);
@@ -140,12 +148,69 @@ async function handlerFor(kind: InboxKind, sandbox?: string | null): Promise<Han
   };
 }
 
-async function save(e: InboxEntry) {
+function validBoundReceipt(doc: Doc<InboxEntry>, id: string) {
+  const e = doc.data;
+  return doc.id === id && e?.id === id && e.kind === 'doordash' && e.channel === 'doordash' && !e.sandbox
+    && e.reference && doorDashOrderReceiptId(e.reference) === id && e.doorDashRoute?.orderId === e.reference
+    && typeof e.doorDashRoute.channelStoreId === 'string' && typeof e.doorDashRoute.ambiguous === 'boolean'
+    && (!e.resolvedDoorDashRoute || (e.resolvedDoorDashRoute.orderId === e.reference && e.resolvedDoorDashRoute.channelStoreId === e.doorDashRoute.channelStoreId))
+    && e.revision && doc.key === e.status;
+}
+
+async function readInboxDocs(filter: DocFilter) {
+  const repo = getRepo();
+  const [generic, bound] = await Promise.all([repo.listDocs<InboxEntry>(INBOX, filter), repo.listDocs<InboxEntry>(DOORDASH_ORDER_INBOX, filter)]);
+  return [...generic.filter((d) => !d.id.startsWith(receiptPrefix)), ...bound.filter((d) => validBoundReceipt(d, d.id))];
+}
+
+async function save(e: InboxEntry, expected?: InboxEntry): Promise<boolean> {
+  if (e.id.startsWith(receiptPrefix)) {
+    if (!expected?.revision) return false;
+    e.revision = crypto.randomUUID();
+    return getRepo().replaceDocRevision(DOORDASH_ORDER_INBOX, { id: e.id, key: e.status, at: e.receivedAt, data: { ...e, revision: e.revision } }, expected.revision);
+  }
   await getRepo().putDocs<InboxEntry>(INBOX, [{ id: e.id, key: e.status, at: e.receivedAt, data: e }]);
+  return true;
 }
 
 export async function getInboxEntry(id: string): Promise<InboxEntry | null> {
+  if (id.startsWith(receiptPrefix)) {
+    const doc = await getRepo().getDoc<InboxEntry>(DOORDASH_ORDER_INBOX, id);
+    return doc && validBoundReceipt(doc, id) ? doc.data : null;
+  }
   return (await getRepo().getDoc<InboxEntry>(INBOX, id))?.data ?? null;
+}
+
+/** The first acknowledged delivery owns this order's original route and payload across redeliveries and restarts. */
+export async function receiveDoorDashOrder(body: unknown, order: NormalizedOrder): Promise<{ entry: InboxEntry; start: boolean }> {
+  const repo = getRepo();
+  const id = doorDashOrderReceiptId(order.externalOrderId);
+  let saved = await getInboxEntry(id);
+  if (!saved) {
+    const { route } = await readDoorDashRoute(order);
+    const at = nowIso();
+    // Prepare a non-runnable receipt. Even if an insert reaches the DB but loses its acknowledgement,
+    // the runner cannot send the order until a verified delivery promotes this exact record.
+    const entry = { id, channel: 'doordash', kind: 'doordash', reference: order.externalOrderId,
+      receivedAt: at, updatedAt: at, status: 'refused', attempts: 0, body, doorDashRoute: route, revision: crypto.randomUUID() } satisfies InboxEntry;
+    const inserted = await repo.insertDocIfNew(DOORDASH_ORDER_INBOX, { id, key: entry.status, at, data: entry });
+    saved = inserted ? entry : await getInboxEntry(id);
+  }
+  if (!saved || saved.doorDashRoute?.channelStoreId !== order.channelStoreId) throw new Error('DoorDash receipt identity conflicts with the delivered order.');
+  if (saved.status !== 'refused') return { entry: saved, start: false };
+  const ready: InboxEntry = { ...saved, status: 'received', updatedAt: nowIso() };
+  try {
+    if (await save(ready, saved)) return { entry: ready, start: true };
+  } catch (error) {
+    // If the acknowledgement was lost, a durable matching transition can still be acknowledged to DoorDash.
+    const current = await getInboxEntry(id).catch(() => null);
+    if (current && current.status !== 'refused') return { entry: current, start: current.status === 'received' };
+    await save({ ...ready, status: 'refused', updatedAt: nowIso() }, ready).catch(() => false);
+    throw error;
+  }
+  const current = await getInboxEntry(id);
+  if (!current || current.status === 'refused') throw new Error('DoorDash receipt still awaits durable acceptance.');
+  return { entry: current, start: false };
 }
 
 /**
@@ -178,7 +243,7 @@ export async function refuseInboxEntry(id: string, receivedAt: string, why: stri
 /** Hands an entry to a person: failed, no automatic retry, the reason on the entry and in the activity log (Watchtower). */
 async function handToPerson(entry: InboxEntry, reason: string): Promise<InboxEntry> {
   const failed: InboxEntry = { ...entry, status: 'failed', nextAt: null, lastError: reason.slice(0, 500), updatedAt: nowIso() };
-  await save(failed).catch((e) => console.error('[foodhub] could not save the inbox entry for a person', e));
+  if (!(await save(failed, entry).catch((e) => { console.error('[foodhub] could not save the inbox entry for a person', e); return false; }))) return await getInboxEntry(entry.id) ?? entry;
   console.warn(`[foodhub] ${entry.channel} webhook ${entry.reference ?? entry.id} kept in the inbox for a person: ${reason}`);
   await logActivity({ actor: CHANNEL_LABELS[entry.channel], source: 'platform', kind: entry.kind === 'order' || entry.kind === 'uber' ? 'order' : 'settings', action: 'webhook_failed', status: 'failed', channel: entry.channel,
     summary: `${CHANNEL_LABELS[entry.channel]} webhook${entry.reference ? ` ${entry.reference}` : ''} not processed automatically: ${reason} — kept in the webhook inbox (Settings → Platforms → Replay)`,
@@ -195,12 +260,13 @@ function uberOrderIntakeUsesClover(entry: InboxEntry): boolean {
 }
 
 /** Processes one entry (live, retry or Replay). Never throws: the outcome is written on the entry. */
-export async function runInboxEntry(id: string, opts: { now?: number; replayBy?: string } = {}): Promise<InboxEntry | null> {
+export async function runInboxEntry(id: string, opts: { now?: number; replayBy?: string; resolveDoorDash?: boolean } = {}): Promise<InboxEntry | null> {
   const now = opts.now ?? Date.now();
   const entry = await getInboxEntry(id);
   if (!entry) return null;
   const terminal = entry.status === 'done' || entry.status === 'refused';
-  if (terminal && !opts.replayBy) return entry;
+  if (terminal && (!opts.replayBy || entry.doorDashRoute)) return entry;
+  if (entry.doorDashRoute && entry.status === 'processing' && now - Date.parse(entry.updatedAt) < stuckMs()) return entry;
   if (uberOrderIntakeUsesClover(entry)) {
     const alreadyHeld = entry.status === 'failed' && !entry.nextAt && entry.lastError === UBER_CLOVER_INTAKE_HOLD;
     if (terminal || alreadyHeld) return entry;
@@ -217,15 +283,26 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
     }
   }
   const started: InboxEntry = { ...entry, status: 'processing', attempts: entry.attempts + 1, updatedAt: new Date(now).toISOString() };
-  await save(started);
+  if (!(await save(started, entry))) return getInboxEntry(id);
   // TEST-ONLY (npm run verify:crash): hold here so the check can kill the server mid-processing. 0 everywhere else —
   // e2e-hooks.ts refuses it outside FOODHUB_E2E=1 + NODE_ENV test/development.
   const holdMs = e2eHookMs('FOODHUB_E2E_PROCESS_DELAY_MS', { max: 120_000 });
   if (holdMs) await new Promise((resolve) => setTimeout(resolve, holdMs));
   try {
-    const out = await (await handlerFor(entry.kind, entry.sandbox))(entry.body);
+    const original = entry.doorDashRoute;
+    if (original && opts.resolveDoorDash && !entry.resolvedDoorDashRoute && !completeDoorDashTarget(original.target) && !original.ambiguous && original.channelStoreId) {
+      const { route } = await readDoorDashRoute({ externalOrderId: original.orderId, channelStoreId: original.channelStoreId });
+      const prior = original.target;
+      if (completeDoorDashTarget(route.target) && (!prior || (prior.storeId === route.target.storeId
+        && prior.brandName === route.target.brandName && prior.locationCode === route.target.locationCode))) {
+        const resolved = { ...started, resolvedDoorDashRoute: route };
+        if (!(await save(resolved, started))) return getInboxEntry(id);
+        Object.assign(started, resolved);
+      }
+    }
+    const out = await (await handlerFor(entry.kind, entry.sandbox, started.resolvedDoorDashRoute ?? original))(entry.body);
     const done: InboxEntry = { ...started, status: 'done', nextAt: null, lastError: null, result: out.result, orderId: out.orderId ?? entry.orderId ?? null, updatedAt: nowIso() };
-    await save(done);
+    if (!(await save(done, started))) return getInboxEntry(id);
     if (opts.replayBy) {
       await logActivity({ actor: opts.replayBy, source: 'dashboard', kind: 'settings', action: 'webhook_replayed', status: 'success', channel: entry.channel, orderId: done.orderId ?? null,
         summary: `${CHANNEL_LABELS[entry.channel]} webhook replayed${entry.reference ? ` (${entry.reference})` : ''}: ${out.result}` });
@@ -233,9 +310,9 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
     return done;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    const nextS = retryDelaysS()[started.attempts - 1];
+    const nextS = error instanceof DoorDashRouteHold ? undefined : retryDelaysS()[started.attempts - 1];
     const failed: InboxEntry = { ...started, status: 'failed', lastError: reason.slice(0, 500), nextAt: nextS !== undefined && !opts.replayBy ? new Date(Date.now() + nextS * 1000).toISOString() : null, updatedAt: nowIso() };
-    await save(failed).catch((e) => console.error('[foodhub] could not save the failed inbox entry', e));
+    if (!(await save(failed, started).catch((e) => { console.error('[foodhub] could not save the failed inbox entry', e); return false; }))) return getInboxEntry(id);
     // Handled, not a crash: the webhook stays in the inbox (retried by itself, or Replay).
     console.warn(`[foodhub] ${entry.channel} webhook ${entry.reference ?? entry.id} kept in the inbox (try ${failed.attempts}${failed.nextAt ? `, next at ${failed.nextAt}` : ', waits for Replay'}): ${reason}`);
     // Logged once per entry when it stops retrying by itself (or on a failed Replay): the Watchtower picks it up.
@@ -254,7 +331,7 @@ export interface InboxSweep { processed: number; failed: number }
 export async function sweepInbox(opts: { now?: number; limit?: number } = {}): Promise<InboxSweep> {
   const now = opts.now ?? Date.now();
   const repo = getRepo();
-  const open = (await repo.listDocs<InboxEntry>(INBOX, { keys: ['received', 'processing', 'failed'], limit: 500 })).map((d) => d.data);
+  const open = (await readInboxDocs({ keys: ['received', 'processing', 'failed'], limit: 500 })).map((d) => d.data);
   const stuck = stuckMs();
   const due = open.filter((e) => (e.status === 'failed' ? Boolean(e.nextAt) && Date.parse(e.nextAt!) <= now : now - Date.parse(e.updatedAt) >= stuck))
     .sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))
@@ -271,9 +348,21 @@ export async function sweepInbox(opts: { now?: number; limit?: number } = {}): P
     if (r?.status === 'done') out.processed++; else out.failed++;
   }
   // Housekeeping: processed and refused entries are kept two weeks (proof of what each platform sent), then removed.
-  const old = await repo.listDocs<InboxEntry>(INBOX, { keys: ['done', 'refused'], until: new Date(now - KEEP_DONE_DAYS * 86400_000).toISOString(), limit: 500 }).catch(() => []);
-  if (old.length) await repo.deleteDocs(INBOX, old.map((d) => d.id)).catch(() => undefined);
+  const until = new Date(now - KEEP_DONE_DAYS * 86400_000).toISOString();
+  await Promise.all([INBOX, DOORDASH_ORDER_INBOX].map(async (collection) => {
+    const keys = ['done', 'refused'];
+    const old = await repo.listDocs<InboxEntry>(collection, { keys, until, limit: 500 }).catch(() => []);
+    if (old.length) await repo.deleteDocs(collection, old.map((d) => d.id), { keys, until }).catch(() => undefined);
+  }));
   return out;
+}
+
+export function inboxView(entry: InboxEntry, withBody = false): InboxEntry {
+  const visible = { ...entry, body: withBody ? entry.body : undefined };
+  delete visible.doorDashRoute;
+  delete visible.resolvedDoorDashRoute;
+  delete visible.revision;
+  return visible;
 }
 
 export interface InboxSummary { received: number; stuck: number; failed: number; waiting: number; lastAt: string | null; entries: InboxEntry[] }
@@ -284,13 +373,12 @@ export interface InboxSummary { received: number; stuck: number; failed: number;
  */
 export async function inboxSummary(opts: { now?: number; withBodies?: boolean; locations?: string[] } = {}): Promise<InboxSummary> {
   const now = opts.now ?? Date.now();
-  const repo = getRepo();
-  let open = (await repo.listDocs<InboxEntry>(INBOX, { keys: ['received', 'processing', 'failed'], limit: 500 })).map((d) => d.data);
+  let open = (await readInboxDocs({ keys: ['received', 'processing', 'failed'], limit: 500 })).map((d) => d.data);
   if (opts.locations?.length) {
     const where = await storeLocations();
     open = open.filter((e) => visibleTo(e, opts.locations, where));
   }
-  const recent = (await repo.listDocs<InboxEntry>(INBOX, { since: new Date(now - 86400_000).toISOString(), limit: 1 })).map((d) => d.data);
+  const recent = (await readInboxDocs({ since: new Date(now - 86400_000).toISOString(), limit: 1 })).map((d) => d.data).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
   const stuckAfter = stuckMs();
   const stuck = open.filter((e) => e.status !== 'failed' && now - Date.parse(e.updatedAt) >= stuckAfter).length;
   const failed = open.filter((e) => e.status === 'failed');
@@ -300,21 +388,21 @@ export async function inboxSummary(opts: { now?: number; withBodies?: boolean; l
     failed: failed.filter((e) => !e.nextAt).length,
     waiting: failed.filter((e) => e.nextAt).length,
     lastAt: recent[0]?.receivedAt ?? null,
-    entries: open.sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)).slice(0, 50).map((e) => (opts.withBodies ? e : { ...e, body: undefined })),
+    entries: open.sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)).slice(0, 50).map((e) => inboxView(e, opts.withBodies)),
   };
 }
 
 /** Can a viewer limited to `locations` (empty = all) see / replay this entry or payload? */
-export async function inboxVisibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body'>, locations: string[] | undefined): Promise<boolean> {
+export async function inboxVisibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body' | 'doorDashRoute' | 'resolvedDoorDashRoute'>, locations: string[] | undefined): Promise<boolean> {
   return !locations?.length || visibleTo(e, locations, await storeLocations());
 }
 
 /** Owner / manager: process an entry again now (after fixing a mapping, a key, or once the platform is back). */
-export async function replayInboxEntry(id: string, actor: Actor & { locations?: string[] }): Promise<InboxEntry | null> {
+export async function replayInboxEntry(id: string, actor: Actor & { locations?: string[]; role?: Role }): Promise<InboxEntry | null> {
   const e = await getInboxEntry(id);
   if (!e) return null;
   // A manager limited to some locations replays only their locations' entries (same rule as the list).
   if (!(await inboxVisibleTo(e, actor.locations))) return null;
   if (e.status === 'processing' && Date.now() - Date.parse(e.updatedAt) < stuckMs()) return e;
-  return runInboxEntry(id, { replayBy: actor.name });
+  return runInboxEntry(id, { replayBy: actor.name, resolveDoorDash: actor.role === 'owner' && !actor.locations?.length });
 }

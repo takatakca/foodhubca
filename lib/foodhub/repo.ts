@@ -28,7 +28,7 @@ export interface FoodHubRepo {
   listOrders(filter?: OrderFilter): Promise<StoredOrder[]>;
   addEvent(orderId: string, type: string, detail?: Record<string, unknown>): Promise<void>;
   listEvents(orderId: string): Promise<OrderEvent[]>;
-  listStores(channel?: ChannelKey): Promise<ChannelStore[]>;
+  listStores(channel?: ChannelKey, channelStoreId?: string): Promise<ChannelStore[]>;
   findStore(channel: ChannelKey, channelStoreId: string): Promise<ChannelStore | null>;
   getStore(id: string): Promise<ChannelStore | null>;
   upsertStore(store: Omit<ChannelStore, 'id'> & { id?: string }): Promise<ChannelStore>;
@@ -61,9 +61,11 @@ export interface FoodHubRepo {
   putDocs<T>(collection: string, docs: Doc<T>[]): Promise<void>;
   /** Insert atomically and return whether this caller created the document. */
   insertDocIfNew<T>(collection: string, doc: Doc<T>): Promise<boolean>;
+  /** Replace exactly the document revision previously read, without putting its body in the query. */
+  replaceDocRevision<T extends { revision: string }>(collection: string, doc: Doc<T>, expectedRevision: string): Promise<boolean>;
   listDocs<T>(collection: string, filter?: DocFilter): Promise<Doc<T>[]>;
   getDoc<T>(collection: string, id: string): Promise<Doc<T> | null>;
-  deleteDocs(collection: string, ids: string[]): Promise<void>;
+  deleteDocs(collection: string, ids: string[], onlyIf?: { keys: string[]; until: string }): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
@@ -132,9 +134,9 @@ const memoryRepo: FoodHubRepo = {
     memState().events.push({ id: crypto.randomUUID(), orderId, type, detail, at: nowIso() });
   },
   async listEvents(orderId) { return memState().events.filter((e) => e.orderId === orderId); },
-  async listStores(channel) {
+  async listStores(channel, channelStoreId) {
     const list = [...memState().stores.values()];
-    return (channel ? list.filter((s) => s.channel === channel) : list).sort((a, b) => (a.brandName + a.locationCode).localeCompare(b.brandName + b.locationCode));
+    return list.filter((s) => (!channel || s.channel === channel) && (channelStoreId === undefined || s.channelStoreId === channelStoreId)).sort((a, b) => (a.brandName + a.locationCode).localeCompare(b.brandName + b.locationCode));
   },
   async findStore(channel, channelStoreId) {
     for (const s of memState().stores.values()) if (s.channel === channel && s.channelStoreId === channelStoreId) return s;
@@ -220,6 +222,12 @@ const memoryRepo: FoodHubRepo = {
     st.docs.set(collection, col);
     return true;
   },
+  async replaceDocRevision(collection, doc, expectedRevision) {
+    const col = memState().docs.get(collection);
+    if (!col || col.get(doc.id)?.data?.revision !== expectedRevision) return false;
+    col.set(doc.id, JSON.parse(JSON.stringify(doc)));
+    return true;
+  },
   async listDocs<T>(collection: string, filter: DocFilter = {}) {
     const col = memState().docs?.get(collection);
     let list = col ? [...col.values()] as Doc<T>[] : [];
@@ -230,7 +238,13 @@ const memoryRepo: FoodHubRepo = {
     return list.slice(0, filter.limit ?? 100_000);
   },
   async getDoc<T>(collection: string, id: string) { return (memState().docs?.get(collection)?.get(id) as Doc<T> | undefined) ?? null; },
-  async deleteDocs(collection, ids) { const col = memState().docs?.get(collection); for (const id of ids) col?.delete(id); },
+  async deleteDocs(collection, ids, onlyIf) {
+    const col = memState().docs?.get(collection);
+    for (const id of ids) {
+      const doc = col?.get(id);
+      if (doc && (!onlyIf || (doc.key && onlyIf.keys.includes(doc.key) && doc.at && doc.at <= onlyIf.until))) col!.delete(id);
+    }
+  },
   async getUser(username) { return memState().users.get(username.toLowerCase()) ?? null; },
   async saveUser(user) {
     const s = memState();
@@ -425,9 +439,10 @@ function supabaseRepo(): FoodHubRepo {
       const data = must(await db.from('fh_order_events').select('*').eq('order_id', orderId).order('created_at'));
       return (data ?? []).map((r: Row) => ({ id: r.id, orderId: r.order_id, type: r.type, detail: r.detail, at: r.created_at }));
     },
-    async listStores(channel) {
+    async listStores(channel, channelStoreId) {
       let q = db.from('fh_channel_stores').select('*').order('brand_name').order('location_code');
       if (channel) q = q.eq('channel', channel);
+      if (channelStoreId !== undefined) q = q.eq('channel_store_id', channelStoreId);
       return (must(await q) ?? []).map(rowToStore);
     },
     async findStore(channel, channelStoreId) {
@@ -546,6 +561,12 @@ function supabaseRepo(): FoodHubRepo {
       must(res);
       return true;
     },
+    async replaceDocRevision(collection, doc, expectedRevision) {
+      const row = { key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso() };
+      const res = await db.from('fh_docs').update(row).eq('collection', collection).eq('id', doc.id)
+        .eq('data->>revision', expectedRevision).select('id').maybeSingle();
+      return Boolean(must(res));
+    },
     async listDocs<T>(collection: string, filter: DocFilter = {}) {
       const limit = filter.limit ?? 100_000;
       const out: Doc<T>[] = [];
@@ -566,8 +587,12 @@ function supabaseRepo(): FoodHubRepo {
       const r = must(await db.from('fh_docs').select('id,key,at,data').eq('collection', collection).eq('id', id).maybeSingle());
       return r ? { id: r.id, key: r.key, at: r.at, data: r.data as T } : null;
     },
-    async deleteDocs(collection, ids) {
-      for (let i = 0; i < ids.length; i += 500) must(await db.from('fh_docs').delete().eq('collection', collection).in('id', ids.slice(i, i + 500)));
+    async deleteDocs(collection, ids, onlyIf) {
+      for (let i = 0; i < ids.length; i += 500) {
+        let query = db.from('fh_docs').delete().eq('collection', collection).in('id', ids.slice(i, i + 500));
+        if (onlyIf) query = query.in('key', onlyIf.keys).lte('at', onlyIf.until);
+        must(await query);
+      }
     },
     async listUsers() {
       return ((must(await db.from('fh_users').select('*').order('username')) ?? []) as Row[]).map(rowToUser);

@@ -39,6 +39,6 @@ export async function POST(req: NextRequest) {
   const c = classifyDoorDash(body);
   // Sandbox or not is decided NOW and saved on the inbox entry: a retry or a Replay after DOORDASH_ENV changed stays a test.
   const sandbox = sandboxAuth ? SANDBOX_AUTH_REASON : await doorDashSandboxReason(body).catch(() => null);
-  if (!(await saveThenProcess({ channel: 'doordash', kind: 'doordash', body, reference: c.reference, sandbox }))) return retryLater('doordash');
+  if (!(await saveThenProcess({ channel: 'doordash', kind: 'doordash', body, reference: c.reference, sandbox, doorDashOrder: c.kind === 'order' ? c.order : undefined }))) return retryLater('doordash');
   return NextResponse.json({ ok: true, ...(c.kind === 'unparsed' ? { stored: 'unparsed' } : {}) }, { status: c.httpStatus });
 }

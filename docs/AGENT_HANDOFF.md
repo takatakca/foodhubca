@@ -1,3 +1,11 @@
+## 2 décembre 2026 — Recette des incidents de tablette et de leurs appels
+
+La branche de test réunit #303 (`75ae0735`) et #307 (`5339ae22`) avec la composition `f2820aa0`. Les essais sur PostgreSQL 17 utilisent un service vocal simulé. Deux appels vers la même ligne fictive sont rattachés à deux incidents distincts, hors des 500 dossiers les plus récents. Une seule consultation du fournisseur a enregistré « sans réponse » sur le premier reçu. Au retour à `5d2ff67`, les deux reçus restent présents. Le résultat et les liens vers ces anciens dossiers redeviennent visibles après restauration du candidat, sans nouvel appel au fournisseur.
+
+Un autre essai part d’une inscription historique enregistrée sur `5d2ff67`. La date de réécriture du document est postérieure à l’inscription et le dernier signal enregistré est égal à l’heure d’inscription. Sur #303, la fermeture, une erreur de lecture des horaires et une réouverture quatre jours plus tard conservent l’incident et son premier reçu. Le signal authentifié de la tablette ferme ensuite le dossier.
+
+**Limite du repli.** Si le surveillant de `5d2ff67` s’exécute pendant la fermeture, il clôt le dossier sans avoir reçu de signal. Quatre jours plus tard, la version restaurée ouvre un nouveau dossier et demande un deuxième appel simulé. Le reçu initial reste rattaché à l’ancien dossier. La livraison au téléphone et le rétablissement de la tablette physique restent à constater dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
 ## 2026-12-02 — Panne de tablette entre deux services (#303)
 
 Un horaire fermé ou illisible conserve le dossier de la tablette et suspend la relève. La prochaine ouverture retrouve le dossier et la réservation du premier appel, y compris après plusieurs jours. Un signal signé de la tablette dans sa cuisine ferme le dossier avec son motif. Une nouvelle perte de signal ouvre alors un autre dossier. La désactivation de la règle ou de la cuisine, la révocation et le déplacement gardent chacun une trace distincte.

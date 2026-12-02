@@ -9,7 +9,7 @@ import java.util.UUID
 enum class PrinterType { NONE, BLUETOOTH, NETWORK }
 
 /** A ticket this tablet claimed but could not print yet (printer off, paper out): retried at every poll. */
-data class PendingTicket(val id: String, val number: String, val ticket: String, val since: Long, val attempts: Int)
+data class PendingTicket(val id: String, val number: String, val ticket: String, val since: Long, val attempts: Int, val cancelScope: CancelClaimScope? = null)
 
 /** The tablet's settings (Settings screen) and its small local state. App-private storage only. */
 class Prefs(context: Context) {
@@ -110,21 +110,114 @@ class Prefs(context: Context) {
     }
 
     val pending: List<PendingTicket>
-        get() = try {
-            val arr = JSONArray(sp.getString("pending", "[]") ?: "[]")
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                PendingTicket(o.getString("id"), o.optString("number"), o.getString("ticket"), o.optLong("since"), o.optInt("attempts"))
-            }
-        } catch (e: Exception) { emptyList() }
+        get() = synchronized(LOCK) { readPending() }
+
+    private fun readPending(): List<PendingTicket> = try {
+        val arr = JSONArray(sp.getString("pending", "[]") ?: "[]")
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            PendingTicket(o.getString("id"), o.optString("number"), o.getString("ticket"), o.optLong("since"), o.optInt("attempts"),
+                o.optJSONObject("cancelScope")?.let { CancelClaimScope.fromJson(it) })
+        }
+    } catch (e: Exception) { emptyList() }
+
+    private fun encodePending(tickets: List<PendingTicket>): String = JSONArray().apply {
+        tickets.forEach { put(JSONObject().put("id", it.id).put("number", it.number).put("ticket", it.ticket)
+            .put("since", it.since).put("attempts", it.attempts).put("cancelScope", it.cancelScope?.toJson())) }
+    }.toString()
 
     /** The only way to change the waiting tickets: the watch loop and the printer thread both do, one at a time. */
     fun updatePending(change: (List<PendingTicket>) -> List<PendingTicket>) {
         synchronized(LOCK) {
-            val arr = JSONArray()
-            change(pending).forEach { arr.put(JSONObject().put("id", it.id).put("number", it.number).put("ticket", it.ticket).put("since", it.since).put("attempts", it.attempts)) }
-            sp.edit().putString("pending", arr.toString()).commit()
+            sp.edit().putString("pending", encodePending(change(readPending()))).commit()
         }
+    }
+
+    val cancelAttempts: List<CancelClaimAttempt>
+        get() = synchronized(LOCK) { readCancelAttempts() }
+
+    private fun readCancelAttempts(): List<CancelClaimAttempt> = try {
+        val arr = JSONArray(sp.getString("cancel_claim_attempts", "[]") ?: "[]")
+        (0 until arr.length()).map { CancelClaimAttempt.fromJson(arr.getJSONObject(it)) }
+    } catch (e: Exception) { emptyList() }
+
+    private fun SharedPreferences.Editor.putCancelAttempts(attempts: List<CancelClaimAttempt>): SharedPreferences.Editor =
+        putString("cancel_claim_attempts", JSONArray().apply { attempts.forEach { put(it.toJson()) } }.toString())
+
+    val cancelReviewPending: Boolean get() = sp.getBoolean("cancel_review_pending", false)
+
+    private fun readCancelReviews(): List<CancelClaimReview> = try {
+        val arr = JSONArray(sp.getString("cancel_claim_reviews", "[]") ?: "[]")
+        (0 until arr.length()).map { CancelClaimReview.fromJson(arr.getJSONObject(it)) }
+    } catch (e: Exception) { emptyList() }
+
+    private fun SharedPreferences.Editor.putCancelReviews(reviews: List<CancelClaimReview>): SharedPreferences.Editor =
+        putString("cancel_claim_reviews", JSONArray().apply { reviews.forEach { put(it.toJson()) } }.toString())
+
+    private fun SharedPreferences.Editor.addCancelReviews(reviews: List<CancelClaimReview>): SharedPreferences.Editor =
+        putCancelReviews((readCancelReviews() + reviews).distinctBy { it.scope to it.id }.sortedByDescending { it.shown }.takeLast(CancelClaimAttempt.MAX_ACTIVE * 2))
+            .putBoolean("cancel_review_pending", true)
+
+    fun cancelReviews(scope: CancelClaimScope?): List<CancelClaimReview> = synchronized(LOCK) { readCancelReviews().filter { it.scope == scope } }
+
+    fun requestCancelReview(review: CancelClaimReview) { synchronized(LOCK) { sp.edit().addCancelReviews(listOf(review)).commit() } }
+
+    fun markCancelReviewShown(shown: List<CancelClaimReview>) = synchronized(LOCK) {
+        val shownSet = shown.toSet()
+        sp.edit().putCancelReviews(readCancelReviews().map { if (it in shownSet) it.copy(shown = true) else it })
+            .remove("cancel_review_pending").commit()
+    }
+
+    fun expirePendingCancellation(ticket: PendingTicket): Boolean = synchronized(LOCK) {
+        val scope = ticket.cancelScope ?: return@synchronized false
+        val waiting = readPending()
+        val review = listOf(CancelClaimReview(scope, ticket.id, ticket.number))
+        val committed = sp.edit().putString("pending", encodePending(waiting - ticket)).addCancelReviews(review).commit()
+        if (!committed) sp.edit().putString("pending", encodePending(waiting)).addCancelReviews(review).commit()
+        committed
+    }
+
+    /** Loads or saves this exact attempt before the first request. A full ledger never evicts another attempt. */
+    fun stageCancelClaim(scope: CancelClaimScope, item: QueueItem, now: Long): CancelClaimAttempt? = synchronized(LOCK) {
+        val before = readCancelAttempts()
+        val attempt = CancelClaimAttempt.stage(before, scope, item, now) ?: return@synchronized null
+        if (attempt in before) return@synchronized attempt
+        if (!sp.edit().putCancelAttempts(before + attempt).commit()) {
+            sp.edit().putCancelAttempts(before).commit()
+            return@synchronized null
+        }
+        attempt
+    }
+
+    fun expireCancelClaims(now: Long) = synchronized(LOCK) {
+        val before = readCancelAttempts()
+        val fresh = before.filter { it.fresh(now) }
+        val expired = before.filterNot { it.fresh(now) }.map { it.review() }
+        if (expired.isNotEmpty() && !sp.edit().putCancelAttempts(fresh).addCancelReviews(expired).commit()) {
+            sp.edit().putCancelAttempts(before).addCancelReviews(expired).commit()
+        }
+    }
+
+    /** One disk transaction: move this exact receipt to pending+seen (or seen+review), then discard its attempt. */
+    fun finishCancelClaim(attempt: CancelClaimAttempt, print: Boolean, review: Boolean, now: Long): CancelClaimResolution = synchronized(LOCK) {
+        val before = readCancelAttempts()
+        val oldPending = readPending()
+        val oldSeen = seen
+        val oldReview = cancelReviewPending
+        val oldReferences = readCancelReviews()
+        val next = CancelClaimAttempt.handoff(before, attempt, oldPending, oldSeen, print, review, now)
+            ?: return@synchronized CancelClaimResolution.HANDLED
+        val editor = sp.edit().putCancelAttempts(next.remaining).putString("pending", encodePending(next.pending))
+            .putString("seen", next.seen.joinToString("\n"))
+        if (next.review) editor.addCancelReviews(listOf(attempt.review()))
+        val committed = editor.commit()
+        if (!committed) {
+            // A failed SharedPreferences commit can still change the in-process copy. Keep the printer from seeing it.
+            sp.edit().putCancelAttempts(before).putString("pending", encodePending(oldPending))
+                .putString("seen", oldSeen.joinToString("\n")).putCancelReviews(oldReferences).putBoolean("cancel_review_pending", oldReview).commit()
+            return@synchronized CancelClaimResolution.RETRY
+        }
+        if (next.announce) CancelClaimResolution.ANNOUNCE else CancelClaimResolution.HANDLED
     }
 
     private companion object {

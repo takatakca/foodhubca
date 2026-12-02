@@ -233,7 +233,7 @@ export async function buildPrintQueue(opts: QueueOptions): Promise<{ items: Prin
 // ------------------------------------------------------------------ the claim
 
 export type ClaimResult =
-  | { claimed: true; id: string }
+  | { claimed: true; id: string; recovered?: true }
   | { claimed: false; id?: string; reason: 'already_printed' | 'cancelled' | 'not_cancelled' | 'not_printed_here' | 'not_found' | 'other_kitchen' | 'not_for_kitchen' | 'conflict' };
 
 type Found = { source: 'platform'; order: StoredOrder } | { source: 'direct'; order: DirectOrder };
@@ -250,13 +250,66 @@ async function findOrder(orderId: string, source?: PrintSource | null): Promise<
   return null;
 }
 
+export interface CancelPrintAttempt {
+  id: string;
+  authority: string;
+  isCurrent: () => Promise<boolean>;
+}
+
+type TabletPrintClaim = {
+  at: string;
+  cancelAttempt?: { id: string; authority: string; location: string };
+};
+
+type ClaimArgs = {
+  orderId: string;
+  deviceId: string;
+  location: string;
+  by: string;
+  source?: PrintSource | null;
+  kind?: PrintKind | null;
+  now?: number;
+  cancelAttempt?: CancelPrintAttempt;
+};
+
+function cancelAttemptOf(opts: ClaimArgs, kind: PrintKind): TabletPrintClaim['cancelAttempt'] {
+  return kind === 'cancel' && opts.cancelAttempt
+    ? { id: opts.cancelAttempt.id, authority: opts.cancelAttempt.authority, location: opts.location }
+    : undefined;
+}
+
+async function cancellationClaimRefusal(opts: ClaimArgs, source: PrintSource, orderId: string, id: string): Promise<Extract<ClaimResult, { claimed: false }> | null> {
+  const current = await findOrder(orderId, source);
+  if (!current) return { claimed: false, reason: 'not_found' };
+  if (current.order.locationCode !== opts.location) return { claimed: false, reason: 'other_kitchen' };
+  if (current.order.status !== 'cancelled') return { claimed: false, id, reason: 'not_cancelled' };
+  if (!await getRepo().getKv(claimKey(opts.deviceId, 'order', source, orderId))) return { claimed: false, id, reason: 'not_printed_here' };
+  return await opts.cancelAttempt?.isCurrent() ? null : { claimed: false, reason: 'other_kitchen' };
+}
+
+async function previouslyClaimed(opts: ClaimArgs, kind: PrintKind, source: PrintSource, orderId: string, id: string): Promise<ClaimResult> {
+  const attempt = kind === 'cancel' ? opts.cancelAttempt : undefined;
+  if (attempt) {
+    const repo = getRepo();
+    const saved = await repo.getKv<TabletPrintClaim>(claimKey(opts.deviceId, 'cancel', source, orderId));
+    const age = (opts.now ?? Date.now()) - Date.parse(saved?.at ?? '');
+    const recorded = saved?.cancelAttempt;
+    if (age >= 0 && age <= MAX_SINCE_MS && recorded?.id === attempt.id && recorded.authority === attempt.authority && recorded.location === opts.location) {
+      const refusal = await cancellationClaimRefusal(opts, source, orderId, id);
+      if (refusal) return refusal;
+      return { claimed: true, id, recovered: true };
+    }
+  }
+  return { claimed: false, id, reason: 'already_printed' };
+}
+
 /**
  * Claims one ticket for one device, BEFORE it is printed: written once (atomic insert), then read back. Only a
  * { claimed: true } answer may print. A second call — the same device again, a retry after a lost answer — gets
- * { claimed: false, reason: 'already_printed' }; the queue then says printed: true for it, and the app prints a ticket
- * it claimed but never wrote down as handled (apps/kitchen-tablet QueueLogic.plan, step RECOVER).
+ * { claimed: false, reason: 'already_printed' }. Ordinary tickets can recover via the queue. A cancellation is
+ * hidden from the queue once claimed. Its originating installation can replay a matching confirmed attempt.
  */
-export async function claimTabletPrint(opts: { orderId: string; deviceId: string; location: string; by: string; source?: PrintSource | null; kind?: PrintKind | null; now?: number }): Promise<ClaimResult> {
+export async function claimTabletPrint(opts: ClaimArgs): Promise<ClaimResult> {
   const kind: PrintKind = opts.kind === 'cancel' ? 'cancel' : 'order';
   const found = await findOrder(opts.orderId, opts.source);
   if (!found) return { claimed: false, reason: 'not_found' };
@@ -275,15 +328,20 @@ export async function claimTabletPrint(opts: { orderId: string; deviceId: string
   const repo = getRepo();
   const key = claimKey(opts.deviceId, kind, source, order.id);
   const nonce = crypto.randomUUID();
-  const won = await repo.claimKv(key, { at: new Date(opts.now ?? Date.now()).toISOString(), deviceId: opts.deviceId, by: opts.by, nonce });
-  if (!won) return { claimed: false, id, reason: 'already_printed' };
+  const cancelAttempt = cancelAttemptOf(opts, kind);
+  if (cancelAttempt) {
+    const refusal = await cancellationClaimRefusal(opts, source, order.id, id);
+    if (refusal) return refusal;
+  }
+  const won = await repo.claimKv(key, { at: new Date(opts.now ?? Date.now()).toISOString(), deviceId: opts.deviceId, by: opts.by, nonce, ...(cancelAttempt ? { cancelAttempt } : {}) });
+  if (!won) return previouslyClaimed(opts, kind, source, order.id, id);
   // Read back: only the nonce we wrote may print (never twice, even if two calls raced through the insert).
   const back = await repo.getKv<{ nonce?: string }>(key);
   if (back?.nonce !== nonce) return { claimed: false, id, reason: 'conflict' };
   // Kitchen-wide mark (the first tablet wins; never read by the claim itself): a reinstalled app skips it on its first run.
   await repo.claimKv(kitchenPrintKey(kind, source, order.id), { at: new Date(opts.now ?? Date.now()).toISOString(), deviceId: opts.deviceId }).catch(() => false);
   if (source === 'platform') {
-    await repo.addEvent(order.id, kind === 'cancel' ? 'tablet_cancel_printed' : 'tablet_printed', { message: `${kind === 'cancel' ? 'Cancel ticket' : 'Ticket'} printed on the kitchen tablet app`, deviceId: opts.deviceId, by: opts.by }).catch(() => undefined);
+    await repo.addEvent(order.id, kind === 'cancel' ? 'tablet_cancel_printed' : 'tablet_printed', { message: `${kind === 'cancel' ? 'Cancel ticket' : 'Ticket'} claimed by the kitchen tablet app`, deviceId: opts.deviceId, by: opts.by }).catch(() => undefined);
   }
   return { claimed: true, id };
 }

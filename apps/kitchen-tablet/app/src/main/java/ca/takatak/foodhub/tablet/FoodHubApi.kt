@@ -9,13 +9,13 @@ import java.net.URLEncoder
 /**
  * Food Hub's print queue, with the WebView's own cookies (the staff session, or the enrolled tablet's device cookie):
  *   GET  /api/foodhub/kitchen/print-queue?since=&location=&device=&paper=&lang=
- *   POST /api/foodhub/kitchen/print-queue/<orderId>/printed  { deviceId, source, kind, location }
+ *   POST /api/foodhub/kitchen/print-queue/<orderId>/printed  { deviceId, source, kind, location, attemptId? }
  * Server side: lib/foodhub/kitchen/print-queue.ts.
  */
 class FoodHubApi(private val origin: String, private val cookie: () -> String?, private val userAgent: String) {
 
     data class Queue(val items: List<QueueItem>, val serverTime: String?, val location: String?)
-    data class Claim(val claimed: Boolean, val reason: String?)
+    data class Claim(val claimed: Boolean, val reason: String?, val recovered: Boolean = false)
 
     /** HTTP status (0 = no answer) and Food Hub's error text. 401 = signed out; 400 + needLocation = choose the kitchen. */
     class ApiError(val status: Int, message: String, val needLocation: Boolean = false) : IOException(message)
@@ -37,16 +37,27 @@ class FoodHubApi(private val origin: String, private val cookie: () -> String?, 
                 number = o.optString("number"), brandName = if (o.isNull("brandName")) null else o.optString("brandName"),
                 printed = if (o.isNull("printed")) null else o.optBoolean("printed"), ticket = o.optString("ticket"),
                 printedElsewhere = if (!o.has("printedElsewhere") || o.isNull("printedElsewhere")) null else o.optBoolean("printedElsewhere"),
+                at = (o.opt("at") as? String)?.takeIf { it.isNotBlank() },
             )
         }
-        return Queue(items, json.optString("serverTime").ifBlank { null }, json.optString("location").ifBlank { null })
+        return Queue(items, json.optString("serverTime").ifBlank { null }, (json.opt("location") as? String)?.takeIf { it.isNotBlank() })
     }
 
-    fun claim(item: QueueItem, deviceId: String, location: String): Claim {
+    fun claim(item: QueueItem, deviceId: String, location: String, attemptId: String? = null): Claim {
+        require(attemptId == null || item.kind == "cancel" && CancelClaimAttempt.validToken(attemptId))
         val body = JSONObject().put("deviceId", deviceId).put("source", item.source).put("kind", item.kind)
         if (location.isNotBlank()) body.put("location", location)
+        if (attemptId != null) body.put("attemptId", attemptId)
         val json = call("POST", "$origin/api/foodhub/kitchen/print-queue/${enc(item.orderId)}/printed", body.toString())
-        return Claim(json.optBoolean("claimed", false), json.optString("reason").ifBlank { null })
+        val claimed = json.opt("claimed")
+        val reason = (json.opt("reason") as? String)?.takeIf { it.isNotBlank() }
+        val recovered = json.has("recovered")
+        if (json.opt("ok") != true || claimed !is Boolean || json.opt("id") != item.id || (!claimed && reason == null) ||
+            (recovered && (json.opt("recovered") != true || !claimed || attemptId == null)) ||
+            (claimed && item.kind == "cancel" && !json.isNull("reason"))) {
+            throw ApiError(0, "Invalid print claim acknowledgement")
+        }
+        return Claim(claimed, reason, recovered)
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")

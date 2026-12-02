@@ -4,8 +4,8 @@ import { POST } from '../app/api/foodhub/kitchen/print-queue/[orderId]/printed/r
 import { sessionCookieFor } from '../lib/foodhub/auth';
 import { addDirectEvent, getDirectOrder, saveDirectOrder } from '../lib/foodhub/delivery/store';
 import type { DirectOrder } from '../lib/foodhub/delivery/types';
-import { enrollDevice } from '../lib/foodhub/identity/devices';
-import { buildPrintQueue, claimTabletPrint, directKitchenAt, kitchenPrintKey, parseSince } from '../lib/foodhub/kitchen/print-queue';
+import { enrollDevice, revokeDevice } from '../lib/foodhub/identity/devices';
+import { buildPrintQueue, claimKey, claimTabletPrint, directKitchenAt, kitchenPrintKey, parseSince } from '../lib/foodhub/kitchen/print-queue';
 import { getRepo } from '../lib/foodhub/repo';
 import type { NormalizedOrder, StoredOrder } from '../lib/foodhub/types';
 
@@ -256,5 +256,102 @@ describe('kitchen print queue: never twice, cancelled never printed', () => {
     expect(await claimTabletPrint({ orderId: c.id, deviceId: DEVICE, location: 'NDG', by: 't' })).toMatchObject({ claimed: false, reason: 'cancelled' });
     const held = await addDirect({ status: 'awaiting_payment' });
     expect(await claimTabletPrint({ orderId: held.id, deviceId: DEVICE, location: 'NDG', by: 't' })).toMatchObject({ claimed: false, reason: 'not_for_kitchen' });
+  });
+});
+
+describe('opt-in cancellation claim acknowledgement', () => {
+  beforeEach(fresh);
+  const attemptId = '37a849fb-2fe3-4b4a-bbc2-d0c82cf95927';
+  const actor = { username: 'owner', name: 'Owner', source: 'dashboard' as const };
+  const body = { deviceId: DEVICE, source: 'platform', kind: 'cancel', location: 'NDG', attemptId };
+
+  it('replays an enrolled installation’s confirmed cancellation without re-exposing it on the queue or logging again', async () => {
+    const o = await addOrder();
+    const { cookie } = await enrollDevice({ name: 'Fixture tablet', locationCode: 'NDG' }, actor);
+    const signed = cookie.split(';')[0];
+    const other = (await enrollDevice({ name: 'Other fixture', locationCode: 'NDG' }, actor)).cookie.split(';')[0];
+    expect((await claim(o.id, { ...body, kind: 'order', attemptId: undefined }, signed)).status).toBe(200);
+    await getRepo().updateOrder(o.id, { status: 'cancelled' });
+    const id = `platform:${o.id}:cancel`;
+    expect((await (await get(`?device=${DEVICE}`, signed)).json()).items.map((item: { id: string }) => item.id)).toContain(id);
+    expect(await (await claim(o.id, body, signed)).json()).toEqual({ ok: true, claimed: true, id });
+    expect((await (await get(`?device=${DEVICE}`, signed)).json()).items).toEqual([]);
+    expect(await (await claim(o.id, body, signed)).json()).toEqual({ ok: true, claimed: true, id, recovered: true });
+
+    const refused = { ok: true, claimed: false, id, reason: 'already_printed' };
+    expect(await (await claim(o.id, { ...body, attemptId: 'fbcabb07-9dbe-4cef-be1e-6460a0419865' }, signed)).json()).toEqual(refused);
+    expect(await (await claim(o.id, { ...body, attemptId: undefined }, signed)).json()).toEqual(refused);
+    expect(await (await claim(o.id, body, other)).json()).toEqual(refused);
+    expect(await (await claim(o.id, body, `${await ownerCookie()}; ${other}`)).json()).toEqual(refused);
+    expect(await (await claim(o.id, body, await ownerCookie())).json()).toEqual(refused);
+    expect((await claim(o.id, { ...body, location: 'VERDUN' }, signed)).status).toBe(403);
+    expect((await claim(o.id, { ...body, source: 'direct' }, signed)).status).toBe(404);
+    const audit = (await getRepo().listEvents(o.id)).filter((e) => e.type === 'tablet_cancel_printed');
+    expect(audit).toHaveLength(1);
+    expect(audit[0].detail.message).toBe('Cancel ticket claimed by the kitchen tablet app');
+  });
+
+  it('continues allowing staff-only sessions, scopes a recovery to the originating staff account, and rechecks order state', async () => {
+    const o = await addDirect();
+    for (const username of ['cook1', 'cook2']) await getRepo().saveUser({ username, name: 'Cook', role: 'operator', locations: ['NDG'], active: true, passwordHash: null });
+    const cook1 = (await sessionCookieFor((await getRepo().getUser('cook1'))!, 'otp')).split(';')[0];
+    const cook2 = (await sessionCookieFor((await getRepo().getUser('cook2'))!, 'otp')).split(';')[0];
+    const direct = { ...body, source: 'direct' };
+    expect((await claim(o.id, { ...direct, kind: 'order', attemptId: undefined }, cook1)).status).toBe(200);
+    await saveDirectOrder({ ...o, status: 'cancelled' });
+    const id = `direct:${o.id}:cancel`;
+    expect(await (await claim(o.id, direct, cook1)).json()).toEqual({ ok: true, claimed: true, id });
+    expect(await (await claim(o.id, direct, cook2)).json()).toEqual({ ok: true, claimed: false, id, reason: 'already_printed' });
+    expect(await (await claim(o.id, direct, cook1)).json()).toEqual({ ok: true, claimed: true, id, recovered: true });
+    await saveDirectOrder({ ...o, status: 'in_kitchen' });
+    expect(await (await claim(o.id, direct, cook1)).json()).toEqual({ ok: true, claimed: false, id, reason: 'not_cancelled' });
+    await saveDirectOrder({ ...o, status: 'cancelled', locationCode: 'VERDUN' });
+    expect((await claim(o.id, direct, cook1)).status).toBe(404);
+  });
+
+  it('uses only the final marker and bounds recovery without making old acknowledgements replayable', async () => {
+    const o = await addOrder();
+    const signed = await ownerCookie();
+    const repo = getRepo();
+    const id = `platform:${o.id}:cancel`;
+    const key = claimKey(DEVICE, 'cancel', 'platform', o.id);
+    const malformed = await claim(o.id, { ...body, attemptId: 'ordinary text' }, signed);
+    expect(malformed.status).toBe(400);
+    expect(await repo.getKv(key)).toBeNull();
+
+    expect((await claim(o.id, { ...body, kind: 'order', attemptId: undefined }, signed)).status).toBe(200);
+    await repo.updateOrder(o.id, { status: 'cancelled' });
+    // #287 stores preliminary reservations under a different key. Even the same token there cannot replay an ACK.
+    await repo.setKv(`tablet_print_pending:${DEVICE}:cancel:platform:${o.id}`, {
+      at: ago(0), nonce: 'fixture-provisional', cancelAttempt: { id: attemptId, authority: 'staff:owner', location: 'NDG' },
+    });
+    expect(await (await claim(o.id, body, signed)).json()).toEqual({ ok: true, claimed: true, id });
+    const saved = await repo.getKv<Record<string, unknown>>(key);
+    expect(saved?.cancelAttempt).toEqual({ id: attemptId, authority: 'staff:owner', location: 'NDG' });
+    await repo.setKv(key, { ...saved, at: ago(24 * 60 + 1) });
+    const already = { ok: true, claimed: false, id, reason: 'already_printed' };
+    expect(await (await claim(o.id, body, signed)).json()).toEqual(already);
+
+    await repo.setKv(key, { at: ago(0), deviceId: DEVICE, by: 'Owner', nonce: 'legacy' });
+    expect(await (await claim(o.id, body, signed)).json()).toEqual(already);
+  });
+
+  it('does not recover via staff login after the original enrollment was revoked', async () => {
+    const o = await addOrder();
+    const { cookie, device } = await enrollDevice({ name: 'Fixture tablet', locationCode: 'NDG' }, actor);
+    const signed = cookie.split(';')[0];
+    expect((await claim(o.id, { ...body, kind: 'order', attemptId: undefined }, signed)).status).toBe(200);
+    await getRepo().updateOrder(o.id, { status: 'cancelled' });
+    const id = `platform:${o.id}:cancel`;
+    const stale = await enrollDevice({ name: 'Revoked fixture', locationCode: 'NDG' }, actor);
+    await revokeDevice(stale.device.id, actor);
+    expect((await claim(o.id, body, `${await ownerCookie()}; ${stale.cookie.split(';')[0]}`)).status).toBe(403);
+    expect(await getRepo().getKv(claimKey(DEVICE, 'cancel', 'platform', o.id))).toBeNull();
+    expect((await getRepo().listEvents(o.id)).filter((e) => e.type === 'tablet_cancel_printed')).toHaveLength(0);
+    expect(await (await claim(o.id, body, signed)).json()).toEqual({ ok: true, claimed: true, id });
+    await revokeDevice(device.id, actor);
+    expect((await claim(o.id, body, signed)).status).toBe(401);
+    expect((await claim(o.id, body, `${await ownerCookie()}; ${signed}`)).status).toBe(403);
+    expect(await (await claim(o.id, body, await ownerCookie())).json()).toEqual({ ok: true, claimed: false, id, reason: 'already_printed' });
   });
 });

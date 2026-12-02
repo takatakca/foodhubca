@@ -1,3 +1,9 @@
+## 2 décembre 2026 — Relevé portable du relais Windows
+
+Le localisateur de #306 conserve la plateforme d’installation même dans un ancien relevé. La plateforme observée et son heure restent inconnues avec cet exporteur. Le ZIP restitue le relevé complet d’un exporteur capable d’identifier le portail ouvert, y compris après un changement de plateforme. La confirmation du compte marchand et du ticket de cuisine se fait sur le poste du restaurant. [Guide du poste Windows](EXISTING_PC_RELAY.md)
+
+— signé : Codex @ cloud · 2026-12-02
+
 ## 2026-12-01 — Cuisine proposée dans la découverte et la connexion Uber (#309)
 
 La découverte et la connexion conservent la rue, le complément, la ville, la province, le code postal et le pays fournis par Uber. La marque se rapproche du catalogue actif séparément de la cuisine. Une adresse doit correspondre à une seule cuisine active pour préremplir cette cuisine et sa caisse Clover. Une adresse absente, contradictoire ou non rapprochée laisse la destination vide. Les résultats limités à un gérant suivent la même règle de périmètre que les fiches historiques ; les caisses proposées restent dans ses cuisines.

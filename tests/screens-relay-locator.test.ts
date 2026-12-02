@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { chromium } from 'playwright';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -202,24 +204,30 @@ describe.skipIf(process.env.FOODHUB_TEST_WINDOWS_LOCATOR !== '1')('Portable Wind
 
 const reportFiles = ['Check-Screens.cmd', 'Check-Screens.ps1', 'Find-Screens.ps1', 'Screens-Common.ps1', 'Status-Screens.ps1'];
 
-function installSnapshotFixture(folder: string, platform: string) {
+function installSnapshotFixture(folder: string, platform: string, port = 65431) {
   const id = 'fixture-screen';
   const screen = path.join(folder, id);
   mkdirSync(screen, { recursive: true });
   const kitDir = process.platform === 'win32' ? folder : 'C:\\FoodHub';
-  writeFileSync(path.join(folder, 'kit.json'), JSON.stringify({ ids: [id], kitDir, agentDir: kitDir, portBase: 65431 }));
+  writeFileSync(path.join(folder, 'kit.json'), JSON.stringify({ ids: [id], kitDir, agentDir: kitDir, portBase: port }));
   writeFileSync(path.join(screen, 'screen.json'), JSON.stringify({ id, mode: 'web', platform, profileDir: path.join(screen, 'profile'),
-    port: 65431, cdpUrl: 'http://127.0.0.1:65431', title: localOnly }));
+    port, cdpUrl: `http://127.0.0.1:${port}`, title: localOnly }));
   writeFileSync(path.join(folder, '.env'), localOnly);
   writeFileSync(path.join(screen, 'agent.log'), localOnly);
 }
 
-function capture(folder: string, options: { first?: boolean; second?: boolean; incomplete?: boolean; choice?: string; failCim?: boolean } = {}) {
+function capture(folder: string, options: { first?: boolean; second?: boolean; incomplete?: boolean; choice?: string; failCim?: boolean; statusJson?: string } = {}) {
   const extracted = path.join(folder, 'Extracted kit');
   const first = path.join(folder, 'First relay');
   const second = path.join(folder, 'FoodHubScreens');
   mkdirSync(extracted);
   for (const file of reportFiles) copyFileSync(path.join(kit, file), path.join(extracted, file));
+  if (options.statusJson !== undefined) {
+    writeFileSync(path.join(extracted, 'Status-Screens.ps1'), `param($Root, [switch]$EvidenceJson)
+Write-Output ${quote(options.statusJson)}
+exit 0
+`);
+  }
   // Redirect the Startup folder on the disposable fixture as in the locator-only tests above.
   appendFileSync(path.join(extracted, 'Screens-Common.ps1'), `\nfunction Get-StartupCmdPath { return ${quote(path.join(folder, 'Fixture Startup.cmd'))} }\n`);
   if (options.first) installSnapshotFixture(first, 'uber');
@@ -240,14 +248,14 @@ function capture(folder: string, options: { first?: boolean; second?: boolean; i
   const output = result.stdout + result.stderr;
   expect(output).not.toContain(localOnly);
   const files = readdirSync(extracted).filter(file => !reportFiles.includes(file));
-  const records = files.map(file => {
+  const texts = files.map(file => {
     expect(file).toMatch(/^FoodHub-Screen-Evidence-\d{8}-\d{6}-\d{3}\.json$/);
     const text = readFileSync(path.join(extracted, file), 'utf8');
     expect(text).not.toContain(localOnly);
     expect(text).not.toContain(folder);
-    return JSON.parse(text);
+    return text;
   });
-  return { status: result.status, output, records };
+  return { status: result.status, output, records: texts.map(text => JSON.parse(text)), texts };
 }
 
 describe.skipIf(!available && process.platform !== 'win32')('Local process snapshot in the portable kit', () => {
@@ -259,8 +267,35 @@ describe.skipIf(!available && process.platform !== 'win32')('Local process snaps
     const result = capture(folder, options);
     expect(result.status, result.output).toBe(0);
     expect(result.output.includes('fixture-explicit-selection')).toBe(options.prompt);
-    expect(result.records).toEqual([{ capturedAt: expect.any(String), screens: [{ id: 'fixture-screen', platform: options.platform,
-      browserRunning: false, agentRunning: false, portOpen: expect.any(Boolean) }] }]);
+    expect(result.records).toEqual([{ capturedAt: expect.any(String), screens: [{ id: 'fixture-screen', installedPlatform: options.platform,
+      observedPlatform: null, observedAt: null, browserRunning: false, agentRunning: false, portOpen: expect.any(Boolean) }] }]);
+  }), 30_000);
+
+  it('retains the exact portal-aware report including the observation time after reassignment', () => isolate(folder => {
+    const statusJson = JSON.stringify({ capturedAt: '2026-01-10T08:00:05.1234567Z',
+      screens: [{ id: 'fixture-screen', installedPlatform: 'doordash', observedPlatform: 'ubereats',
+        observedAt: '2026-01-10T08:00:04.0123456Z', browserRunning: true, agentRunning: true, portOpen: true }] });
+    const result = capture(folder, { first: true, statusJson });
+    expect(result.status, result.output).toBe(0);
+    expect(result.texts).toEqual([statusJson]);
+  }), 30_000);
+
+  it('keeps a running screen from a legacy exporter unobserved', () => isolate(folder => {
+    const capturedAt = '2026-01-10T08:00:05.1234567Z';
+    const processes = { browserRunning: true, agentRunning: true, portOpen: true };
+    const statusJson = JSON.stringify({ capturedAt, screens: [{ id: 'fixture-screen', platform: 'uber', ...processes }] });
+    const result = capture(folder, { first: true, statusJson });
+    expect(result.status, result.output).toBe(0);
+    expect(result.records).toEqual([{ capturedAt, screens: [{ id: 'fixture-screen', installedPlatform: 'uber',
+      observedPlatform: null, observedAt: null, ...processes }] }]);
+  }), 30_000);
+
+  it('refuses a report that combines the ambiguous platform alias with portal evidence', () => isolate(folder => {
+    const statusJson = JSON.stringify({ capturedAt: '2026-01-10T08:00:05Z', screens: [{ id: 'fixture-screen',
+      platform: 'doordash', installedPlatform: 'doordash', observedPlatform: 'ubereats', observedAt: '2026-01-10T08:00:04Z' }] });
+    const result = capture(folder, { first: true, statusJson });
+    expect(result.status).toBe(1);
+    expect(result.records).toEqual([]);
   }), 30_000);
 
   it.each([
@@ -295,10 +330,68 @@ describe.skipIf(process.env.FOODHUB_TEST_WINDOWS_LOCATOR !== '1')('Portable Wind
     const files = readdirSync(extracted).filter(file => file.endsWith('.json'));
     expect(files).toHaveLength(1);
     const contents = readFileSync(path.join(extracted, files[0]), 'utf8');
-    expect(JSON.parse(contents).screens[0].platform).toBe('doordash');
+    expect(JSON.parse(contents).screens).toEqual([{ id: 'fixture-screen', installedPlatform: 'doordash',
+      observedPlatform: null, observedAt: null, browserRunning: false, agentRunning: false, portOpen: expect.any(Boolean) }]);
     expect(contents).not.toContain(localOnly);
     expect(run('Restricted').status).toBeGreaterThan(0);
     expect(readdirSync(extracted).filter(file => file.endsWith('.json'))).toEqual(files);
     expect(readFileSync(path.join(extracted, files[0]), 'utf8')).toBe(contents);
   }), 65_000);
+});
+
+describe.skipIf(process.env.FOODHUB_TEST_WINDOWS_LOCATOR !== '1')('Portable snapshot with a native Chrome profile', () => {
+  it('keeps the DoorDash installation distinct from the Uber portal open in the running slot', async () => {
+    const folder = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'fh-relay-portal-'));
+    const root = path.join(folder, 'Installed relay');
+    const extracted = path.join(folder, 'Extracted kit');
+    const allocation = createServer();
+    let context;
+    try {
+      await new Promise<void>((resolve, reject) => allocation.once('error', reject).listen(0, '127.0.0.1', resolve));
+      const address = allocation.address();
+      if (!address || typeof address === 'string') throw new Error('Missing local fixture port');
+      const port = address.port;
+      await new Promise<void>(resolve => allocation.close(() => resolve()));
+      installSnapshotFixture(root, 'doordash', port);
+      mkdirSync(extracted);
+      for (const file of reportFiles) copyFileSync(path.join(kit, file), path.join(extracted, file));
+      appendFileSync(path.join(extracted, 'Screens-Common.ps1'), [
+        '', 'function Get-ScheduledTask {}', `function Get-StartupCmdPath { return ${quote(path.join(folder, 'Fixture Startup.cmd'))} }`, '',
+      ].join('\n'));
+
+      context = await chromium.launchPersistentContext(path.join(root, 'fixture-screen', 'profile'), {
+        channel: 'chrome', headless: true, args: [`--remote-debugging-port=${port}`, '--host-resolver-rules=MAP * ~NOTFOUND'],
+      });
+      await context.route('**/*', route => route.fulfill({ contentType: 'text/html', body: `<title>${localOnly}</title>` }));
+      await context.pages()[0].goto(`https://merchants.ubereats.com/orders?fixture=${localOnly}`);
+
+      const invoke = (script: string, ...args: string[]) => spawnSync(ps, ['-NoProfile', '-NonInteractive',
+        '-ExecutionPolicy', 'Bypass', '-File', path.join(extracted, script), ...args], {
+        encoding: 'utf8', timeout: 30_000, env: { ...process.env, LOCALAPPDATA: folder, FOODHUB_SCREENS_ROOT: root },
+      });
+      const status = invoke('Status-Screens.ps1', '-EvidenceJson', '-Root', root);
+      expect(status.status, status.stdout + status.stderr).toBe(0);
+      const source = JSON.parse(status.stdout).screens[0];
+      expect(source).toMatchObject({ browserRunning: true, portOpen: true });
+      const portalAware = Object.hasOwn(source, 'installedPlatform');
+      if (portalAware) expect(source).toMatchObject({ installedPlatform: 'doordash', observedPlatform: 'ubereats' });
+      else expect(source.platform).toBe('doordash');
+
+      const launcher = invoke('Check-Screens.ps1');
+      expect(launcher.status, launcher.stdout + launcher.stderr).toBe(0);
+      const files = readdirSync(extracted).filter(file => /^FoodHub-Screen-Evidence-.*\.json$/.test(file));
+      expect(files).toHaveLength(1);
+      const contents = readFileSync(path.join(extracted, files[0]), 'utf8');
+      for (const privateValue of [localOnly, folder, '.com', '127.0.0.1']) expect(contents).not.toContain(privateValue);
+      const report = JSON.parse(contents);
+      expect(report.screens).toEqual([{ id: 'fixture-screen', installedPlatform: 'doordash',
+        observedPlatform: portalAware ? 'ubereats' : null, observedAt: portalAware ? expect.any(String) : null,
+        browserRunning: true, agentRunning: false, portOpen: true }]);
+      if (portalAware) expect(Date.parse(report.screens[0].observedAt)).toBeLessThanOrEqual(Date.parse(report.capturedAt));
+    } finally {
+      if (allocation.listening) await new Promise<void>(resolve => allocation.close(() => resolve()));
+      await context?.close();
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

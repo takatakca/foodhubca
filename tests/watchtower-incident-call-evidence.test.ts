@@ -265,7 +265,7 @@ describe('private comparison of the first screen call destination', () => {
   const shared = '+14165550124';
   const kitchen = '+15145550124'; // Same visible mask as the shared line.
   const location = 'FIXTURE_KITCHEN';
-  const query = `/call-status?id=${oldReceiptId}&incidentId=${incidentId}&compareDestination=1`;
+  const query = `/call-status?receiptId=${oldReceiptId}&incidentId=${incidentId}&compareDestination=1`;
   const compare = (headers?: HeadersInit) => getCallStatus(request(query, headers), undefined);
   const receipt = (patch: Partial<OutboxEntry> = {}) => callReceipt(oldReceiptId, incidentId, { to: '+1••••••0124', ...patch });
   const providerCall = (to?: unknown, patch: Record<string, unknown> = {}) => Response.json({
@@ -335,8 +335,24 @@ describe('private comparison of the first screen call destination', () => {
     for (const [headers, code] of [[{}, 401], [basic('scoped'), 403], [basic('manager'), 403], [{ cookie }, 403]] as const) {
       expect((await compare(headers)).status).toBe(code);
     }
-    expect((await getCallStatus(request(`/call-status?id=${oldReceiptId}&compareDestination=1`), undefined)).status).toBe(400);
+    expect((await getCallStatus(request(`/call-status?receiptId=${oldReceiptId}&compareDestination=1`), undefined)).status).toBe(400);
     expect((await getCallStatus(request(query.replace(incidentId, otherIncidentId)), undefined)).status).toBe(404);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps comparison requests and the older status route from accepting one another’s identifiers', async () => {
+    const repo = getRepo();
+    const read = vi.spyOn(repo, 'getDoc');
+    const insert = vi.spyOn(repo, 'insertDocIfNew');
+    for (const path of [
+      query.replace('&compareDestination=1', ''),
+      query.replace('receiptId=', 'id='),
+      query + `&id=${oldReceiptId}`,
+    ]) {
+      expect((await getCallStatus(request(path), undefined)).status).toBe(400);
+    }
+    expect(read).not.toHaveBeenCalled();
+    expect(insert).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

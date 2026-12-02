@@ -9,12 +9,14 @@ export const dynamic = 'force-dynamic';
 const lookup = withPerm('admin', async (req, _ctx, actor) => {
   if (actor.locations.length || actor.deviceId) return fail('This check requires account-wide access.', 403);
   const { searchParams } = new URL(req.url);
-  const id = searchParams.get('id');
+  // A server from before destination comparisons rejects a request without the status lookup's id.
+  const compare = searchParams.get('compareDestination') === '1';
+  if (compare && searchParams.has('id')) return fail('Destination comparison requires a receipt ID.');
+  const id = searchParams.get(compare ? 'receiptId' : 'id');
   if (!id || !CALL_HISTORY_ID.test(id)) return fail('A valid message ID is required.');
 
   const incidentId = searchParams.get('incidentId');
   if (incidentId !== null && !CALL_HISTORY_ID.test(incidentId)) return fail('A valid incident ID is required.');
-  const compare = searchParams.get('compareDestination') === '1';
   if (compare && !incidentId) return fail('An incident ID is required to compare the destination.');
   const result = compare && incidentId
     ? await compareWatchtowerCallDestination(id, incidentId)

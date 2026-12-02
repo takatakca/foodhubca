@@ -327,7 +327,7 @@ function CallDestinationCheck({ id, incidentId }: { id: string; incidentId: stri
     setBusy(true);
     setCheck(null);
     try {
-      const query = new URLSearchParams({ id, incidentId, compareDestination: '1' });
+      const query = new URLSearchParams({ receiptId: id, incidentId, compareDestination: '1' });
       const { destination } = await api<{ destination?: WatchtowerDestinationCheck }>(`/api/foodhub/messages/call-status?${query}`);
       if (destination && Number.isFinite(Date.parse(destination.checkedAt))
         && (destination.result === 'unavailable' || ((destination.result === 'matches' || destination.result === 'differs')

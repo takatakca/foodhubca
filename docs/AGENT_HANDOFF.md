@@ -1,3 +1,23 @@
+## 2 décembre 2026 — Garde tablette et demande manuelle Skip dans la même cuisine
+
+La recette réunit #293 et #301 avec le tableau de bord de #292 et le suivi des signaux de #303. Dans un essai isolé sur PostgreSQL 17 et PostgREST, deux magasins fictifs ont été mis en pause. Une réécriture de l’inscription de la tablette les a laissés en pause jusqu’au premier signal comportant sa télémétrie. À la reprise, un magasin a accepté la réouverture. Le second a d’abord refusé puis a reçu une seule nouvelle demande après le délai prévu.
+
+Les simulations Skip couvrent aussi une demande manuelle qui arrive pendant la préparation d’une pause, sa prolongation ou sa réouverture. La garde respecte l’intention enregistrée sur la liaison concernée. L’écran conserve le statut marchand observé à côté de la demande en attente. Avant de rétablir un ancien moteur, rapprocher les demandes en attente et suivre les consignes de repli de #293 et #301 ci-dessous. Les contrôles de la tablette physique et de la ligne partagée restent suivis dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-12-02
+
+## 2026-12-02 — Réouverture des magasins après une panne de tablette (#293)
+
+Quand la tablette revient, que la garde est désactivée ou que la dernière tablette est révoquée, Food Hub suit chaque demande de réouverture. Un refus certain permet un nouvel essai pour le magasin concerné. Une réponse en attente, une réponse HTTP 202 ou la perte de la réponse demande de vérifier la fiche chez le fournisseur. Les modifications manuelles et les changements de cuisine ou de fiche gardent priorité. L’historique et le panneau Garde distinguent les opérations abouties, en attente et à vérifier.
+
+**Vérification en environnement isolé.** Avec PostgreSQL et PostgREST, deux magasins fictifs ont été mis en pause. Au retour de la tablette, l’un a rouvert et l’autre a refusé. Seul ce dernier a reçu une nouvelle demande après cinq minutes. Les essais Chromium FR/EN ont également suivi une deuxième panne pendant une reprise, les incertitudes affichées et les réglages en cours d’édition. La CI inclut le cas PostgreSQL.
+
+**Déploiement et retour arrière.** La branche utilise le schéma existant. Les réservations sont conservées dans le magasin clé-valeur. Sur la même base de test, après un accusé 202, le minuteur de la révision publique `5d2ff67f` a envoyé une deuxième demande à l’échéance. Cette révision peut aussi rouvrir des magasins pendant une panne de lecture des réglages. Avant de rétablir l’ancien moteur, le propriétaire doit arrêter les instances qui exécutent la garde et son minuteur, vérifier auprès des plateformes les demandes en attente et rapprocher le résultat avec les pauses conservées. Le redémarrage suppose un seul ordonnanceur et des demandes réconciliées. Désactiver la garde dans la console déclenche la reprise de ses pauses. Si le processus s’arrête entre un accusé incertain et la mise à jour du suivi de cuisine, un nouvel épisode peut masquer la bannière. Vérifier aussi le registre des demandes pour le magasin concerné.
+
+La revue et la mise en production appartiennent au propriétaire. Une pause créée par une ancienne version ne portait aucun jeton. Une intervention ancienne qui a réécrit exactement le même motif, la même échéance et la même affectation peut rester indiscernable de la pause initiale. Le suivi du véritable parcours commande, tablette et appel se poursuit dans la [checklist marchande](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7339793317).
+
+— signé Codex @ cloud · 2026-12-02
+
 ## 2026-12-02 — Annulation Skip et avis de relève arrivés avant la commande (#310)
 
 Les routes JET d’annulation et de relève enregistrent l’avis signé avant de répondre. Un échec de persistance renvoie HTTP 503 et demande un nouvel essai. La réception ordinaire, la reprise et les décisions d’acceptation tiennent compte des avis déjà conservés, même si le processus chargé de les traiter s’est arrêté. Un avis de relève fournit une preuve de routage pour sa commande et son magasin. Une annulation empêche la mise en préparation. Si Clover a déjà répondu, la référence de la caisse d’origine reste au dossier. Après remise ou livraison, l’historique de l’annulation demande de rapprocher le billet, la preuve de remise et le versement avant une action sur la caisse.

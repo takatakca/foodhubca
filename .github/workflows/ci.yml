@@ -139,6 +139,10 @@ jobs:
         run: |
           test -n "$FOODHUB_CRASH_POSTGREST_URL"
           npm test -- tests/recon-case-document-concurrency.test.mjs
+      - name: Tablet guard on PostgreSQL and PostgREST
+        env:
+          FOODHUB_GUARD_POSTGRES_E2E: '1'
+        run: npx vitest run tests/tablet-guard-postgres.test.mjs
       - name: Crash replay check (npm run verify:crash)
         run: npm run verify:crash
       - name: PostgREST log

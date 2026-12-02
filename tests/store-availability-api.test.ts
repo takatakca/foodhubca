@@ -99,6 +99,29 @@ describe('busy schedule API', () => {
 describe('guard API', () => {
   const put = (who: string, locationCode: string, config: unknown) => guardPut(req('/x', who, { method: 'PUT', json: { locationCode, config } }), {});
 
+  it('exposes reopen counts only for the viewer’s kitchen and keeps provider request identities private', async () => {
+    const now = Date.now();
+    const episode = {
+      storeIds: [], pausedAt: new Date(now).toISOString(), extendedAt: new Date(now).toISOString(), untilMs: now + 900_000,
+      unconfirmed: 2, guardPauses: { storeA: { identity: 'private-routing-fixture', version: 'pause-fixture' } },
+      resume: { retryIds: ['storeA'], heldIds: ['storeB', 'storeC'], attempts: 1, nextAt: now + 300_000 },
+    };
+    await getRepo().setKv(GUARD_STATE_KEY, { NDG_MAIN: episode, HOCHELAGA: episode });
+    const response = await guardGet(req('/x', OPERATOR), {});
+    expect(response.status).toBe(200);
+    const { state } = await response.json();
+    expect(Object.keys(state)).toEqual(['NDG_MAIN']);
+    expect(state.NDG_MAIN.resume).toEqual({ retryCount: 1, heldCount: 2, nextAt: episode.resume.nextAt });
+    expect(state.NDG_MAIN.unconfirmed).toBe(2);
+    expect(state.NDG_MAIN).not.toHaveProperty('guardPauses');
+    await getRepo().setKv(GUARD_STATE_KEY, {
+      NDG_MAIN: { ...episode, resume: undefined, holds: { storeB: { action: 'resume' }, storeC: { action: 'pause' } } },
+    });
+    const relapse = await (await guardGet(req('/x', OPERATOR), {})).json();
+    expect(relapse.state.NDG_MAIN.heldReopenCount).toBe(1);
+    expect(relapse.state.NDG_MAIN).not.toHaveProperty('holds');
+  });
+
   it('OFF by default; stores:map needed; scope; validation', async () => {
     const g = await (await guardGet(req('/x', OPERATOR), {})).json();
     expect(g.guard).toEqual({ NDG_MAIN: { enabled: false, graceMin: 5, pauseMin: 30, channels: ['uber_eats', 'doordash', 'skip', 'tgtg'] } });
@@ -228,6 +251,30 @@ describe('status history', () => {
     expect(cells('\r=1+1')).toContain("'\r=1+1");
     expect(cells('-5 min')).toContain("'-5 min");
     expect(cells('Kitchen too busy')).toContain(',Kitchen too busy,');
+  });
+  it('serves the same guard outcomes in scoped JSON and CSV, including historical queued receipts', async () => {
+    const base = { actor: 'Garde tablette', source: 'automation' as const, kind: 'store_status' as const, action: 'resume',
+      storeId: 'fixture-listing', locationCode: 'NDG_MAIN', channel: 'skip' as const };
+    const receipts = [
+      { summary: 'historical queued', status: 'queued', detail: { result: { status: 'queued' } }, expected: 'pending' },
+      { summary: 'accepted for processing', status: 'success', detail: { guardResume: 'held', result: { status: 'done', httpStatus: 202 } }, expected: 'pending' },
+      { summary: 'ambiguous response', status: 'failed', detail: { guardResume: 'held', result: { status: 'error' } }, expected: 'unconfirmed' },
+      { summary: 'rejected by provider', status: 'failed', detail: { guardResume: 'held', guardRefused: true, result: { status: 'error' } }, expected: 'failed' },
+      { summary: 'listing changed', status: 'success', detail: { guardResume: 'released', result: { status: 'done' } }, expected: 'superseded' },
+      { summary: 'operation skipped', status: 'info', detail: { result: { status: 'skipped' } }, expected: 'skipped' },
+      { summary: 'completed', status: 'success', detail: { guardResume: 'resumed', result: { status: 'done' } }, expected: 'ok' },
+    ] as const;
+    for (const { summary, status, detail } of receipts) await logActivity({ ...base, summary, status, detail });
+    await logActivity({ ...base, locationCode: 'HOCHELAGA', summary: 'other kitchen', status: 'queued' });
+    const path = '/api/foodhub/store-availability/history';
+    const json = await (await historyGet(req(path, OPERATOR), {})).json();
+    const csv = await (await historyGet(req(path + '?format=csv', OPERATOR), {})).text();
+    expect(json.rows).toHaveLength(receipts.length);
+    for (const { summary, expected } of receipts) {
+      expect(json.rows).toContainEqual(expect.objectContaining({ summary, result: expected }));
+      expect(csv.split('\r\n').some((line) => line.endsWith(`,${expected},${summary}`))).toBe(true);
+    }
+    expect(csv).not.toContain('other kitchen');
   });
   it('says when the period has more lines than one read (truncated)', async () => {
     await seed();

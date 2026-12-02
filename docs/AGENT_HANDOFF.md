@@ -1,3 +1,11 @@
+## 2 décembre 2026 — Archives DoorDash et reprise après panne du catalogue
+
+La recette intègre #292 (`8720e488`), #303 (`9e466f67`) et #307 (`5339ae22`). Sur PostgreSQL 17, une commande synthétique est restée sans réponse pendant une défaillance de lecture du catalogue. À l’échéance, le fournisseur simulé a accepté un SMS destiné au gérant. Au retour du catalogue, une seule demande d’appel à la cuisine a donné un reçu rattaché à la commande. Deux passages après un redémarrage ont conservé ces reçus. Lors d’un repli actif, `5d2ff67` conserve la demande en attente mais ne l’exécute pas. Le candidat restauré la reprend une seule fois.
+
+L’archive versionnée de DoorDash contient 67 fiches, réparties sur 48 couples marque et cuisine, dont 11 présentent plusieurs fiches. Dans le groupe testé, la matrice et le sélecteur ont conservé les trois fiches historiques à rapprocher après l’ajout d’une puis de deux liaisons fictives. Les deux liaisons restent sélectionnables. Le retour à `0ec05d15` masque l’indication et la restauration la rétablit. Les lignes en base sont identiques avant et après ces consultations.
+
+Ces observations portent sur une base isolée, une archive et des fournisseurs simulés. Les identifiants marchands actifs, les commandes reçues en cuisine et la livraison sur la ligne commune restent à vérifier dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
 ## 2 décembre 2026 — Fiches DoorDash historiques après la première liaison (#292)
 
 Dans un groupe de plusieurs fiches DoorDash archivées pour une même marque et une même cuisine, enregistrer un magasin faisait disparaître toutes les captures du tableau de bord et du sélecteur. La fiche de la plateforme indique maintenant le nombre de liaisons enregistrées et le nombre de captures à rapprocher. Le statut marchand continue de dépendre du relevé fournisseur. Chaque liaison compte pour un magasin et le sélecteur compte les captures ambiguës une fois par groupe.

@@ -1,3 +1,11 @@
+## 2026-12-02 — Panne de tablette entre deux services (#303)
+
+Un horaire fermé ou illisible conserve le dossier de la tablette et suspend la relève. La prochaine ouverture retrouve le dossier et la réservation du premier appel, y compris après plusieurs jours. Un signal signé de la tablette dans sa cuisine ferme le dossier avec son motif. Une nouvelle perte de signal ouvre alors un autre dossier. La désactivation de la règle ou de la cuisine, la révocation et le déplacement gardent chacun une trace distincte.
+
+Le rejeu local du dossier hérité utilise une tablette sans télémétrie, la même heure d’inscription et de dernière activité, une réécriture par un ancien serveur et un reçu d’appel simulé. Le dossier conserve ce reçu après quatre jours, puis se ferme au premier signal signé. Les erreurs de lecture des horaires, du catalogue, des tablettes et des réglages ont aussi été simulées. Les 228 tests ciblés passent.
+
+La branche intègre la version publiée `5d2ff67f` sans migration de données. Le code antérieur peut refermer une alerte hors horaires et déclencher un autre premier appel au service suivant. La revue du propriétaire, la vérification du retour de version et la réception sur la tablette physique et le téléphone commun restent suivies dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
 ## 2026-11-30 — Confirmer le premier signal des tablettes de cuisine
 
 L’enregistrement d’une tablette la laisse en attente tant que Food Hub n’a pas reçu son signal signé. Les anciens enregistrements sans télémétrie restent en attente, même si leurs dates d’inscription et de dernière activité diffèrent. Les anciens signaux avec télémétrie restent reconnus. Après un déplacement, y compris un aller-retour entre cuisines, la prochaine observation signée confirme l’affectation. L’heure du dernier signal antérieur est conservée dans la fiche. Les écritures concurrentes vérifient l’affectation avant de modifier la fiche. La surveillance conserve les délais et suit une panne déjà en cours dans la nouvelle cuisine, en gardant le début de la panne séparé du signal observé. Elle ne lève une pause liée à la panne qu’après un signal observé. Le réglage des tablettes, la mise en service et l’état des cuisines utilisent ce même signal.

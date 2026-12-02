@@ -35,7 +35,10 @@ export type IncidentKind =
 export type Severity = 'critical' | 'warning' | 'info';
 export type IncidentStatus = 'open' | 'acknowledged' | 'snoozed' | 'resolved';
 
+export type TabletResolution = 'heartbeat-restored' | 'reassigned' | 'revoked' | 'inactive-kitchen' | 'disabled-rule';
+
 export interface IncidentStep {
+  deviceOfflineResolution?: TabletResolution;
   at: string;
   kind: 'opened' | 'screen' | 'sms' | 'call' | 'chat' | 'email' | 'owner' | 'ack' | 'snooze' | 'resolved' | 'reopened' | 'note' | 'customer_sms' | 'ai';
   to?: string;

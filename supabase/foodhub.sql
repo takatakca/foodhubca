@@ -137,3 +137,176 @@ create table if not exists fh_docs (
 create index if not exists fh_docs_collection_at_idx on fh_docs (collection, at desc);
 create index if not exists fh_docs_collection_key_idx on fh_docs (collection, key);
 alter table fh_docs enable row level security;
+
+-- A direct Skip cancellation and a signed provider fallback notice may arrive in either order.
+-- Lock even an absent order. Store the order, attribution and original event together.
+begin;
+create or replace function public.fh_apply_skip_lifecycle(
+  p_kind text, p_external_id text, p_order jsonb, p_message text, p_detail jsonb
+) returns jsonb
+language plpgsql security invoker set search_path = pg_catalog
+as $skip_lifecycle$
+declare
+  current_order public.fh_orders%rowtype;
+  seed public.fh_orders%rowtype;
+  pending_key text := 'pending:skip:' || p_external_id;
+  pending jsonb;
+  cancellation jsonb;
+  entry jsonb;
+  entry_status text;
+  observed_at timestamptz;
+  event_at text;
+  inserted boolean := false;
+  parked boolean := false;
+  cancel_now boolean;
+  previous_fulfillment text;
+  mark_backup boolean;
+  set_failed boolean;
+  change_timeline jsonb := '{}'::jsonb;
+  reason text;
+begin
+  if p_kind is null or p_kind not in ('cancel', 'backup') or nullif(p_external_id, '') is null
+      or jsonb_typeof(p_detail) is distinct from 'object' or (p_kind = 'backup' and p_order is null) then
+    raise exception 'Invalid Skip lifecycle notice' using errcode = '22023';
+  end if;
+  if p_order is not null then
+    seed := jsonb_populate_record(null::public.fh_orders, p_order);
+    if seed.channel is distinct from 'skip' or seed.external_order_id is distinct from p_external_id
+        or seed.data->>'channel' is distinct from seed.channel
+        or seed.data->>'externalOrderId' is distinct from p_external_id
+        or seed.data->>'channelStoreId' is distinct from seed.channel_store_id then
+      raise exception 'Invalid Skip lifecycle order' using errcode = '22023';
+    end if;
+    if coalesce(seed.data->>'viaHub', '') <> '' or coalesce(seed.data->>'viaPos', '') <> '' then
+      return jsonb_build_object('order', null, 'isNew', false, 'outcome', 'ignored');
+    end if;
+    if nullif(seed.channel_store_id, '') is null then
+      return jsonb_build_object('order', null, 'isNew', false, 'outcome', 'conflicting_store');
+    end if;
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended('foodhub:skip:' || p_external_id, 0));
+  observed_at := clock_timestamp();
+  event_at := to_char(observed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
+  select * into current_order from public.fh_orders where channel = 'skip' and external_order_id = p_external_id for update;
+  select value into pending from public.fh_kv where key = pending_key for update;
+  if coalesce(pending->>'consumedAt', '') = '' and pending->'status'->>'platformState' ~* 'cancel|fail' then
+    cancellation := pending->'status';
+    parked := true;
+  else
+    -- The cancellation can already have been acknowledged before its worker claims it.
+    select d.data, d.key into entry, entry_status from public.fh_docs d
+      where d.collection = 'skip_lifecycle_inbox' and d.id = 'skip-cancel:' || p_external_id;
+    if found then
+      if entry->>'id' is distinct from 'skip-cancel:' || p_external_id
+          or entry->>'channel' is distinct from 'skip' or entry->>'kind' is distinct from 'skip_cancel'
+          or entry->>'reference' is distinct from p_external_id or entry#>'{body,orderID}' is distinct from to_jsonb(p_external_id)
+          or coalesce(entry_status, '') not in ('received', 'processing', 'failed', 'done') or entry->>'status' is distinct from entry_status then
+        raise exception 'The saved Skip cancellation could not be matched with its provider order.' using errcode = '22023';
+      end if;
+      cancellation := jsonb_build_object('platformState', 'cancelled', 'at', entry->>'receivedAt', 'detail',
+        jsonb_strip_nulls(jsonb_build_object('reason', entry#>'{body,reason,code}', 'happenedAt', entry#>'{body,happenedAt}', 'source', 'skip_direct')));
+    elsif p_kind = 'cancel' then
+      cancellation := jsonb_build_object('platformState', 'cancelled', 'at', event_at,
+        'detail', p_detail || '{"source":"skip_direct"}'::jsonb);
+    end if;
+  end if;
+
+  if current_order.id is null then
+    if p_order is null then
+      if not parked then
+        -- Keep the courier information written by other intake paths. A retry keeps the first cancellation.
+        insert into public.fh_kv as previous (key, value, updated_at)
+          values (pending_key, jsonb_build_object('status', cancellation), observed_at)
+          on conflict (key) do update set value = (previous.value - 'consumedAt') || excluded.value, updated_at = excluded.updated_at;
+        parked := true;
+      end if;
+      -- Ordinary intake is outside this advisory lock and may have inserted while the notice was saved.
+      select * into current_order from public.fh_orders where channel = 'skip' and external_order_id = p_external_id for update;
+      if current_order.id is null then
+        return jsonb_build_object('order', null, 'isNew', false, 'outcome', 'parked');
+      end if;
+    else
+      insert into public.fh_orders (channel, external_order_id, marketplace, channel_store_id, brand_name, location_code,
+        status, total, placed_at, data, created_at, updated_at)
+      values ('skip', p_external_id, seed.marketplace, seed.channel_store_id, seed.brand_name, seed.location_code,
+        case when cancellation is null then 'failed' else 'cancelled' end, seed.total, seed.placed_at, seed.data, observed_at, observed_at)
+      on conflict (channel, external_order_id) do nothing returning * into current_order;
+      inserted := found;
+      if not inserted then
+        select * into strict current_order from public.fh_orders where channel = 'skip' and external_order_id = p_external_id for update;
+      end if;
+    end if;
+  end if;
+
+  if coalesce(current_order.data->>'viaHub', '') <> '' or coalesce(current_order.data->>'viaPos', '') <> '' then
+    return jsonb_build_object('order', null, 'isNew', false, 'outcome', 'ignored');
+  end if;
+  if p_order is not null and (current_order.channel_store_id is distinct from seed.channel_store_id
+      or current_order.data->>'channelStoreId' is distinct from seed.channel_store_id) then
+    return jsonb_build_object('order', null, 'isNew', false, 'outcome', 'conflicting_store');
+  end if;
+
+  cancel_now := cancellation is not null and (inserted or (current_order.status <> 'cancelled'
+    and (p_kind = 'cancel' or current_order.status in ('new', 'failed', 'accepted', 'ready'))));
+  mark_backup := p_kind = 'backup' and (current_order.timeline->'skipBackupReported') is distinct from 'true'::jsonb;
+  set_failed := mark_backup and not cancel_now and current_order.status in ('new', 'failed');
+  if p_kind = 'backup' and not exists (
+    select from public.fh_order_events where order_id = current_order.id and type = 'routed_to_skip_tablet'
+      and detail->>'status' is distinct from 'done'
+      and (detail->>'source' = 'provider_notice' or starts_with(detail->>'message', 'Skip sent this order to the tablet: '))
+  ) then
+    -- Same UUID as #310. A collision with unrelated evidence aborts the entire transaction.
+    insert into public.fh_order_events (id, order_id, type, detail, created_at)
+      values (current_order.id, current_order.id, 'routed_to_skip_tablet',
+        p_detail || jsonb_build_object('message', p_message, 'source', 'provider_notice'), observed_at);
+  end if;
+  if cancel_now then
+    if not inserted and p_kind = 'cancel' and current_order.status in ('dispatched', 'completed') then
+      previous_fulfillment := current_order.status;
+    end if;
+    reason := coalesce(cancellation#>>'{detail,reason}', cancellation#>>'{detail,event}', 'Cancelled on the platform');
+    change_timeline := jsonb_build_object('cancelledAt', event_at, 'cancelReason', reason,
+      'cancelledBy', case when reason ~* 'customer|eater' then 'customer' else 'platform' end);
+    change_timeline := change_timeline || jsonb_strip_nulls(jsonb_build_object(
+      'skipCancelledAfterFulfillment', previous_fulfillment,
+      'cancelStage', case when coalesce(current_order.timeline->>'acceptedAt', '') <> '' then 'after_accept'
+                          when previous_fulfillment is null then 'before_accept' end));
+    insert into public.fh_order_events (order_id, type, detail, created_at)
+      values (current_order.id, 'platform_status', coalesce(cancellation->'detail', '{}'::jsonb)
+        || jsonb_build_object('state', cancellation->>'platformState', 'at', cancellation->>'at')
+        || case when previous_fulfillment is null then '{}'::jsonb else jsonb_build_object(
+          'previousStatus', previous_fulfillment,
+          'message', 'Skip cancelled after handoff. Compare the Clover ticket, handoff record and Skip payout before closing or refunding the order.',
+          'messageFr', 'Skip a annulé la commande après sa remise. Comparez le billet Clover, la preuve de remise et le versement Skip avant toute clôture ou tout remboursement.') end, observed_at);
+  end if;
+  if mark_backup then change_timeline := change_timeline || '{"skipBackupReported":true}'::jsonb; end if;
+  if cancel_now or mark_backup then
+    update public.fh_orders set
+      status = case when cancel_now then 'cancelled' when set_failed then 'failed' else status end,
+      channel_error = case when set_failed and (status <> 'failed' or nullif(channel_error, '') is null) then p_message else channel_error end,
+      timeline = coalesce(timeline, '{}'::jsonb) || change_timeline,
+      updated_at = greatest(clock_timestamp(), updated_at + interval '1 millisecond')
+    where id = current_order.id returning * into current_order;
+  end if;
+  if parked and current_order.status = 'cancelled' then
+    update public.fh_kv set value = value || jsonb_build_object('consumedAt', event_at), updated_at = observed_at where key = pending_key;
+  end if;
+  return jsonb_build_object('order', to_jsonb(current_order), 'isNew', inserted,
+    'outcome', case when current_order.status = 'cancelled' then 'cancelled' else 'backed_up' end)
+    || case when cancel_now or set_failed then '{"transitioned":true}'::jsonb else '{}'::jsonb end;
+end;
+$skip_lifecycle$;
+
+revoke all on function public.fh_apply_skip_lifecycle(text, text, jsonb, text, jsonb) from public;
+do $skip_lifecycle_permissions$
+declare role_name text;
+begin
+  for role_name in select rolname from pg_roles where rolname in ('anon', 'authenticated', 'service_role') loop
+    execute format('%s on function public.fh_apply_skip_lifecycle(text, text, jsonb, text, jsonb) %s %I',
+      case when role_name = 'service_role' then 'grant execute' else 'revoke all' end,
+      case when role_name = 'service_role' then 'to' else 'from' end, role_name);
+  end loop;
+end;
+$skip_lifecycle_permissions$;
+commit;

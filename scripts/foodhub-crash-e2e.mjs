@@ -14,10 +14,11 @@
 //      delay hook (FOODHUB_E2E_PROCESS_DELAY_MS, lib/foodhub/e2e-hooks.ts) holds it in "processing"; the server is
 //      KILLED (SIGKILL to its process group / taskkill /F /T) and restarted on the same database: the recovery runner
 //      must process the saved webhook — exactly ONE order row, ONE Clover order, ONE kitchen ticket, ONE Uber accept;
-//   2. lets a second order finish, kills the server, restarts it: nothing is processed again.
+//   2. checks a signed Skip cancellation and fallback survive that same crash and remain deduplicated on redelivery;
+//   3. lets a second Uber order finish, kills the server, restarts it: nothing is processed again.
 // FOODHUB_E2E_INBOX_STUCK_MS (same guard) makes "interrupted" mean 3 s instead of 2 minutes so the check is quick.
 import { spawn, spawnSync } from 'node:child_process';
-import { APP, APP_PORT, MOCK_PORT, appEnv, call, log, mock, sleep, uberWebhook, waitFor } from './e2e/platform-mock.mjs';
+import { APP, APP_PORT, MOCK_PORT, appEnv, call, log, mock, skipWebhook, sleep, uberWebhook, waitFor } from './e2e/platform-mock.mjs';
 import { startRestProxy } from './e2e/postgrest.mjs';
 
 const REST = String(process.env.FOODHUB_CRASH_POSTGREST_URL || '').replace(/\/+$/, '');
@@ -51,8 +52,9 @@ async function rest(query) {
 }
 const q = encodeURIComponent;
 const inboxEntry = async (id) => (await rest(`fh_docs?collection=eq.webhook_inbox&id=eq.${q(id)}&select=key,data`))[0]?.data ?? null;
-const orderRows = (externalId) => rest(`fh_orders?channel=eq.uber_eats&external_order_id=eq.${q(externalId)}&select=id,status,pos_order_id,timeline`);
-const orderEvents = (orderId) => rest(`fh_order_events?order_id=eq.${q(orderId)}&select=type`);
+const orderRows = (externalId, channel = 'uber_eats') => rest(`fh_orders?channel=eq.${channel}&external_order_id=eq.${q(externalId)}&select=id,status,pos_order_id,timeline,location_code`);
+const orderEvents = (orderId) => rest(`fh_order_events?order_id=eq.${q(orderId)}&select=type,detail`);
+const skipNotices = (id) => rest(`fh_docs?collection=eq.skip_lifecycle_inbox&data->>reference=eq.${q(id)}&select=key,data`);
 const kv = async (key) => (await rest(`fh_kv?key=eq.${q(key)}&select=value`))[0]?.value ?? null;
 
 // ---- what reached the simulated platforms since `mark` (index in the mock's request log) ----
@@ -115,11 +117,30 @@ try {
   console.log('\n1. Server killed between the 200 and the end of processing → the order is replayed exactly once');
   const mid = `uber-crash-mid-${RUN}`;
   const midEvent = `evt-${mid}`;
+  const skipId = `skip-crash-${RUN}`;
+  const skipStore = `skip-store-${RUN}`;
+  const cancelNotice = { orderID: skipId, reason: { code: 'CUSTOMER_REQUEST' } };
+  const backupNotice = {
+    validationError: 'unknownReference', unknownReference: 'e2e-plu',
+    order: { orderId: skipId, totalPrice: 1199, restaurant: { id: skipStore }, items: [{ name: 'Test meal', price: 1199, quantity: 1, plu: 'e2e-plu' }] },
+  };
+  const mapping = await call('POST', '/api/foodhub/stores', { body: { channel: 'skip', channelStoreId: skipStore, brandName: 'Po Poulet', locationCode: 'NDG_MAIN' } });
+  check('Skip fixture store mapped to the test kitchen', mapping.json?.store?.locationCode === 'NDG_MAIN');
   const mark1 = log.length;
   const hook1 = await uberWebhook(mid);
   // Within milliseconds of the 200: the entry is "processing" and the delay hook holds it there.
   const held = await waitFor(async () => { const e = await inboxEntry(midEvent); return e?.status === 'processing' ? e : null; }, 10_000);
+  const cancelAck = await skipWebhook('cancel', cancelNotice);
+  const backupAck = await skipWebhook('failed', backupNotice);
+  const skipHeld = await waitFor(async () => {
+    const notices = await skipNotices(skipId);
+    return notices.length === 2 && notices.every((n) => n.key === 'processing' && n.data.attempts === 1) ? notices : null;
+  }, 10_000);
   await hardKill(app); app = null;
+  check('Skip acknowledged the cancellation and fallback before the interrupted workers finished',
+    cancelAck.status === 200 && backupAck.status === 200 && !!skipHeld);
+  check('both Skip receipts survived the crash before a kitchen order existed',
+    (await skipNotices(skipId)).filter((n) => n.key === 'processing').length === 2 && (await orderRows(skipId, 'skip')).length === 0);
   check('Uber got its 200 (the webhook was saved in the inbox before the answer)', hook1.status === 200, String(hook1.status));
   check('the server was killed while the entry was "processing" (test delay hook)', held?.status === 'processing' && held.attempts === 1, JSON.stringify(held && { status: held.status, attempts: held.attempts }));
   check('the server is really gone', !!(await appDown()));
@@ -143,6 +164,15 @@ try {
   check('the confirmed Clover merchant is stored with the recovered order in Postgres', !!posId && rows1[0]?.timeline?.posMerchantId === baseEnv.CLOVER_MERCHANT_ID);
   check('exactly ONE kitchen ticket printed, for that Clover order', prints(mark1).length === 1 && prints(mark1)[0].body?.orderRef?.id === posId, JSON.stringify(prints(mark1).map((p) => p.body?.orderRef?.id)));
   check('accepted on Uber exactly once, with the Clover order id', uberAccepts(mark1, mid).length === 1 && uberAccepts(mark1, mid)[0].body?.external_reference_id === posId);
+  const skipRecovered = await waitFor(async () => {
+    const notices = await skipNotices(skipId);
+    return notices.length === 2 && notices.every((n) => n.key === 'done' && n.data.attempts === 2) ? notices : null;
+  }, 45_000);
+  check('both interrupted Skip notifications finished on the second attempt', !!skipRecovered);
+  const skipRows = await orderRows(skipId, 'skip');
+  check('the recovered Skip order is cancelled at its mapped kitchen with a recorded fallback and no Clover order',
+    skipRows.length === 1 && skipRows[0].status === 'cancelled' && skipRows[0].location_code === 'NDG_MAIN'
+    && skipRows[0].timeline?.skipBackupReported === true && skipRows[0].pos_order_id === null);
   const events1 = rows1[0] ? await orderEvents(rows1[0].id) : [];
   check('no duplicate: no "duplicate_delivery" event, no unique-key error in the logs', !events1.some((e) => e.type === 'duplicate_delivery') && !/duplicate key|23505/i.test(appLog), JSON.stringify(events1.map((e) => e.type)));
   await hardKill(app); app = null;
@@ -165,6 +195,9 @@ try {
   const restart2 = Date.now();
   app = startApp('boot-4', { FOODHUB_E2E_INBOX_STUCK_MS: String(STUCK_MS), FOODHUB_WATCH_INTERVAL_S: '15' });
   check('restarted on the same database', !!(await appUp()), appLog.slice(-2000));
+  const repeatedCancel = await skipWebhook('cancel', cancelNotice);
+  const repeatedBackup = await skipWebhook('failed', backupNotice);
+  check('Skip redelivery after restart was acknowledged again', repeatedCancel.status === 200 && repeatedBackup.status === 200);
   // Two recovery runs after the restart: the second only starts once the first has finished its sweep (recovery.ts).
   const firstRun = await waitFor(async () => { const l = await kv('recovery:last'); return l && Date.parse(l.at) >= restart2 ? l : null; }, 60_000);
   const secondRun = firstRun && await waitFor(async () => { const l = await kv('recovery:last'); return l && Date.parse(l.at) > Date.parse(firstRun.at) ? l : null; }, 60_000);
@@ -173,6 +206,18 @@ try {
   check('the finished entry was not processed again (still done, one try, untouched)', after?.status === 'done' && after.attempts === 1 && after.updatedAt === finished?.updatedAt, JSON.stringify(after && { status: after.status, attempts: after.attempts }));
   const afterCounts = { rows: (await orderRows(done)).length, clover: cloverOrders(mark2).length, prints: prints(mark2).length, accepts: uberAccepts(mark2, done).length };
   check('still exactly ONE order row, ONE Clover order, ONE ticket, ONE Uber accept', Object.values(afterCounts).every((n) => n === 1), JSON.stringify(afterCounts));
+
+  const finalRows = await orderRows(skipId, 'skip');
+  const finalEvents = finalRows[0] ? await orderEvents(finalRows[0].id) : [];
+  const finalNotices = await skipNotices(skipId);
+  check('Skip redelivery retained the same cancelled order and both completed receipts',
+    finalRows.length === 1 && finalRows[0].id === skipRows[0]?.id && finalRows[0].status === 'cancelled'
+    && finalNotices.length === 2 && finalNotices.every((n) => n.key === 'done'
+      && skipRecovered?.some((prior) => prior.data.id === n.data.id && prior.data.updatedAt === n.data.updatedAt && prior.data.attempts === n.data.attempts)));
+  check('Skip recorded one cancellation and one provider handoff report after redelivery',
+    finalEvents.filter((e) => e.type === 'platform_status' && e.detail?.state === 'cancelled').length === 1
+    && finalEvents.filter((e) => e.type === 'routed_to_skip_tablet').length === 1
+    && finalEvents.some((e) => e.type === 'routed_to_skip_tablet' && e.detail?.source === 'provider_notice'));
 
   const crashes = appLog.split('\n').filter((l) => /\[foodhub\] .* failed|Unhandled|TypeError|ReferenceError/.test(l) && !/kept in the inbox/.test(l));
   check('no background job crashed in any of the four boots', crashes.length === 0, crashes.slice(0, 3).join(' | '));

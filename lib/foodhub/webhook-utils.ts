@@ -4,7 +4,7 @@ import { logActivity } from './activity';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { getRepo } from './repo';
 import { uberCourierState } from './courier';
-import { receiveWebhook, refuseInboxEntry, runInboxEntry, type InboxKind } from './inbox';
+import { isSkipNotice, receiveWebhook, refuseInboxEntry, runInboxEntry, type InboxKind } from './inbox';
 import type { ActivityKind, ChannelKey, CourierStatus, NormalizedOrder } from './types';
 
 /** What to keep when deferred webhook work fails: the platform already got its 2xx and will not retry. */
@@ -63,11 +63,11 @@ export async function saveThenProcess(input: { channel: ChannelKey; kind: InboxK
     entry = await receiveWebhook({ ...input, id, receivedAt });
   } catch (error) {
     console.error(`[foodhub] could not save the ${input.channel} webhook before answering:`, error);
-    // A duplicate driver notice is the same provider observation even after a lost commit acknowledgement.
-    if (input.kind !== 'skip_driver') await refuseInboxEntry(id, receivedAt, error instanceof Error ? error.message : String(error));
+    // A duplicate Skip notice is the same provider observation even after a lost commit acknowledgement.
+    if (!isSkipNotice(input.kind)) await refuseInboxEntry(id, receivedAt, error instanceof Error ? error.message : String(error));
     return false;
   }
-  if (input.kind !== 'skip_driver' || entry.status === 'received') after(async () => { await runInboxEntry(entry.id, { kind: input.kind }); });
+  if (!isSkipNotice(input.kind) || entry.status === 'received') after(async () => { await runInboxEntry(entry.id, { kind: input.kind }); });
   return true;
 }
 

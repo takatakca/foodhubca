@@ -1,10 +1,9 @@
 // Website orders through Clover (Clover Online Ordering) → the Food Hub kitchen screen. Clover keeps control.
 //
 // The customer orders on the restaurant's Clover Online Ordering page (the "Commander en ligne" button of its website,
-// the Clover app, a QR code). Clover takes the payment, prints the ticket on its remote-firing printer and fires it to
-// its KDS by itself: Clover always acts first. Food Hub then mirrors the order on its kitchen screen as
+// the Clover app, a QR code). Clover handles payment and order printing. Food Hub mirrors the order on its kitchen screen as
 // "accepted in Clover" and follows what Clover says afterwards (Clover is the source of truth):
-//   - lines marked printed in Clover              → "printed by Clover" on the card;
+//   - a kitchen item marked printed in Clover    → an item print marker on the card;
 //   - refunded, credited, voided or deleted there → cancelled in Food Hub too (even after a local "ready" / "done");
 //   - paid in Clover                              → paid.
 // Food Hub never sends these orders to Clover again, never prints them (no second ticket), never accepts, rejects,
@@ -158,9 +157,13 @@ export interface CloverOrderState {
   refunded: boolean;
   partlyRefunded: boolean;
   paid: boolean;
-  /** Clover marked the lines printed (its order printer / KDS got the ticket). */
+  /** Clover marked at least one item still on the kitchen ticket as printed. */
   printed: boolean;
   reason?: string;
+}
+
+function kitchenItems(co: any): any[] {
+  return (co?.lineItems?.elements ?? []).filter((item: any) => item && !item.refunded);
 }
 
 /** Clover order JSON (null = deleted / not found) → the facts Food Hub mirrors. Never guesses a "ready" state: Clover has none. */
@@ -178,14 +181,13 @@ export function readCloverOrderState(co: any | null): CloverOrderState {
   const refunded = ps === 'REFUNDED' || ps === 'CREDITED' || (total > 0 && refundCents >= total) || voided;
   const partlyRefunded = !refunded && (ps === 'PARTIALLY_REFUNDED' || refundCents > 0);
   const paid = !refunded && (ps === 'PAID' || (total > 0 && paidCents >= total));
-  const printed = (co?.lineItems?.elements ?? []).some((li: any) => li?.printed === true);
+  const printed = kitchenItems(co).some((item) => item.printed === true);
   return { gone: false, refunded, partlyRefunded, paid, printed, ...(refunded ? { reason: voided ? 'Payment voided in Clover' : 'Refunded in Clover' } : {}) };
 }
 
 /** Clover line items → kitchen lines (refunded lines left out; one Clover line per unit unless sold by quantity). */
 export function cloverLines(co: any): DirectLine[] {
-  const items: any[] = co?.lineItems?.elements ?? [];
-  return items.filter((li) => !li?.refunded).map((li) => {
+  return kitchenItems(co).map((li) => {
     const modifiers = (li?.modifications?.elements ?? []).map((m: any) => ({ externalId: m?.modifier?.id ? String(m.modifier.id) : undefined, name: String(m?.name ?? 'Option'), quantity: 1, unitPrice: fromCents(Number(m?.amount) || 0) }));
     const quantity = li?.unitQty ? Math.max(1, Math.round(Number(li.unitQty) / 1000)) : 1;
     const unitPrice = fromCents(Number(li?.price) || 0);
@@ -287,6 +289,8 @@ function customerName(co: any): string | undefined {
   return [first, last ? `${last[0].toUpperCase()}.` : ''].filter(Boolean).join(' ') || undefined;
 }
 
+const ITEM_PRINT_REPORTED = 'Clover marked at least one kitchen item as printed.';
+
 const ev = (type: string, message: string, by = 'Clover'): DirectEvent => ({ at: nowIso(), type, message, by });
 
 /** Applies what Clover says to the Food Hub copy. Clover always wins: a refund cancels even a locally "done" order. */
@@ -300,7 +304,7 @@ export async function applyCloverState(order: DirectOrder, s: CloverOrderState):
   }
   if (!s.gone && s.printed && !order.posPrintedAt) {
     patch.posPrintedAt = nowIso();
-    events.push(ev('clover_printed', 'Printed by Clover (its order printer / KDS). Food Hub prints nothing for this order.'));
+    events.push(ev('clover_printed', ITEM_PRINT_REPORTED));
   }
   if (s.paid && order.payment !== 'paid') {
     patch.payment = 'paid';
@@ -347,9 +351,9 @@ export async function upsertCloverOnlineOrder(mid: string, co: any, opts: { now?
   const payment: PaymentState = state.paid ? 'paid' : fulfillment === 'pickup' ? 'pay_at_pickup' : 'unpaid';
   const at = nowIso();
   const events: DirectEvent[] = [ev('received', isSiteWebMarked(co)
-    ? 'Website — paid on the brand\'s site with Clover Hosted Checkout; the site printed it in Clover. Food Hub only shows it (nothing is sent to Clover).'
-    : `Website / Clover Online — accepted in Clover${typeLabel ? ` (${typeLabel})` : ''}. Clover prints it and sends it to its KDS; Food Hub only shows it (nothing is sent to Clover).`)];
-  if (state.printed) events.push(ev('clover_printed', 'Printed by Clover (its order printer / KDS). Food Hub prints nothing for this order.'));
+    ? "Website order imported from the brand's Clover Hosted Checkout."
+    : `Website / Clover Online — accepted in Clover${typeLabel ? ` (${typeLabel})` : ''}. Imported into Food Hub.`)];
+  if (state.printed) events.push(ev('clover_printed', ITEM_PRINT_REPORTED));
   if (old) events.push(ev('auto_completed', 'Placed more than the kitchen window ago — kept as history only.', 'Food Hub'));
   const order: DirectOrder = {
     id,
@@ -390,7 +394,7 @@ export async function upsertCloverOnlineOrder(mid: string, co: any, opts: { now?
   const saved = await saveDirectOrder(order);
   if (!old) {
     await logActivity({ actor: 'Clover', source: 'platform', kind: 'order', action: 'clover_website_order', status: 'info', brandName: saved.brandName, locationCode: saved.locationCode,
-      summary: `Website order ${saved.number} (Clover online, ${saved.total.toFixed(2)} $) — accepted and printed by Clover, shown on the Food Hub kitchen screen.` });
+      summary: `Website order ${saved.number} (Clover online, ${saved.total.toFixed(2)} $) — imported for the Food Hub kitchen screen.${state.printed ? ` ${ITEM_PRINT_REPORTED}` : ''}` });
   }
   return { order: saved, created: true, changed: true };
 }

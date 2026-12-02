@@ -620,8 +620,8 @@ export async function reconcile(q: { from: string; to: string; channels?: Channe
   const fromMs = Date.parse(q.from); const toMs = Date.parse(q.to);
   const [fees, orders, wide, lineDocs, cover, stores, caseDocs] = await Promise.all([
     getFees(),
-    repo.listOrders({ since: q.from, until: q.to, limit: 50_000, locationCodes: q.locationCodes }),
-    repo.listOrders({ since: new Date(fromMs - 60 * DAY).toISOString(), until: new Date(toMs + 30 * DAY).toISOString(), limit: WIDE_ORDER_LIMIT }),
+    repo.listOrders({ since: q.from, until: q.to, limit: 50_000, locationCodes: q.locationCodes, excludeCloverOperatorTests: true }),
+    repo.listOrders({ since: new Date(fromMs - 60 * DAY).toISOString(), until: new Date(toMs + 30 * DAY).toISOString(), limit: WIDE_ORDER_LIMIT, excludeCloverOperatorTests: true }),
     Promise.all([
       repo.listDocs<PayoutLine>(COL.lines, { since: new Date(fromMs - 60 * DAY).toISOString(), until: new Date(toMs + 120 * DAY).toISOString() }),
       // Before the sentinel was recognized, the sort key used the undated order's year 0000.

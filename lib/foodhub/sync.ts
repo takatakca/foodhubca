@@ -234,7 +234,7 @@ export async function autoCompleteOldOrders(now = Date.now()): Promise<number> {
   if (!(minutes > 0)) return 0;
   const repo = getRepo();
   // Scheduled (advance) orders wait for their fire time: their age only starts counting from fireAt, never before.
-  const stale = (await repo.listOrders({ statuses: ['accepted', 'ready', 'dispatched'], limit: 1000 }))
+  const stale = (await repo.listOrders({ statuses: ['accepted', 'ready', 'dispatched'], limit: 1000, excludeCloverOperatorTests: true }))
     .filter((o) => !(o.timeline?.fireAt && Date.parse(o.timeline.fireAt) > now))
     .filter((o) => now - autoCompleteBaseMs(o) > minutes * 60_000)
     // Never sweep up ancient open orders (an upgrade, a long outage): only those expected done in the last 48 h.

@@ -85,7 +85,7 @@ export async function detectOrderChanges(now = Date.now()): Promise<{ queued: nu
   if (!apps.length) return { queued: 0 };
   const repo = getRepo();
   const seen = await repo.getKv<Record<string, { s: OrderStatus; at: string }>>(SEEN_KEY);
-  const orders = await repo.listOrders({ since: new Date(now - LOOKBACK_MS).toISOString(), limit: 3000 });
+  const orders = await repo.listOrders({ since: new Date(now - LOOKBACK_MS).toISOString(), limit: 3000, excludeCloverOperatorTests: true });
   const next: Record<string, { s: OrderStatus; at: string }> = {};
   for (const o of orders) next[o.id] = seen?.[o.id] ?? { s: o.status, at: o.createdAt };
   if (!seen) {

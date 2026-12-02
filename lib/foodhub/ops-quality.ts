@@ -312,8 +312,8 @@ export async function buildOpsQuality(q: AnalyticsQuery & { storeIds?: string[] 
     getCatalog(),
     getHours(),
     // One capped query per period (as buildAnalytics does): a busy range can never cut the previous period silently.
-    repo.listOrders({ since: iso(from), until: iso(toReq), limit: ROW_CAP, locationCodes: q.locationCodes }),
-    repo.listOrders({ since: iso(prevFrom), until: iso(prevTo), limit: ROW_CAP, locationCodes: q.locationCodes }),
+    repo.listOrders({ since: iso(from), until: iso(toReq), limit: ROW_CAP, locationCodes: q.locationCodes, excludeCloverOperatorTests: true }),
+    repo.listOrders({ since: iso(prevFrom), until: iso(prevTo), limit: ROW_CAP, locationCodes: q.locationCodes, excludeCloverOperatorTests: true }),
     repo.listStores(),
     repo.listActivity({ since: iso(prevFrom - 30 * DAY), until: iso(toEff), kinds: ['store_status'], limit: ROW_CAP, locationCodes: q.locationCodes }),
     // Every line kind in the window: Uber lines carry Food Hub's order id in orderRef2 while the doc key is orderRef,

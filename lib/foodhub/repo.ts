@@ -4,9 +4,10 @@ import { createServiceClient, hasSupabaseEnv } from '../supabase/server';
 import { nowIso } from './config';
 import type { PendingPlatformEvents } from './courier';
 import { skipHandoffEvent } from './skip-handoff';
+import { isStoredCloverOperatorTest } from './pos/clover-test-markers';
 import type { ActivityEntry, ActivityKind, ChannelKey, ChannelStore, FoodHubJob, FoodHubUser, MasterMenu, NormalizedOrder, OrderEvent, OrderStatus, OrderTimeline, StoredOrder } from './types';
 
-export interface OrderFilter { limit?: number; statuses?: OrderStatus[]; since?: string; until?: string; locationCodes?: string[] }
+export interface OrderFilter { limit?: number; statuses?: OrderStatus[]; since?: string; until?: string; locationCodes?: string[]; excludeCloverOperatorTests?: boolean }
 export interface ActivityFilter { limit?: number; since?: string; until?: string; kinds?: ActivityKind[]; locationCodes?: string[] }
 /** Generic document store (payout lines, statement imports, reconciliation cases, ledger approvals…). */
 export interface Doc<T = Record<string, unknown>> { id: string; key?: string | null; at?: string | null; data: T }
@@ -262,6 +263,7 @@ const memoryRepo: FoodHubRepo = {
     if (filter.since) list = list.filter((o) => o.createdAt >= filter.since!);
     if (filter.until) list = list.filter((o) => o.createdAt < filter.until!);
     if (filter.locationCodes?.length) list = list.filter((o) => o.locationCode && filter.locationCodes!.includes(o.locationCode));
+    if (filter.excludeCloverOperatorTests) list = list.filter((order) => !isStoredCloverOperatorTest(order));
     return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, filter.limit ?? 200);
   },
   async addEvent(orderId, type, detail = {}, eventId) {
@@ -608,16 +610,19 @@ function supabaseRepo(): FoodHubRepo {
       // PostgREST returns at most 1000 rows per request on Supabase: page through.
       const limit = filter.limit ?? 200;
       const out: StoredOrder[] = [];
-      for (let from = 0; from < limit; from += 1000) {
-        const to = Math.min(limit, from + 1000) - 1;
+      for (let from = 0; out.length < limit;) {
+        const pageSize = Math.min(1000, limit - out.length);
+        const to = from + pageSize - 1;
         let q = db.from('fh_orders').select('*').order('created_at', { ascending: false }).order('id').range(from, to);
         if (filter.statuses?.length) q = q.in('status', filter.statuses);
         if (filter.since) q = q.gte('created_at', filter.since);
         if (filter.until) q = q.lt('created_at', filter.until);
         if (filter.locationCodes?.length) q = q.in('location_code', filter.locationCodes);
         const rows = (must(await q) ?? []) as Row[];
-        out.push(...rows.map(rowToOrder));
-        if (rows.length < to - from + 1) break;
+        const orders = rows.map(rowToOrder);
+        out.push(...(filter.excludeCloverOperatorTests ? orders.filter((order) => !isStoredCloverOperatorTest(order)) : orders));
+        if (rows.length < pageSize) break;
+        from += rows.length;
       }
       return out;
     },

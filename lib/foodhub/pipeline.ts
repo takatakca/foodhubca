@@ -7,6 +7,7 @@ import { getAdapter } from './adapters';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { allCloverMerchants, cloverAutoPrintEnabled, cloverBaseUrl, cloverExpected, cloverInjectionEnabled, cloverToken, defaultCloverMerchant, injectOrder, type InjectResult } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, cloverOrderTypeForOrder, cloverTotalGap, describeMappingWarnings, findCloverOrderByTitle, mapOrderLines, platformFoodCents, printKitchenTicket } from './pos/clover-order';
+import { isStoredCloverOperatorTest } from './pos/clover-test-markers';
 import { cloverRetryDelaysS, noteLastOrder, scheduleCloverRetry } from './order-retry';
 import { settleInClover } from './clover-settle';
 import { mevOnOrderChange } from './mev/hooks';
@@ -578,6 +579,7 @@ export function acceptNeedsClover(order: Pick<StoredOrder, 'posOrderId' | 'posEr
 
 /** Which actions make sense for an order right now (the UI shows only these buttons). */
 export function allowedActions(order: StoredOrder): OrderAction[] {
+  if (isStoredCloverOperatorTest(order)) return [];
   const a: OrderAction[] = [];
   // Received through Clover's own platform integration: Food Hub only follows it. The kitchen can still move it
   // on its own screen (Ready / Completed) and reprint it; nothing is sent to the platform.
@@ -619,6 +621,7 @@ export async function runOrderAction(orderId: string, action: OrderAction, opts:
   const repo = getRepo();
   const order = await repo.getOrder(orderId);
   if (!order) return { order: null, result: { ok: false, message: 'Order not found.' } };
+  if (isStoredCloverOperatorTest(order)) return { order, result: { ok: false, message: 'This historical Clover test is read-only.' } };
   const actor = opts.actor ?? { username: 'owner', name: 'Owner', source: 'dashboard' as const };
   const tag = `${CHANNEL_LABELS[order.channel]} #${order.displayId || order.externalOrderId.slice(0, 8)}`;
   const skipHandoff = isSkipHandoffAction(action, order);

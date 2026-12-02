@@ -201,7 +201,7 @@ export async function buildCommandCenter(opts: { now?: number; locationCodes?: s
   const sinceYesterday = new Date(yStart).toISOString();
 
   const [allOrdersRaw, allStores, jobs, sync] = await Promise.all([
-    repo.listOrders({ since: sinceYesterday, limit: 5000, locationCodes: scope }),
+    repo.listOrders({ since: sinceYesterday, limit: 5000, locationCodes: scope, excludeCloverOperatorTests: true }),
     repo.listStores(),
     repo.listJobs(200),
     lastSyncReport(),
@@ -210,10 +210,11 @@ export async function buildCommandCenter(opts: { now?: number; locationCodes?: s
   // Every platform of the scope (the store grid is built from these), then the platform scope on top.
   const scopeStores = allStores.filter((s) => (!scope || scope.includes(s.locationCode)) && brandOk(s.brandName));
   const stores = scopeStores.filter((s) => chOk(s.channel));
-  const allOrders = allOrdersRaw.filter((o) => brandOk(o.brandName) && chOk(o.channel));
+  const inOrderScope = (o: StoredOrder) => brandOk(o.brandName) && chOk(o.channel);
+  const allOrders = allOrdersRaw.filter(inOrderScope);
   const today = allOrders.filter((o) => new Date(o.createdAt).getTime() >= dayStart);
   // Open orders stay on the queue and in the alerts whatever day they arrived (an advance order can be days old).
-  const openEver = (await repo.listOrders({ statuses: OPEN, limit: 500, locationCodes: scope })).filter((o) => brandOk(o.brandName) && chOk(o.channel));
+  const openEver = (await repo.listOrders({ statuses: OPEN, limit: 500, locationCodes: scope, excludeCloverOperatorTests: true })).filter(inOrderScope);
   const todayIds = new Set(today.map((o) => o.id));
   const active = [...today, ...openEver.filter((o) => !todayIds.has(o.id))];
   const yesterday = allOrders.filter((o) => { const t = new Date(o.createdAt).getTime(); return t >= yStart && t < dayStart; });

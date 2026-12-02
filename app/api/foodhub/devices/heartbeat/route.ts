@@ -20,7 +20,9 @@ export async function POST(req: Request) {
   }
   // The locked PIN screen beeps when orders wait at this location (count only — no order details without a PIN).
   const since = new Date(Date.now() - 3 * 3600_000).toISOString();
-  const recent = await getRepo().listOrders({ since, limit: 400, statuses: ['new', 'accepted', 'cancelled'], locationCodes: [d.locationCode] });
+  const recent = await getRepo().listOrders({
+    since, limit: 400, statuses: ['new', 'accepted', 'cancelled'], locationCodes: [d.locationCode], excludeCloverOperatorTests: true,
+  });
   const waiting = recent.filter((o) => o.status !== 'cancelled' && !isWaitingScheduled(o) && (o.status === 'new' || !o.timeline?.seenAt)).length;
   // Cancelled by the customer / platform in the last 30 min and not yet confirmed in the kitchen.
   const cancelled = recent.filter((o) => o.status === 'cancelled' && o.timeline?.cancelledBy && o.timeline.cancelledBy !== 'store' && !o.timeline.cancelSeenAt

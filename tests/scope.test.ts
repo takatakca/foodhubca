@@ -7,6 +7,9 @@ import {
   validScope, withScopeQuery,
   type CellPresentation, type StorePoint,
 } from '../lib/foodhub/scope';
+import { allowedActions, runOrderAction } from '../lib/foodhub/pipeline';
+import { storedExclusion } from '../lib/foodhub/mev/map';
+import { CLOVER_OPERATOR_TEST_NOTE } from '../lib/foodhub/pos/clover-test-markers';
 import { averagePrepMinutes, buildCommandCenter, buildMatrix, requiredChannels } from '../lib/foodhub/command';
 import { ownerSeedStores } from '../lib/foodhub/owner-seed';
 import { BUILT_IN_MENU_LOCKS, isMenuLocked, menuLockOf } from '../lib/foodhub/menu/lock';
@@ -203,6 +206,30 @@ describe('the dashboard for a scope', () => {
     m.orders.set('scope-1', order('scope-1', 'Po Poulet', 'NDG_MAIN', 20, { acceptedAt: at(30), readyAt: at(18) }));
     m.orders.set('scope-2', order('scope-2', 'Pi Pita', 'NDG_MAIN', 10, { acceptedAt: at(30), readyAt: at(22) }));
     m.orders.set('scope-3', order('scope-3', 'Po Poulet', 'SAINT_LEONARD', 5));
+  });
+
+  it('keeps a historical Clover operator test out of the kitchen queue, sales and fiscal planning', async () => {
+    const imported: StoredOrder = {
+      ...order('scope-clover-test', 'Fixture', 'NDG_MAIN', 19.5),
+      viaPos: 'clover', posOrderId: 'POS123', externalOrderId: 'clover-POS123',
+      raw: { title: 'Uber Eats #TEST-4ABC' }, displayId: 'TEST-4ABC',
+      notes: CLOVER_OPERATOR_TEST_NOTE, status: 'accepted',
+    };
+    const genuine: StoredOrder = { ...imported, id: 'scope-real', posOrderId: 'POS456', externalOrderId: 'clover-POS456', notes: 'Leave utensils', total: 10 };
+    mem()!.orders.set(imported.id, imported);
+    mem()!.orders.set(genuine.id, genuine);
+
+    const dashboard = await buildCommandCenter({ now, locationCodes: ['NDG_MAIN'], brandNames: ['Fixture'] });
+    expect(dashboard.queue.map((row) => row.id)).toEqual([genuine.id]);
+    expect(dashboard.byBrand).toEqual([{ brandName: 'Fixture', orders: 1, sales: 10 }]);
+    expect(allowedActions(imported)).toEqual([]);
+    expect(allowedActions(genuine)).toContain('ready');
+    expect(storedExclusion(imported)).toBe('operator_test');
+    expect(storedExclusion(genuine)).toBeNull();
+    for (const action of ['ready', 'ack', 'delay', 'print'] as const) {
+      expect((await runOrderAction(imported.id, action)).result.ok).toBe(false);
+    }
+    expect(mem()!.orders.get(imported.id)).toEqual(imported);
   });
 
   it('a brand scope counts only that brand’s orders, and leaves Clover in-store sales out', async () => {

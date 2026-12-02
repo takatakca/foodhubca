@@ -1,3 +1,8 @@
+## 2026-12-02 — Signal d’impression des commandes web Clover
+
+À l’import et à la relecture, le miroir utilise les articles non remboursés du billet de cuisine. Le premier article que Clover marque comme imprimé ajoute un événement et son horodatage. Le journal d’activité distingue l’import du signal d’impression. Une nouvelle lecture du même signal conserve le premier événement.
+
+En simulation, deux caisses partageaient le même compte Clover. La commande est apparue dans la cuisine configurée. Une marque limitée à un article remboursé a laissé le billet sans signal. Après le marquage d’un article encore à préparer, la relecture a conservé un seul événement. L’observation du billet sur le matériel prévu reste à obtenir pendant l’essai autorisé. Les anciennes entrées restent des traces de la version qui les a écrites. [Checklist marchande](https://github.com/takatakca/foodhubca/issues/46)
 ## 2 décembre 2026 — Comparer la destination d’un appel de relève
 
 Dans Alertes, ouvrir la fiche puis « Voir les reçus d’appel ». Sur le reçu du premier appel d’une tablette hors ligne, d’un écran indisponible ou d’un écran en attente, un propriétaire ayant accès à toutes les cuisines peut choisir « Comparer le numéro appelé ». Le serveur lit l’appel existant dans Twilio et compare le numéro complet à la ligne commune actuelle ou, à défaut, à la ligne de la cuisine de l’incident. La réponse contient le résultat, l’origine du réglage et l’heure de lecture. La comparaison reste en mémoire pour cette consultation.
@@ -208,6 +213,19 @@ Les 47 tests ciblés couvrent entre autres une reprise de connexion après une r
 
 — signé : Codex @ cloud · 2026-12-01
 
+## 2026-11-30 — Références et preuves des commandes importées de Clover
+
+Les quatre rapports par commande gardent leurs colonnes. Pour un import Clover, les colonnes d’identifiants fournisseur restent vides. Le rapport de transactions conserve la référence affichée et le numéro de commande Clover. Le paiement de l’import porte la mention « Not verified ». Le rapport d’étapes omet l’acceptation que l’importateur déduisait de l’heure de création Clover.
+
+Le détail FR/EN distingue l’import, la marque à confirmer, la demande d’impression et les événements reçus de la tablette. Le volet web distingue l’import, le paiement signalé par Clover et son marqueur d’impression. Le rapprochement d’une commande DoorDash exige encore le relevé marchand au niveau de la commande. [Observations dans #46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7287580832)
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Commandes de vérification Clover dans l’historique Uber
+
+L’enquête sur les anciennes commandes a identifié deux imports Uber provenant du test Clover intégré. Le correctif reconnaît les marqueurs produits par Food Hub avant l’import et conserve les commandes marchandes dont le code ressemble à un essai. Les anciens essais restent consultables avec leurs références et leur note. Les vues de vente, les opérations de cuisine et l’alerte de commande en attente écartent ces enregistrements. Le correctif ne nécessite aucune migration.
+
+Les essais de régression utilisent une caisse et des commandes synthétiques. Le suivi de terrain conserve les preuves du test Clover et les conditions restantes pour une commande marchande jusqu’au ticket. [Enquête sur les trois commandes historiques](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7274659428)
 ## Comptes restaurants sur le PC Windows
 
 ## 1er décembre 2026 — Vérifier le restaurant après une réaffectation

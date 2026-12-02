@@ -17,6 +17,11 @@ const order = (id: string, extra: Partial<NormalizedOrder> = {}): NormalizedOrde
   customerName: 'Ana B.', fulfillment: 'pickup', placedAt: new Date().toISOString(), currency: 'CAD', subtotal: 20, tax: 3, deliveryFee: 0, tip: 2, discount: 0, total: 25,
   lines: [{ name: 'Poulet', quantity: 1, unitPrice: 20, total: 20, posItemRef: 'CLV1', modifiers: [] }], raw: { eater: { phone: '+15145550101' } }, ...extra,
 });
+const cloverMirror = (id: string, notes: string): NormalizedOrder => order(`clover-${id}`, {
+  viaPos: 'clover', displayId: 'TEST-A1B2', notes,
+  raw: { cloverOrderId: id, title: 'Uber Eats #TEST-A1B2', orderType: 'Uber Eats', state: 'open' },
+});
+const BUILT_IN_TEST_NOTE = 'LIVRAISON / DELIVERY | Client: Food Hub — TEST | TEST ORDER — Food Hub check, not a real order / COMMANDE TEST — vérification Food Hub, pas une vraie commande';
 const outbox = async () => (await getRepo().listDocs<OutboxItem>(OUTBOX, { limit: 1000 })).map((d) => d.data);
 
 beforeEach(() => {
@@ -92,6 +97,22 @@ describe('order events', () => {
     expect(ev).toMatchObject({ type: 'order.status_changed', data: { previousStatus: 'new', order: { status: 'completed', total: 25 } } });
   });
 
+  it('does not publish creation or status changes for an exact Clover operator test mirror', async () => {
+    process.env.FOODHUB_SUITE_LOY4LTY_EVENTS = 'order.created,order.status_changed';
+    const repo = getRepo();
+    const { order: oldTest } = await repo.insertOrderIfNew(cloverMirror('baseline-test', BUILT_IN_TEST_NOTE));
+    expect(await detectOrderChanges()).toEqual({ queued: 0, baseline: true });
+    const { order: test } = await repo.insertOrderIfNew(cloverMirror('new-test', BUILT_IN_TEST_NOTE));
+    const { order: real } = await repo.insertOrderIfNew(cloverMirror('real-order', 'Customer wrote TEST in their own note.'));
+    expect(await detectOrderChanges()).toEqual({ queued: 1 });
+    for (const row of [oldTest, test, real]) await repo.updateOrder(row.id, { status: 'accepted' });
+    expect(await detectOrderChanges()).toEqual({ queued: 1 });
+    expect((await outbox()).map((item) => [item.event.type, (item.event.data.order as { orderId: string }).orderId]).sort()).toEqual([
+      ['order.created', real.id], ['order.status_changed', real.id],
+    ]);
+    expect(await repo.getOrder(test.id)).toMatchObject({ notes: BUILT_IN_TEST_NOTE, status: 'accepted' });
+  });
+
   it('delivers signed copies; a failure is retried later, the others are not held', async () => {
     const repo = getRepo();
     await repo.insertOrderIfNew(order('x'));
@@ -156,6 +177,25 @@ describe('app → Food Hub API', () => {
     const body = await res.json();
     expect(body.orders).toHaveLength(1);
     expect(JSON.stringify(body)).not.toMatch(/Ana|5550101/);
+  });
+
+  it('GET /orders: fills signed catch-up limits with genuine orders after newer Clover operator checks', async () => {
+    const repo = getRepo();
+    const now = Date.now();
+    const { order: test } = await repo.insertOrderIfNew({
+      ...cloverMirror('catchup-test', BUILT_IN_TEST_NOTE), createdAt: new Date(now - 60_000).toISOString(),
+    });
+    const { order: real } = await repo.insertOrderIfNew({
+      ...cloverMirror('catchup-real', 'Leave at the test kitchen sign.'), createdAt: new Date(now - 120_000).toISOString(),
+    });
+    const path = '/api/suite/v1/orders?limit=1';
+    const response = await ordersRoute(new Request(`http://hub.local${path}`, {
+      headers: { 'x-takatak-app': 'rew4rd', 'x-takatak-signature': signSuite(SECRET_B, path) },
+    }));
+    expect(response.status).toBe(200);
+    expect((await response.json()).orders).toEqual([expect.objectContaining({ orderId: real.id, displayId: 'TEST-A1B2' })]);
+    expect((await repo.listOrders({ limit: 1 })).map((order) => order.id)).toEqual([test.id]);
+    expect(await repo.getOrder(test.id)).toMatchObject({ notes: BUILT_IN_TEST_NOTE });
   });
 
   it('keeps the confirmed Clover merchant with the order ID in the feed and events after remapping', async () => {

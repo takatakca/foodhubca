@@ -7,6 +7,7 @@ import { fail, ok, readJson } from '@/lib/foodhub/http';
 import { menuLockOf } from '@/lib/foodhub/menu/lock';
 import { storeCloverMerchantIdProblem } from '@/lib/foodhub/pos/clover';
 import { getRepo } from '@/lib/foodhub/repo';
+import { skipStatusBinding } from '@/lib/foodhub/store-availability/skip-status-request';
 
 /** A manager limited to some locations may only map stores at those locations. */
 export function scopeError(actor: AuthUser, locationCode: string): string | null {
@@ -92,12 +93,19 @@ export async function saveMapping(req: Request, actor: AuthUser, intent: 'create
     lastStatusSource: existing?.lastStatusSource ?? null,
     meta,
   };
-  const store = createOnly ? await repo.insertStoreIfAbsent(mapping) : await repo.upsertStore({ ...mapping, id: existing?.id });
+  const skipMapping = existing?.channel === 'skip' || channel === 'skip';
+  if (existing?.channel === 'skip' && skipStatusBinding(existing) !== skipStatusBinding(mapping)) delete meta.skipStatusRequest;
+  const store = createOnly || (skipMapping && !existing)
+    ? await repo.insertStoreIfAbsent(mapping)
+    : skipMapping && existing
+      ? await repo.updateStore(existing.id, mapping, existing)
+      : await repo.upsertStore({ ...mapping, id: existing?.id });
   if (!store) {
     // Another request can claim the same platform store after our initial lookup.
     const winner = await repo.findStore(channel, channelStoreId);
     const denied = winner && scopeError(actor, winner.locationCode);
-    return denied ? fail(denied, 403) : fail(conflict, 409);
+    if (denied) return fail(denied, 403);
+    return fail(createOnly ? conflict : 'This store changed while the mapping was being saved. Refresh and try again.', 409);
   }
   const touchChanged = typeof b.doNotTouch === 'boolean' && b.doNotTouch !== (existing?.meta?.doNotTouch === true);
   await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: existing ? 'store_mapping_updated' : 'store_mapped', status: 'success', channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, storeId: store.id,

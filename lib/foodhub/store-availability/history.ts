@@ -8,7 +8,7 @@ import { BUSY_KEPT_ACTION, BUSY_SCHEDULE_ACTION, GUARD_ACTOR } from './common';
 
 export type HistoryEvent = 'pause' | 'resume' | `platform_${string}` | 'busy_on' | 'busy_off' | 'prep_time' | 'holiday_closure' | 'holiday'
   | 'hours' | 'guard_pause' | 'guard_resume' | 'reopen_failed' | 'busy_schedule' | 'busy_kept';
-export type HistoryResult = 'ok' | 'blocked' | 'failed';
+export type HistoryResult = 'ok' | 'queued' | 'blocked' | 'failed';
 
 export interface HistoryRow {
   at: string;
@@ -42,6 +42,7 @@ function eventOf(a: ActivityEntry): HistoryEvent | null {
 }
 
 function resultOf(a: ActivityEntry): HistoryResult {
+  if (a.status === 'queued') return 'queued';
   if (a.status !== 'failed') return 'ok';
   const res = (a.detail?.result ?? null) as { status?: string } | null;
   // A switched-off live connector (or a missing key) refuses before anything is sent: shown as blocked, never as done.

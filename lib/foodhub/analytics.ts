@@ -69,6 +69,11 @@ const OFF_ACTIONS: Record<string, 'online' | 'offline' | 'closed'> = {
   pause: 'offline', resume: 'online', platform_online: 'online', platform_paused: 'offline', platform_deactivated: 'offline', platform_closed: 'closed', platform_unknown: 'online',
 };
 
+/** A queued store request remains in history without establishing a store state. */
+export function isRecordedStoreStatusChange(e: ActivityEntry, storeId: string): boolean {
+  return e.storeId === storeId && e.kind === 'store_status' && Boolean(OFF_ACTIONS[e.action]) && e.status !== 'failed' && e.status !== 'queued';
+}
+
 export function intersectIntervals(a: Interval[], b: Interval[]): number {
   let total = 0;
   for (const [s1, e1] of a) for (const [s2, e2] of b) { const s = Math.max(s1, s2); const e = Math.min(e1, e2); if (e > s) total += e - s; }
@@ -77,7 +82,7 @@ export function intersectIntervals(a: Interval[], b: Interval[]): number {
 
 /** Offline intervals of one store in [from, to) from its status-change history. */
 export function offlineIntervals(entries: ActivityEntry[], storeId: string, from: number, to: number, initial: 'online' | 'offline' | 'closed' = 'online', countClosed = true): Interval[] {
-  const changes = entries.filter((e) => e.storeId === storeId && e.kind === 'store_status' && OFF_ACTIONS[e.action] && e.status !== 'failed')
+  const changes = entries.filter((e) => isRecordedStoreStatusChange(e, storeId))
     .map((e) => ({ t: new Date(e.at).getTime(), state: OFF_ACTIONS[e.action] })).sort((x, y) => x.t - y.t);
   let state = initial;
   for (const c of changes) if (c.t <= from) state = c.state;
@@ -94,11 +99,11 @@ export function offlineIntervals(entries: ActivityEntry[], storeId: string, from
 
 /**
  * State to assume at `from` when the loaded history has no status change at or before it: inferred from the first
- * change inside the range (a "pause" means it was online before), otherwise from the store record itself — a store
- * deactivated months ago with no events since must not read as 100 % uptime.
+ * change inside the range (a "pause" means it was online before), otherwise estimated from the saved store record.
+ * A store deactivated months ago with no events since still uses that saved baseline.
  */
 export function seedState(entries: ActivityEntry[], store: Pick<ChannelStore, 'id' | 'online'>, from: number): 'online' | 'offline' {
-  const changes = entries.filter((e) => e.storeId === store.id && e.kind === 'store_status' && OFF_ACTIONS[e.action] && e.status !== 'failed')
+  const changes = entries.filter((e) => isRecordedStoreStatusChange(e, store.id))
     .map((e) => ({ t: new Date(e.at).getTime(), state: OFF_ACTIONS[e.action] })).sort((x, y) => x.t - y.t);
   if (changes.some((c) => c.t <= from)) return 'online'; // the history decides
   if (changes.length) return changes[0].state === 'online' ? 'offline' : 'online';

@@ -304,14 +304,28 @@ try {
 
   console.log('\n12. Pause and resume a location');
   const ndg = [ids.uber.id, ids.dd.id, ids.skip.id];
+  const observedSkip = (await call('GET', '/api/foodhub/stores')).json.stores.find((store) => store.id === ids.skip.id);
   const pause = await call('POST', '/api/foodhub/stores/status', { body: { storeIds: ndg, online: false, minutes: 30, reason: 'Kitchen overloaded' } });
   check('pause sent to all 3 platforms', (pause.json?.results || []).every((r) => r.result.ok) && pause.json.results.length === 3);
   check('Uber store PAUSED with paused_until (no milliseconds) on /v1/eats/store/{id}/status', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(sent('POST', /\/v1\/eats\/store\/uber-store-uuid-1\/status$/).pop()?.body?.paused_until ?? ''));
   const ddPause = sent('PUT', /\/stores\/dd-popoulet-ndg\/status$/).pop()?.body;
   check('DoorDash deactivated with end_time', ddPause?.is_active === false && !!ddPause.end_time);
   check('Skip offline with local onlineAt (YYYY-MM-DD HH:MM:SS)', /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(sent('PUT', /^\/skip\/restaurants\/NDG-POPOULET\/offline$/).pop()?.body?.onlineAt || ''));
+  const pendingSkipPause = (await call('GET', '/api/foodhub/stores')).json.stores.find((store) => store.id === ids.skip.id);
+  check('Skip pause is queued while Uber and DoorDash confirm the manual action',
+    pause.json?.results.find((row) => row.channel === 'skip')?.result.status === 'queued'
+    && pause.json?.results.filter((row) => row.channel !== 'skip').every((row) => row.result.status === 'done'));
+  check('queued Skip pause leaves the last observed store state and expiry unchanged',
+    pendingSkipPause.online === observedSkip.online && pendingSkipPause.pausedUntil === observedSkip.pausedUntil
+    && pendingSkipPause.lastStatusSource === observedSkip.lastStatusSource
+    && pendingSkipPause.meta?.skipStatusRequest?.phase === 'queued' && pendingSkipPause.meta.skipStatusRequest.online === false);
   const resume = await call('POST', '/api/foodhub/stores/status', { body: { storeIds: ndg, online: true } });
   check('resume sent to all 3 platforms', (resume.json?.results || []).every((r) => r.result.ok) && sent('PUT', /^\/skip\/restaurants\/NDG-POPOULET\/online$/).length === 1 && sent('PUT', /\/stores\/dd-popoulet-ndg\/status$/).pop()?.body?.is_active === true);
+  const pendingSkipResume = (await call('GET', '/api/foodhub/stores')).json.stores.find((store) => store.id === ids.skip.id);
+  check('an explicit opposite Skip request can be queued while the earlier pause is unconfirmed',
+    resume.json?.results.find((row) => row.channel === 'skip')?.result.status === 'queued'
+    && pendingSkipResume.meta?.skipStatusRequest?.online === true
+    && pendingSkipResume.online === observedSkip.online && pendingSkipResume.pausedUntil === observedSkip.pausedUntil);
 
   console.log('\n13. Too Good To Go (inbound only)');
   await call('POST', '/api/foodhub/webhooks/tgtg', { auth: false, headers: { authorization: 'tgtg-hook-e2e' }, body: { id: 'tgtg-1', storeId: 'tgtg-ndg', items: [{ name: 'Surprise Bag', quantity: 1, price: 5.99 }], total: 5.99 } });
@@ -330,7 +344,7 @@ try {
   uberStatus.set('uber-store-uuid-1', { status: 'OFFLINE', offlineReason: 'OUT_OF_MENU_HOURS' });
   knownUberStores.delete('uber-store-stl');
   ddDetails.set('dd-popoulet-ndg', { merchant_supplied_id: 'dd-popoulet-ndg', current_deactivations: [{ reason: 'out_of_business', notes: 'Deactivated by DoorDash' }] });
-  check('Skip "restaurant offline" notification accepted', (await skipWebhook('offline', { restaurantId: 'NDG-POPOULET', delivery: { isOffline: true }, collection: { isOffline: true } }, { hmac: false })).status === 200);
+  check('Skip "restaurant offline" notification accepted', (await skipWebhook('offline', { restaurantId: 'NDG-POPOULET', lastChangedTimeStampUtc: new Date().toISOString(), delivery: { isOffline: true }, collection: { isOffline: true } }, { hmac: false })).status === 200);
   await sleep(500);
   const sy = await call('POST', '/api/foodhub/sync', { body: { force: true } });
   const rep = sy.json?.report;

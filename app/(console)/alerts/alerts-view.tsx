@@ -7,7 +7,7 @@ import { BellOff, Bot, Check, CheckCheck, ChevronDown, Hand, MessageSquareText, 
 import { Hint } from '@/components/help/hint';
 import { Badge } from '@/components/ui/badge';
 import { Button, ButtonLink } from '@/components/ui/button';
-import { Card, EmptyState, PageHeader, SkeletonList } from '@/components/ui/card';
+import { Banner, Card, EmptyState, PageHeader, SkeletonList } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/form';
 import { Modal } from '@/components/ui/overlay';
 import { Tabs } from '@/components/ui/tabs';
@@ -21,34 +21,38 @@ import { shortLoc, useViewer } from '@/components/shell/viewer';
 import { api, ApiError, ago, timeOf } from '@/lib/ui/api';
 import { useI18n, useProduct } from '@/lib/i18n/client';
 import type { Incident } from '@/lib/foodhub/watch/types';
-import type { OutboxEntry } from '@/lib/foodhub/notify';
-import { watchtowerCallSid, type CallStatus, type WatchtowerCallOutcome, type WatchtowerCallReceipt } from '@/lib/foodhub/notify/call-status';
+import type { OutboxHistoryEntry } from '@/lib/foodhub/notify';
+import { CALL_HISTORY_ID, watchtowerCallSid, type CallStatus, type WatchtowerCallOutcome, type WatchtowerCallReceipt } from '@/lib/foodhub/notify/call-status';
 import { cn } from '@/lib/ui/cn';
 
 type Channels = AlertChannels;
+type AlertTab = 'open' | 'resolved' | 'messages';
 const SEV = { critical: 'bg-stop', warning: 'bg-wait', info: 'bg-info' } as const;
 
 export function AlertsView() {
-  const { t, loc } = useI18n();
+  const focus = useSearchParams().get('i');
+  return <AlertsViewContent key={focus ?? ''} focus={focus} />;
+}
+
+function AlertsViewContent({ focus }: { focus: string | null }) {
+  const { t } = useI18n();
   const product = useProduct();
   const { can, allLocations, full, viewer } = useViewer();
   const canCheckCalls = allLocations && can('admin') && !viewer.device;
   const { setSite } = usePulse();
   const label = useScopeLabel();
-  const params = useSearchParams();
   const toast = useToast();
-  const [tab, setTab] = useState<'open' | 'resolved' | 'messages'>('open');
+  const [selectedTab, setTab] = useState<AlertTab | null>(null);
   const [channels, setChannels] = useState<Channels | null>(null);
-  const [messages, setMessages] = useState<OutboxEntry[]>([]);
   const [busy, setBusy] = useState(false);
-  const focus = params.get('i');
 
   // The alerts of the console's scope: location on the server, brand and platform here (an alert for the whole location
   // always shows). The bell keeps counting every alert of the location.
   const { list, filtered, reload: load } = useScopedIncidents({ status: '', days: 3, poll: 10_000, focusId: focus });
+  const focused = focus ? list?.find((incident) => incident.id === focus) : null;
+  const tab = selectedTab ?? (focused?.status === 'resolved' ? 'resolved' : 'open');
   const seeAll = () => setSite({ kitchen: null, brand: null, channel: undefined });
   useEffect(() => { api<{ channels: Channels }>('/api/foodhub/watch/settings').then((d) => setChannels(d.channels)).catch(() => undefined); }, []);
-  useEffect(() => { if (tab === 'messages') api<{ messages: OutboxEntry[] }>('/api/foodhub/messages').then((d) => setMessages(d.messages)).catch(() => undefined); }, [tab]);
 
   async function checkNow() {
     setBusy(true);
@@ -59,6 +63,7 @@ export function AlertsView() {
   const open = (list ?? []).filter((i) => i.status !== 'resolved');
   const resolved = (list ?? []).filter((i) => i.status === 'resolved');
   const shown = tab === 'open' ? open : resolved;
+  const missingFocus = Boolean(focus && list !== null && !focused && selectedTab === null);
 
   return (
     <div>
@@ -69,10 +74,11 @@ export function AlertsView() {
 
       <Tabs className="mb-4" value={tab} onChange={setTab} tabs={[{ key: 'open', label: t('Ouvertes', 'Open'), count: open.length }, { key: 'resolved', label: t('Réglées (3 jours)', 'Fixed (3 days)'), count: resolved.length }, ...(can('stores:map') ? [{ key: 'messages' as const, label: t('Messages envoyés', 'Messages sent') }] : [])]} />
 
+      {missingFocus && <Banner tone="warn">{t('Impossible d’afficher l’alerte liée. Vérifiez la période et les cuisines auxquelles vous avez accès.', 'The linked alert is unavailable. Check the date range and the kitchens you can access.')}</Banner>}
       {tab !== 'messages' && filtered && (
         <div className="text-small mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-3">{t(`Filtré : ${label.words}`, `Filtered: ${label.words}`)}<span aria-hidden>·</span><button type="button" onClick={seeAll} className="min-h-11 font-semibold text-brand hover:underline">{t('Voir toutes les alertes', 'See every alert')}</button></div>
       )}
-      {tab !== 'messages' && (
+      {tab !== 'messages' && !(missingFocus && !shown.length) && (
         list === null ? <SkeletonList count={3} />
           : shown.length === 0 ? <Card>{filtered && tab === 'open'
             ? <EmptyState icon={<ShieldCheck className="size-6 text-go" />} title={t(`Aucune alerte pour ${label.words}.`, `No alert for ${label.words}.`)} action={<Button variant="outline" size="lg" onClick={seeAll}>{t('Voir toutes les alertes', 'See every alert')}</Button>} />
@@ -80,28 +86,63 @@ export function AlertsView() {
             : <div className="space-y-3">{shown.map((i, k) => <IncidentCard key={i.id} i={i} focus={focus === i.id} defaultOpen={focus ? focus === i.id : k === 0} onChanged={load} />)}</div>
       )}
 
-      {tab === 'messages' && (
-        <Card>
-          <div className="divide-y divide-line">
-            {messages.map((m) => {
-              const status = outboxStatus(t, m);
-              return (
-                <div key={m.id} className="text-body flex flex-wrap items-center gap-3 px-5 py-3">
-                  <span className="num text-small w-32 text-ink-3">{timeOf(m.at, loc, true)}</span>
-                  <Badge tone="neutral">{m.channel === 'sms' ? 'SMS' : m.channel === 'call' ? t('Appel', 'Call') : m.channel === 'chat' ? 'Chat' : 'Email'}</Badge>
-                  <span className="text-small w-36 truncate font-mono">{m.to}</span>
-                  <span className="text-small text-ink-3">{m.purpose}</span>
-                  <span className="min-w-0 flex-1 truncate text-ink-2">{m.preview ?? '—'}</span>
-                  <Badge tone={status.tone} title={status.tone === 'wait' ? undefined : m.message}>{status.word}</Badge>
-                  {canCheckCalls && watchtowerCallSid(m) && <CallStatusCheck key={m.ref} id={m.id} />}
-                </div>
-              );
-            })}
-            {messages.length === 0 && <EmptyState icon={<Send className="size-6" />} title={t('Aucun message envoyé', 'No message sent')} body={t('Les codes de connexion ne sont jamais conservés ici.', 'Sign-in codes are never kept here.')} action={<ButtonLink href="/settings/channels" variant="outline" size="lg">{t('Voir les canaux', 'See the channels')}</ButtonLink>} />}
-          </div>
-        </Card>
+      {tab === 'messages' && can('stores:map') && (
+        <SentMessages
+          key={JSON.stringify([viewer.username, viewer.locations, viewer.device?.id, viewer.device?.locationCode, canCheckCalls])}
+          canCheckCalls={canCheckCalls}
+          kitchenScoped={!allLocations || Boolean(viewer.device)}
+          onOpenIncident={() => setTab(null)}
+        />
       )}
     </div>
+  );
+}
+
+function SentMessages({ canCheckCalls, kitchenScoped, onOpenIncident }: { canCheckCalls: boolean; kitchenScoped: boolean; onOpenIncident: () => void }) {
+  const { t, loc } = useI18n();
+  const [messages, setMessages] = useState<OutboxHistoryEntry[] | 'unavailable' | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    // A server from before kitchen-scoped history returns 404 here during a rolling update.
+    const historyPath = kitchenScoped ? '/api/foodhub/messages/history' : '/api/foodhub/messages';
+    const path = canCheckCalls ? historyPath + '?includeOutcome=1' : historyPath;
+    api<{ messages: OutboxHistoryEntry[] }>(path, { signal: controller.signal })
+      .then(({ messages }) => { if (!controller.signal.aborted) setMessages(Array.isArray(messages) ? messages : 'unavailable'); })
+      .catch(() => { if (!controller.signal.aborted) setMessages('unavailable'); });
+    return () => controller.abort();
+  }, [canCheckCalls, kitchenScoped, attempt]);
+
+  if (messages === null) return <SkeletonList count={3} label={t('Chargement des messages…', 'Loading messages…')} />;
+  if (messages === 'unavailable') return (
+    <Card><EmptyState title={t('Historique des messages indisponible', 'Message history unavailable')}
+      action={<Button variant="outline" onClick={() => { setMessages(null); setAttempt((n) => n + 1); }}>{t('Réessayer', 'Try again')}</Button>} /></Card>
+  );
+  if (!messages.length) return (
+    <Card><EmptyState icon={<Send className="size-6" />} title={t('Aucun message envoyé', 'No message sent')} body={t('Les codes de connexion ne sont jamais conservés ici.', 'Sign-in codes are never kept here.')} action={<ButtonLink href="/settings/channels" variant="outline" size="lg">{t('Voir les canaux', 'See the channels')}</ButtonLink>} /></Card>
+  );
+  return (
+    <Card>
+      <div className="divide-y divide-line">
+        {messages.map((m) => {
+          const status = outboxStatus(t, m);
+          const call = canCheckCalls && watchtowerCallSid(m);
+          const incidentId = call && m.incidentId && CALL_HISTORY_ID.test(m.incidentId) ? m.incidentId : undefined;
+          return (
+            <div key={m.id} className="text-body flex flex-wrap items-center gap-3 px-5 py-3">
+              <span className="num text-small w-32 text-ink-3">{timeOf(m.at, loc, true)}</span>
+              <Badge tone="neutral">{m.channel === 'sms' ? 'SMS' : m.channel === 'call' ? t('Appel', 'Call') : m.channel === 'chat' ? 'Chat' : 'Email'}</Badge>
+              <span className="text-small w-36 truncate font-mono">{m.to}</span>
+              <span className="text-small text-ink-3">{m.purpose}</span>
+              <span className="min-w-0 flex-1 truncate text-ink-2">{m.preview ?? '—'}</span>
+              <Badge tone={status.tone} title={status.tone === 'wait' ? undefined : m.message}>{status.word}</Badge>
+              {incidentId && <Link href={`/alerts?i=${encodeURIComponent(incidentId)}`} onNavigate={onOpenIncident} className="inline-flex min-h-11 items-center text-small font-semibold text-brand hover:underline">{t('Ouvrir l’alerte', 'Open alert')}</Link>}
+              {call && <CallStatusCheck key={m.ref} id={m.id} incidentId={incidentId} outcome={m.outcome} />}
+            </div>
+          );
+        })}
+      </div>
+    </Card>
   );
 }
 

@@ -23,6 +23,8 @@ export interface OutboxEntry {
   message: string; ref?: string; incidentId?: string; orderId?: string; by?: string; preview?: string;
 }
 
+export type OutboxHistoryEntry = OutboxEntry & { outcome?: WatchtowerCallOutcome };
+
 export const OUTBOX = 'messages';
 const CALL_OUTCOMES = 'watchtower_call_outcomes';
 const strip = (u: string) => u.replace(/\/+$/, '');
@@ -273,6 +275,22 @@ export async function lookupWatchtowerCall(id: string, incidentId?: string): Pro
   return { error: 'unavailable' };
 }
 
-export async function listOutbox(limit = 200): Promise<OutboxEntry[]> {
-  return (await getRepo().listDocs<OutboxEntry>(OUTBOX, { limit })).map((d) => d.data);
+/** Preserve the stored receipt for outcome matching; only the displayed copy has a masked destination. */
+export function maskedHistoryPhone(destination: string): string {
+  const phone = /^\+\d•{3,10}\d{4}$/.test(destination) ? destination : normalizePhone(destination);
+  return phone ? maskPhone(phone) : '?';
+}
+
+export async function listOutbox(limit = 200, { includeCallOutcomes = false } = {}): Promise<OutboxHistoryEntry[]> {
+  const entries = await getRepo().listDocs<OutboxHistoryEntry>(OUTBOX, { limit });
+  const outcomes = includeCallOutcomes ? await listWatchtowerCallOutcomes(entries) : null;
+  return entries.map(({ id, data }) => {
+    const row = { ...data };
+    // Only the independently stored, receipt-bound proof may supply a terminal result.
+    delete row.outcome;
+    if (row.channel === 'call' || row.channel === 'sms') row.to = maskedHistoryPhone(row.to);
+    const outcome = outcomes?.get(id);
+    if (outcome) row.outcome = outcome;
+    return row;
+  });
 }

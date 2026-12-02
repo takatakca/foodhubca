@@ -1,3 +1,11 @@
+## 2 décembre 2026 — Retrouver l’alerte d’un appel
+
+La branche #307 reprend le main `5d2ff67`. Dans Alertes → Messages envoyés, le propriétaire peut ouvrir l’incident qui a suscité un appel et retrouver son résultat vérifié après rechargement. Le résultat est lié au reçu, à la demande fournisseur et à l’incident. Un second appel vers le même numéro garde son propre état. Ouvrir une fiche ou consulter l’historique lit les données enregistrées. « Vérifier l’appel » consulte le fournisseur si une issue terminale n’a pas encore été enregistrée.
+
+Un gérant affecté à une cuisine et une tablette jumelée consultent l’historique de leurs cuisines autorisées. Cet écran indique que l’historique est indisponible s’il rencontre une ancienne version du serveur pendant un retour arrière. Une fiche reliée encore dans la période de 30 jours peut s’ouvrir même lorsque 500 alertes plus récentes la précèdent. Une fiche hors période ou hors périmètre affiche une indication dans la console.
+
+Les essais utilisent des incidents et des destinations fictifs. Le résultat de l’appel réel déjà émis, la réception sur la ligne commune et le premier signal de la tablette sont suivis dans le [dossier de mise en service](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7335483454).
+
 ## 2 décembre 2026 — Composition de la branche de test marchand
 
 La composition reprend `d78a910` et les têtes de revue #292 (`63eab980`), #306 (`fc280013`) et #312 (`3c72ec24`) sur le main `5d2ff67`. La page de branchement conserve exactement son contenu testé dans `d78a910`, y compris les deux vérifications du brouillon et la source du statut marchand. Le kit Windows inclut le convertisseur du format historique. Après réaffectation, le comparateur accepte le fichier du portail actuel et garde le rapport historique en attente, même avec un témoin et deux signaux de présence récents.

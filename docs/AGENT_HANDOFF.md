@@ -1,3 +1,9 @@
+## 3 décembre 2026 — Premier signal lorsque la batterie tarde à répondre
+
+En simulation Chromium sur la version publiée, quatre envois par écran attendaient la batterie. Après passage à la session suivante, la résolution tardive envoyait les mesures de l’ancien écran avec le nouveau cookie. La console et le verrouillage envoient désormais immédiatement la présence et le son. Tant que la batterie est indisponible, sa valeur est inconnue. Dès que le navigateur fournit son moniteur de batterie, les battements suivants en lisent le niveau et la charge. Une ancienne réponse de batterie ne déclenche plus d’envoi.
+
+Un repli logiciel peut réintroduire le retard et les mesures périmées. Après changement de version, comparer la cuisine et l’écran enregistrés au premier signal authentifié de l’appareil existant. Le banc simulé ne donne aucune indication sur l’état physique de cette tablette.
+
 ## 2026-12-03 — Dernière lecture des tablettes dans les réglages (#303)
 
 Sur la tête précédente, trois réponses HTTP 503 successives laissaient la tablette « En ligne » avec « Son actif » 5 min 30 s après son dernier signal. Dans Chromium, le correctif remplace cet état par « État non vérifié », date la dernière lecture réussie et affiche les mesures sous le dernier signal. Une ancienne réponse arrivée après un échec plus récent ne les remet plus au vert. La prochaine lecture réussie rétablit le statut du serveur. Un refus d’accès efface la liste en mémoire. Les parcours français sur téléphone et anglais sur ordinateur ont été rejoués avec deux rôles et des réponses simulées.

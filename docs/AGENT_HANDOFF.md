@@ -1,3 +1,11 @@
+## 3 décembre 2026 — Initialisation du navigateur de test du relais
+
+Sur les compositions 868f9ba8 et 238d5cbc, la préparation de la suite web du relais a atteint sa limite de 40 secondes avant le premier scénario. Les journaux de ces deux exécutions ne désignent pas l’étape concernée. Le banc demande désormais à Chromium un port de débogage disponible et lit le port choisi dans le profil temporaire. Le premier scénario attend que le navigateur ait adopté l’adresse de son nouvel onglet interne. Les traces indiquent le temps écoulé au lancement de Chromium, à la lecture du port, à l’ouverture de l’onglet et au démarrage du relais.
+
+Sur la machine d’essai, un autre serveur occupant le port IPv4 fixe a reçu la demande du client et répondu HTTP 404. Avec les deux adresses de boucle locale déjà occupées, Chromium ne pouvait pas ouvrir ce port et son lancement a expiré. Dans les deux cas, le port attribué par Chromium a permis au client de joindre le bon profil. Dix lancements isolés ont pris de 283 à 523 ms. Pour le même onglet interne, cinq navigations ont atteint l’adresse en 20 à 33 ms et cinq navigations ont attendu le chargement complet en 214 à 248 ms. Ces mesures portent sur le banc avec services marchands simulés.
+
+— signé Codex @ cloud · 2026-12-03
+
 ## 3 décembre 2026 — Destination du premier reçu Skip et reprise des billets
 
 Un essai signé sur le code de production a reproduit un ordre Skip acquitté en A, puis envoyé à la caisse B après réaffectation avant le premier traitement. La recette réunit le reçu de #310 avec les contrôles de #314, #287 et #298. Le banc PostgreSQL déplace la vitrine après le 202 et redémarre le serveur. Il vérifie la retenue du reçu, sa relivraison, puis un seul envoi à la caisse initiale après restauration et reprise explicite. Pour une commande réelle, le gérant rapproche d’abord le reçu de la tablette et de la caisse. Pendant un retour de version, garder la réception HTTP JET sur une version compatible ou la suspendre de manière réessayable.

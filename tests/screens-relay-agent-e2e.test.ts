@@ -5,7 +5,7 @@
 //  - android.mjs: a fake `adb` on PATH (deterministic) → heartbeat v2 (mode, app, waiting count), "login" and "blank"
 //    decisions, and "reload" = bring the app to the front, nothing else.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -108,11 +108,14 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
   }
 
   beforeAll(async () => {
+    const startedAt = Date.now();
+    const stage = (message: string) => console.info(`[relay web fixture +${Date.now() - startedAt}ms] ${message}`);
+    stage('Starting the local merchant and Food Hub servers');
     sitePort = await site.listen(); hubPort = await hub.listen();
-    cdpPort = 9300 + Math.floor(Math.random() * 300);
+    stage('Loading Playwright and launching Chromium');
     const { chromium } = await import(/* @vite-ignore */ path.join(AGENT_DIR, 'node_modules', 'playwright-core', 'index.mjs'));
     let ctx;
-    try { ctx = await chromium.launchPersistentContext(profile, { executablePath: chromePath, headless: true, args: [`--remote-debugging-port=${cdpPort}`, '--no-sandbox', '--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] }); }
+    try { ctx = await chromium.launchPersistentContext(profile, { executablePath: chromePath, headless: true, args: ['--remote-debugging-port=0', '--no-sandbox', '--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] }); }
     catch (e) {
       if (requireRelayChromium) throw e;
       launchRefused = e instanceof Error ? e.message.split('\n')[0] : String(e);
@@ -120,6 +123,10 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
       return;
     }
     browser = ctx;
+    stage('Reading the debugging port and installing local routes');
+    // Chromium chooses and holds an available port, and publishes it in this fixture's private profile.
+    cdpPort = Number(readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]);
+    if (!Number.isInteger(cdpPort) || cdpPort <= 0 || cdpPort > 65535) throw new Error('Chromium did not publish a valid debugging port.');
     await browser.route('**/*', (route) => {
       const url = route.request().url();
       if (url === login || url === flowUrl.split('#')[0]) return route.fulfill({ contentType: 'text/html', body: '<title>Sign in</title>' });
@@ -128,8 +135,11 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
       if (url === `http://127.0.0.1:${hubPort}/other`) return route.fulfill({ contentType: 'text/html', body: '<title>(9) Unrelated</title>' });
       return url.startsWith(`http://127.0.0.1:${sitePort}/`) ? route.continue() : route.abort();
     });
+    stage('Opening the internal new tab');
     newTab = browser.pages()[0] ?? (await browser.newPage());
-    await newTab.goto('chrome://newtab/');
+    // The agent observes the committed tab address. New-tab decorations do not affect the blank-screen state.
+    await newTab.goto('chrome://newtab/', { waitUntil: 'commit' });
+    stage('Starting the web relay agent');
     startAgent(`http://127.0.0.1:${sitePort}/orders`);
   }, 40_000);
   afterAll(async () => { kill(agent); await browser?.close().catch(() => {}); hub.server.close(); site.server.close(); rmSync(profile, { force: true, recursive: true }); });

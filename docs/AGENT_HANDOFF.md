@@ -2,6 +2,10 @@
 
 La branche de revue contient la version de production 9fa90dbd. Les sources Android de #302 ont gardé leur contenu pendant cette intégration. Les trois tests JVM de PageRetry couvrent les deux ordres dans lesquels Android peut annoncer la navigation et son erreur, ainsi que le changement de page. Le banc WebView compare le premier 503 sur l’ancien serveur de test et la nouvelle lecture de la page une fois le serveur rétabli.
 
+L’émulateur Android 14 a d’abord conservé une page HTTP 503 pendant 14 secondes avec le binaire témoin. Le candidat a rechargé la page avec succès après 10,517 secondes. Son premier signal est arrivé 1,099 seconde plus tard pour la cuisine fictive attendue. [Essai WebView et signal du candidat](https://github.com/takatakca/foodhubca/actions/runs/47099916050/job/144230651433)
+
+L’APK public 1.0.0 (code 5) et l’artefact de CI b019e506 (code 29) ont le même nom de paquet. Android ApkVerifier valide les deux signatures v2, mais leurs certificats diffèrent et aucun des deux paquets ne contient de lignée de rotation. Cet artefact ne peut donc pas actualiser l’APK public en place. La page de téléchargement explique comment préserver l’inscription existante si Android refuse une mise à jour. [APK public](https://github.com/takatakca/foodhubca/releases/tag/tablet-v1.0.0) · [Paquet de test](https://github.com/takatakca/foodhubca/actions/runs/47099097044)
+
 Pour vérifier l’appareil en service, relever dans sa session existante l’identité de cette tablette renvoyée par la consultation des appareils. La comparer à la cuisine attendue, puis observer un signal authentifié postérieur à l’inscription. L’inscription ou la présence d’une fenêtre seule ne permet pas de conclure que la cuisine reçoit des commandes. La distribution de l’APK et l’essai sur l’appareil marchand restent soumis à la revue du propriétaire. [Reprise précédente sur émulateur](https://github.com/takatakca/foodhubca/actions/runs/46492834890) · [Suivi marchand](https://github.com/takatakca/foodhubca/issues/46)
 
 ## 2026-11-30 — Reprendre la page de cuisine Android après une erreur HTTP temporaire

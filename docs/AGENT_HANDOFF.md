@@ -1,3 +1,9 @@
+## 3 décembre 2026 — Premier avis de relève JET et écran Android indisponible
+
+Le scénario PostgreSQL de la recette envoie un avis de relève JET signé pour un restaurant rattaché à la cuisine A, avant toute commande ordinaire. Il déplace la vitrine en B, arrête le serveur et contrôle à la reprise la cuisine du dossier, le premier reçu et la rediffusion. Une relève signalée par Skip demande toujours une vérification sur la tablette du restaurant.
+
+La PR #302 traite les réponses HTTP temporaires à la page principale de la tablette Android. L’acceptation physique exige le premier signal authentifié de l’appareil déjà inscrit dans la bonne cuisine. La fusion et le déploiement de la version approuvée appartiennent au propriétaire.
+
 ## 2026-12-03 — Heure d’acceptation et statut des relevés Uber (#304)
 
 Une ligne financière Uber sans commande rapprochée affiche les valeurs de **chaque relevé source** avec le nom du fichier et son numéro de ligne de données. Le lecteur conserve le texte de la cellule, par exemple une heure sans date ni fuseau. Une heure et un statut présents dans des fichiers différents restent deux observations distinctes. Le rapprochement conserve les véritables notes de paiement et retire les observations du relevé supprimé. Les rapprochements monétaires gardent leurs identifiants, périodes et montants.

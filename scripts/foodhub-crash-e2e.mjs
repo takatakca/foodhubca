@@ -196,6 +196,15 @@ try {
   const originalSkip = (await mapSkip('NDG_MAIN')).json?.store;
   const acceptedSkip = await skipWebhook('orders', routedBody);
   const [firstSkip] = await skipReceipts();
+  // This order starts with a provider fallback notice alone. Its worker sleeps until the server restarts.
+  const fallbackOnlyId = `skip-fallback-first-${RUN}`;
+  const fallbackOnly = { validationError: 'unknownReference', unknownReference: 'fixture-plu',
+    order: { orderId: fallbackOnlyId, restaurant: { id: routedListing }, items: [] } };
+  const fallbackAck = await skipWebhook('failed', fallbackOnly);
+  const firstFallback = await waitFor(async () => {
+    const [receipt] = await skipNotices(fallbackOnlyId);
+    return receipt?.key === 'processing' && receipt.data.attempts === 1 ? receipt : null;
+  }, 10_000);
   const movedSkip = (await mapSkip('HOCHELAGA')).json?.store;
   check('the full 80-line Skip receipt survives the initial acknowledgement without a request-size failure',
     acceptedSkip.status === 202 && firstSkip?.data.body?.lines?.length === meal.length * mealCount
@@ -205,6 +214,12 @@ try {
     && movedSkip.locationCode === 'HOCHELAGA' && movedSkip.cloverMerchantId === secondRegister && firstSkip?.data.kind === 'skip_order'
     && firstSkip.data.skipRoute?.locationCode === 'NDG_MAIN' && firstSkip.data.skipRoute.merchantId === baseEnv.CLOVER_MERCHANT_ID
     && (await orderRows(routedId, 'skip')).length === 0);
+
+  check('Skip receives 200 for a standalone fallback notice with the original restaurant and kitchen already on disk',
+    fallbackAck.status === 200 && firstFallback?.data.kind === 'skip_backup'
+    && firstFallback.data.skipRoute?.storeId === originalSkip.id && firstFallback.data.skipRoute.channelStoreId === routedListing
+    && firstFallback.data.skipRoute.locationCode === 'NDG_MAIN' && firstFallback.data.skipRoute.merchantId === baseEnv.CLOVER_MERCHANT_ID
+    && (await orderRows(fallbackOnlyId, 'skip')).length === 0);
 
   console.log('\n1. Server killed between the 200 and the end of processing → the order is replayed exactly once');
   const mid = `uber-crash-mid-${RUN}`;
@@ -272,6 +287,23 @@ try {
   check('the recovered Skip order is cancelled at its mapped kitchen with a recorded fallback and no Clover order',
     skipRows.length === 1 && skipRows[0].status === 'cancelled' && skipRows[0].location_code === 'NDG_MAIN'
     && skipRows[0].timeline?.skipBackupReported === true && skipRows[0].pos_order_id === null);
+  // Keep B as the current mapping throughout recovery and redelivery of the standalone notice.
+  const recoveredFallback = await waitFor(async () => {
+    const [receipt] = await skipNotices(fallbackOnlyId);
+    return receipt?.key === 'done' ? receipt.data : null;
+  }, 30_000);
+  const duplicateFallback = await skipWebhook('failed', fallbackOnly);
+  const fallbackRows = await orderRows(fallbackOnlyId, 'skip');
+  const fallbackEvents = fallbackRows.length === 1 ? await orderEvents(fallbackRows[0].id) : [];
+  const afterDuplicate = await skipNotices(fallbackOnlyId);
+  check('restarting and redelivering the standalone Skip notice records the provider report once in A after the listing moves to B',
+    recoveredFallback?.id === firstFallback?.data.id && recoveredFallback?.attempts === 2 && duplicateFallback.status === 200
+    && afterDuplicate.length === 1 && afterDuplicate[0].data.id === recoveredFallback.id
+    && afterDuplicate[0].data.attempts === 2 && fallbackRows.length === 1 && fallbackRows[0].location_code === 'NDG_MAIN'
+    && fallbackRows[0].status === 'failed' && fallbackRows[0].pos_order_id === null && fallbackRows[0].timeline?.skipBackupReported === true
+    && fallbackEvents.filter(e => e.type === 'routed_to_skip_tablet').length === 1
+    && fallbackEvents.some(e => e.type === 'routed_to_skip_tablet' && e.detail?.source === 'provider_notice')
+    && !log.some(e => e.method === 'POST' && e.path === `/skip/order/${fallbackOnlyId}/sent-to-pos-success`));
   const heldDoorDash = await waitFor(async () => {
     const [receipt] = await ddReceipts();
     return receipt?.data.status === 'failed' && !receipt.data.nextAt ? receipt : null;

@@ -1,3 +1,9 @@
+## 3 décembre 2026 — Premier signal lorsque la batterie tarde à répondre
+
+En simulation Chromium sur la version publiée, quatre envois par écran attendaient la batterie. Après passage à la session suivante, la résolution tardive envoyait les mesures de l’ancien écran avec le nouveau cookie. La console et le verrouillage envoient désormais immédiatement la présence et le son. Tant que la batterie est indisponible, sa valeur est inconnue. Dès que le navigateur fournit son moniteur de batterie, les battements suivants en lisent le niveau et la charge. Une ancienne réponse de batterie ne déclenche plus d’envoi.
+
+Un repli logiciel peut réintroduire le retard et les mesures périmées. Après changement de version, comparer la cuisine et l’écran enregistrés au premier signal authentifié de l’appareil existant. Le banc simulé ne donne aucune indication sur l’état physique de cette tablette.
+
 ## 3 décembre 2026 — La relève Skip précède la commande
 
 Au premier avis signé de commande ou de relève JET, les deux chemins réservent la même destination pour le couple restaurant/commande dans `fh_docs.skip_intake_routes`. Le reçu de relève dans `skip_lifecycle_inbox` conserve le restaurant, la marque, la cuisine et la caisse dans `skipRoute`. Une affectation absente est enregistrée comme telle. Un avis historique peut être rattaché à une vente ou à un reçu ordinaire antérieur documentant sa cuisine. Un avis en conflit ou sans preuve exploitable attend une revue à l’échelle du compte. Un identifiant de caisse explicitement différent empêche le rapprochement.

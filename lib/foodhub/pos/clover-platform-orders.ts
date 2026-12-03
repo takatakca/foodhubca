@@ -20,11 +20,11 @@ import { isCloverOperatorTestOrder } from './clover-test-markers';
 import { cloverFetch } from './clover-http';
 import { getRepo } from '../repo';
 import { screenEntryStoreRef } from '../screen-entry-id';
-import type { ChannelKey, NormalizedOrder, OrderLine } from '../types';
+import type { ChannelKey, NormalizedOrder, OrderLine, StoredOrder } from '../types';
 import { cloverBaseUrl, cloverToken } from './clover';
 import { isPlatformTender, platformFromLabel } from './platform-labels';
 import { cloverOrderTitle, normName, normalizeCloverOrderTitle } from './clover-order';
-import { noteLastOrder } from '../order-retry';
+import { recordLastOrder } from '../order-retry';
 import { mevOnOrderChange } from '../mev/hooks';
 
 const SINCE_KEY = (mid: string) => `clover_platform_orders_since:${mid}`;
@@ -145,6 +145,33 @@ function linesOf(order: any): OrderLine[] {
 
 export interface CloverPlatformImport { merchantId: string; imported: number; skipped: number; posOrderIds: string[]; error?: string }
 
+function nativeReceiptFor(order: StoredOrder, id: string, mid: string): boolean {
+  const raw = order.raw as { cloverOrderId?: string; cloverMerchantId?: string } | null;
+  if (order.viaPos !== 'clover' || order.posOrderId !== id || order.externalOrderId !== `clover-${id}` || raw?.cloverOrderId !== id) return false;
+  // A legacy mapped store may have moved. Use only origins saved with the original receipt.
+  const merchants = [raw.cloverMerchantId, order.timeline?.posMerchantId];
+  if (order.channelStoreId?.startsWith('clover:')) merchants.push(order.channelStoreId.slice('clover:'.length));
+  const saved = merchants.filter((value) => value != null);
+  return saved.length > 0 && saved.every((value) => value === mid);
+}
+
+async function recordNativeReceipt(order: StoredOrder, id: string, isNew: boolean, brandNote = order.brandName ? '' : ' Brand not known.') {
+  const repo = getRepo();
+  // Older versions wrote events with random IDs. Keep those intact when restoring the last-order signal.
+  const recorded = !isNew && (await repo.listEvents(order.id)).some((event) => event.type === 'via_clover' && event.detail?.cloverOrderId === id);
+  if (!recorded) {
+    const raw = order.raw as { cloverImportedAt?: string } | null;
+    const importedAt = raw?.cloverImportedAt ?? (order.timeline?.seenBy === 'Clover' ? order.timeline.seenAt : undefined);
+    const at = importedAt && Number.isFinite(Date.parse(importedAt)) ? importedAt : undefined;
+    await repo.addEvent(order.id, 'via_clover', {
+      message: `Received in Clover through Clover's own ${CHANNEL_LABELS[order.channel]} integration — Food Hub only follows it (nothing is sent to ${CHANNEL_LABELS[order.channel]} or Clover).${brandNote}`,
+      cloverOrderId: id, cloverCreatedAt: order.placedAt, ...(at ? { cloverImportedAt: at } : { originalImportTimeUnknown: true }),
+    }, { id: order.id, at });
+  }
+  await recordLastOrder(order.channel, order.placedAt);
+  if (order.timeline?.cloverReceiptPendingFor) await repo.finishNativeReceipt(order);
+}
+
 /**
  * Reads the Clover orders created since the last run, keeps the ones a delivery platform created through Clover's
  * own integration, and records them in Food Hub (read-only, "via Clover"). Returns their Clover order ids so the
@@ -174,6 +201,19 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
     }
   }
   try {
+    const errors: string[] = [];
+    // The old reader can advance either provider cursor during a rollback. Finish receipts from the same
+    // atomic order row even when the provider no longer returns the sale in the current window.
+    const pending = await repo.listOrders({ pendingCloverReceiptFor: mid, limit: 100 });
+    for (const order of pending) {
+      const raw = order.raw as { cloverMerchantId?: string; cloverCreatedTime?: number } | null;
+      if (!order.posOrderId || raw?.cloverMerchantId !== mid || !nativeReceiptFor(order, order.posOrderId, mid) || raw.cloverCreatedTime !== Date.parse(order.placedAt)) {
+        errors.push('A pending native Clover receipt has an inconsistent stored identity');
+        continue;
+      }
+      try { await recordNativeReceipt(order, order.posOrderId, false); }
+      catch (err) { errors.push(err instanceof Error ? err.message : String(err)); }
+    }
     const [orderTypes, tenders] = await Promise.all([labelMap(mid, token, 'order_types'), labelMap(mid, token, 'tenders')]);
     const stores = await repo.listStores();
     const def = process.env.CLOVER_MERCHANT_ID;
@@ -196,9 +236,14 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
       const elements = await readFullOrderPayments(mid, token, co.id, co.payments.elements, now);
       return { ...co, payments: { elements } };
     };
-    const importOrder = async (co: any, fromPayment?: ChannelKey) => {
+    const importOrder = async (co: any, fromPayment?: ChannelKey, stored?: StoredOrder) => {
       const id = co.id;
-      if (known.has(id) || isCloverOperatorTestOrder(co)) return;
+      if (isCloverOperatorTestOrder(co)) return;
+      if (!stored && known.has(id)) {
+        const matches = await repo.listOrders({ posOrderId: id, limit: 2 });
+        if (matches.length !== 1 || !nativeReceiptFor(matches[0], id, mid)) return;
+        stored = matches[0];
+      }
       const created = co.createdTime;
       if (!Number.isSafeInteger(created) || created <= 0) throw new Error('Invalid Clover order creation time');
       if (created > until) throw new Error('Clover order is still within the intake delay');
@@ -217,6 +262,12 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
         }
         return;
       }
+      if (stored) {
+        if (stored.channel === channel && Date.parse(stored.placedAt) === created) {
+          await recordNativeReceipt(stored, id, false);
+        }
+        return;
+      }
       const titleId = String(co?.title ?? '').replace(/^[^#]*#\s*/, '').trim().toLowerCase();
       if (ownScreenTitles.has(normalizeCloverOrderTitle(co?.title)) || (titleId && ownOrderCodes.has(`${channel}|${titleId}`))) return;
       // The brand: the only store of that platform on this merchant, or the brand named in the Clover title / note.
@@ -231,6 +282,7 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
       const subtotal = Math.round(lines.reduce((s, l) => s + l.total, 0) * 100) / 100;
       const customer = co?.customers?.elements?.[0];
       const label = referencedLabel(co?.orderType, orderTypes) ?? '';
+      const seenAt = nowIso();
       const n: NormalizedOrder & { locationCode?: string; createdAt?: string } = {
         channel,
         marketplace: CHANNEL_MARKETPLACE[channel],
@@ -250,31 +302,27 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
         total: co?.total != null ? fromCents(Number(co.total)) : subtotal,
         notes: co?.note ? String(co.note).slice(0, 500) : undefined,
         lines,
-        raw: { cloverOrderId: id, title: co?.title ?? null, orderType: label || null, state: co?.state ?? null, cloverOperatorTest: false },
+        raw: { cloverOrderId: id, cloverMerchantId: mid, cloverCreatedTime: created, cloverImportedAt: seenAt, title: co?.title ?? null, orderType: label || null, state: co?.state ?? null, cloverOperatorTest: false },
         viaPos: 'clover',
         locationCode: location,
         createdAt: new Date(created || now).toISOString(),
       };
       const fresh = now - created < 90 * 60_000;
-      const seenAt = nowIso();
       const { order, isNew } = await repo.insertOrderIfNew(n, {
         status: fresh ? 'accepted' : 'completed', posOrderId: id,
-        timeline: { acceptedAt: n.placedAt, acceptedBy: 'clover', seenAt, seenBy: 'Clover', ...(fresh ? {} : { completedAt: seenAt }) },
+        timeline: { cloverReceiptPendingFor: mid, acceptedAt: n.placedAt, acceptedBy: 'clover', seenAt, seenBy: 'Clover', ...(fresh ? {} : { completedAt: seenAt }) },
       });
       known.add(id);
-      if (!isNew) {
-        out.skipped++;
-        if (order.viaPos === 'clover' && order.posOrderId === id) out.posOrderIds.push(id);
-        return;
-      }
-      await repo.addEvent(order.id, 'via_clover', { message: `Received in Clover through Clover's own ${CHANNEL_LABELS[channel]} integration — Food Hub only follows it (nothing is sent to ${CHANNEL_LABELS[channel]} or Clover).${store ? '' : ` Brand not known: ${candidates.length} ${CHANNEL_LABELS[channel]} stores use this Clover and the order does not name one.`}`, cloverOrderId: id });
-      await noteLastOrder(channel, n.placedAt);
+      if (!isNew) out.skipped++;
+      if (!nativeReceiptFor(order, id, mid) || Date.parse(order.placedAt) !== created) return;
+      out.posOrderIds.push(id);
+      const brandNote = store ? '' : ` Brand not known: ${candidates.length} ${CHANNEL_LABELS[channel]} stores use this Clover and the order does not name one.`;
+      await recordNativeReceipt(order, id, isNew, isNew ? brandNote : undefined);
+      if (!isNew) return;
       // Only for a kitchen whose invoices go through Takatak MEV (sevOfRecord qcmev); the Clover MEV app otherwise.
       await mevOnOrderChange(order);
       out.imported++;
-      out.posOrderIds.push(id);
     };
-    const errors: string[] = [];
     try {
       await scanCloverNativeWindow({ key: SINCE_KEY(mid), field: 'createdTime', start: since, end: until,
         read: (q) => readOrders('orders', q), visit: (row) => importOrder(row) });
@@ -295,7 +343,9 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
           const id = payment.order?.id;
           if (typeof id !== 'string' || !id) throw new Error('Platform payment is missing its Clover order');
           // An old direct order is outside the recent orders cache but its Clover ID still belongs to Food Hub.
-          if (known.has(id) || (await repo.listOrders({ posOrderId: id, limit: 1 })).length) return;
+          const existing = await repo.listOrders({ posOrderId: id, limit: 2 });
+          const stored = existing[0];
+          if ((known.has(id) || stored) && (existing.length !== 1 || stored.channel !== channel || !nativeReceiptFor(stored, id, mid))) return;
           let detail = await readOrders('orders/' + encodeURIComponent(id), new URLSearchParams());
           if (detail?.id !== id || !Array.isArray(detail.payments?.elements)) throw new Error('Incomplete Clover order for platform payment');
           if (detail.deletedTime || /^(voided|cancelled|canceled|refunded)$/i.test(String(detail.state)) || detail.paymentState === 'REFUNDED') return;
@@ -306,7 +356,7 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
           if (linked.voided || (linked.result && linked.result !== 'SUCCESS')) return;
           if ((linked.tender?.id && payment.tender?.id && linked.tender.id !== payment.tender.id)
             || (linked.tender?.label && platformFromLabel(linked.tender.label) !== channel)) throw new Error('Clover payment tender changed during the read');
-          await importOrder(detail, channel);
+          await importOrder(detail, channel, stored);
         } });
     } catch (err) { errors.push(err instanceof Error ? err.message : String(err)); }
     if (errors.length) out.error = errors.join(' / ');

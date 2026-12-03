@@ -197,7 +197,17 @@ function StatementList({ rows, empty }: { rows: Unmatched[]; empty: string }) {
                 <span className="font-mono">{l.storeUuid}</span>
               </div>}
             </Td>
-            <Td className="max-w-64 break-all font-mono text-xs"><div>{l.ref ?? '—'}</div>{l.alternateRef && <div>{l.alternateRef}</div>}</Td><Td>{kind(l.kind)}</Td><Td className="max-w-80 text-ink-2">{l.description || '—'}</Td><Td align="right" className={l.net < 0 ? 'text-stop' : ''}>{signed(l.net, loc)}</Td></Tr>
+            <Td className="max-w-64 break-all font-mono text-xs"><div>{l.ref ?? '—'}</div>{l.alternateRef && <div>{l.alternateRef}</div>}</Td><Td>{kind(l.kind)}</Td><Td className="max-w-80 text-ink-2">
+              {l.description || '—'}
+              {l.uberReportObservations?.map(o => (
+                <dl key={o.importId + ':' + o.row} className="mt-2 border-t border-line pt-2 text-xs [overflow-wrap:anywhere]">
+                  <dt className="font-bold">{t('Relevé Uber', 'Uber statement')}</dt>
+                  <dd>{o.fileName} · {t('ligne de données', 'data row')} {o.row}</dd>
+                  {o.orderStatus && <><dt>{t('Statut de la commande', 'Order status')}</dt><dd className="font-medium">{o.orderStatus}</dd></>}
+                  {o.orderAcceptTime && <><dt>{t('Heure d’acceptation de la commande', 'Order accept time')}</dt><dd className="font-medium">{o.orderAcceptTime}</dd></>}
+                </dl>
+              ))}
+            </Td><Td align="right" className={l.net < 0 ? 'text-stop' : ''}>{signed(l.net, loc)}</Td></Tr>
         ))}
         {rows.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-sm text-ink-3">{empty}</td></tr>}
       </tbody>

@@ -15,6 +15,15 @@ import type { ChannelKey } from '../types';
 
 export type LineKind = 'order' | 'refund' | 'adjustment' | 'error_charge' | 'promotion' | 'ads' | 'fee' | 'other';
 
+export interface UberReportValues {
+  orderStatus: string | null;
+  orderAcceptTime: string | null;
+  paymentDescription: string | null;
+  sourceStoreRef: string | null;
+  sourceStoreUuid: string | null;
+}
+export interface UberReportObservation extends UberReportValues { importId: string; row: number }
+
 export interface PayoutLine {
   id: string;
   importId: string;
@@ -29,6 +38,9 @@ export interface PayoutLine {
   /** Provider storefront UUID, distinct from the merchant-entered Store ID and display name. */
   uberStoreUuid?: string;
   uberExternalStoreId?: string;
+  uberReportObservations?: UberReportObservation[];
+  /** Import that supplied the historical combined description, independently of later memberships. */
+  uberDescriptionImportId?: string;
   orderDate: string | null;
   payoutDate: string | null;
   payoutRef: string | null;
@@ -307,16 +319,23 @@ export interface ParsedStatement {
   channel: ChannelKey | null;
   headers: string[];
   mapping: ColumnMapping;
-  lines: Omit<PayoutLine, 'id' | 'importId' | 'channel'>[];
+  lines: (Omit<PayoutLine, 'id' | 'importId' | 'channel' | 'uberReportObservations'> & { uberReportValues?: UberReportValues })[];
   skipped: number;
   /** First data rows, for the column-mapping screen. */
   sample: string[][];
 }
 
 /** Applies a mapping to every row. Rows without any amount are skipped (blank/summary lines). */
-export function toLines(headers: string[], rows: string[][], mapping: ColumnMapping, format: FormatKey): ParsedStatement['lines'] {
+export function toLines(headers: string[], rows: string[][], mapping: ColumnMapping, format: FormatKey, channel?: ChannelKey | null): ParsedStatement['lines'] {
   const out: ParsedStatement['lines'] = [];
   const uber = format === 'uber_payment_details';
+  // Financial detection and the operator's selected amount columns stay independent of these report observations.
+  const mappedFrenchUber = format === 'generic' && channel === 'uber_eats' && find(headers, ['Identifiant du flux de travail']) !== undefined
+    && find(headers, ['Numéro de commande']) !== undefined;
+  const statusColumn = uber || mappedFrenchUber ? find(headers, ['Order Status', 'Statut de la commande']) : undefined;
+  const timeColumn = uber || mappedFrenchUber ? find(headers, ['Order Accept Time', 'Heure d’acceptation de la commande']) : undefined;
+  const frenchStoreColumn = mappedFrenchUber ? find(headers, ['Identifiant du commerce']) : undefined;
+  const frenchNoteColumn = mappedFrenchUber ? find(headers, ['Description des autres paiements']) : undefined;
   const uuidColumn = uber ? find(headers, ['Store UUID']) : undefined;
   const merchantColumn = uber ? find(headers, ['Store ID']) : undefined;
   const externalColumn = uber ? find(headers, ['External Store ID']) : undefined;
@@ -338,11 +357,19 @@ export function toLines(headers: string[], rows: string[][], mapping: ColumnMapp
     const kindText = pick(row, mapping.kind);
     const description = pick(row, mapping.description);
     if (format === 'generic' && /^(total|totals|sum|subtotal)$/i.test(String(orderRef ?? kindText).trim())) return;
+    const orderStatus = pick(row, statusColumn) || null;
+    const orderAcceptTime = pick(row, timeColumn) || null;
     const uberStoreUuid = pick(row, uuidColumn).toLowerCase();
     const uberExternalStoreId = pick(row, merchantColumn) || pick(row, externalColumn);
+    const storeRef = pick(row, mapping.storeRef) || uberExternalStoreId || pick(row, nameColumn) || null;
+    const paymentDescription = mappedFrenchUber && frenchNoteColumn !== undefined ? pick(row, frenchNoteColumn)
+      : mapping.description === statusColumn || mapping.description === timeColumn ? '' : description;
     out.push({
-      orderRef, orderRef2,
-      storeRef: pick(row, mapping.storeRef) || uberExternalStoreId || pick(row, nameColumn) || null,
+      orderRef, orderRef2, storeRef,
+      ...((orderRef || orderRef2) && (uber || mappedFrenchUber) && { uberReportValues: {
+        orderStatus, orderAcceptTime, paymentDescription: paymentDescription || null,
+        sourceStoreRef: pick(row, frenchStoreColumn) || storeRef, sourceStoreUuid: uberStoreUuid || null,
+      } }),
       ...(uberStoreUuid && { uberStoreUuid }),
       ...(uberExternalStoreId && { uberExternalStoreId }),
       orderDate: parseDate(pick(row, mapping.orderDate)),
@@ -365,7 +392,7 @@ export function parseStatement(fileName: string, bytes: Uint8Array, opts: { mapp
     throw new Error(`This statement is from ${CHANNEL_LABELS[det.channel]}, but ${CHANNEL_LABELS[opts.channel]} was selected. Select ${CHANNEL_LABELS[det.channel]} or upload a ${CHANNEL_LABELS[opts.channel]} statement.`);
   }
   const mapping = opts.mapping && Object.keys(opts.mapping).length ? opts.mapping : det.format === 'generic' ? guessMapping(headers) : knownMapping(det.format, headers);
-  const lines = toLines(headers, rows, mapping, det.format);
+  const lines = toLines(headers, rows, mapping, det.format, opts.channel ?? det.channel);
   return { format: det.format, channel: opts.channel ?? det.channel, headers, mapping, lines, skipped: rows.length - lines.length, sample: rows.slice(0, 5) };
 }
 

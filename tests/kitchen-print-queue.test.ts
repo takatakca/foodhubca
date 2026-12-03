@@ -164,6 +164,58 @@ describe('kitchen print queue: since cursor', () => {
   });
 });
 
+describe('kitchen print queue: timestamp offsets', () => {
+  beforeEach(fresh);
+  const options = { location: 'NDG', deviceId: DEVICE, since: '2026-12-03T09:00:00Z', now: Date.parse('2026-12-03T10:00:00Z') };
+  const before = '2026-12-03T08:45:00Z';
+
+  it('includes an arrival exactly at the cursor and sorts eligible orders across sources by instant', async () => {
+    await addOrder({ createdAt: '2026-12-03T10:59:59+02:00' });
+    await addDirect({ createdAt: '2026-12-03T09:59:59+01:00' });
+    const boundary = await addOrder({ createdAt: '2026-12-03T10:00:00+01:00' });
+    const next = await addDirect({ createdAt: '2026-12-03T11:05:00+02:00' });
+    const last = await addOrder({ createdAt: '2026-12-03T04:15:00-05:00' });
+
+    const { items } = await buildPrintQueue(options);
+    expect(items.map(item => item.orderId)).toEqual([boundary.id, next.id, last.id]);
+  });
+
+  it('filters and interleaves platform and direct cancellations by the cancellation instant', async () => {
+    const repo = getRepo();
+    const platform = await addOrder({ createdAt: before });
+    const oldPlatform = await addOrder({ createdAt: before });
+    await repo.patchOrder(platform.id, { cancelledAt: '2026-12-03T04:20:00-05:00' }, { status: 'cancelled' });
+    await repo.patchOrder(oldPlatform.id, { cancelledAt: '2026-12-03T10:59:59+02:00' }, { status: 'cancelled' });
+    const directAt = (at: string) => addDirect({ createdAt: before, status: 'cancelled', events: [{ at, type: 'cancelled', message: 'Fixture' }] });
+    const direct = await directAt('2026-12-03T11:10:00+02:00');
+    const oldDirect = await directAt('2026-12-03T09:59:59+01:00');
+    for (const order of [platform, oldPlatform]) await repo.claimKv(claimKey(DEVICE, 'order', 'platform', order.id), { at: before, deviceId: DEVICE });
+    for (const order of [direct, oldDirect]) await repo.claimKv(claimKey(DEVICE, 'order', 'direct', order.id), { at: before, deviceId: DEVICE });
+
+    const { items } = await buildPrintQueue(options);
+    expect(items.map(item => item.id)).toEqual([`direct:${direct.id}:cancel`, `platform:${platform.id}:cancel`]);
+  });
+
+  it('uses the actual fire, Clover import and payment release instants across offsets', async () => {
+    const repo = getRepo();
+    const fired = await addOrder({ createdAt: before });
+    await repo.patchOrder(fired.id, { firedAt: '2026-12-03T04:15:00-05:00' });
+    const imported = await addOrder({ createdAt: before, viaPos: 'clover' });
+    await repo.patchOrder(imported.id, { firedAt: '2026-12-03T09:01:00Z', seenAt: '2026-12-03T04:12:00-05:00' });
+    const paid = await addDirect({ createdAt: before, paylink: {
+      token: 'fixture', marker: 'fixture', merchantId: 'fixture', lang: 'en', createdAt: before,
+      reminderMin: 5, sessions: [], expectedCents: 920,
+      expiresAt: '2026-12-03T10:00:00Z', releasedAt: '2026-12-03T04:06:00-05:00',
+    } });
+    const { items } = await buildPrintQueue(options);
+    expect(items.map(item => [item.orderId, new Date(item.at).toISOString()])).toEqual([
+      [paid.id, '2026-12-03T09:06:00.000Z'],
+      [imported.id, '2026-12-03T09:12:00.000Z'],
+      [fired.id, '2026-12-03T09:15:00.000Z'],
+    ]);
+  });
+});
+
 describe('kitchen print queue: never twice, cancelled never printed', () => {
   beforeEach(fresh);
 
@@ -351,24 +403,80 @@ describe('kitchen print queue: never twice, cancelled never printed', () => {
     expect((await repo.listEvents(order.id)).map((event) => event.type)).toEqual(['tablet_printed']);
   });
 
-  it('recognizes a confirmed reservation saved by an earlier release', async () => {
+  it('keeps the kitchen receipt visible to a new installation when the confirmation response is lost', async () => {
+    const repo = getRepo();
+    const order = await addOrder({ displayId: 'CLAIM-RECOVERY' });
+    const otherDevice = 'tablet-new-install';
+    const args = { orderId: order.id, deviceId: DEVICE, location: 'NDG', by: 'test', source: 'platform' as const };
+    const deviceKey = claimKey(DEVICE, 'order', 'platform', order.id);
+    const kitchenKey = kitchenPrintKey('order', 'platform', order.id);
+    const confirm = repo.confirmTabletPrint.bind(repo);
+    const lostReply = vi.spyOn(repo, 'confirmTabletPrint').mockImplementationOnce(async (...rows) => {
+      await confirm(...rows);
+      throw new Error('simulated failure after storing both receipts');
+    });
+    try {
+      await expect(claimTabletPrint(args)).rejects.toThrow('simulated failure after storing both receipts');
+    } finally {
+      lostReply.mockRestore();
+    }
+
+    expect(await repo.getKv(deviceKey)).toMatchObject({ deviceId: DEVICE });
+    const firstKitchenReceipt = await repo.getKv(kitchenKey);
+    expect(firstKitchenReceipt).toMatchObject({ deviceId: DEVICE });
+    expect(await repo.listEvents(order.id)).toEqual([]);
+    expect(await claimTabletPrint(args)).toMatchObject({ claimed: false, reason: 'already_printed' });
+    const same = await buildPrintQueue({ location: args.location, deviceId: DEVICE });
+    const freshInstall = await buildPrintQueue({ location: args.location, deviceId: otherDevice });
+    expect(same.items[0]).toMatchObject({ orderId: order.id, printed: true });
+    expect(freshInstall.items[0]).toMatchObject({ orderId: order.id, printed: false, printedElsewhere: true });
+
+    // An existing second installation may claim its own copy. The kitchen retains its first receipt.
+    expect(await claimTabletPrint({ ...args, deviceId: otherDevice })).toMatchObject({ claimed: true });
+    expect(await repo.getKv(claimKey(otherDevice, 'order', 'platform', order.id))).toMatchObject({ deviceId: otherDevice });
+    expect(await repo.getKv(kitchenKey)).toEqual(firstKitchenReceipt);
+  });
+
+  it('restores a missing kitchen marker from an earlier release when the original installation reads its confirmed ticket', async () => {
     const repo = getRepo();
     const order = await addOrder();
-    await repo.claimKv(claimKey(DEVICE, 'order', 'platform', order.id), { at: ago(1), deviceId: DEVICE, by: 'test', nonce: 'old' });
+    const legacyReceipt = { at: ago(1), deviceId: DEVICE, by: 'test', nonce: 'old' };
+    const kitchenKey = kitchenPrintKey('order', 'platform', order.id);
+    await repo.claimKv(claimKey(DEVICE, 'order', 'platform', order.id), legacyReceipt);
+    expect(await repo.getKv(kitchenKey)).toBeNull();
 
     expect((await buildPrintQueue({ location: 'NDG', deviceId: DEVICE })).items[0]).toMatchObject({ printed: true });
+    expect(await repo.getKv(kitchenKey)).toMatchObject({ deviceId: DEVICE, at: legacyReceipt.at });
+    const replacement = await buildPrintQueue({ location: 'NDG', deviceId: 'tablet-new-install' });
+    expect(replacement.items[0]).toMatchObject({ orderId: order.id, printed: false, printedElsewhere: true });
+    expect(await repo.listEvents(order.id)).toEqual([]);
     expect(await claimTabletPrint({ orderId: order.id, deviceId: DEVICE, location: 'NDG', by: 'test', source: 'platform' }))
       .toMatchObject({ claimed: false, reason: 'already_printed' });
     expect(await repo.getKv(printReservationKey(DEVICE, 'order', 'platform', order.id))).toBeNull();
   });
 
+  it('leaves unresolved legacy receipts out of the kitchen history', async () => {
+    const repo = getRepo();
+    const receipts = [{ deviceId: DEVICE }, { deviceId: DEVICE, at: 'invalid-date' }, { deviceId: 'another-install', at: ago(1) }];
+    const orders = await Promise.all(receipts.map(() => addOrder()));
+    for (const [i, order] of orders.entries()) {
+      await repo.claimKv(claimKey(DEVICE, 'order', 'platform', order.id), receipts[i]);
+    }
+
+    await buildPrintQueue({ location: 'NDG', deviceId: DEVICE });
+    for (const order of orders) expect(await repo.getKv(kitchenPrintKey('order', 'platform', order.id))).toBeNull();
+    const replacement = await buildPrintQueue({ location: 'NDG', deviceId: 'tablet-new-install' });
+    expect(replacement.items).toHaveLength(orders.length);
+    for (const item of replacement.items) expect(item.printedElsewhere).toBe(false);
+  });
+
   it('returns a retryable response when another request may have confirmed the reservation', async () => {
     const repo = getRepo();
     const order = await addOrder();
-    const originalClaim = repo.claimKv.bind(repo);
-    const confirmation = vi.spyOn(repo, 'claimKv').mockImplementation(async (key, value) => {
-      const saved = await originalClaim(key, value);
-      return key === claimKey(DEVICE, 'order', 'platform', order.id) ? false : saved;
+    const confirm = repo.confirmTabletPrint.bind(repo);
+    const confirmation = vi.spyOn(repo, 'confirmTabletPrint').mockImplementationOnce(async (...rows) => {
+      await confirm(...rows);
+      return false;
     });
     try {
       const response = await claim(order.id, { deviceId: DEVICE, source: 'platform', location: 'NDG' }, await ownerCookie());

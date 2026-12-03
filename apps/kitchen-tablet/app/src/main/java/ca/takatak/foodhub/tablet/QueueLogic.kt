@@ -79,9 +79,13 @@ object QueueLogic {
     /** Auto-print only with a printer chosen; otherwise the tablet rings and the kitchen reads the screen. */
     fun shouldPrint(autoPrint: Boolean, printer: PrinterType): Boolean = autoPrint && printer != PrinterType.NONE
 
-    /** An older queue read may have missed this device's confirmed claim. That also applies to a legacy HTTP 200 conflict. */
+    /** An order can leave this kitchen during a claim and return later. Refresh at the normal poll interval. */
+    fun shouldRetryClaimError(item: QueueItem, status: Int): Boolean =
+        status != 400 && (status != 404 || item.kind == "order")
+
+    /** A newer queue snapshot may offer the confirmed ticket for recovery or release a scheduled order to cook. */
     fun shouldRefreshOrderClaim(item: QueueItem, reason: String?): Boolean =
-        item.kind == "order" && (reason == "already_printed" || reason == "conflict")
+        item.kind == "order" && (reason == "already_printed" || reason == "conflict" || reason == "not_for_kitchen")
 
     /**
      * The next since cursor: the last server time minus the overlap, only once every ticket of that answer was handled

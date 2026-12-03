@@ -185,9 +185,7 @@ class OrderWatchService : Service() {
                     val claim = try {
                         api.claim(item, deviceId, requestedKitchen)
                     } catch (e: FoodHubApi.ApiError) {
-                        // 404 / 400: not for this tablet. Otherwise (no answer, 5xx): asked again next poll — and if the
-                        // claim did go through, the queue then says printed and the ticket is printed (RECOVER).
-                        if (e.status == 404 || e.status == 400) prefs.markSeen(item.id) else allHandled = false
+                        if (QueueLogic.shouldRetryClaimError(item, e.status)) allHandled = false else prefs.markSeen(item.id)
                         continue
                     }
                     when {

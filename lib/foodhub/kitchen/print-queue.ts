@@ -101,7 +101,12 @@ export function kitchenPrintKey(kind: PrintKind, source: PrintSource, orderId: s
   return `tablet_print_any:${kind}:${source}:${orderId}`;
 }
 
-const later = (a: string, b?: string | null): string => (b && b > a ? b : a);
+function later(a: string, b?: string | null): string {
+  if (!b) return a;
+  const first = Date.parse(a);
+  const next = Date.parse(b);
+  return Number.isFinite(next) && (!Number.isFinite(first) || next > first) ? b : a;
+}
 
 /**
  * When a platform order reached the kitchen: its fire time for a scheduled order, else its arrival. An order that
@@ -180,6 +185,7 @@ export interface QueueOptions {
 export async function buildPrintQueue(opts: QueueOptions): Promise<{ items: PrintQueueItem[]; since: string; serverTime: string; width: TicketWidth; lang: TicketLang }> {
   const now = opts.now ?? Date.now();
   const since = parseSince(opts.since, now);
+  const sinceMs = Date.parse(since);
   const width = ticketWidth(opts.paper);
   const lang = ticketLang(opts.lang);
   const timeZone = process.env.FOODHUB_TIMEZONE || 'America/Toronto';
@@ -199,24 +205,26 @@ export async function buildPrintQueue(opts: QueueOptions): Promise<{ items: Prin
   for (const o of platform) {
     if (o.locationCode !== opts.location) continue;
     const base = { orderId: o.id, source: 'platform' as const, channel: o.channel, number: platformNumber(o), brandName: o.brandName ?? null, locationCode: opts.location, createdAt: o.createdAt };
-    if (platformToCook(o, now) && platformKitchenAt(o) >= since) {
-      drafts.push({ ...base, id: `platform:${o.id}:order`, kind: 'order', at: platformKitchenAt(o), render: () => renderKitchenTicket(ticketFromStoredOrder(o), { width, lang, timeZone }) });
+    const kitchenAt = platformKitchenAt(o);
+    if (platformToCook(o, now) && Date.parse(kitchenAt) >= sinceMs) {
+      drafts.push({ ...base, id: `platform:${o.id}:order`, kind: 'order', at: kitchenAt, render: () => renderKitchenTicket(ticketFromStoredOrder(o), { width, lang, timeZone }) });
     } else if (o.status === 'cancelled' && device) {
       const at = o.timeline?.cancelledAt ?? o.updatedAt;
-      if (at >= since) drafts.push({ ...base, id: `platform:${o.id}:cancel`, kind: 'cancel', at, render: () => renderCancelTicket({ platform: platformLabel(o.channel), number: platformNumber(o), brandName: o.brandName, cancelledAt: at, reason: o.timeline?.cancelReason }, { width, lang, timeZone }) });
+      if (Date.parse(at) >= sinceMs) drafts.push({ ...base, id: `platform:${o.id}:cancel`, kind: 'cancel', at, render: () => renderCancelTicket({ platform: platformLabel(o.channel), number: platformNumber(o), brandName: o.brandName, cancelledAt: at, reason: o.timeline?.cancelReason }, { width, lang, timeZone }) });
     }
   }
   for (const o of direct) {
     if (o.locationCode !== opts.location || !KITCHEN_SOURCES.includes(o.source)) continue;
     const base = { orderId: o.id, source: 'direct' as const, channel: o.source, number: o.number, brandName: o.brandName ?? null, locationCode: opts.location, createdAt: o.createdAt };
-    if (directToCook(o) && directKitchenAt(o) >= since) {
-      drafts.push({ ...base, id: `direct:${o.id}:order`, kind: 'order', at: directKitchenAt(o), render: () => renderKitchenTicket(ticketFromDirectOrder(o, lang), { width, lang, timeZone }) });
+    const kitchenAt = directKitchenAt(o);
+    if (directToCook(o) && Date.parse(kitchenAt) >= sinceMs) {
+      drafts.push({ ...base, id: `direct:${o.id}:order`, kind: 'order', at: kitchenAt, render: () => renderKitchenTicket(ticketFromDirectOrder(o, lang), { width, lang, timeZone }) });
     } else if (o.status === 'cancelled' && device) {
       const at = directCancelledAt(o);
-      if (at >= since) drafts.push({ ...base, id: `direct:${o.id}:cancel`, kind: 'cancel', at, render: () => renderCancelTicket({ platform: directLabel(o.source, lang), number: o.number, brandName: o.brandName, cancelledAt: at }, { width, lang, timeZone }) });
+      if (Date.parse(at) >= sinceMs) drafts.push({ ...base, id: `direct:${o.id}:cancel`, kind: 'cancel', at, render: () => renderCancelTicket({ platform: directLabel(o.source, lang), number: o.number, brandName: o.brandName, cancelledAt: at }, { width, lang, timeZone }) });
     }
   }
-  drafts.sort((a, b) => a.at.localeCompare(b.at));
+  drafts.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
   const items: PrintQueueItem[] = [];
   for (const d of drafts) {
@@ -224,7 +232,14 @@ export async function buildPrintQueue(opts: QueueOptions): Promise<{ items: Prin
     let printed: boolean | null = null;
     let printedElsewhere: boolean | null = null;
     if (device) {
-      printed = Boolean(await repo.getKv(claimKey(device, d.kind, d.source, d.orderId)));
+      const receipt = await repo.getKv<{ deviceId?: string; at?: string; kitchenRecorded?: boolean }>(claimKey(device, d.kind, d.source, d.orderId));
+      printed = Boolean(receipt);
+      // Older servers recorded the installation first. Its next signed read can recover the kitchen marker.
+      if (d.kind === 'order' && receipt?.deviceId === device && receipt.kitchenRecorded !== true &&
+          typeof receipt.at === 'string' && Number.isFinite(Date.parse(receipt.at))) {
+        const kitchenKey = kitchenPrintKey(d.kind, d.source, d.orderId);
+        if (!await repo.getKv(kitchenKey)) await repo.claimKv(kitchenKey, { at: receipt.at, deviceId: device });
+      }
       // A cancel ticket only for an order this tablet printed (and only once).
       if (d.kind === 'cancel' && (printed || !(await repo.getKv(claimKey(device, 'order', d.source, d.orderId))))) continue;
       printedElsewhere = !printed && d.kind === 'order' && Boolean(await repo.getKv(kitchenPrintKey(d.kind, d.source, d.orderId)));
@@ -354,15 +369,14 @@ export async function claimTabletPrint(opts: ClaimArgs): Promise<ClaimResult> {
       const currentRefusal = await cancellationClaimRefusal(opts, source, order.id, id);
       if (currentRefusal) return currentRefusal;
     }
-    const confirmed = await repo.claimKv(key, {
-      at: proposed.at, nonce: pending.nonce, deviceId: opts.deviceId, by: opts.by, ...(cancelAttempt ? { cancelAttempt } : {}),
-    });
+    const confirmed = await repo.confirmTabletPrint(
+      key, { at: proposed.at, nonce: pending.nonce, deviceId: opts.deviceId, by: opts.by, kitchenRecorded: true, ...(cancelAttempt ? { cancelAttempt } : {}) },
+      kitchenPrintKey(kind, source, order.id), { at: proposed.at, deviceId: opts.deviceId },
+    );
     if (!confirmed) return { claimed: false, id, reason: 'conflict' };
   } finally {
     await repo.releaseKvIf(pendingKey, pending).catch(() => undefined);
   }
-  // Kitchen-wide mark (the first tablet wins; never read by the claim itself): a reinstalled app skips it on its first run.
-  await repo.claimKv(kitchenPrintKey(kind, source, order.id), { at: new Date(opts.now ?? Date.now()).toISOString(), deviceId: opts.deviceId }).catch(() => false);
   if (source === 'platform') {
     await repo.addEvent(order.id, kind === 'cancel' ? 'tablet_cancel_printed' : 'tablet_printed', { message: `${kind === 'cancel' ? 'Cancel ticket' : 'Ticket'} claimed by the kitchen tablet app`, deviceId: opts.deviceId, by: opts.by }).catch(() => undefined);
   }

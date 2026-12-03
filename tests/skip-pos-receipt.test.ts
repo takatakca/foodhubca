@@ -1,3 +1,4 @@
+import { readSkipRoute, SKIP_ORDER_INBOX } from '../lib/foodhub/skip-order-receipt';
 import crypto from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -79,7 +80,7 @@ async function processQueuedOrder(order = event()) {
   const response = await handleSignedOrder(order);
   expect(response.status).toBe(202);
   expect(await response.json()).toEqual({ OrderId: order.id });
-  expect(await getRepo().listDocs(INBOX)).toHaveLength(1);
+  expect(await getRepo().listDocs(SKIP_ORDER_INBOX)).toHaveLength(1);
   expect(fetchMock).not.toHaveBeenCalled();
   const work = afterCallbacks.shift();
   expect(work).toBeDefined();
@@ -180,7 +181,8 @@ describe('automatic receipt of direct Skip orders', () => {
     vi.stubEnv('FOODHUB_POS_INJECTION', undefined);
     cloverReceipt = false;
     const incoming = event();
-    await getRepo().insertOrderIfNew({ ...parseSkipOrder(incoming)!, locationCode: 'TEST', createdAt: new Date(Date.now() - 100_000).toISOString() });
+    const { order } = await getRepo().insertOrderIfNew({ ...parseSkipOrder(incoming)!, locationCode: 'TEST', createdAt: new Date(Date.now() - 100_000).toISOString() });
+    await getRepo().patchOrder(order.id, { skipOrderRoute: await readSkipRoute(await getRepo().findStore('skip', STORE)) });
     const stored = await processQueuedOrder(incoming);
     expect(stored).toMatchObject({ status: 'new', posError: expect.stringContaining('did not include an order id') });
     expect((await getRepo().listEvents(stored.id)).map((e) => e.type)).toContain('resumed');
@@ -209,9 +211,11 @@ describe('automatic receipt of direct Skip orders', () => {
 
   it('preserves the read-only via-Clover adapter and makes no calls to JET', async () => {
     vi.stubEnv('FOODHUB_VIA_CLOVER', 'skip');
-    const stored = await processQueuedOrder();
-    expect(stored).toMatchObject({ status: 'new', channelError: expect.stringContaining('linked through Clover') });
-    expect((await getRepo().listEvents(stored.id)).map((e) => e.type)).not.toContain('routed_to_skip_tablet_failed');
+    expect((await handleSignedOrder(event())).status).toBe(202);
+    for (const worker of afterCallbacks.splice(0)) await worker();
+    const [receipt] = await getRepo().listDocs<InboxEntry>(SKIP_ORDER_INBOX);
+    expect(receipt.data).toMatchObject({ status: 'failed', nextAt: null, skipViaClover: true });
+    expect(await getRepo().listOrders()).toEqual([]);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -294,7 +298,7 @@ describe('direct Skip intake while the cancellation worker is stopped', () => {
       expect(await repo.listOrders()).toEqual([]);
       expect(fetchMock).not.toHaveBeenCalled();
     } finally { failure.mockRestore(); }
-    const [receipt] = await repo.listDocs<InboxEntry>(INBOX);
+    const [receipt] = await repo.listDocs<InboxEntry>(SKIP_ORDER_INBOX);
     expect(receipt.data).toMatchObject({ status: 'failed', nextAt: expect.any(String), reference: incoming.id });
     await sweepInbox({ now: Date.parse(receipt.data.nextAt!) + 1 });
     expect(await repo.findOrder('skip', incoming.id)).toMatchObject({ status: 'cancelled', locationCode: 'TEST' });
@@ -371,6 +375,7 @@ describe('direct Skip intake with saved fallback routing evidence', () => {
     const { order } = await repo.insertOrderIfNew({ ...parseSkipOrder(incoming)!, locationCode: 'TEST' });
     // The acknowledgement event and the order update were distinct writes on the previous release.
     await repo.addEvent(order.id, 'routed_to_skip_tablet', { status: 'done', message: 'Sent to the Skip tablet (backup flow).' });
+    await repo.patchOrder(order.id, { skipOrderRoute: await readSkipRoute(await repo.findStore('skip', STORE)) });
     await runOrderAction(order.id, 'retry_pos');
     const current = await repo.getOrder(order.id);
     expect(current).toMatchObject({ locationCode: 'TEST', posOrderId: POS });

@@ -3,6 +3,7 @@ import { parseSkipFailedOrder } from '../adapters/skip';
 import { settleInClover } from '../clover-settle';
 import { mevOnOrderChange } from '../mev/hooks';
 import { getRepo } from '../repo';
+import { getLegacySkipReceipt, getSkipOrderReceipt, SKIP_LEGACY_ROUTE } from '../skip-order-receipt';
 import type { NormalizedOrder } from '../types';
 import { matchesSkipReceipt, SKIP_LIFECYCLE_INBOX, skipBackupReceiptId, skipCancelReceiptId, type SkipCancelNotice } from '../skip-cancel-receipt';
 
@@ -74,11 +75,27 @@ export async function applyRecordedSkipBackup(order: NormalizedOrder & { locatio
   return applyBackup(order, parsed.failure, e.body);
 }
 
+async function skipBackupDestination(order: NormalizedOrder) {
+  const repo = getRepo();
+  const saved = await repo.findOrder('skip', order.externalOrderId);
+  if (saved) return saved;
+
+  const receipt = await getSkipOrderReceipt(order.externalOrderId);
+  if (!receipt) {
+    if (await getLegacySkipReceipt(order.externalOrderId)) throw new Error(SKIP_LEGACY_ROUTE);
+    return order.channelStoreId ? repo.findStore('skip', order.channelStoreId) : null;
+  }
+  if (receipt.body.channelStoreId !== order.channelStoreId || receipt.skipRoute?.channelStoreId !== order.channelStoreId) {
+    throw new Error('The first Skip order receipt has no matching store assignment for this fallback.');
+  }
+  return receipt.skipRoute;
+}
+
 export async function handleSkipBackup(body: Record<string, unknown>) {
   const parsed = parseSkipFailedOrder(body);
   if (!parsed) throw new Error('Skip fallback notice has no readable order.');
   const { failure, ...order } = parsed;
-  const store = order.channelStoreId ? await getRepo().findStore('skip', order.channelStoreId) : null;
+  const store = await skipBackupDestination(order);
   const result = await applyBackup({ ...order, brandName: store?.brandName, locationCode: store?.locationCode }, failure, body);
   if (result.outcome === 'conflicting_store') throw new Error('Skip fallback notice does not match the saved order source and store.');
   // Only the cancellation worker settles Clover. A concurrent fallback is an observation of routing.

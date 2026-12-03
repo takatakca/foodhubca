@@ -25,20 +25,27 @@ import { deadlineFor, ORDER_DEADLINE_MIN } from './deadline';
 import { e2eHookMs } from './e2e-hooks';
 import { getRepo, type Doc, type DocFilter } from './repo';
 import { matchesSkipReceipt, SKIP_LIFECYCLE_INBOX } from './skip-cancel-receipt';
-import type { ChannelKey, NormalizedOrder } from './types';
+import { getLegacySkipReceipt, getSkipOrderReceipt, isDirectSkip, matchesSkipOrderReceipt, readSkipRoute, SKIP_CLOVER_INTAKE_HOLD, SKIP_LEGACY_ROUTE,
+  SKIP_ORDER_INBOX, SKIP_ORDER_PREFIX, SKIP_ROUTE_CHANGED, skipOrderReceiptId, SkipOrderRouteChanged, type SkipOrderReceipt } from './skip-order-receipt';
+import type { ChannelKey, NormalizedOrder, SkipOrderRoute } from './types';
 
 export const INBOX = 'webhook_inbox';
 // Earlier releases treat unfamiliar inbox kinds as new orders. Keep driver notices invisible to their recovery runner.
 const SKIP_DRIVER_INBOX = 'skip_driver_inbox';
 const DRIVER_PREFIX = 'skip-driver:';
-const inboxes = [INBOX, SKIP_DRIVER_INBOX, SKIP_LIFECYCLE_INBOX];
-export type InboxKind = 'uber' | 'doordash' | 'order' | 'skip_driver' | 'skip_backup' | 'skip_cancel';
+const inboxes = [INBOX, SKIP_DRIVER_INBOX, SKIP_LIFECYCLE_INBOX, SKIP_ORDER_INBOX];
+export type InboxKind = 'uber' | 'doordash' | 'order' | 'skip_order' | 'skip_driver' | 'skip_backup' | 'skip_cancel';
 
 export function isSkipNotice(kind: InboxKind) {
   return kind === 'skip_driver' || kind === 'skip_cancel' || kind === 'skip_backup';
 }
 
+function atomicReceipt(kind: InboxKind) {
+  return kind === 'skip_order' || isSkipNotice(kind);
+}
+
 function inboxForKind(kind: InboxKind) {
+  if (kind === 'skip_order') return SKIP_ORDER_INBOX;
   if (kind === 'skip_driver') return SKIP_DRIVER_INBOX;
   if (kind === 'skip_cancel' || kind === 'skip_backup') return SKIP_LIFECYCLE_INBOX;
   return INBOX;
@@ -67,6 +74,8 @@ export interface InboxEntry {
    * replayed, and the answer-window cutoff never applies to it.
    */
   sandbox?: string | null;
+  skipRoute?: SkipOrderRoute | null;
+  skipViaClover?: true;
   body: unknown;
 }
 
@@ -97,7 +106,7 @@ export function noDeadlineMaxMs(): number {
 async function carriesOrder(e: InboxEntry): Promise<{ placedAt?: string | null; viaHub?: 'relay' } | null> {
   const body = (e.body ?? {}) as Record<string, any>;
   if (isSkipNotice(e.kind)) return null;
-  if (e.kind === 'order') return { placedAt: body.placedAt ?? null, viaHub: body.viaHub };
+  if (e.kind === 'order' || e.kind === 'skip_order') return { placedAt: body.placedAt ?? null, viaHub: body.viaHub };
   if (e.kind === 'uber') return UBER_ORDER_NOTIFICATION.test(String(body.event_type ?? '')) ? {} : null;
   // A DoorDash sandbox test has no kitchen deadline (the sandbox handler never cooks and never throws): never cut off.
   if (e.sandbox) return null;
@@ -124,7 +133,7 @@ export function inboxStoreRef(e: Pick<InboxEntry, 'kind' | 'body'>): string | nu
   if (e.kind === 'skip_driver' || e.kind === 'skip_cancel') return null;
   const b = (e.body ?? {}) as Record<string, any>;
   const id = e.kind === 'skip_backup' ? b.order?.restaurant?.id
-    : e.kind === 'order' ? b.channelStoreId
+    : e.kind === 'order' || e.kind === 'skip_order' ? b.channelStoreId
     : e.kind === 'uber' ? b.meta?.user_id ?? b.store_id ?? b.meta?.store_id
       : b.order?.store?.merchant_supplied_id ?? b.store?.merchant_supplied_id;
   return id ? String(id) : null;
@@ -136,8 +145,10 @@ async function storeLocations(): Promise<Map<string, string>> {
 }
 
 /** A manager limited to some locations sees an entry when its store is mapped to one of them; unmapped stores only the unrestricted. */
-async function visibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body'>, locations: string[] | undefined, where: Map<string, string>): Promise<boolean> {
+async function visibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body' | 'skipRoute'>, locations: string[] | undefined, where: Map<string, string>): Promise<boolean> {
   if (!locations?.length) return true;
+  if (e.kind === 'skip_order') return Boolean(e.skipRoute && locations.includes(e.skipRoute.locationCode));
+  if (e.kind === 'order' && isDirectSkip(e.body as NormalizedOrder)) return false;
   if (isSkipNotice(e.kind)) {
     const body = e.body as { orderID?: string; order?: { orderId?: string } } | null;
     const reference = e.kind === 'skip_backup' ? body?.order?.orderId : body?.orderID;
@@ -147,7 +158,12 @@ async function visibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body'>, locat
       if (e.kind === 'skip_backup' && inboxStoreRef(e) !== order.channelStoreId) return false;
       return Boolean(!order.viaHub && !order.viaPos && order.locationCode && locations.includes(order.locationCode));
     }
-    if (e.kind !== 'skip_backup') return false;
+    const received = await getSkipOrderReceipt(String(reference));
+    if (received) {
+      if (e.kind === 'skip_backup' && inboxStoreRef(e) !== received.body.channelStoreId) return false;
+      return Boolean(received.skipRoute && locations.includes(received.skipRoute.locationCode));
+    }
+    if (e.kind !== 'skip_backup' || await getLegacySkipReceipt(String(reference))) return false;
   }
   const loc = where.get(`${e.channel}:${inboxStoreRef(e) ?? ''}`);
   return Boolean(loc && locations.includes(loc));
@@ -155,7 +171,7 @@ async function visibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body'>, locat
 
 type Handler = (body: any) => Promise<{ result: string; orderId?: string | null }>;
 
-async function handlerFor(kind: InboxKind, sandbox?: string | null): Promise<Handler> {
+async function handlerFor(kind: InboxKind, sandbox?: string | null, skipRoute?: SkipOrderRoute | null, resumeHeld = false): Promise<Handler> {
   // Tagged as a DoorDash sandbox test when it arrived: the test list only, never processIncomingOrder.
   if (kind === 'doordash' && sandbox) {
     const { handleDoorDashSandboxWebhook } = await import('./webhooks/doordash-sandbox');
@@ -168,12 +184,14 @@ async function handlerFor(kind: InboxKind, sandbox?: string | null): Promise<Han
   if (kind === 'doordash') return (await import('./webhooks/doordash')).handleDoorDashWebhook;
   const { pipelineOutcomeText, processIncomingOrder } = await import('./pipeline');
   return async (body: NormalizedOrder) => {
-    const out = await processIncomingOrder(body);
+    // The pipeline annotates normalized lines. Leave the signed payload intact for subsequent compare-and-swap writes.
+    const out = await processIncomingOrder(kind === 'skip_order' ? structuredClone(body) : body, { skipRoute, resumeHeld });
     return { result: pipelineOutcomeText(out), orderId: out.order.id };
   };
 }
 
 function inboxForId(id: string) {
+  if (id.startsWith(SKIP_ORDER_PREFIX)) return SKIP_ORDER_INBOX;
   if (id.startsWith(DRIVER_PREFIX)) return SKIP_DRIVER_INBOX;
   if (id.startsWith('skip-cancel:') || id.startsWith('skip-backup:')) return SKIP_LIFECYCLE_INBOX;
   return INBOX;
@@ -182,7 +200,8 @@ function inboxForId(id: string) {
 function validInboxRow(collection: string, doc: Doc<InboxEntry>, id = doc.id) {
   // A lifecycle kind in another collection is never a signed lifecycle receipt.
   if (collection === SKIP_LIFECYCLE_INBOX) return matchesSkipReceipt(doc, id);
-  return doc.data?.kind !== 'skip_cancel' && doc.data?.kind !== 'skip_backup';
+  if (collection === SKIP_ORDER_INBOX) return matchesSkipOrderReceipt(doc, id);
+  return doc.data?.kind !== 'skip_order' && doc.data?.kind !== 'skip_cancel' && doc.data?.kind !== 'skip_backup';
 }
 
 async function listAcrossInboxes(filter: DocFilter) {
@@ -197,7 +216,7 @@ async function save(e: InboxEntry, expected?: InboxEntry): Promise<boolean> {
   const repo = getRepo();
   const doc = { id: e.id, key: e.status, at: e.receivedAt, data: e };
   const collection = inboxForKind(e.kind);
-  if (isSkipNotice(e.kind) && expected) return repo.replaceDocIfUnchanged(collection, doc, expected);
+  if (atomicReceipt(e.kind) && expected) return repo.replaceDocIfUnchanged(collection, doc, expected);
   await repo.putDocs<InboxEntry>(collection, [doc]);
   return true;
 }
@@ -232,6 +251,47 @@ export async function receiveWebhook(input: { channel: ChannelKey; kind: InboxKi
 }
 
 /**
+ * The immutable receipt owns the first payload and route. A refused reservation cannot be picked up by recovery
+ * until its origin is durable and a delivery has successfully made it runnable.
+ */
+export async function receiveSkipOrder(order: NormalizedOrder): Promise<{ entry: InboxEntry; start: boolean }> {
+  const repo = getRepo();
+  const reference = order.externalOrderId;
+  let original = await getSkipOrderReceipt(reference);
+  if (!original) {
+    const legacy = await getLegacySkipReceipt(reference);
+    if (legacy) {
+      if ((legacy.body as NormalizedOrder).channelStoreId !== order.channelStoreId) throw new SkipOrderRouteChanged();
+      return { entry: legacy, start: false };
+    }
+    const at = nowIso();
+    const previous = await repo.findOrder('skip', reference);
+    if (previous && previous.channelStoreId !== order.channelStoreId) throw new SkipOrderRouteChanged();
+    // An older materialized order cannot acquire today's location through a fresh HTTP delivery.
+    const skipRoute = previous ? previous.timeline?.skipOrderRoute ?? null : await readSkipRoute(await repo.findStore('skip', order.channelStoreId));
+    const entry: SkipOrderReceipt = { id: skipOrderReceiptId(reference), channel: 'skip', kind: 'skip_order', reference,
+      status: 'refused', receivedAt: at, updatedAt: at, attempts: 0, body: order, skipRoute, ...(isViaClover('skip') && { skipViaClover: true }) };
+    await repo.insertDocIfNew(SKIP_ORDER_INBOX, { id: entry.id, key: entry.status, at, data: entry });
+    original = await getSkipOrderReceipt(reference);
+  }
+  if (!original || original.body.channelStoreId !== order.channelStoreId) throw new SkipOrderRouteChanged();
+  if (original.status !== 'refused') return { entry: original, start: false };
+  const ready: SkipOrderReceipt = { ...original, updatedAt: nowIso(), status: 'received' };
+  try {
+    if (await save(ready, original)) return { entry: ready, start: true };
+  } catch (error) {
+    // A lost write acknowledgement may have left a runnable receipt; acknowledge that committed delivery.
+    const saved = await getSkipOrderReceipt(reference).catch(() => null);
+    if (saved && saved.status !== 'refused') return { entry: saved, start: saved.status === 'received' };
+    await save(original, ready).catch(() => false);
+    throw error;
+  }
+  const saved = await getSkipOrderReceipt(reference);
+  if (!saved || saved.status === 'refused') throw new Error('Skip order receipt could not be made ready.');
+  return { entry: saved, start: false };
+}
+
+/**
  * Food Hub answered 503 because receiveWebhook threw — but the write may have reached the database with only its
  * answer lost. The platform keeps that message (it retries, or its tablet takes the order), so the entry this delivery
  * tried to write is marked refused (never swept), or removed when even that fails. Never throws.
@@ -251,7 +311,7 @@ async function handToPerson(entry: InboxEntry, reason: string): Promise<InboxEnt
   const failed: InboxEntry = { ...entry, status: 'failed', nextAt: null, lastError: reason.slice(0, 500), updatedAt: nowIso() };
   const stored = await save(failed, entry).catch((e) => {
     console.error('[foodhub] could not save the inbox entry for a person', e);
-    return !isSkipNotice(entry.kind);
+    return !atomicReceipt(entry.kind);
   });
   if (!stored) return await getInboxEntry(entry.id, entry.kind) ?? entry;
   console.warn(`[foodhub] ${entry.channel} webhook ${entry.reference ?? entry.id} kept in the inbox for a person: ${reason}`);
@@ -275,8 +335,19 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
   const entry = await getInboxEntry(id, opts.kind);
   if (!entry) return null;
   const terminal = entry.status === 'done' || entry.status === 'refused';
-  if (terminal && (!opts.replayBy || isSkipNotice(entry.kind))) return entry;
-  if (isSkipNotice(entry.kind) && entry.status === 'processing' && now - Date.parse(entry.updatedAt) < stuckMs()) return entry;
+  if (terminal && (!opts.replayBy || atomicReceipt(entry.kind))) return entry;
+  if (atomicReceipt(entry.kind) && entry.status === 'processing' && now - Date.parse(entry.updatedAt) < stuckMs()) return entry;
+  if (entry.kind === 'order' && isDirectSkip(entry.body as NormalizedOrder)) {
+    if (terminal || (entry.status === 'failed' && entry.lastError === SKIP_LEGACY_ROUTE)) return entry;
+    return handToPerson(entry, SKIP_LEGACY_ROUTE);
+  }
+  if (entry.kind === 'skip_order') {
+    if (!opts.replayBy && entry.status === 'failed' && !entry.nextAt) return entry;
+    if (entry.skipViaClover || isViaClover('skip')) {
+      if (entry.status === 'failed' && entry.lastError === SKIP_CLOVER_INTAKE_HOLD) return entry;
+      return handToPerson(entry, SKIP_CLOVER_INTAKE_HOLD);
+    }
+  }
   if (uberOrderIntakeUsesClover(entry)) {
     const alreadyHeld = entry.status === 'failed' && !entry.nextAt && entry.lastError === UBER_CLOVER_INTAKE_HOLD;
     if (terminal || alreadyHeld) return entry;
@@ -299,7 +370,8 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
   const holdMs = e2eHookMs('FOODHUB_E2E_PROCESS_DELAY_MS', { max: 120_000 });
   if (holdMs) await new Promise((resolve) => setTimeout(resolve, holdMs));
   try {
-    const out = await (await handlerFor(entry.kind, entry.sandbox))(entry.body);
+    const resumeHeld = Boolean(opts.replayBy && entry.kind === 'skip_order' && entry.status === 'failed' && entry.lastError === SKIP_ROUTE_CHANGED);
+    const out = await (await handlerFor(entry.kind, entry.sandbox, entry.skipRoute, resumeHeld))(entry.body);
     const done: InboxEntry = { ...started, status: 'done', nextAt: null, lastError: null, result: out.result, orderId: out.orderId ?? entry.orderId ?? null, updatedAt: nowIso() };
     if (!(await save(done, started))) return getInboxEntry(id, entry.kind);
     if (opts.replayBy) {
@@ -309,11 +381,12 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
     return done;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
+    if (error instanceof SkipOrderRouteChanged) return handToPerson(started, error.message);
     const nextS = retryDelaysS()[started.attempts - 1];
     const failed: InboxEntry = { ...started, status: 'failed', lastError: reason.slice(0, 500), nextAt: nextS !== undefined && !opts.replayBy ? new Date(Date.now() + nextS * 1000).toISOString() : null, updatedAt: nowIso() };
     const stored = await save(failed, started).catch((e) => {
       console.error('[foodhub] could not save the failed inbox entry', e);
-      return !isSkipNotice(entry.kind);
+      return !atomicReceipt(entry.kind);
     });
     if (!stored) return getInboxEntry(id, entry.kind);
     // Handled, not a crash: the webhook stays in the inbox (retried by itself, or Replay).
@@ -388,7 +461,7 @@ export async function inboxSummary(opts: { now?: number; withBodies?: boolean; l
 }
 
 /** Can a viewer limited to `locations` (empty = all) see / replay this entry or payload? */
-export async function inboxVisibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body'>, locations: string[] | undefined): Promise<boolean> {
+export async function inboxVisibleTo(e: Pick<InboxEntry, 'channel' | 'kind' | 'body' | 'skipRoute'>, locations: string[] | undefined): Promise<boolean> {
   return !locations?.length || visibleTo(e, locations, await storeLocations());
 }
 

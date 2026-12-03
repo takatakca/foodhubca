@@ -316,6 +316,8 @@ try {
   ddDetails.set('dd-popoulet-ndg', { merchant_supplied_id: 'dd-popoulet-ndg', current_deactivations: [{ reason: 'out_of_business', notes: 'Deactivated by DoorDash' }] });
   check('Skip "restaurant offline" notification accepted', (await skipWebhook('offline', { restaurantId: 'NDG-POPOULET', delivery: { isOffline: true }, collection: { isOffline: true } }, { hmac: false })).status === 200);
   await sleep(500);
+  const syncStartedAt = Date.now();
+  const syncLogStart = log.length;
   const sy = await call('POST', '/api/foodhub/sync', { body: { force: true } });
   const rep = sy.json?.report;
   const stState = (sid) => rep?.stores?.find((s) => s.channelStoreId === sid);
@@ -326,7 +328,17 @@ try {
   check('Skip state comes from its offline notification', stState('NDG-POPOULET')?.state === 'paused' && stState('NDG-POPOULET')?.polled === false);
   const main = rep?.clover?.find((c) => c.merchantId === 'MAINMERCHANT');
   check('Clover in-store = payments − refunds, delivery orders excluded ($35.00)', main?.ok && main.net === 35 && main.payments === 2 && main.tips === 3, JSON.stringify(main));
-  check('Clover queried from local midnight (createdTime filter)', /createdTime%3E%3D\d{13}/.test(log.find((e) => e.path.endsWith('/payments'))?.query || ''));
+  const dayStart = Date.parse(rep?.businessDayStart);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: TZ });
+  const time = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+  const readFromMidnight = log.slice(syncLogStart).some(e => {
+    const query = new URLSearchParams(e.query);
+    return e.method === 'GET' && e.path === '/clover/v3/merchants/MAINMERCHANT/payments'
+      && query.get('expand') === 'tender' && query.get('filter') === 'createdTime>=' + dayStart;
+  });
+  check('Clover in-store reconciliation reads payments from local midnight', readFromMidnight && Number.isFinite(dayStart)
+    && dayStart % 1000 === 0 && time.format(dayStart) === '00:00:00'
+    && [syncStartedAt, Date.now()].some(at => day.format(dayStart) === day.format(at)));
   check('Clover outage reported per merchant, not hidden', rep?.clover?.find((c) => c.merchantId === 'FAILMERCHANT')?.ok === false);
   const ddStore = (await call('GET', '/api/foodhub/stores')).json.stores.find((s) => s.id === ids.dd.id);
   check('DoorDash store now marked offline in Food Hub', ddStore?.online === false && ddStore.meta?.platformStatus?.state === 'deactivated');

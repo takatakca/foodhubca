@@ -174,32 +174,54 @@ describe('Clover native orders paid after the creation scan', () => {
     expect(await getRepo().getKv(paymentKey)).toBe(now + 2 * minute);
   });
 
-  it('shares the very first lower bound when two workers discover an unreadable edge payment', async () => {
-    const edge = makePayment('edge-payment');
-    edge.modifiedTime = now - 86400000 + 1000;
-    edge.order.id = 'unreadable';
-    payments.push(edge);
+  it.each(['earlier', 'later'])('recovers the first payment when the %s worker reserves its window first', async winner => {
+    const floor = now - 86400000;
+    const edge = pay();
+    edge.modifiedTime = floor + 1000;
+    orders[0].createdTime = floor - minute;
+    fail = path => path === 'orders/old-order' ? new Response(null, { status: 404 }) : undefined;
+
     const repo = getRepo();
     const getKv = repo.getKv.bind(repo);
+    const claimKv = repo.claimKv.bind(repo);
     const windowKey = paymentKey + ':window';
-    let observed = 0;
-    let unblock!: () => void;
-    const bothMissing = new Promise<void>(resolve => { unblock = resolve; });
-    const spy = vi.spyOn(repo, 'getKv').mockImplementation(async <T>(key: string) => {
+    let arrivals = 0;
+    let releaseBoth!: () => void;
+    let releaseOther!: () => void;
+    const bothMissing = new Promise<void>(resolve => { releaseBoth = resolve; });
+    const chosen = new Promise<void>(resolve => { releaseOther = resolve; });
+    const getSpy = vi.spyOn(repo, 'getKv').mockImplementation(async <T>(key: string) => {
       const value = await getKv<T>(key);
-      if (key === windowKey && !value && observed < 2) {
-        observed++;
-        if (observed === 2) unblock();
+      if (key === windowKey && !value && arrivals < 2) {
+        if (++arrivals === 2) releaseBoth();
         await bothMissing;
       }
       return value;
     });
+    const claimSpy = vi.spyOn(repo, 'claimKv').mockImplementation(async (key, value) => {
+      if (key !== windowKey) return claimKv(key, value);
+      const isChosen = ((value as { since: number }).since === floor) === (winner === 'earlier');
+      if (!isChosen) await chosen;
+      const claimed = await claimKv(key, value);
+      if (isChosen) releaseOther();
+      return claimed;
+    });
     try {
       const runs = await Promise.all([read(now), read(now + minute)]);
-      expect(runs.every(r => r.error)).toBe(true);
-      expect(await getKv(paymentKey)).toBeNull();
-      expect(await getKv(windowKey)).toMatchObject({ since: now - 86400000 });
-    } finally { spy.mockRestore(); }
+      expect(runs.some(r => r.error?.includes('404'))).toBe(true);
+      expect(await repo.listOrders()).toHaveLength(0);
+      if (winner === 'earlier') {
+        expect(await getKv(paymentKey)).toBeNull();
+      } else {
+        expect(await repo.listDocs('clover_native_initial_gaps', { keys: [paymentKey] }))
+          .toEqual([expect.objectContaining({ data: { since: floor, until: floor + minute } })]);
+      }
+    } finally { getSpy.mockRestore(); claimSpy.mockRestore(); }
+    fail = undefined;
+    expect((await read(now + 6 * minute)).posOrderIds).toEqual(['old-order']);
+    expect((await read(now + 8 * minute)).imported).toBe(0);
+    expect(await repo.listOrders()).toHaveLength(1);
+    expect(await repo.listDocs('clover_native_initial_gaps', { keys: [paymentKey] })).toEqual([]);
   });
 
   it('imports a single receipt when two payment readers overlap', async () => {

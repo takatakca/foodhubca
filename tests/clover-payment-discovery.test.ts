@@ -71,7 +71,10 @@ beforeEach(() => {
     const end = Number(upper.slice(field.length + 1));
     const rows = records.filter((row: any) => row[field] >= start && row[field] < end)
       .sort((a: any, b: any) => a[field] - b[field]);
-    return Response.json({ elements: rows.slice(offset, offset + Number(q.get('limit'))) });
+    const page = rows.slice(offset, offset + Number(q.get('limit')));
+    return Response.json({ elements: path === 'orders'
+      ? page.map(row => ({ ...row, payments: { elements: (row as ReturnType<typeof makeOrder>).payments.elements.slice(0, 100) } }))
+      : page });
   });
 });
 afterEach(() => { globalThis.fetch = original; vi.unstubAllEnvs(); });
@@ -194,6 +197,26 @@ describe('Clover native orders paid after the creation scan', () => {
       expect(calls.filter(c => c.path === scoped).map(c => c.offset)).toContain(999);
       expect((await read(now + 4 * minute)).imported).toBe(0);
       expect(calls.every(c => c.method === 'GET')).toBe(true);
+    },
+  );
+
+  it.each(['creation with platform in first 100', 'creation with platform outside first 100', 'payment in first 100'])(
+    'uses all payment amounts for %s', async source => {
+      if (source === 'payment in first 100') await read(now);
+      const platform = makePayment('platform');
+      platform.createdTime = now - 3 * minute;
+      platform.modifiedTime = now + minute;
+      const cashPayments = Array.from({ length: 104 }, (_, index) => ({
+        ...makePayment('cash-' + index, cash), createdTime: now - 4 * minute, tipAmount: 2, taxAmount: 3,
+      }));
+      const seen = orders[0].payments.elements;
+      if (source === 'creation with platform outside first 100') seen.push(...cashPayments, platform);
+      else seen.push(platform, ...cashPayments);
+      if (source === 'payment in first 100') payments.push(platform);
+      expect((await read(now + 2 * minute)).posOrderIds).toEqual(['old-order']);
+      expect(await getRepo().listOrders()).toMatchObject([{ channel: 'uber_eats', tip: 2.08, tax: 3.12 }]);
+      expect(calls.some(c => c.path === 'orders/old-order/payments')).toBe(true);
+      expect((await read(now + 4 * minute)).imported).toBe(0);
     },
   );
 

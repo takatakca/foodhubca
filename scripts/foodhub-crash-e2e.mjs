@@ -77,9 +77,9 @@ const uberFetches = (mark, id) => since(mark, 'GET', new RegExp(`/uber/v2/eats/o
 let appLog = '';
 let app = null;
 const baseEnv = appEnv();
-const secondSkipRegister = 'TESTREGISTERB';
+const secondRegister = 'TESTREGISTERB';
 baseEnv.CLOVER_MERCHANT_TOKENS = JSON.stringify({
-  ...JSON.parse(baseEnv.CLOVER_MERCHANT_TOKENS), [secondSkipRegister]: baseEnv.CLOVER_ACCESS_TOKEN,
+  ...JSON.parse(baseEnv.CLOVER_MERCHANT_TOKENS), [secondRegister]: baseEnv.CLOVER_ACCESS_TOKEN,
 });
 for (const k of ['FOODHUB_FORCE_MEMORY', 'SUPABASE_URL', 'FOODHUB_E2E_PROCESS_DELAY_MS', 'FOODHUB_E2E_INBOX_STUCK_MS']) delete baseEnv[k];
 Object.assign(baseEnv, {
@@ -145,6 +145,24 @@ try {
     firstDelivery.status === 202 && beforeMove.length === 1 && beforeMove[0].data.doorDashRoute?.target?.locationCode === 'NDG_MAIN'
     && !!originalStore?.id && originalStore.id === movedStore?.id && movedStore.locationCode === 'HOCHELAGA');
 
+  // The mock returns this store in the order details as well as in the signed notification.
+  const movedUberId = `uber-stl-crash-route-${RUN}`;
+  const uberStoreId = 'uber-store-stl';
+  const uberEventId = `evt-${movedUberId}`;
+  const mapUber = (locationCode, cloverMerchantId) => call('POST', '/api/foodhub/stores', {
+    body: { channel: 'uber_eats', channelStoreId: uberStoreId, brandName: 'Fixture kitchen', locationCode, cloverMerchantId },
+  });
+  const uberDestinations = () => rest(`fh_docs?collection=eq.uber_order_destinations&id=eq.${q(movedUberId)}&select=id,data`);
+  const originalUber = (await mapUber('NDG_MAIN', baseEnv.CLOVER_MERCHANT_ID)).json?.store;
+  const firstUber = await uberWebhook(movedUberId, uberStoreId);
+  const [destination] = await uberDestinations();
+  const movedUber = (await mapUber('HOCHELAGA', secondRegister)).json?.store;
+  check('Uber gets 200 after its original kitchen and register are durable, before any kitchen order exists',
+    firstUber.status === 200 && !!originalUber?.id && movedUber?.id === originalUber.id
+    && movedUber.locationCode === 'HOCHELAGA' && destination?.data.channelStoreId === uberStoreId
+    && destination.data.target?.storeId === originalUber.id && destination.data.target.locationCode === 'NDG_MAIN'
+    && destination.data.target.merchantId === baseEnv.CLOVER_MERCHANT_ID && (await orderRows(movedUberId)).length === 0);
+
   // The first Skip receipt belongs to A even when the listing moves before the worker finishes.
   const routedId = `skip-first-${RUN}`;
   const routedListing = `skip-location-${RUN}`;
@@ -161,7 +179,7 @@ try {
   }
   const mapSkip = (locationCode) => call('POST', '/api/foodhub/stores', {
     body: { channel: 'skip', channelStoreId: routedListing, brandName: 'Po Poulet', locationCode,
-      cloverMerchantId: locationCode === 'NDG_MAIN' ? baseEnv.CLOVER_MERCHANT_ID : secondSkipRegister },
+      cloverMerchantId: locationCode === 'NDG_MAIN' ? baseEnv.CLOVER_MERCHANT_ID : secondRegister },
   });
   const skipReceipts = () => rest(`fh_docs?collection=eq.skip_order_inbox&data->>reference=eq.${q(routedId)}&select=id,data`);
   const jetSuccess = () => log.filter((event) => event.method === 'POST' && event.path === `/skip/order/${routedId}/sent-to-pos-success`);
@@ -174,7 +192,7 @@ try {
     && Buffer.byteLength(JSON.stringify(firstSkip.data.body)) > 16_384);
   check('the ordinary signed JET order is acknowledged with its original kitchen durable in Postgres',
     acceptedSkip.status === 202 && !!originalSkip?.id && originalSkip.id === movedSkip?.id
-    && movedSkip.locationCode === 'HOCHELAGA' && movedSkip.cloverMerchantId === secondSkipRegister && firstSkip?.data.kind === 'skip_order'
+    && movedSkip.locationCode === 'HOCHELAGA' && movedSkip.cloverMerchantId === secondRegister && firstSkip?.data.kind === 'skip_order'
     && firstSkip.data.skipRoute?.locationCode === 'NDG_MAIN' && firstSkip.data.skipRoute.merchantId === baseEnv.CLOVER_MERCHANT_ID
     && (await orderRows(routedId, 'skip')).length === 0);
 
@@ -200,7 +218,14 @@ try {
     const notices = await skipNotices(skipId);
     return notices.length === 2 && notices.every((n) => n.key === 'processing' && n.data.attempts === 1) ? notices : null;
   }, 10_000);
+  const pendingUber = await waitFor(async () => {
+    const event = await inboxEntry(uberEventId);
+    return event?.status === 'processing' ? event : null;
+  }, 10_000);
   await hardKill(app); app = null;
+  check('the signed Uber event survives termination while processing, before a register or Uber acceptance',
+    !!pendingUber && (await inboxEntry(uberEventId))?.status === 'processing' && (await orderRows(movedUberId)).length === 0
+    && uberAccepts(0, movedUberId).length === 0);
   check('Skip acknowledged the cancellation and fallback before the interrupted workers finished',
     cancelAck.status === 200 && backupAck.status === 200 && !!skipHeld);
   check('both Skip receipts survived the crash before a kitchen order existed',
@@ -262,7 +287,7 @@ try {
     && afterMove[0].data.status === 'failed' && afterMove[0].data.attempts === heldSkip.data.attempts
     && (await orderRows(routedId, 'skip')).length === 0 && jetSuccess().length === 0
     && writesBeforeSkipReplay === 1 && cloverOrders(mark1).length === writesBeforeSkipReplay
-    && !cloverOrders(0).some((event) => event.path.includes(`/merchants/${secondSkipRegister}/`)));
+    && !cloverOrders(0).some((event) => event.path.includes(`/merchants/${secondRegister}/`)));
   if (!heldSkip) throw new Error('Missing held Skip receipt after reassignment');
   await mapSkip('NDG_MAIN');
   const replayMark = log.length;
@@ -279,6 +304,40 @@ try {
     && routedRows[0].timeline.posMerchantId === baseEnv.CLOVER_MERCHANT_ID
     && cloverOrders(replayMark).length === 1 && prints(replayMark).length === 1
     && prints(replayMark)[0].body?.orderRef?.id === routedRows[0].pos_order_id && jetSuccess().length === 1);
+  const heldUber = await waitFor(async () => {
+    const event = await inboxEntry(uberEventId);
+    return event?.status === 'failed' && event.nextAt === null ? event : null;
+  }, 30_000);
+  const redeliveredUber = await uberWebhook(movedUberId, uberStoreId);
+  const nextEventId = `${uberEventId}-redelivered`;
+  const redeliveredNewEvent = await uberWebhook(movedUberId, uberStoreId, nextEventId);
+  const heldNewEvent = await waitFor(async () => {
+    const entry = await inboxEntry(nextEventId);
+    return entry?.status === 'failed' && entry.nextAt === null ? entry : null;
+  }, 30_000);
+  const destinationsAfterRetry = await uberDestinations();
+  check('the restarted Uber worker and a repeated signed delivery keep the receipt in A without sending to B',
+    !!heldUber && redeliveredUber.status === 200 && destinationsAfterRetry.length === 1
+    && destinationsAfterRetry[0].data.target?.storeId === originalUber.id
+    && destinationsAfterRetry[0].data.target?.merchantId === baseEnv.CLOVER_MERCHANT_ID
+    && (await orderRows(movedUberId)).length === 0 && uberAccepts(0, movedUberId).length === 0
+    && !cloverOrders(0).some((event) => event.path.includes(`/merchants/${secondRegister}/`)));
+  check('a second signed event for the same Uber order also stays held for A after the move',
+    redeliveredNewEvent.status === 200 && heldNewEvent?.uberOrderRoute?.target?.storeId === originalUber.id
+    && heldNewEvent.uberOrderRoute.target.merchantId === baseEnv.CLOVER_MERCHANT_ID);
+  if (!heldUber || !heldNewEvent) throw new Error('Missing held Uber receipt after reassignment');
+  await mapUber('NDG_MAIN', baseEnv.CLOVER_MERCHANT_ID);
+  const uberReplayMark = log.length;
+  const replayUber = (id) => call('POST', '/api/foodhub/inbox', { body: { id } });
+  const uberReplayed = await replayUber(uberEventId);
+  const replayedNewEvent = await replayUber(nextEventId);
+  const movedUberRows = await orderRows(movedUberId);
+  check('two operator replays after restoring A create one Clover order and one ticket on A and accept once on Uber',
+    uberReplayed.json?.entry?.status === 'done' && replayedNewEvent.json?.entry?.status === 'done' && movedUberRows.length === 1
+    && movedUberRows[0].location_code === 'NDG_MAIN' && movedUberRows[0].status === 'accepted'
+    && movedUberRows[0].timeline?.posMerchantId === baseEnv.CLOVER_MERCHANT_ID && cloverOrders(uberReplayMark).length === 1
+    && prints(uberReplayMark).length === 1 && prints(uberReplayMark)[0].body?.orderRef?.id === movedUberRows[0].pos_order_id
+    && uberAccepts(0, movedUberId).length === 1);
   const events1 = rows1[0] ? await orderEvents(rows1[0].id) : [];
   check('no duplicate: no "duplicate_delivery" event, no unique-key error in the logs', !events1.some((e) => e.type === 'duplicate_delivery') && !/duplicate key|23505/i.test(appLog), JSON.stringify(events1.map((e) => e.type)));
   await hardKill(app); app = null;

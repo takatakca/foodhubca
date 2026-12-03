@@ -1,3 +1,11 @@
+## 3 décembre 2026 — Premier reçu Uber et réaffectation de la vitrine
+
+Un essai signé a reproduit une commande envoyée à la caisse B alors que sa notification avait été acquittée lorsque la vitrine était en A. La même chose s’est produite quand le magasin a changé de cuisine pendant la lecture du détail Uber. Le banc de reprise sur PostgreSQL vérifie que le premier reçu garde sa cuisine et sa caisse, que B reste vide après arrêt brutal et relivraison, et que deux reprises explicites en A produisent un seul ticket et une seule acceptation Uber.
+
+Pour les ventes réelles, le suivi #46 compare onze relevés de la même vitrine à l’historique conservé par Food Hub. Le gestionnaire POS choisi chez Uber et la remise en cuisine restent à rapprocher en session marchande. Le banc de changement de version a aussi reproduit sur PostgreSQL un envoi à la caisse B quand l’ancien serveur 9fa90dbd reprend un reçu ancré en A. Avant un retour à cette version, le propriétaire doit retirer le trafic Uber et arrêter les anciens consommateurs, tâches planifiées et traitements en vol qui accèdent aux données actives. Désactiver les seules minuteries laisse le webhook et le rejeu manuel actifs. Pour reprendre, réconcilier les reçus et leurs effets Clover, puis utiliser un seul récepteur capable de relire la première destination. Le propriétaire conserve la décision de bascule.
+
+— signé Codex @ cloud · 2026-12-03
+
 ## 3 décembre 2026 — Initialisation du navigateur de test du relais
 
 Sur les compositions 868f9ba8 et 238d5cbc, la préparation de la suite web du relais a atteint sa limite de 40 secondes avant le premier scénario. Les journaux de ces deux exécutions ne désignent pas l’étape concernée. Le banc demande désormais à Chromium un port de débogage disponible et lit le port choisi dans le profil temporaire. Le premier scénario attend que le navigateur ait adopté l’adresse de son nouvel onglet interne. Les traces indiquent le temps écoulé au lancement de Chromium, à la lecture du port, à l’ouverture de l’onglet et au démarrage du relais.

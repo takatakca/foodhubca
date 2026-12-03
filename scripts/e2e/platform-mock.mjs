@@ -344,8 +344,8 @@ export const skipOrder = (id, posLocationId, tx) => ({
 export function uberSigned(raw) {
   return call('POST', '/api/foodhub/webhooks/uber-eats', { auth: false, raw, headers: { 'x-uber-signature': crypto.createHmac('sha256', UBER_SECRET).update(raw).digest('hex') } });
 }
-export async function uberWebhook(orderId) {
-  const raw = JSON.stringify({ event_type: 'orders.notification', event_id: `evt-${orderId}`, meta: { resource_id: orderId, status: 'pos', user_id: 'uber-store-uuid-1' }, resource_href: `${MOCK}/uber/v2/eats/order/${orderId}` });
+export async function uberWebhook(orderId, storeId = 'uber-store-uuid-1', eventId = `evt-${orderId}`) {
+  const raw = JSON.stringify({ event_type: 'orders.notification', event_id: eventId, meta: { resource_id: orderId, status: 'pos', user_id: storeId }, resource_href: `${MOCK}/uber/v2/eats/order/${orderId}` });
   return call('POST', '/api/foodhub/webhooks/uber-eats', { auth: false, raw, headers: { 'x-uber-signature': crypto.createHmac('sha256', UBER_SECRET).update(raw).digest('hex') } });
 }
 // Food Hub Order Relay: the partner posts to ?token=<FOODHUB_RELAY_SECRET> (UrbanPiper-compatible "Order Relay" shapes).

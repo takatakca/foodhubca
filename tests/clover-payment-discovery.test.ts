@@ -127,6 +127,29 @@ describe('Clover native orders paid after the creation scan', () => {
     expect((await read(now + 5 * minute)).imported).toBe(0);
   });
 
+  it.each(['missing tender', 'blank tender'])('retries a %s in an otherwise readable catalog', async fault => {
+    await read(now);
+    const payment = pay();
+    payment.tender = { id: uber.id, label: '' };
+    fail = path => path === 'tenders' ? Response.json({
+      elements: fault === 'missing tender' ? [cash] : [cash, { id: uber.id, label: ' ' }],
+    }) : undefined;
+    expect((await read(now + 2 * minute)).error).toBeTruthy();
+    expect(await getRepo().getKv(paymentKey)).toBe(now);
+    fail = undefined;
+    expect((await read(now + 4 * minute)).posOrderIds).toEqual(['old-order']);
+    expect((await read(now + 5 * minute)).imported).toBe(0);
+  });
+
+  it('retries an order type missing from a successful catalog response', async () => {
+    Object.assign(orders[0], { orderType: { id: 'platform-type', label: ' ' } });
+    expect((await read(now)).error).toBeTruthy();
+    expect(await getRepo().getKv(createdKey)).toBeNull();
+    fail = path => path === 'order_types' ? Response.json({ elements: [{ id: 'platform-type', label: 'Uber Eats' }] }) : undefined;
+    expect((await read(now + minute)).posOrderIds).toEqual(['old-order']);
+    expect((await read(now + 2 * minute)).imported).toBe(0);
+  });
+
   it('retains the creation window when a successful response has no list, but continues reading late tenders', async () => {
     await getRepo().setKv(createdKey, now - 60 * minute);
     pay().modifiedTime = now - minute;

@@ -49,6 +49,14 @@ async function cloverGet(mid: string, token: string, path: string, qs: Record<st
 
 type Labels = ReadonlyMap<string, string> | null;
 
+function usableLabel(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function referencedLabel(ref: { id?: string; label?: unknown } | undefined, labels: Labels) {
+  return usableLabel(ref?.label) ?? labels?.get(ref?.id ?? '');
+}
+
 async function labelMap(mid: string, token: string, path: 'order_types' | 'tenders'): Promise<Labels> {
   const labels = new Map<string, string>();
   for (let offset = 0; offset < 2000; offset += 200) {
@@ -57,7 +65,7 @@ async function labelMap(mid: string, token: string, path: 'order_types' | 'tende
     if (!Array.isArray(rows) || rows.length > 200) return null;
     for (const ref of rows) {
       if (typeof ref?.id !== 'string' || !ref.id || labels.has(ref.id)) return null;
-      labels.set(ref.id, String(ref.label ?? ref.labelKey ?? ''));
+      labels.set(ref.id, usableLabel(ref.label) ?? usableLabel(ref.labelKey) ?? '');
     }
     if (rows.length < 200) return labels;
   }
@@ -65,14 +73,14 @@ async function labelMap(mid: string, token: string, path: 'order_types' | 'tende
 }
 
 function unreadableLabel(ref: any, labels: Labels) {
-  return labels === null && ref?.id && !ref.label;
+  return ref?.id && !referencedLabel(ref, labels);
 }
 
 /** Platform of a Clover order: order type first, then payment tenders, then title and note. */
 export function detectPlatform(order: any, orderTypes: Labels, tenders: Labels): ChannelKey | null {
-  const typeLabel = order?.orderType?.label ?? orderTypes?.get(String(order?.orderType?.id ?? ''));
+  const typeLabel = referencedLabel(order?.orderType, orderTypes);
   const payments: any[] = order?.payments?.elements ?? [];
-  const tenderLabels = payments.map((p) => p?.tender?.label ?? tenders?.get(String(p?.tender?.id ?? '')));
+  const tenderLabels = payments.map((p) => referencedLabel(p?.tender, tenders));
   for (const label of [typeLabel, ...tenderLabels]) {
     const ch = platformFromLabel(label);
     if (ch) return ch;
@@ -182,7 +190,7 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
       const lines = linesOf(co);
       const subtotal = Math.round(lines.reduce((s, l) => s + l.total, 0) * 100) / 100;
       const customer = co?.customers?.elements?.[0];
-      const label = String(co?.orderType?.label ?? orderTypes?.get(String(co?.orderType?.id ?? '')) ?? '');
+      const label = referencedLabel(co?.orderType, orderTypes) ?? '';
       const n: NormalizedOrder & { locationCode?: string; createdAt?: string } = {
         channel,
         marketplace: CHANNEL_MARKETPLACE[channel],
@@ -240,9 +248,8 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
         read: (q) => { q.set('expand', 'order,tender'); return cloverGet(mid, token, 'payments', q); },
         visit: async (payment) => {
           if (payment.voided || payment.result !== 'SUCCESS') return;
-          if (unreadableLabel(payment.tender, tenders)) throw new Error('Clover payment classification requires its tender catalog');
-          if (!payment.tender?.id && !payment.tender?.label) throw new Error('Successful Clover payment is missing its tender');
-          const label = payment.tender?.label || tenders?.get(payment.tender?.id);
+          const label = referencedLabel(payment.tender, tenders);
+          if (!label) throw new Error('Successful Clover payment is missing its tender label');
           const channel = platformFromLabel(label);
           if (!channel) return;
           const id = payment.order?.id;

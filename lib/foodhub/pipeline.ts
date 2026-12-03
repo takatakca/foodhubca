@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { isDirectSkip, SKIP_CLOVER_INTAKE_HOLD, SKIP_LEGACY_ROUTE, SkipOrderRouteChanged, verifiedSkipStore } from './skip-order-receipt';
 import { logActivity, type Actor } from './activity';
 import { getAdapter } from './adapters';
-import { readUberOrderRoute, verifyUberOrderRoute, UBER_ROUTE_HOLD, UberOrderRouteHold, type UberOrderRoute } from './adapters/uber-order-route';
+import { hasUberFinished, readUberOrderRoute, verifyUberOrderRoute, UBER_ROUTE_HOLD, UberOrderRouteHold, type UberOrderRoute } from './adapters/uber-order-route';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { allCloverMerchants, cloverAutoPrintEnabled, cloverBaseUrl, cloverExpected, cloverInjectionEnabled, cloverToken, defaultCloverMerchant, injectOrder, type InjectResult } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, cloverOrderTypeForOrder, cloverTotalGap, describeMappingWarnings, findCloverOrderByTitle, mapOrderLines, platformFoodCents, printKitchenTicket } from './pos/clover-order';
@@ -54,10 +54,14 @@ async function patchTimeline(order: StoredOrder, patch: OrderTimeline, extra: Pa
   return (await getRepo().patchOrder(order.id, patch, extra)) ?? { ...order, ...extra, timeline: { ...(order.timeline ?? {}), ...patch } };
 }
 
+function finishedOnUber(order: StoredOrder) {
+  return order.channel === 'uber_eats' && !order.viaPos && !order.viaHub && hasUberFinished(order.externalOrderId);
+}
+
 async function autoPrint(order: StoredOrder, merchantId?: string | null): Promise<StoredOrder> {
   if (!order.posOrderId || !cloverAutoPrintEnabled()) return order;
   // Scheduled orders print at their fire time (see scheduling.ts), not when they arrive.
-  if (isWaitingScheduled(order)) return order;
+  if (isWaitingScheduled(order) || await finishedOnUber(order)) return order;
   const p = await storedDoorDashRouteMatches(order)
     ? await printKitchenTicket(order.posOrderId, order.timeline?.posMerchantId ?? merchantId, order.locationCode)
     : { ok: false, message: DOORDASH_PRINT_ROUTE_HOLD, printEventId: undefined };
@@ -443,7 +447,9 @@ export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: str
   if (isDirectSkipOrder(order) && !posOrderId?.trim() && !order.posOrderId?.trim()) {
     return { order, accept: { channel: 'skip', status: 'blocked', ok: false, message: 'Skip requires a Clover order ID for automatic confirmation.' } };
   }
+  if (await finishedOnUber(current)) return { order: (await repo.getOrder(order.id)) ?? current };
   const accept = await actionsFor(current).acceptOrder(current, posOrderId);
+  if (await finishedOnUber(current)) return { order: (await repo.getOrder(order.id)) ?? current, accept };
   const duringAccept = accept.ok ? await orderOnHold(current) : null;
   if (duringAccept) {
     // Cancelled during the accept call itself: keep the cancellation, never write 'accepted' over it.

@@ -81,6 +81,7 @@ export interface FoodHubRepo {
   replaceDocIfUnchanged<T>(collection: string, doc: Doc<T>, expected: T): Promise<boolean>;
   /** Insert atomically and return whether this caller created the document. */
   insertDocIfNew<T>(collection: string, doc: Doc<T>): Promise<boolean>;
+  replaceDocRevision<T extends { revision: string }>(collection: string, doc: Doc<T>, expectedRevision: string | null, expectedKey: string): Promise<boolean>;
   listDocs<T>(collection: string, filter?: DocFilter): Promise<Doc<T>[]>;
   getDoc<T>(collection: string, id: string): Promise<Doc<T> | null>;
   deleteDocs(collection: string, ids: string[]): Promise<void>;
@@ -336,6 +337,13 @@ const memoryRepo: FoodHubRepo = {
     if (col.has(doc.id)) return false;
     col.set(doc.id, JSON.parse(JSON.stringify(doc)));
     st.docs.set(collection, col);
+    return true;
+  },
+  async replaceDocRevision(collection, doc, expectedRevision, expectedKey) {
+    const col = memState().docs.get(collection);
+    const previous = col?.get(doc.id);
+    if (!col || previous?.key !== expectedKey || (previous.data?.revision ?? null) !== expectedRevision) return false;
+    col.set(doc.id, JSON.parse(JSON.stringify(doc)));
     return true;
   },
   async listDocs<T>(collection: string, filter: DocFilter = {}) {
@@ -695,6 +703,12 @@ function supabaseRepo(): FoodHubRepo {
       if (res.error?.code === '23505') return false;
       must(res);
       return true;
+    },
+    async replaceDocRevision(collection, doc, expectedRevision, expectedKey) {
+      const row = { key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso() };
+      const update = db.from('fh_docs').update(row).eq('collection', collection).eq('id', doc.id).eq('key', expectedKey);
+      const matching = expectedRevision === null ? update.is('data->>revision', null) : update.eq('data->>revision', expectedRevision);
+      return Boolean(must(await matching.select('id').maybeSingle()));
     },
     async listDocs<T>(collection: string, filter: DocFilter = {}) {
       const limit = filter.limit ?? 100_000;

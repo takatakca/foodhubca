@@ -76,6 +76,8 @@ export interface InboxEntry {
   sandbox?: string | null;
   skipRoute?: SkipOrderRoute | null;
   skipViaClover?: true;
+  revision?: string;
+  skipRedeliveryConfirmed?: true;
   body: unknown;
 }
 
@@ -214,9 +216,16 @@ async function listAcrossInboxes(filter: DocFilter) {
 
 async function save(e: InboxEntry, expected?: InboxEntry): Promise<boolean> {
   const repo = getRepo();
-  const doc = { id: e.id, key: e.status, at: e.receivedAt, data: e };
   const collection = inboxForKind(e.kind);
-  if (atomicReceipt(e.kind) && expected) return repo.replaceDocIfUnchanged(collection, doc, expected);
+  if (e.kind === 'skip_order') {
+    if (!expected) return false;
+    // A receipt can contain a large customer order. Compare a short revision and status in the PostgREST URL.
+    e.revision = crypto.randomUUID();
+    const doc = { id: e.id, key: e.status, at: e.receivedAt, data: { ...e, revision: e.revision } };
+    return repo.replaceDocRevision(collection, doc, expected.revision ?? null, expected.status);
+  }
+  const doc = { id: e.id, key: e.status, at: e.receivedAt, data: e };
+  if (isSkipNotice(e.kind) && expected) return repo.replaceDocIfUnchanged(collection, doc, expected);
   await repo.putDocs<InboxEntry>(collection, [doc]);
   return true;
 }
@@ -250,6 +259,20 @@ export async function receiveWebhook(input: { channel: ChannelKey; kind: InboxKi
   return entry;
 }
 
+/** An acknowledged redelivery owns the ready receipt too. A first writer that lost its response can only revoke its own revision. */
+async function acknowledgeExistingSkipOrder(entry: SkipOrderReceipt): Promise<{ entry: InboxEntry; start: boolean }> {
+  if (entry.status === 'received' && !entry.skipRedeliveryConfirmed) {
+    const shared: SkipOrderReceipt = { ...entry, skipRedeliveryConfirmed: true };
+    if (await save(shared, entry)) return { entry: shared, start: false };
+    const current = await getSkipOrderReceipt(entry.reference);
+    if (!current || current.status === 'refused' || (current.status === 'received' && !current.skipRedeliveryConfirmed)) {
+      throw new Error('Skip order receipt could not be confirmed.');
+    }
+    return { entry: current, start: false };
+  }
+  return { entry, start: false };
+}
+
 /**
  * The immutable receipt owns the first payload and route. A refused reservation cannot be picked up by recovery
  * until its origin is durable and a delivery has successfully made it runnable.
@@ -270,12 +293,12 @@ export async function receiveSkipOrder(order: NormalizedOrder): Promise<{ entry:
     // An older materialized order cannot acquire today's location through a fresh HTTP delivery.
     const skipRoute = previous ? previous.timeline?.skipOrderRoute ?? null : await readSkipRoute(await repo.findStore('skip', order.channelStoreId));
     const entry: SkipOrderReceipt = { id: skipOrderReceiptId(reference), channel: 'skip', kind: 'skip_order', reference,
-      status: 'refused', receivedAt: at, updatedAt: at, attempts: 0, body: order, skipRoute, ...(isViaClover('skip') && { skipViaClover: true }) };
+      status: 'refused', revision: crypto.randomUUID(), receivedAt: at, updatedAt: at, attempts: 0, body: order, skipRoute, ...(isViaClover('skip') && { skipViaClover: true }) };
     await repo.insertDocIfNew(SKIP_ORDER_INBOX, { id: entry.id, key: entry.status, at, data: entry });
     original = await getSkipOrderReceipt(reference);
   }
   if (!original || original.body.channelStoreId !== order.channelStoreId) throw new SkipOrderRouteChanged();
-  if (original.status !== 'refused') return { entry: original, start: false };
+  if (original.status !== 'refused') return acknowledgeExistingSkipOrder(original);
   const ready: SkipOrderReceipt = { ...original, updatedAt: nowIso(), status: 'received' };
   try {
     if (await save(ready, original)) return { entry: ready, start: true };
@@ -283,12 +306,12 @@ export async function receiveSkipOrder(order: NormalizedOrder): Promise<{ entry:
     // A lost write acknowledgement may have left a runnable receipt; acknowledge that committed delivery.
     const saved = await getSkipOrderReceipt(reference).catch(() => null);
     if (saved && saved.status !== 'refused') return { entry: saved, start: saved.status === 'received' };
-    await save(original, ready).catch(() => false);
+    await save({ ...original }, ready).catch(() => false);
     throw error;
   }
   const saved = await getSkipOrderReceipt(reference);
   if (!saved || saved.status === 'refused') throw new Error('Skip order receipt could not be made ready.');
-  return { entry: saved, start: false };
+  return acknowledgeExistingSkipOrder(saved);
 }
 
 /**
@@ -364,7 +387,14 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
     }
   }
   const started: InboxEntry = { ...entry, status: 'processing', attempts: entry.attempts + 1, updatedAt: new Date(now).toISOString() };
-  if (!(await save(started, entry))) return getInboxEntry(id, entry.kind);
+  if (!(await save(started, entry))) {
+    const current = await getInboxEntry(id, entry.kind);
+    // A duplicate can confirm this same delivery while the first worker claims it. Claim the shared revision once.
+    if (entry.kind === 'skip_order' && !entry.skipRedeliveryConfirmed && current?.skipRedeliveryConfirmed && current.status === 'received') {
+      return runInboxEntry(id, opts);
+    }
+    return current;
+  }
   // TEST-ONLY (npm run verify:crash): hold here so the check can kill the server mid-processing. 0 everywhere else —
   // e2e-hooks.ts refuses it outside FOODHUB_E2E=1 + NODE_ENV test/development.
   const holdMs = e2eHookMs('FOODHUB_E2E_PROCESS_DELAY_MS', { max: 120_000 });

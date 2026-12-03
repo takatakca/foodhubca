@@ -6,7 +6,7 @@ Les anciens imports conservaient parfois un statut dans leur description et n’
 
 Le format natif anglais utilise les colonnes **Order Status** et **Order Accept Time**. Un export canadien français dont le mappage financier Uber a déjà été confirmé peut fournir « Statut de la commande » et « Heure d’acceptation de la commande ». La reconnaissance financière automatique et les droits d’accès demeurent ceux du rapprochement existant. [Glossaire du rapport Uber au Canada](https://help.uber.com/fr-CA/merchants-and-restaurants/article/examen-du-rapport-sur-les-informations-de-paiement?nodeId=081e858d-6b68-411b-bfbb-b5e86d2f8cff)
 
-Les essais locaux utilisent des relevés fictifs. Avant un retour à l’ancienne version, suspendre aussi les imports concurrents et les suppressions, y compris les livraisons de rapports par webhook. L’ancienne version ne préserve pas les observations ni leurs liens lors des chevauchements. Conserver les rapports originaux pour pouvoir les réimporter sur une version compatible. La comparaison physique et l’enquête marchande restent suivies dans #46.
+Les essais locaux utilisent des relevés fictifs. Pendant tout repli, suspendre chaque import et chaque suppression de relevé, y compris les livraisons par webhook. En lecture seule, le serveur 9fa90dbd a conservé le total de 15 $ du banc PostgreSQL. Un seul réimport du même paiement sous cet ancien serveur a porté le total à 30 $, y compris après restauration. Contrôler les totaux par magasin avant la reprise. Conserver les rapports originaux pour pouvoir les réimporter sur une version compatible. La comparaison physique et l’enquête marchande restent suivies dans #46.
 
 ## 3 décembre 2026 — Rejeu d’une commande terminée sur Uber et lecture du relevé en caisse
 

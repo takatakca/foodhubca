@@ -366,7 +366,7 @@ try {
     finishedReplay.status === 200 && finishedReceipt?.status === 'done' && /finished|completed/i.test(finishedReceipt.result)
     && uberFetches(beforeFinished, finishedUberId).length === 1 && uberAccepts(0, finishedUberId).length === 0
     && cloverOrders(beforeFinished).length === 0 && prints(beforeFinished).length === 0
-    && finishedRows.every((row) => row.status === 'completed' && !row.pos_order_id));
+    && finishedRows.length === 0);
   const events1 = rows1[0] ? await orderEvents(rows1[0].id) : [];
   check('no duplicate: no "duplicate_delivery" event, no unique-key error in the logs', !events1.some((e) => e.type === 'duplicate_delivery') && !/duplicate key|23505/i.test(appLog), JSON.stringify(events1.map((e) => e.type)));
   await hardKill(app); app = null;

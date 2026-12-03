@@ -1,3 +1,11 @@
+## 3 décembre 2026 — La relève Skip précède la commande
+
+Au premier avis signé de commande ou de relève JET, les deux chemins réservent la même destination pour le couple restaurant/commande dans `fh_docs.skip_intake_routes`. Le reçu de relève dans `skip_lifecycle_inbox` conserve le restaurant, la marque, la cuisine et la caisse dans `skipRoute`. Une affectation absente est enregistrée comme telle. Un avis historique peut être rattaché à une vente ou à un reçu ordinaire antérieur documentant sa cuisine. Un avis en conflit ou sans preuve exploitable attend une revue à l’échelle du compte. Un identifiant de caisse explicitement différent empêche le rapprochement.
+
+Dans le banc signé, la version précédente montrait le reçu en B après un transfert A→B et y inscrivait le dossier de relève. Le correctif conserve en A la preuve du routage signalé par Skip. Le billet physique, le signal de la tablette et l’issue de l’appel demandent chacun leur observation chez le marchand.
+
+En cas de repli pendant ce scénario, isoler les traitements d’arrivée, de reprise et de rejeu ainsi que l’accès des gérants aux reçus de relève sur l’ancien serveur. Un ancien worker actif peut laisser un dossier rattaché à B jusque dans la version restaurée. Rapprocher les reçus en attente et déjà traités avec la cuisine d’origine avant de rétablir le trafic et les écrans des gérants. [Suivi marchand](https://github.com/takatakca/foodhubca/issues/46)
+
 ## 2026-12-03 — Première destination d’une commande Skip signée (#310)
 
 Avant HTTP 202, Food Hub conserve le premier contenu signé, le magasin JET, la marque, la cuisine et la caisse Clover résolue. Un renvoi du même ordre conserve ce premier reçu. Un second identifiant de restaurant pour la même commande déclenche une réponse réessayable et laisse le premier reçu intact. La relève JET reste rattachée à la cuisine initiale même si son traitement précède celui de la commande. Si la destination change, le reçu attend un opérateur. Vérifier le billet sur la tablette et la caisse initiales avant de restaurer l’affectation et de rejouer. Une annulation ou un repli déjà attesté empêche l’envoi en caisse. Un ancien reçu dont la caisse initiale est inconnue nécessite un rapprochement manuel. Lorsqu’une commande est arrivée sous la gestion de Clover, consulter l’intégration Clover et sa tablette.

@@ -3,9 +3,9 @@ import { parseSkipFailedOrder } from '../adapters/skip';
 import { settleInClover } from '../clover-settle';
 import { mevOnOrderChange } from '../mev/hooks';
 import { getRepo } from '../repo';
-import { getLegacySkipReceipt, getSkipOrderReceipt, SKIP_LEGACY_ROUTE } from '../skip-order-receipt';
+import { skipFallbackDestination, SkipOrderRouteChanged } from '../skip-order-receipt';
 import type { NormalizedOrder } from '../types';
-import { matchesSkipReceipt, SKIP_LIFECYCLE_INBOX, skipBackupReceiptId, skipCancelReceiptId, type SkipCancelNotice } from '../skip-cancel-receipt';
+import { getSkipBackupReceipt, skipBackupReceiptId, skipCancelReceiptId, type SkipCancelNotice } from '../skip-cancel-receipt';
 
 export function skipCancelReceipt(body: { orderID?: unknown; reason?: { code?: unknown }; happenedAt?: unknown } | null) {
   if (!body || (typeof body.orderID !== 'string' && typeof body.orderID !== 'number')) return null;
@@ -52,9 +52,8 @@ function applyBackup(order: NormalizedOrder & { locationCode?: string }, failure
 export async function applyRecordedSkipBackup(order: NormalizedOrder & { locationCode?: string }) {
   if (order.channel !== 'skip' || order.viaHub || order.viaPos || !order.channelStoreId) return null;
   const repo = getRepo();
-  const id = skipBackupReceiptId(order);
-  const doc = await repo.getDoc<{ id: string; status: string; channel: string; kind: string; reference: string; body: Record<string, unknown> }>(SKIP_LIFECYCLE_INBOX, id);
-  if (!doc) {
+  const e = await getSkipBackupReceipt(order);
+  if (!e) {
     // Earlier releases recorded a provider notice directly on the order, before introducing the lifecycle inbox.
     const saved = await repo.findOrder('skip', order.externalOrderId);
     if (!saved || saved.viaHub || saved.viaPos || saved.channelStoreId !== order.channelStoreId) return null;
@@ -66,37 +65,25 @@ export async function applyRecordedSkipBackup(order: NormalizedOrder & { locatio
     const message = typeof reported.detail.message === 'string' ? reported.detail.message : 'Skip reported fallback routing. Check the Skip tablet.';
     return repo.applySkipLifecycle({ kind: 'backup', order: saved, detail: reported.detail, message });
   }
-  if (!matchesSkipReceipt(doc, id)) throw new Error('The saved Skip fallback notice could not be matched with this store and order.');
-  const e = doc.data;
   const parsed = parseSkipFailedOrder(e.body);
   if (!parsed || parsed.externalOrderId !== order.externalOrderId || parsed.channelStoreId !== order.channelStoreId) {
     throw new Error('The saved Skip fallback notice names another store or order.');
   }
-  return applyBackup(order, parsed.failure, e.body);
-}
-
-async function skipBackupDestination(order: NormalizedOrder) {
-  const repo = getRepo();
-  const saved = await repo.findOrder('skip', order.externalOrderId);
-  if (saved) return saved;
-
-  const receipt = await getSkipOrderReceipt(order.externalOrderId);
-  if (!receipt) {
-    if (await getLegacySkipReceipt(order.externalOrderId)) throw new Error(SKIP_LEGACY_ROUTE);
-    return order.channelStoreId ? repo.findStore('skip', order.channelStoreId) : null;
+  const destination = await skipFallbackDestination(order, e);
+  if (!destination || (order.locationCode && destination.locationCode !== order.locationCode)) {
+    throw new SkipOrderRouteChanged('The original store and kitchen of the signed Skip fallback cannot be confirmed.');
   }
-  if (receipt.body.channelStoreId !== order.channelStoreId || receipt.skipRoute?.channelStoreId !== order.channelStoreId) {
-    throw new Error('The first Skip order receipt has no matching store assignment for this fallback.');
-  }
-  return receipt.skipRoute;
+  return applyBackup({ ...order, locationCode: destination.locationCode, brandName: destination.brandName }, parsed.failure, e.body);
 }
 
 export async function handleSkipBackup(body: Record<string, unknown>) {
   const parsed = parseSkipFailedOrder(body);
   if (!parsed) throw new Error('Skip fallback notice has no readable order.');
   const { failure, ...order } = parsed;
-  const store = await skipBackupDestination(order);
-  const result = await applyBackup({ ...order, brandName: store?.brandName, locationCode: store?.locationCode }, failure, body);
+  const retained = await getSkipBackupReceipt(order);
+  const store = await skipFallbackDestination(order, retained ?? undefined);
+  if (!store) throw new SkipOrderRouteChanged('The original store and kitchen of the signed Skip fallback cannot be confirmed.');
+  const result = await applyBackup({ ...order, brandName: store.brandName, locationCode: store.locationCode }, failure, body);
   if (result.outcome === 'conflicting_store') throw new Error('Skip fallback notice does not match the saved order source and store.');
   // Only the cancellation worker settles Clover. A concurrent fallback is an observation of routing.
   if (result.outcome === 'backed_up' && result.order?.status === 'failed') {

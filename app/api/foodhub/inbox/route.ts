@@ -73,8 +73,8 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
     if (!job) return fail('No kept payload with that id.', 404);
     const target = asInbox(job);
     if (!target) return fail('Food Hub still cannot read this payload — send it to your developer (nothing was lost).', 422);
-    if (!(await inboxVisibleTo({ channel: job.channel, ...target }, actor.locations))) return fail('No kept payload with that id.', 404);
-    const entry = await receiveWebhook({ channel: job.channel, ...target });
+    if (!(await inboxVisibleTo({ channel: job.channel, ...target, receivedAt: job.createdAt }, actor.locations))) return fail('No kept payload with that id.', 404);
+    const entry = await receiveWebhook({ channel: job.channel, ...target, ...(target.kind === 'skip_backup' && { keptPayload: true, receivedAt: job.createdAt }) });
     const done = await runInboxEntry(entry.id, { replayBy: actor.name });
     if (done?.status === 'done') await repo.updateJob(job.id, { status: 'done', result: { ...(job.result ?? {}), replayedAt: new Date().toISOString(), replayedBy: actor.name, outcome: done.result } });
     await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: 'unparsed_replayed', status: done?.status === 'done' ? 'success' : 'failed', channel: job.channel,

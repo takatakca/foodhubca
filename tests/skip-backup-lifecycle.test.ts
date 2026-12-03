@@ -141,9 +141,13 @@ describe('Signed Skip cancellation and tablet fallback', () => {
     const insert = repo.insertDocIfNew.bind(repo);
     expect((await post(path, body, 'wrong-fixture-key')).status).toBe(401);
     expect(await entries()).toEqual([]);
-    vi.spyOn(repo, 'insertDocIfNew').mockImplementationOnce(async (collection, doc) => {
-      await insert(collection, doc);
-      throw new Error('Fixture lost the database acknowledgement after commit');
+    const receiptWrite = vi.spyOn(repo, 'insertDocIfNew').mockImplementation(async (collection, doc) => {
+      const written = await insert(collection, doc);
+      if (collection === RECEIPTS) {
+        receiptWrite.mockRestore();
+        throw new Error('Fixture lost the database acknowledgement after commit');
+      }
+      return written;
     });
     expect((await post(path, body)).status).toBe(503);
     expect(deferred).toHaveLength(0);
@@ -237,6 +241,10 @@ describe('Signed Skip cancellation and tablet fallback', () => {
       await repo.saveUser({ username, name: username, role: 'manager', locations: [kitchen], active: true, passwordHash });
     }
     const body = backup();
+    // The old payload carries no captured mapping. This pre-existing order identifies the original kitchen.
+    const original = parseSkipFailedOrder(body);
+    if (!original) throw new Error('Unreadable fixture');
+    await repo.insertOrderIfNew({ ...original, locationCode: KITCHEN });
     const job = await repo.addJob({
       channel: 'skip', kind: 'webhook_unparsed', reference: ORDER, status: 'error',
       request: { body, label: `skip failed order ${ORDER}` }, result: { reason: 'Fixture retained by older release' },

@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { parseSkipFailedOrder } from './adapters/skip';
 import { getRepo, type Doc } from './repo';
-import type { NormalizedOrder } from './types';
+import { isSkipRouteForStore, type NormalizedOrder, type SkipOrderRoute } from './types';
 
 export const SKIP_LIFECYCLE_INBOX = 'skip_lifecycle_inbox';
 export const skipCancelReceiptId = (externalOrderId: string) => `skip-cancel:${externalOrderId}`;
@@ -19,6 +19,8 @@ export function skipBackupReceiptId(order: Pick<NormalizedOrder, 'externalOrderI
 }
 
 interface StoredReceipt {
+  receivedAt?: string;
+  skipRoute?: SkipOrderRoute | null;
   id: string;
   status: string;
   channel: string;
@@ -38,10 +40,19 @@ export function matchesSkipReceipt(doc: Doc<StoredReceipt>, id = doc.id): boolea
   if (e.kind !== 'skip_backup') return false;
   try {
     const parsed = parseSkipFailedOrder(e.body);
-    return !!parsed && parsed.externalOrderId === e.reference && skipBackupReceiptId(parsed) === id;
+    return !!parsed && parsed.externalOrderId === e.reference && skipBackupReceiptId(parsed) === id
+      && (e.skipRoute == null || isSkipRouteForStore(e.skipRoute, parsed.channelStoreId));
   } catch {
     return false;
   }
+}
+
+export async function getSkipBackupReceipt(order: Pick<NormalizedOrder, 'externalOrderId' | 'channelStoreId'>) {
+  const id = skipBackupReceiptId(order);
+  const doc = await getRepo().getDoc<StoredReceipt & { body: Record<string, unknown> }>(SKIP_LIFECYCLE_INBOX, id);
+  if (!doc) return null;
+  if (!matchesSkipReceipt(doc, id)) throw new Error('The saved Skip fallback notice could not be matched with this store and order.');
+  return doc.data;
 }
 
 /** A database read error propagates: a failed lookup cannot establish that the order is still active. */

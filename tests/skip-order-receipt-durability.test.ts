@@ -28,9 +28,9 @@ function assign(kitchen: 'A' | 'B') {
   });
 }
 
-function post(transmission = 'first-transmission') {
+function post(transmission = 'first-transmission', kitchenNotes?: string) {
   const raw = JSON.stringify({
-    id: orderId, posLocationId: restaurant, transmission_id: transmission,
+    id: orderId, posLocationId: restaurant, transmission_id: transmission, kitchen_notes: kitchenNotes,
     type: 'delivery-by-delivery-partner', created_at: new Date().toISOString(),
     items: [{ name: 'Fixture meal', price: 900, quantity: 1 }],
     payment: { items_in_cart: { inc_tax: 900, tax: 0 }, final: { inc_tax: 900, tax: 0 } },
@@ -44,6 +44,10 @@ function post(transmission = 'first-transmission') {
 async function finishOnceInA() {
   expect(workers).toHaveLength(1);
   await workers.shift()!();
+  await expectOneOrderInA();
+}
+
+async function expectOneOrderInA() {
   expect((await getSkipOrderReceipt(orderId))?.status).toBe('done');
   const orders = await getRepo().listOrders();
   expect(orders).toHaveLength(1);
@@ -137,9 +141,9 @@ it('reserves the first route through a lost insert acknowledgement without allow
 
 it('confirms a committed ready transition after its acknowledgement is lost and starts one worker', async () => {
   const repo = getRepo();
-  const replace = repo.replaceDocIfUnchanged.bind(repo);
-  vi.spyOn(repo, 'replaceDocIfUnchanged').mockImplementationOnce(async (collection, doc, expected) => {
-    expect(await replace(collection, doc, expected)).toBe(true);
+  const replace = repo.replaceDocRevision.bind(repo);
+  vi.spyOn(repo, 'replaceDocRevision').mockImplementationOnce(async (collection, doc, revision, key) => {
+    expect(await replace(collection, doc, revision, key)).toBe(true);
     throw new Error('Fixture lost ready acknowledgement');
   });
   const first = await post();
@@ -171,4 +175,50 @@ it('creates a new bound receipt when Skip redelivers after the earlier route ret
   expect(await getSkipOrderReceipt(orderId)).toMatchObject({ status: 'received', skipRoute: { locationCode: 'A' } });
   expect(await repo.listDocs(INBOX)).toEqual(historical);
   await finishOnceInA();
+});
+
+it('checks only the receipt revision when advancing a large signed basket through completion', async () => {
+  const repo = getRepo();
+  const compareBody = vi.spyOn(repo, 'replaceDocIfUnchanged');
+  const compareRevision = vi.spyOn(repo, 'replaceDocRevision');
+  const notes = 'synthetic kitchen note. '.repeat(1600);
+
+  expect(Buffer.byteLength(notes)).toBeGreaterThan(32 * 1024);
+  expect((await post('large-basket', notes)).status).toBe(202);
+  expect((await post('large-basket-retry', notes)).status).toBe(202);
+  expect((await getSkipOrderReceipt(orderId))?.body.notes).toBe(notes);
+  await finishOnceInA();
+
+  expect(compareBody.mock.calls.filter(([collection]) => collection === SKIP_ORDER_INBOX)).toEqual([]);
+  const transitions = compareRevision.mock.calls.filter(([collection]) => collection === SKIP_ORDER_INBOX);
+  expect(transitions.map(([, doc, , expectedKey]) => [expectedKey, doc.key])).toEqual([
+    ['refused', 'received'], ['received', 'received'], ['received', 'processing'], ['processing', 'done'],
+  ]);
+  for (const [, , expectedRevision, expectedKey] of transitions) {
+    // Only the small revision token and previous state are values in the compare predicate.
+    expect(expectedRevision === null || typeof expectedRevision === 'string').toBe(true);
+    expect(Buffer.byteLength(JSON.stringify([expectedRevision, expectedKey]))).toBeLessThan(128);
+  }
+});
+
+it('preserves a receipt acknowledged to a concurrent delivery when the first confirmation read fails', async () => {
+  const repo = getRepo();
+  const replace = repo.replaceDocRevision.bind(repo);
+  let concurrentStatus: number | undefined;
+  vi.spyOn(repo, 'replaceDocRevision').mockImplementationOnce(async (collection, doc, revision, key) => {
+    expect(await replace(collection, doc, revision, key)).toBe(true);
+    // The second signed request reads the committed ready state before the first request learns of its error.
+    concurrentStatus = (await post('concurrent-transmission')).status;
+    vi.spyOn(repo, 'getDoc').mockRejectedValueOnce(new Error('Fixture confirmation read unavailable'));
+    throw new Error('Fixture lost first ready acknowledgement');
+  });
+
+  expect((await post()).status).toBe(503);
+  expect(concurrentStatus).toBe(202);
+  expect(await getSkipOrderReceipt(orderId)).toMatchObject({
+    status: 'received', body: { raw: { transmission_id: 'first-transmission' } },
+  });
+  for (const work of workers.splice(0)) await work();
+  await sweepInbox({ now: Date.now() + 180_000 });
+  await expectOneOrderInA();
 });

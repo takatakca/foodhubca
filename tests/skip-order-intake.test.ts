@@ -220,7 +220,10 @@ describe('routing the first signed Skip order', () => {
 
     const responses = await Promise.all([receive(other), receive(order), receive(other)]);
     expect(responses.map((response) => response.status)).toEqual([503, 202, 503]);
-    expect((await inboxSummary({ withBodies: true })).entries).toEqual(before);
+    expect((await inboxSummary({ withBodies: true })).entries).toMatchObject([{
+      id: before[0].id, reference: before[0].reference, receivedAt: before[0].receivedAt, skipRoute: before[0].skipRoute,
+      body: before[0].body, status: 'received', attempts: 0, skipRedeliveryConfirmed: true,
+    }]);
     expect(writes()).toEqual([]);
     await processWorkers();
 

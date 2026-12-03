@@ -149,6 +149,16 @@ try {
   const routedId = `skip-first-${RUN}`;
   const routedListing = `skip-location-${RUN}`;
   const routedBody = skipOrder(routedId, routedListing, `transmission-${RUN}`);
+  // An 80-line catering order must fit through PostgREST even when the normalized receipt exceeds a URL header.
+  const mealCount = 40;
+  const meal = routedBody.items;
+  routedBody.items = Array.from({ length: mealCount }, (_, index) =>
+    meal.map((item) => ({ ...item, notes: `Fixture catering box ${index + 1}, package separately with the selected sides.` }))).flat();
+  routedBody.total *= mealCount;
+  for (const amount of [routedBody.payment.items_in_cart, routedBody.payment.final]) {
+    amount.inc_tax *= mealCount;
+    amount.tax *= mealCount;
+  }
   const mapSkip = (locationCode) => call('POST', '/api/foodhub/stores', {
     body: { channel: 'skip', channelStoreId: routedListing, brandName: 'Po Poulet', locationCode,
       cloverMerchantId: locationCode === 'NDG_MAIN' ? baseEnv.CLOVER_MERCHANT_ID : secondSkipRegister },
@@ -159,6 +169,9 @@ try {
   const acceptedSkip = await skipWebhook('orders', routedBody);
   const [firstSkip] = await skipReceipts();
   const movedSkip = (await mapSkip('HOCHELAGA')).json?.store;
+  check('the full 80-line Skip receipt survives the initial acknowledgement without a request-size failure',
+    acceptedSkip.status === 202 && firstSkip?.data.body?.lines?.length === meal.length * mealCount
+    && Buffer.byteLength(JSON.stringify(firstSkip.data.body)) > 16_384);
   check('the ordinary signed JET order is acknowledged with its original kitchen durable in Postgres',
     acceptedSkip.status === 202 && !!originalSkip?.id && originalSkip.id === movedSkip?.id
     && movedSkip.locationCode === 'HOCHELAGA' && movedSkip.cloverMerchantId === secondSkipRegister && firstSkip?.data.kind === 'skip_order'

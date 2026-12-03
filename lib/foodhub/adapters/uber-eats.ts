@@ -1,6 +1,8 @@
 // Uber Eats direct adapter (Marketplace APIs).
 // Spec: https://developer.uber.com/docs/eats  — access requires Uber approval of the app's scopes.
+import { parseProvince } from '../taxes';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { callApi, fromCents, result, safeEqual, stripSlash, timedFetch } from '../config';
 import { uberCourierDetails } from '../courier';
 import { toUberHolidayHours, toUberMenu } from '../menu/translate';
@@ -398,26 +400,36 @@ export async function fetchUberStoreStatus(storeId: string): Promise<{ ok: boole
   }
 }
 
+/** Preserve every supplied address component for kitchen matching, including conflicting locality evidence. */
+export function uberStoreAddress(location: Record<string, unknown> | null | undefined): string | undefined {
+  const region = location?.state || location?.province;
+  return [location?.address, location?.address_2, location?.city, parseProvince(region) ?? region,
+    location?.postal_code || location?.zip_code, location?.country_code || location?.country]
+    .filter((part) => part != null && String(part).trim()).map((part) => String(part).trim()).join(', ') || undefined;
+}
+
 /** One store's details (name + address) — read-only; used to confirm which kitchen a known store UUID belongs to. */
 export async function fetchUberStoreDetails(storeId: string): Promise<{ ok: boolean; name?: string; address?: string; error?: string }> {
   if (!readiness().configured) return { ok: false, error: 'Uber Eats credentials missing' };
   try {
-    const res = await timedFetch(`${base()}/v1/eats/stores/${encodeURIComponent(storeId)}`, { headers: await headers() });
+    const res = await uberFetch(`${base()}/v1/eats/stores/${encodeURIComponent(storeId)}`, {}, 'store-inspection');
     if (!res.ok) return { ok: false, error: `Uber store HTTP ${res.status}` };
     const s = await res.json();
-    const address = [s?.location?.address, s?.location?.address_2, s?.location?.city].filter(Boolean).join(', ') || undefined;
+    const address = uberStoreAddress(s?.location);
     return { ok: true, name: s?.name ? String(s.name) : undefined, address };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
-/**
- * Every page of GET /v1/eats/stores ({stores[], next_key}; limit / start_key), with a merchant token (provisioning)
- * or the app token (discovery). Stops after 40 pages (2,000 stores) so a looping next_key cannot hang a request.
- */
+export class IncompleteUberStoreListError extends Error {
+  constructor(reason: string) { super(`The Uber store list is incomplete. ${reason}`); }
+}
+
+/** Return the full inventory for either a merchant connection or app discovery. */
 export async function listUberStorePages(get: (url: string) => Promise<Response>): Promise<any[]> {
-  const out: any[] = [];
+  const stores = new Map<string, any>();
+  const cursors = new Set<string>();
   let key = '';
   for (let page = 0; page < 40; page++) {
     const res = await get(`${base()}/v1/eats/stores?limit=50${key ? `&start_key=${encodeURIComponent(key)}` : ''}`);
@@ -425,19 +437,35 @@ export async function listUberStorePages(get: (url: string) => Promise<Response>
       const why = await res.json().then((j: any) => String(j?.message ?? j?.error_description ?? j?.error ?? '')).catch(() => '');
       throw new Error(`Uber store list failed (HTTP ${res.status}${why ? `: ${why.slice(0, 160)}` : ''}).`);
     }
-    const json = await res.json();
-    out.push(...(Array.isArray(json?.stores) ? json.stores : Array.isArray(json?.data) ? json.data : []));
-    const next = json?.next_key ? String(json.next_key) : '';
-    if (!next || next === key) break;
+    const json = await res.json().catch(() => null);
+    const rows = json?.stores ?? json?.data;
+    if (!Array.isArray(rows)) throw new IncompleteUberStoreListError('Uber returned an unreadable store page.');
+    for (const row of rows) {
+      const id = row?.store_id ?? row?.id;
+      if (typeof id !== 'string' || !id.trim() || id !== id.trim()) {
+        throw new IncompleteUberStoreListError('A store has no usable identifier.');
+      }
+      // Overlapping pages can repeat a row. Conflicting details would make the owner choose a kitchen on uncertain data.
+      if (stores.has(id) && !isDeepStrictEqual(stores.get(id), row)) {
+        throw new IncompleteUberStoreListError('Uber returned different details for the same store.');
+      }
+      stores.set(id, row);
+    }
+    const next = json.next_key;
+    if (next == null || next === '') return [...stores.values()];
+    if (typeof next !== 'string' || !next.trim() || cursors.has(next)) {
+      throw new IncompleteUberStoreListError('Uber returned an invalid or repeated page token.');
+    }
+    cursors.add(next);
     key = next;
   }
-  return out;
+  throw new IncompleteUberStoreListError('More stores remain after the 40-page limit.');
 }
 
 /** Lists stores provisioned to this app — used for one-click store discovery. */
 export async function discoverUberStores(): Promise<Array<{ id: string; name: string; address?: string }>> {
   const rows = await listUberStorePages((url) => uberFetch(url));
-  return rows.map((s) => ({ id: String(s.store_id ?? s.id), name: String(s.name ?? ''), address: s.location?.address ?? undefined }));
+  return rows.map((s) => ({ id: String(s.store_id ?? s.id), name: String(s.name ?? ''), address: uberStoreAddress(s.location) }));
 }
 
 /** Who takes this store's orders, from its pos_data: Food Hub, Food Hub once Uber finishes switching, or another app. */

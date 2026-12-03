@@ -1,6 +1,6 @@
 import { CHANNEL_KEYS, getAdapter } from '@/lib/foodhub/adapters';
 import { liveConnectorsGloballyEnabled, publicBaseUrl } from '@/lib/foodhub/config';
-import { withPerm } from '@/lib/foodhub/auth';
+import { inScope, withPerm, type AuthUser } from '@/lib/foodhub/auth';
 import { ok } from '@/lib/foodhub/http';
 import { can } from '@/lib/foodhub/session';
 import { VERIFY_KEY, cloverInventorySyncEnabled } from '@/lib/foodhub/clover-sync';
@@ -12,8 +12,23 @@ import { lastCloverTestOrder } from '@/lib/foodhub/pos/clover-test-order';
 import { getRepo } from '@/lib/foodhub/repo';
 import { relayReadiness } from '@/lib/foodhub/adapters/relay';
 import { goLiveFacts } from '@/lib/foodhub/go-live';
+import type { FoodHubJob } from '@/lib/foodhub/types';
 
 export const dynamic = 'force-dynamic';
+
+// A manager limited to some locations sees only the jobs of their own stores. A kept payload that Food Hub could not
+// read is tied to no store and can carry another location's customer, so only an account-wide user sees it (the
+// webhook inbox follows the same rule: lib/foodhub/inbox.ts).
+async function scopedJobs(jobs: FoodHubJob[], actor: AuthUser): Promise<FoodHubJob[]> {
+  if (!actor.locations.length) return jobs;
+  const where = new Map((await getRepo().listStores()).map((s) => [`${s.channel}:${s.channelStoreId}`, s.locationCode]));
+  return jobs.filter((j) => {
+    if (j.kind === 'webhook_unparsed') return false;
+    const id = (j.request as { channelStoreId?: unknown } | null)?.channelStoreId;
+    const loc = typeof id === 'string' ? where.get(`${j.channel}:${id}`) : undefined;
+    return Boolean(loc) && inScope(actor, loc);
+  });
+}
 
 // Behind sign-in. Only the owner (admin) can use `?reveal=1`, which returns the webhook secrets that
 // npm run setup generated, so the owner can hand them to each platform from this screen.
@@ -34,7 +49,7 @@ export const GET = withPerm('stores:map', async (req, _ctx, actor) => {
       handoff: (r.handoff ?? []).map((h) => ({ label: h.label, envKey: h.envKey, set: Boolean(process.env[h.envKey]), value: reveal ? process.env[h.envKey] || '' : undefined })),
     };
   });
-  const jobs = await repo.listJobs(40);
+  const jobs = await scopedJobs(await repo.listJobs(40), actor);
   return ok({
     mode: repo.mode,
     publicUrl: base,

@@ -19,6 +19,7 @@ vi.mock('../lib/foodhub/adapters', async (original) => {
 import { GET as list } from '../app/api/foodhub/devices/route';
 import { POST as signal } from '../app/api/foodhub/devices/heartbeat/route';
 import { PATCH as edit } from '../app/api/foodhub/devices/[id]/route';
+import { hashPassword } from '../lib/foodhub/auth';
 import { saveHours } from '../lib/foodhub/hours';
 import { DEVICES, deviceStatus, enrollDevice, getDevice, revokeDevice, type Device } from '../lib/foodhub/identity/devices';
 import { buildPulse } from '../lib/foodhub/pulse';
@@ -103,6 +104,25 @@ describe('observed tablet heartbeat', () => {
     ]);
     const board = await availabilityBoard({ locationCodes: [location] }, started + 1000);
     expect(board.kitchens[0].devices).toMatchObject({ online: 0, total: 2, lastSeenAt: null });
+  });
+
+  it('lists the active tablet for its kitchen behind 500 newer registrations', async () => {
+    const { device, cookie } = await enrollDevice({ name: 'Service tablet', locationCode: location }, actor);
+    await signedHeartbeat(cookie);
+    const recent = iso(10_000);
+    await getRepo().putDocs(DEVICES, Array.from({ length: 500 }, (_, index) => {
+      const id = `other-registration-${index}`;
+      const locationCode = index % 2 === 0 ? location : differentKitchen;
+      const revoked = locationCode === location;
+      return { id, key: locationCode, at: recent, data: { ...device, id, locationCode, enrolledAt: recent, revoked } };
+    }));
+    vi.setSystemTime(started + 15_000);
+    const username = 'service-fixture';
+    await getRepo().saveUser({ username, name: 'Service', role: 'operator', active: true, locations: [location], passwordHash: hashPassword(password) });
+    const headers = { authorization: 'Basic ' + Buffer.from(`${username}:${password}`).toString('base64'), cookie: cookie.split(';')[0] };
+    const result = await list(new Request('http://127.0.0.1/api/foodhub/devices', { headers }), {});
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ thisDevice: device.id, devices: [{ id: device.id, locationCode: location, status: 'online' }] });
   });
 
   it('keeps old signed telemetry with null-valued fields and rejects future or revoked readings', async () => {

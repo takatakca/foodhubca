@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import AxeBuilder from '@axe-core/playwright';
+import { checkTabletStatus } from './check-tablet-status.mjs';
 
 const MOCK_PORT = Number(process.env.FOODHUB_A11Y_MOCK_PORT || process.env.FOODHUB_E2E_MOCK_PORT) || 4797;
 const APP_PORT = Number(process.env.FOODHUB_A11Y_APP_PORT || process.env.FOODHUB_E2E_APP_PORT) || 4798;
@@ -454,6 +455,18 @@ try {
         await dialog.waitFor();
         if (await dialog.getByRole('combobox', { name: lang === 'fr' ? 'Cuisine' : 'Kitchen', exact: true }).inputValue() !== 'NDG_6284') throw new Error('Discovery lost the verified kitchen suggestion');
         console.log('  PASS  Uber discovery and connection: complete address, explicit kitchen choice, older API (' + lang + ')');
+      } finally { await ctx.close(); }
+    }
+  }
+
+  if (picked([{ name: 'Kitchen tablet status' }]).length) {
+    for (const lang of ['fr', 'en']) {
+      const ctx = await newContext('owner', { viewport: lang === 'fr' ? VIEWPORTS[0] : VIEWPORTS[1] });
+      try {
+        await ctx.addCookies([{ name: 'fh_lang', value: lang, url: APP }]);
+        const page = await ctx.newPage();
+        await checkTabletStatus(page, { url: APP + '/settings/devices', locationCode: brand.locationCode, lang, canManage: true });
+        console.log('  PASS  Kitchen tablets: failed read, late response and recovery (' + lang + ')');
       } finally { await ctx.close(); }
     }
   }

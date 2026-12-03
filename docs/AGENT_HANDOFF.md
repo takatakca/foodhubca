@@ -1,3 +1,11 @@
+## 3 décembre · Conservation de la cuisine des billets Android (#298)
+
+La tablette conserve la cuisine de chaque annulation confirmée pendant une mise à jour et un retour de version. Elle reprend les billets ordinaires et les annulations dans leur ordre de réception. Si un ancien billet d’annulation ne porte plus de cuisine, la tablette demande une vérification manuelle et conserve son identifiant parmi les billets traités. La notification générique respecte le périmètre d’affichage de chaque cuisine.
+
+Le banc local utilise les bibliothèques Kotlin des deux versions, deux cuisines fictives, des préférences sur disque et un récepteur TCP ESC/POS. Il vérifie la migration au démarrage, le passage par l’ancienne version et la reprise dans la cuisine d’origine. Les essais unitaires couvrent aussi l’ordre des billets en attente et la revue des éléments sans attribution. Les résultats d’intégration et l’APK du dernier commit sont suivis sur la PR #298. Le contrôle sur la tablette et l’imprimante physiques reste inscrit dans #46.
+
+— signé : Codex @ cloud · 2026-12-03 08:00 UTC
+
 ## 2026-12-03 — Dernière lecture des tablettes dans les réglages (#303)
 
 Sur la tête précédente, trois réponses HTTP 503 successives laissaient la tablette « En ligne » avec « Son actif » 5 min 30 s après son dernier signal. Dans Chromium, le correctif remplace cet état par « État non vérifié », date la dernière lecture réussie et affiche les mesures sous le dernier signal. Une ancienne réponse arrivée après un échec plus récent ne les remet plus au vert. La prochaine lecture réussie rétablit le statut du serveur. Un refus d’accès efface la liste en mémoire. Les parcours français sur téléphone et anglais sur ordinateur ont été rejoués avec deux rôles et des réponses simulées.

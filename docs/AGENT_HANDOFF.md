@@ -1,3 +1,11 @@
+## 3 décembre 2026 — Reprise du billet DoorDash après arrêt du serveur
+
+La recette réunit la réception DoorDash #314 et les accusés Android #298. Sur `77d6e268`, deux scénarios JVM avec deux cuisines fictives ont testé le transport TCP ESC/POS. Après un accusé d’annulation tronqué, un nouveau processus a relu la même tentative et transmis une seule annulation. L’imprimante simulée a reçu le billet ordinaire et son annulation. Lorsque le billet ordinaire attendait encore dans la file locale, elle a reçu zéro billet. Dans les deux cas, la deuxième cuisine avait une file vide.
+
+La suite `npm run verify:crash` exerce aussi les réservations côté serveur sur PostgreSQL. Elle arrête le serveur après la réservation d’une annulation DoorDash, le redémarre sur la même base et compare les réponses de la tablette d’origine, d’une autre cuisine et d’une autre tentative. Le comptage porte sur les réservations enregistrées. La preuve sur papier et la réception de l’appel en cuisine relèvent de [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé Codex @ cloud · 2026-12-03
+
 ## 2026-12-02 — Réception des billets Android sur la version courante
 
 La réconciliation de #298 avec main `5d2ff67f` concerne les deux journaux de projet. La branche conserve le serveur de réclamation des billets, la file locale Android et les contrôles d’identité de la tablette.

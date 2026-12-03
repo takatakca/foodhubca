@@ -15,7 +15,8 @@
 //      KILLED (SIGKILL to its process group / taskkill /F /T) and restarted on the same database: the recovery runner
 //      must process the saved webhook — exactly ONE order row, ONE Clover order, ONE kitchen ticket, ONE Uber accept;
 //   2. checks a signed Skip cancellation and fallback survive that same crash and remain deduplicated on redelivery;
-//   3. lets a second Uber order finish, kills the server, restarts it: nothing is processed again.
+//   3. restarts after the kitchen tablet claims a DoorDash cancellation and a second Uber order finishes:
+//      the same enrolled tablet can recover its receipt once the server is back, with one recorded claim.
 // FOODHUB_E2E_INBOX_STUCK_MS (same guard) makes "interrupted" mean 3 s instead of 2 minutes so the check is quick.
 import { spawn, spawnSync } from 'node:child_process';
 import { APP, APP_PORT, MOCK_PORT, appEnv, call, log, mock, skipWebhook, sleep, uberWebhook, waitFor } from './e2e/platform-mock.mjs';
@@ -56,6 +57,14 @@ const orderRows = (externalId, channel = 'uber_eats') => rest(`fh_orders?channel
 const orderEvents = (orderId) => rest(`fh_order_events?order_id=eq.${q(orderId)}&select=type,detail`);
 const skipNotices = (id) => rest(`fh_docs?collection=eq.skip_lifecycle_inbox&data->>reference=eq.${q(id)}&select=key,data`);
 const kv = async (key) => (await rest(`fh_kv?key=eq.${q(key)}&select=value`))[0]?.value ?? null;
+
+async function enrollKitchenTablet(locationCode) {
+  const result = await call('POST', '/api/foodhub/devices', { body: { name: 'Crash replay tablet', locationCode } });
+  if (result.json?.device?.locationCode !== locationCode || !result.cookie) {
+    throw new Error(`Kitchen tablet enrollment failed for ${locationCode} (HTTP ${result.status})`);
+  }
+  return result.cookie.split(';')[0];
+}
 
 // ---- what reached the simulated platforms since `mark` (index in the mock's request log) ----
 const since = (mark, method, re) => log.slice(mark).filter((e) => e.method === method && re.test(e.path));
@@ -120,8 +129,8 @@ try {
   const mapDoorDash = (locationCode) => call('POST', '/api/foodhub/stores', { body: { ...listing, locationCode } });
   const ddBody = { id: ddId, store: { merchant_supplied_id: listing.channelStoreId }, subtotal: 500,
     categories: [{ name: 'Test', items: [{ name: 'Test item', quantity: 1, price: 500 }] }] };
-  const deliverDoorDash = () => call('POST', '/api/foodhub/webhooks/doordash', {
-    auth: false, headers: { authorization: 'dd-hook-e2e' }, body: ddBody,
+  const deliverDoorDash = (body = ddBody) => call('POST', '/api/foodhub/webhooks/doordash', {
+    auth: false, headers: { authorization: 'dd-hook-e2e' }, body,
   });
   const ddReceipts = () => rest(`fh_docs?collection=eq.doordash_order_inbox&data->>reference=eq.${q(ddId)}&select=id,data`);
   const originalStore = (await mapDoorDash('NDG_MAIN')).json?.store;
@@ -214,6 +223,34 @@ try {
   const doneEvent = `evt-${done}`;
   app = startApp('boot-3');
   check('started again on the database', !!(await appUp()), appLog.slice(-2000));
+
+  const tabletCookie = await enrollKitchenTablet('NDG_MAIN');
+  const otherKitchenCookie = await enrollKitchenTablet('HOCHELAGA');
+  const tabletOrderId = `dd-tablet-${RUN}`;
+  const tabletStoreId = `dd-tablet-store-${RUN}`;
+  const storeMapping = await call('POST', '/api/foodhub/stores', { body: {
+    ...listing, channelStoreId: tabletStoreId, locationCode: 'NDG_MAIN',
+  } });
+  const tabletStore = { merchant_supplied_id: tabletStoreId };
+  const intake = await deliverDoorDash({ ...ddBody, id: tabletOrderId, store: tabletStore });
+  const tabletOrder = await waitFor(async () => {
+    const [row] = await orderRows(tabletOrderId, 'doordash');
+    return row?.status === 'accepted' ? row : null;
+  }, 30_000);
+  check('DoorDash delivered a second order to the mapped tablet kitchen',
+    storeMapping.json?.store?.locationCode === 'NDG_MAIN' && intake.status === 202 && tabletOrder?.location_code === 'NDG_MAIN');
+  if (!tabletOrder) throw new Error('No accepted DoorDash order for the tablet claim');
+  const claimPath = `/api/foodhub/kitchen/print-queue/${encodeURIComponent(tabletOrder.id)}/printed`;
+  const ordinaryClaim = { deviceId: crypto.randomUUID(), source: 'platform', kind: 'order' };
+  const cancelClaim = { ...ordinaryClaim, kind: 'cancel', attemptId: crypto.randomUUID() };
+  const claimTicket = (cookie, body) => call('POST', claimPath, { auth: false, cookie, body });
+  const ordinary = await claimTicket(tabletCookie, ordinaryClaim);
+  const cancellation = await deliverDoorDash({ external_order_id: tabletOrderId, store: tabletStore, is_asap: true });
+  const cancelledOrder = await waitFor(async () => (await orderRows(tabletOrderId, 'doordash'))[0]?.status === 'cancelled');
+  const firstClaim = await claimTicket(tabletCookie, cancelClaim);
+  check('the enrolled tablet claimed the ordinary ticket and then its cancellation before restart',
+    ordinary.json?.claimed === true && cancellation.status === 200 && cancelledOrder && firstClaim.json?.claimed === true && !firstClaim.json.recovered);
+
   const mark2 = log.length;
   const hook2 = await uberWebhook(done);
   const finished = await waitFor(async () => { const e = await inboxEntry(doneEvent); return e?.status === 'done' ? e : null; }, 30_000);
@@ -226,6 +263,17 @@ try {
   const restart2 = Date.now();
   app = startApp('boot-4', { FOODHUB_E2E_INBOX_STUCK_MS: String(STUCK_MS), FOODHUB_WATCH_INTERVAL_S: '15' });
   check('restarted on the same database', !!(await appUp()), appLog.slice(-2000));
+  const wrongKitchen = await claimTicket(otherKitchenCookie, cancelClaim);
+  const differentAttempt = await claimTicket(tabletCookie, { ...cancelClaim, attemptId: crypto.randomUUID() });
+  const recovered = await claimTicket(tabletCookie, cancelClaim);
+  check('after restart only the original kitchen and attempt can recover the cancellation receipt',
+    wrongKitchen.status === 404 && !wrongKitchen.json?.claimed &&
+    differentAttempt.json?.claimed === false && recovered.json?.claimed === true && recovered.json.recovered === true &&
+    recovered.json.id === firstClaim.json.id);
+  const tabletEvents = await orderEvents(tabletOrder.id);
+  check('Postgres contains one ordinary tablet claim and one cancellation claim after the retries',
+    tabletEvents.filter((e) => e.type === 'tablet_printed').length === 1 &&
+    tabletEvents.filter((e) => e.type === 'tablet_cancel_printed').length === 1);
   const repeatedCancel = await skipWebhook('cancel', cancelNotice);
   const repeatedBackup = await skipWebhook('failed', backupNotice);
   check('Skip redelivery after restart was acknowledged again', repeatedCancel.status === 200 && repeatedBackup.status === 200);

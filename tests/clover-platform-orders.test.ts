@@ -24,9 +24,14 @@ function mockClover() {
     const json = (j: unknown) => new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } });
     if (url.pathname.endsWith('/order_types')) return json({ elements: [{ id: 'OT-DD', label: 'DoorDash' }, { id: 'OT-HERE', label: 'Sur place' }] });
     if (url.pathname.endsWith('/tenders')) return json({ elements: [{ id: 'T-CASH', label: 'Cash' }, { id: 'T-UBER', label: 'Uber Eats' }] });
+    if (url.pathname.endsWith('/payments')) return json({ elements: [] });
     if (url.pathname.endsWith('/orders')) {
-      const since = Number((url.searchParams.get('filter') || '').split('>=')[1] || 0);
-      return json({ elements: Number(url.searchParams.get('offset') || 0) ? [] : cloverOrders.filter((o) => o.createdTime >= since) });
+      const filters = url.searchParams.getAll('filter');
+      const since = Number(filters.find(v => v.startsWith('createdTime>='))?.slice(13));
+      const until = Number(filters.find(v => v.startsWith('createdTime<'))?.slice(12));
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const rows = cloverOrders.filter(o => o.createdTime >= since && o.createdTime < until).sort((a, b) => a.createdTime - b.createdTime);
+      return json({ elements: rows.slice(offset, offset + Number(url.searchParams.get('limit'))) });
     }
     return new Response('{}', { status: 404 });
   }) as any;

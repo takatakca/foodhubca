@@ -8,7 +8,7 @@ import { skipHandoffEvent } from './skip-handoff';
 import { isStoredCloverOperatorTest } from './pos/clover-test-markers';
 import type { ActivityEntry, ActivityKind, ChannelKey, ChannelStore, FoodHubJob, FoodHubUser, MasterMenu, NormalizedOrder, OrderEvent, OrderStatus, OrderTimeline, StoredOrder } from './types';
 
-export interface OrderFilter { limit?: number; statuses?: OrderStatus[]; since?: string; until?: string; locationCodes?: string[]; excludeCloverOperatorTests?: boolean }
+export interface OrderFilter { limit?: number; posOrderId?: string; statuses?: OrderStatus[]; since?: string; until?: string; locationCodes?: string[]; excludeCloverOperatorTests?: boolean }
 export interface ActivityFilter { limit?: number; since?: string; until?: string; kinds?: ActivityKind[]; locationCodes?: string[] }
 /** Generic document store (payout lines, statement imports, reconciliation cases, ledger approvals…). */
 export interface Doc<T = Record<string, unknown>> { id: string; key?: string | null; at?: string | null; data: T }
@@ -38,10 +38,12 @@ export interface SkipLifecycleResult {
   transitioned?: true;
 }
 
+type InitialOrderState = Pick<StoredOrder, 'status' | 'posOrderId' | 'timeline'>;
+
 export interface FoodHubRepo {
   mode: 'supabase' | 'memory';
   applySkipLifecycle(input: SkipLifecycleInput): Promise<SkipLifecycleResult>;
-  insertOrderIfNew(order: NormalizedOrder & { locationCode?: string; createdAt?: string }): Promise<{ order: StoredOrder; isNew: boolean }>;
+  insertOrderIfNew(order: NormalizedOrder & { locationCode?: string; createdAt?: string }, initialState?: InitialOrderState): Promise<{ order: StoredOrder; isNew: boolean }>;
   getOrder(id: string): Promise<StoredOrder | null>;
   findOrder(channel: ChannelKey, externalOrderId: string): Promise<StoredOrder | null>;
   updateOrder(id: string, patch: Partial<StoredOrder>, onlyInStatuses?: OrderStatus[]): Promise<StoredOrder | null>;
@@ -76,6 +78,8 @@ export interface FoodHubRepo {
   listJobs(limit?: number): Promise<FoodHubJob[]>;
   /** Small key/value store (last sync report, Clover sales cache). */
   getKv<T = unknown>(key: string): Promise<T | null>;
+  /** Finish a scanned interval only if a concurrent worker has not already advanced it. */
+  advanceCursor(key: string, before: number | null, next: number): Promise<void>;
   setKv(key: string, value: unknown): Promise<void>;
   /**
    * Write `key` only if it does not exist yet, in one atomic step (Supabase: INSERT on the primary key; the database
@@ -241,12 +245,12 @@ function applySkipLifecycleInMemory(input: SkipLifecycleInput): SkipLifecycleRes
 const memoryRepo: FoodHubRepo = {
   mode: 'memory',
   async applySkipLifecycle(input) { return applySkipLifecycleInMemory(input); },
-  async insertOrderIfNew(order) {
+  async insertOrderIfNew(order, initialState = { status: 'new' }) {
     const s = memState();
     for (const o of s.orders.values()) {
       if (o.channel === order.channel && o.externalOrderId === order.externalOrderId) return { order: o, isNew: false };
     }
-    const stored: StoredOrder = { ...order, id: crypto.randomUUID(), status: 'new', createdAt: order.createdAt ?? nowIso(), updatedAt: nowIso() };
+    const stored: StoredOrder = { ...order, ...initialState, id: crypto.randomUUID(), createdAt: order.createdAt ?? nowIso(), updatedAt: nowIso() };
     s.orders.set(stored.id, stored);
     return { order: stored, isNew: true };
   },
@@ -273,6 +277,7 @@ const memoryRepo: FoodHubRepo = {
     if (filter.statuses?.length) list = list.filter((o) => filter.statuses!.includes(o.status));
     if (filter.since) list = list.filter((o) => o.createdAt >= filter.since!);
     if (filter.until) list = list.filter((o) => o.createdAt < filter.until!);
+    if (filter.posOrderId) list = list.filter((o) => o.posOrderId === filter.posOrderId);
     if (filter.locationCodes?.length) list = list.filter((o) => o.locationCode && filter.locationCodes!.includes(o.locationCode));
     if (filter.excludeCloverOperatorTests) list = list.filter((order) => !isStoredCloverOperatorTest(order));
     return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, filter.limit ?? 200);
@@ -355,6 +360,10 @@ const memoryRepo: FoodHubRepo = {
     return [...memState().jobs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
   },
   async getKv<T>(key: string) { return (memState().kv.get(key) as T) ?? null; },
+  async advanceCursor(key, before, next) {
+    const kv = memState().kv;
+    if ((kv.get(key) ?? null) === before) kv.set(key, next);
+  },
   async setKv(key, value) { memState().kv.set(key, JSON.parse(JSON.stringify(value))); },
   async claimKv(key, value) {
     const kv = memState().kv;
@@ -600,11 +609,11 @@ function supabaseRepo(): FoodHubRepo {
       })) as Omit<SkipLifecycleResult, 'order'> & { order: Row | null };
       return { ...result, order: result.order ? rowToOrder(result.order) : null };
     },
-    async insertOrderIfNew(order) {
+    async insertOrderIfNew(order, initialState = { status: 'new' }) {
       const existing = await repo.findOrder(order.channel, order.externalOrderId);
       if (existing) return { order: existing, isNew: false };
       const { createdAt, ...rest } = order;
-      const row: Row = { ...orderToRow({ ...rest, status: 'new' }), data: rest };
+      const row: Row = { ...orderToRow({ ...rest, ...initialState }), data: rest };
       if (createdAt) row.created_at = createdAt;
       const res = await db.from('fh_orders').insert(row).select('*').single();
       if (res.error) {
@@ -669,6 +678,7 @@ function supabaseRepo(): FoodHubRepo {
         const to = from + pageSize - 1;
         let q = db.from('fh_orders').select('*').order('created_at', { ascending: false }).order('id').range(from, to);
         if (filter.statuses?.length) q = q.in('status', filter.statuses);
+        if (filter.posOrderId) q = q.eq('pos_order_id', filter.posOrderId);
         if (filter.since) q = q.gte('created_at', filter.since);
         if (filter.until) q = q.lt('created_at', filter.until);
         if (filter.locationCodes?.length) q = q.in('location_code', filter.locationCodes);
@@ -786,6 +796,10 @@ function supabaseRepo(): FoodHubRepo {
     async getKv<T>(key: string) {
       const data = must(await db.from('fh_kv').select('value').eq('key', key).maybeSingle());
       return data ? (data.value as T) : null;
+    },
+    async advanceCursor(key, before, next) {
+      if (before === null) { await repo.claimKv(key, next); return; }
+      must(await db.from('fh_kv').update({ value: next, updated_at: nowIso() }).eq('key', key).eq('value', before));
     },
     async setKv(key, value) {
       must(await db.from('fh_kv').upsert({ key, value, updated_at: nowIso() }, { onConflict: 'key' }));

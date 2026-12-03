@@ -247,8 +247,13 @@ export const mock = http.createServer(async (req, res) => {
       return send(200, { id });
     }
     if (/\/v3\/merchants\/[^/]+\/orders$/.test(p) && req.method === 'GET') {
-      const since = Number((url.searchParams.get('filter') || '').split('>=')[1] || 0);
-      return send(200, { elements: Number(url.searchParams.get('offset') || 0) ? [] : cloverNativeOrders.filter((o) => o.mid === mid && o.createdTime >= since) });
+      const filters = url.searchParams.getAll('filter');
+      const since = Number(filters.find(v => v.startsWith('createdTime>='))?.slice(13) ?? 0);
+      const until = Number(filters.find(v => v.startsWith('createdTime<'))?.slice(12) ?? Infinity);
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const rows = cloverNativeOrders.filter(o => o.mid === mid && o.createdTime >= since && o.createdTime < until)
+        .sort((a, b) => a.createdTime - b.createdTime);
+      return send(200, { elements: rows.slice(offset, offset + Number(url.searchParams.get('limit') ?? 100)) });
     }
     const ord = p.match(/\/v3\/merchants\/[^/]+\/orders\/([^/]+)$/);
     if (ord) {
@@ -277,6 +282,7 @@ export const mock = http.createServer(async (req, res) => {
       const payments = cloverPayments.filter(payment => (!payment.mid || payment.mid === mid)
         && (!lower || payment.modifiedTime >= Number(lower.slice('modifiedTime>='.length)))
         && (!upper || payment.modifiedTime < Number(upper.slice('modifiedTime<'.length))));
+      if (url.searchParams.get('orderBy') === 'modifiedTime ASC') payments.sort((a, b) => a.modifiedTime - b.modifiedTime);
       const offset = Number(url.searchParams.get('offset') || 0);
       const limit = Number(url.searchParams.get('limit') || 100);
       return send(200, { elements: payments.slice(offset, offset + limit) });

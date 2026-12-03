@@ -4,62 +4,105 @@ Audit seulement : aucun code modifié, aucune PR fusionnée, aucune migration ni
 Les PR nº 277 et nº 278 attendent la décision du propriétaire et n'ont pas été touchées.
 Données relevées le 2026-12-01 entre 22 h 45 et 23 h 00 UTC (17 h 45 à 18 h 00 à Montréal).
 
-## 0. Mise à jour du 2026-12-03 à 07 h 55 UTC. Elle remplace les chiffres plus bas, y compris ceux du 2026-12-02.
+## 0. État courant : revue des 35 PR du 2026-12-03 à 08 h 15 UTC. Elle remplace toutes les sections plus bas.
 
-Méthode `docs/taktak-skills/verification_deploiement.md` : tête de `main`, révision servie et contenu servi vérifiés
-séparément, en lecture seule. Aucune fusion, migration ou action sur un secret ou sur la bascule.
+Lecture seule, méthode `docs/taktak-skills/verification_deploiement.md`. Aucune fusion, migration ou action sur un
+secret ou sur la bascule. **#277 et #278 sont ouvertes et interdites à la fusion sans Matt.**
 
-**Production = `main` = `5d2ff67f766706598a4cbdd6def443952b1a0e86`, inchangé depuis le 2026-12-01 à 23 h 46 UTC.**
-`/api/release` a renvoyé `5d2ff67f…` deux fois, à 15 s d'intervalle (07 h 54 UTC), et `/api/health` répond 200.
-**La PR nº 160 est servie : oui.** `39871ee9` est un ancêtre de `5d2ff67`, qui a 66 commits de plus. Aucune fusion
-depuis #313.
+### État vérifié
+- **Tête de `main`** : `5d2ff67f766706598a4cbdd6def443952b1a0e86`, inchangée depuis le 2026-12-01 à 23 h 46 UTC.
+- **Révision servie** : `/api/release` a renvoyé `5d2ff67f…` à chaque relevé (07 h 54 et 07 h 59 UTC, deux fois
+  chacun). `/api/health` répond 200. Le site n'envoie pas d'en-tête `X-Takatak-Release`.
+- **Contenu servi** (relevé du 2026-12-02 à 04 h 10 UTC, même révision) : les 13 URL du sitemap répondent 200, de même
+  que `/hub/inscription` et `/en/hub/signup` (#275), qui sont absentes du sitemap.
+- **La PR nº 160 est servie : oui.** `39871ee9` est un ancêtre de `5d2ff67`, qui a 66 commits de plus.
+- **35 PR ouvertes** : nº 277 à 314, sauf 279, 309 et 313 (fusionnées).
 
-**35 PR ouvertes** (34, plus la nouvelle #314). Depuis le 2026-12-02, les agents ont remis à niveau sur `5d2ff67` les
-PR 286, 292, 293, 295, 298, 303, 306, 307, 310 et 312. #293 et #295 ne sont plus en brouillon. Toutes les CI des têtes
-sont vertes, et aucune n'est en cours.
+### Ce que la revue a établi
+- **CI** : verte sur 34 têtes. Sur #303 (nouvelle tête `fcce23c`), `verify` et `image` étaient en cours. Le job
+  `verify` exécute `npm audit`, typecheck, lint, tests, build, `verify:a11y` et `verify:foodhub`, soit les contrôles
+  de `CLAUDE.md` §3. `Crash replay` rejoue des pannes sur un vrai PostgreSQL.
+- **Aucune revue de code n'a eu lieu.** Les revues claude[bot] ont toutes été ignorées faute de crédit (13 PR). Il n'y
+  a ni revue humaine, ni Copilot, ni fil de revue ouvert. L'ordre 6 de `CLAUDE.md` permet d'activer Copilot.
+- **Pile de PR** : #288 ⊂ #289 ⊂ #290 ⊂ #291 (lectures web Clover). Chacune contient la précédente. Fusionner #291
+  apporte les quatre. Il faut soit les fusionner dans l'ordre 288 → 291, soit ne garder que #291.
+- **Aucune PR n'est déjà dans `main`** : toutes ont au moins un commit absent de `main` (`git cherry`).
+- **Migrations** : seule #310 en ajoute une (fonction `public.fh_apply_skip_lifecycle`, voir B7). Les scripts SQL de
+  #286 sont en lecture seule.
+- **Conflits de code entre PR** : 63 paires, journaux exclus. Elles se concentrent dans `lib/foodhub/repo.ts` et
+  `scripts/a11y-check.mjs`.
+- **Assemblage** `test/merchant-tablet-readiness-20261130` @ `eddebde` : il contient `main` et 18 têtes. `Crash replay`
+  y est vert, mais `verify` était **encore en cours** à 07 h 59 UTC : non vérifié.
 
-| État avec `main` 5d2ff67 | PR |
-|---|---|
-| Fusion propre (20) | 278, 280, 281, 282, 283, 284, 285, 286, 287, 288, 292, 293, 295, 298, 303, 306, 307, 310, 312, 314 |
-| Conflit dans les journaux seulement (14) | 277, 289, 290, 291, 294, 297, 299, 300, 301, 302, 304, 305, 308, 311 |
-| Conflit de code avec `main` | 296 (`scripts/a11y-check.mjs`) |
-| Brouillons (22) | 280–303 sauf 293 et 295 |
+### Les 35 PR
 
-**Nouvelle PR #314** « Conserver la cuisine et la caisse de la première réception DoorDash » (`fix/bind-doordash-order-receipt`,
-`84ea596`) : 17 fichiers, à jour sur `main`, CI verte, aucune migration ni fichier d'infrastructure. Elle est en conflit
-de code avec 303, 304, 306, 307 et 310 (`lib/foodhub/repo.ts`), avec 284 (`inbox`) et avec 296.
+| PR | Titre | Avec `main` 5d2ff67 | CI | Verdict | En conflit de code avec | Remarques |
+|---|---|---|---|---|---|---|
+| 314 | Conserver la cuisine et la caisse de la première réception DoorDash | propre | verte | **Prête seule** | 284, 296, 303, 304, 306, 307, 310 |  |
+| 312 | Exiger la marque et la cuisine avant d’ajouter un magasin | propre | verte | **Prête seule** | 280, 282, 296, 301, 304, 306, 308, 310 |  |
+| 311 | Make the RC10 invalid-session fixture deterministic | journaux seulement | verte | À remettre à niveau (journaux) | aucun |  |
+| 310 | Distinguer la relève Skip de la réception sur la tablette | propre | verte | **Bloquée (B7)** : fonction SQL à installer avant publication | 282, 284, 295, 296, 303, 304, 306, 308, 312, 314 | fichiers sensibles : `INSTALL_ALL.sql`, `foodhub.sql` |
+| 308 | Preserve kitchen assignments in team settings | journaux seulement | verte | À remettre à niveau (journaux) | 310, 312 |  |
+| 307 | Afficher la relève par cuisine et corriger les alertes de réception de commandes | propre | verte | **Prête seule** | 296, 303, 304, 306, 314 |  |
+| 306 | Retrouver le relais existant et préserver la connexion des tablettes Android | propre | verte | **Prête seule** | 280, 282, 283, 294, 296, 297, 299, 303, 304, 307, 310, 312, 314 | fichiers sensibles : `Dockerfile`, `Dockerfile.android`, `ci.yml`, `docker-compose.yml`, `windows-relay-locator.yml`, `windows-restaurant-accounts.yml` |
+| 305 | Refonte du parcours marchand ON2GO Hub, de la vitrine au service | journaux seulement | verte | À remettre à niveau (journaux) | 292, 296 |  |
+| 304 | Rapprocher les versements avec la commande du bon magasin | journaux seulement | verte | À remettre à niveau (journaux) | 282, 293, 295, 303, 306, 307, 310, 312, 314 | fichiers sensibles : `ci.yml` |
+| 303 | Attendre le premier signal des tablettes de cuisine | propre | en cours | Brouillon, CI en cours | 277, 292, 293, 295, 296, 299, 304, 306, 307, 310, 314 |  |
+| 302 | Reprendre la page de cuisine Android après une erreur HTTP temporaire | journaux seulement | verte | Brouillon (à remettre à niveau) | aucun |  |
+| 301 | Distinguer les demandes de pause et de réouverture Skip du statut observé | journaux seulement | verte | Brouillon (à remettre à niveau) | 278, 292, 293, 312 |  |
+| 300 | Distinguer les résultats de publication des horaires | journaux seulement | verte | Brouillon (à remettre à niveau) | aucun |  |
+| 299 | Rendre lisible l’état du relais pour chaque écran | journaux seulement | verte | Brouillon (à remettre à niveau) | 297, 303, 306 |  |
+| 298 | Reprendre un billet Android après un accusé illisible | propre | verte | Brouillon (propre) | 287, 296 |  |
+| 297 | Ouvrir le billet de la bonne commande dans ON2GO Hub Desktop | journaux seulement | verte | Brouillon (à remettre à niveau) | 299, 306 | fichiers sensibles : `desktop.yml` |
+| 296 | Annoncer les chiffres du code de connexion dans la langue choisie | code (`scripts/a11y-check.mjs`) | verte | Brouillon, conflit de code avec `main` | 286, 292, 293, 295, 298, 303, 305, 306, 307, 310, 312, 314 |  |
+| 295 | Distinguer les essais et les preuves des commandes Clover | propre | verte | **Prête seule** | 284, 288, 289, 290, 291, 296, 303, 304, 310 |  |
+| 294 | Rapprocher les écrans du PC relais avec les tablettes observées | journaux seulement | verte | Brouillon (à remettre à niveau) | 306 | fichiers sensibles : `windows-relay.yml` |
+| 293 | Conserver les pauses de cuisine après une panne de lecture de la garde tablette | propre | verte | **Prête seule** | 296, 301, 303, 304 | fichiers sensibles : `ci.yml` |
+| 292 | Distinguer les statuts marchands et tablettes non vérifiés | propre | verte | Brouillon (propre) | 296, 301, 303, 305 |  |
+| 291 | Borner le délai complet de lecture du miroir web Clover | journaux seulement | verte | Brouillon (à remettre à niveau) | 295 | pile : contient 288, 289, 290 |
+| 290 | Reprendre les notifications Clover après une lecture de catalogue manquée | journaux seulement | verte | Brouillon (à remettre à niveau) | 295 | pile : contenue dans 291 |
+| 289 | Reprendre la lecture des commandes web Clover après une page pleine | journaux seulement | verte | Brouillon (à remettre à niveau) | 295 | pile : contenue dans 290, 291 |
+| 288 | Préserver les commandes web après une lecture Clover incomplète | propre | verte | Brouillon (propre) | 295 | pile : contenue dans 289, 290, 291 |
+| 287 | Relire la commande avant de confirmer un ticket Android | propre | verte | Brouillon (propre) | 298 |  |
+| 286 | Documenter le parcours de publication Coolify natif | propre | verte | Brouillon (propre) | 296 | fichiers sensibles : `ci.yml`, `preflight-device-heartbeat-rollback.sql`, `preflight-tablet-first-call.sql` |
+| 285 | Distinguer la demande d’étiquettes Clover du ticket en cuisine | propre | verte | Brouillon (propre) | aucun |  |
+| 284 | Protéger le résultat d’une reprise de webhook | propre | verte | Brouillon (propre) | 295, 310, 314 |  |
+| 283 | Distinguer la demande Clover du ticket dans deux parcours | propre | verte | Brouillon (propre) | 306 |  |
+| 282 | Sélectionner les relances Clover dues avant la limite | propre | verte | Brouillon (propre) | 304, 306, 310, 312 |  |
+| 281 | Stabiliser les scénarios Food Hub au changement de jour | propre | verte | Brouillon (propre) | aucun |  |
+| 280 | Make platform routing readable on narrow screens | propre | verte | Brouillon (propre) | 306, 312 |  |
+| 278 | Accept JET store status notices and retain the latest state | propre | verte | **Propriétaire : interdite sans Matt** | 301 |  |
+| 277 | Retry the first screen call after a lost database acknowledgement | journaux seulement | verte | **Propriétaire : interdite sans Matt** | 303 |  |
 
-**Blocage nouveau, B7 : #310 dépend d'une modification de base.** La tête `d5953fd` ajoute la fonction PostgreSQL
-`public.fh_apply_skip_lifecycle` à `supabase/INSTALL_ALL.sql` et à `supabase/foodhub.sql` (173 lignes chacun). Le code
-l'appelle (`db.rpc('fh_apply_skip_lifecycle', …)` dans `lib/foodhub/repo.ts`), et la description de la PR exige que le
-propriétaire installe ce SQL et vérifie son exécution par le rôle de service **avant** de publier. Comme la bascule de
-Supabase vers PostgreSQL Coolify n'est pas terminée, **#310 ne doit pas être fusionnée** tant que le propriétaire n'a
-pas dit sur quelle base installer la fonction, et quand. Aucune autre PR n'ajoute de DDL. Les scripts SQL de #286
-(`preflight-device-heartbeat-rollback.sql`, `preflight-tablet-first-call.sql`) sont en lecture seule.
+### Ce qui bloque
+- **B7, #310** : la PR ajoute `public.fh_apply_skip_lifecycle` à `supabase/INSTALL_ALL.sql` et `supabase/foodhub.sql`.
+  Le code l'appelle (`db.rpc`), et la description demande d'installer ce SQL **avant** de publier. Comme la bascule de
+  Supabase vers PostgreSQL Coolify n'est pas terminée, il faut la décision du propriétaire sur la base cible.
+- **#277 et #278** : la décision revient à Matt. #278 entre en conflit avec #301, et #277 avec #303.
+- **Aucune revue de code** sur 35 PR (voir plus haut).
+- **22 brouillons** : de 280 à 303, sauf 293 et 295.
+- **#296** : seul conflit de code avec `main` (`scripts/a11y-check.mjs`).
+- **#306** : 13 conflits avec d'autres PR. Elle touche aussi aux Dockerfile et au docker-compose du relais, et à trois
+  workflows. Le propriétaire doit la relire. Sa tête passe seule `locate` et `windows`, mais elle reste en conflit avec
+  #294 sur le localisateur Windows (B2).
 
-**Conflits de code entre PR** (journaux exclus) : 62 paires, contre 33 le 2026-12-01. Les remises à niveau ont fait
-diverger les branches. `lib/foodhub/repo.ts` et `scripts/a11y-check.mjs` en concentrent la plus grande partie. Les PR
-qui en ont le plus : 306 (13 paires), 296 (12), 303 (10), 310 (10), 295 (9), 304 (9), 312 (8) et 314 (7).
+### Ordre de fusion proposé (une fois levés les blocages qui les concernent)
+1. **PR prêtes**, de la moins conflictuelle à la plus conflictuelle. Chaque PR marquée « (journaux) » doit d'abord
+   être remise à niveau sur `main`. Ordre : 311 (journaux), 293, 295, 308 (journaux), 314, 312, 307, 305 (journaux),
+   304 (journaux), puis 306 en dernier. Après chaque fusion, reconcilier les PR suivantes qui partagent
+   `lib/foodhub/repo.ts`, et attendre leur CI verte.
+2. **Brouillons, après revue** : la pile 288 → 289 → 290 → 291, puis 280 à 287, 292, 297 à 303 et 294 (après 306).
+   296 se reconcilie sur `main` en dernier.
+3. **#310** après installation de la fonction sur la base choisie par le propriétaire.
+4. **#277 et #278** seulement sur décision de Matt.
 
-**B2.** La tête de #306 (`fc28001`, à jour sur `main`) passe seule `locate`, `windows`, `verify` et `Crash replay`.
-#294 (brouillon, 6 commits de retard) reste en conflit avec elle (`Status-Screens.ps1`,
-`tests/screens-relay-windows.test.ts`). L'assemblage `test/merchant-tablet-readiness-20261130` est passé à
-`eddebde`. Il contient `main` et 18 têtes exactes : 292 à 296, 298, 299, 301, 303 à 308, 310 à 312 et 314. `Crash replay` y
-est vert, mais `verify` était **encore en cours** à 07 h 55 UTC : non vérifié.
+### Gestes du propriétaire (liste courte)
+1. #310 : dire sur quelle base installer `fh_apply_skip_lifecycle` (Supabase ou PostgreSQL Coolify), et quand.
+2. #277 et #278 : fusionner, garder ou fermer.
+3. Méthode de fusion : PR d'assemblage (`eddebde` une fois sa CI verte), ou fusions une par une selon l'ordre ci-dessus.
+4. Revue : activer Copilot sur les PR prêtes, ou désigner un relecteur. Décider du sort des 22 brouillons.
 
-**Prêtes à fusionner une par une** (pas brouillon, propres, CI verte, sans migration) : 293, 295, 306, 307, 312 et 314.
-Elles sont en conflit entre elles sur `lib/foodhub/repo.ts` : après chaque fusion, les suivantes devront être
-reconciliées. **#310 : bloquée (B7). #277 et #278 : décision du propriétaire, non touchées.**
-
-**Gestes du propriétaire** (liste courte) :
-1. Décider de #310 : sur quelle base installer `fh_apply_skip_lifecycle` (Supabase ou PostgreSQL Coolify), et quand,
-   par rapport à la bascule.
-2. Décider de #277 et de #278.
-3. Choisir la méthode de fusion : l'assemblage `eddebde` une fois sa CI verte, ou des fusions une par une avec
-   reconciliation de `repo.ts`.
-4. Passer en revue les 22 brouillons, ou déléguer leur passage en « prêt ».
-
-## 0. Mise à jour du 2026-12-02, vers 03 h 45 UTC (22 h 45 à Montréal, le 1er décembre). Elle remplace les chiffres plus bas.
+## Historique : mise à jour du 2026-12-02, vers 03 h 45 UTC (dépassée par la section 0)
 
 **Production = `main` = `5d2ff67f766706598a4cbdd6def443952b1a0e86`.**
 - `GET /api/release` renvoie `"sha":"5d2ff67f…"` (relevé du 2026-12-02 à 03 h 43 UTC), et `/api/health` répond 200.
@@ -140,7 +183,7 @@ SHA, un parcours, un environnement et une preuve observable :
 | 5 | Mobile natif Android et iOS | après la validation du desktop |
 | 6 | Clôture | revérifier les versions publiques, mesurer le référencement et les performances, lister les dépendances externes |
 
-## 2. La production sert-elle la PR nº 160 (commit 39871ee9) ? **Oui.**
+## 2. (Historique du 2026-12-01) La production sert-elle la PR nº 160 (commit 39871ee9) ? **Oui.**
 
 Preuves :
 - `GET https://foodhub.on2go.ca/api/release` a répondu HTTP 200 avec
@@ -156,7 +199,7 @@ Preuves :
 marchande bilingue, et PR nº 276, droits de fichiers du relais). Ces deux PR ne sont **pas déployées**. Le rapport du
 2026-11-30 dans #155 indique que les deux exécutions du déploiement Coolify de ce SHA ont été ignorées.
 
-## 3. Inventaire des 35 PR ouvertes
+## 3. (Historique du 2026-12-01) Inventaire des 35 PR ouvertes
 
 Méthode : l'API GitHub donne `mergeable` / `mergeable_state` et les check-runs du SHA de tête. `git merge-tree` simule
 les fusions localement, contre `main` puis paire par paire. Toutes les têtes contiennent `main` `711b4339`, et `main` n'a
@@ -214,7 +257,7 @@ Les fichiers de code le plus souvent en conflit sont `lib/foodhub/repo.ts` (13 p
 `app/(console)/stores/screens/page.tsx` et les fichiers de la file d'impression Android. Le détail paire par paire est
 reproductible avec `git merge-tree --write-tree --name-only origin/<A> origin/<B>`.
 
-## 4. Ce qui bloque
+## 4. (Historique du 2026-12-01) Ce qui bloque
 
 - **B1. Journaux partagés.** Chaque PR réécrit `WORKLOG.md` et `docs/AGENT_HANDOFF.md`. Fusionner les PR une par une
   oblige à mettre à jour 34 branches à la main, avec 34 nouvelles CI. Il vaut mieux décider d'une règle de résolution
@@ -238,7 +281,7 @@ reproductible avec `git merge-tree --write-tree --name-only origin/<A> origin/<B
 - **B6. `main` n'est pas en production.** #275 et #276 sont fusionnées mais pas déployées (production `42ab0a4`,
   `main` `711b4339`). Il faut d'abord décider si ce SHA part en production avant ou après la bascule.
 
-## 5. Ordre de fusion proposé (une fois B1, B2 et B5 levés)
+## 5. (Historique du 2026-12-01) Ordre de fusion proposé (une fois B1, B2 et B5 levés)
 
 Principe : les PR sans conflit de code d'abord. Ensuite, la plus petite PR de chaque paire en conflit passe avant la
 plus grosse, qui sera reconciliée une seule fois. #306 passe en dernier, puisqu'elle entre en conflit avec dix autres.
@@ -256,7 +299,7 @@ plus grosse, qui sera reconciliée une seule fois. #306 passe en dernier, puisqu
 Avant chaque fusion de code (règle `CLAUDE.md` §3) : `npm run typecheck`, `npm run lint`, `npm test`. Pour les
 commandes, webhooks, menus et Clover, ajouter `rm -rf .next && npx next build --webpack` puis `npm run verify:foodhub`.
 
-## 6. Gestes du propriétaire
+## 6. (Historique du 2026-12-01) Gestes du propriétaire
 
 1. Dire si une fusion sur `main` peut partir en production **avant** la fin de la bascule vers PostgreSQL Coolify, ou
    geler le déploiement automatique d'ici là.
@@ -271,3 +314,4 @@ commandes, webhooks, menus et Clover, ajouter `rm -rf .next && npx next build --
 — mise à jour signée : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-02 03:50 UTC
 — contrôle signé : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-02 04:22 UTC
 — mise à jour signée : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-03 08:00 UTC
+— revue signée : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-03 08:15 UTC

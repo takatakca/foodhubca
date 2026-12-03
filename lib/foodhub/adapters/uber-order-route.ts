@@ -1,9 +1,11 @@
+import { nowIso } from '../config';
 import { defaultCloverMerchant } from '../pos/clover';
 import { getRepo } from '../repo';
 import type { ChannelStore } from '../types';
 import { uberNotificationIds } from './uber-notification';
 import { isViaClover } from './via-clover';
 
+const UBER_FINISHED_ORDERS = 'uber_finished_orders';
 export const UBER_ORDER_DESTINATIONS = 'uber_order_destinations';
 export { uberNotificationIds, UBER_ORDER_NOTIFICATION } from './uber-notification';
 export const UBER_ROUTE_HOLD = 'Check the original Uber order, store mapping and Clover register before replaying.';
@@ -28,6 +30,15 @@ async function targetFor(store: ChannelStore | null): Promise<Target | null> {
 
 export async function readUberOrderRoute(orderId: string): Promise<UberOrderRoute | null> {
   return (await getRepo().getDoc<UberOrderRoute>(UBER_ORDER_DESTINATIONS, orderId))?.data ?? null;
+}
+
+// Uber's authenticated FINISHED is final even if another notification returns an older snapshot.
+export async function hasUberFinished(orderId: string): Promise<boolean> {
+  return Boolean(await getRepo().getDoc(UBER_FINISHED_ORDERS, orderId));
+}
+
+export async function rememberUberFinished(orderId: string, channelStoreId: string) {
+  await getRepo().insertDocIfNew(UBER_FINISHED_ORDERS, { id: orderId, at: nowIso(), data: { channelStoreId, state: 'FINISHED' } });
 }
 
 /** The unique order key outlives an individual notification. Another event for the same order cannot rebind it. */
@@ -57,11 +68,13 @@ export async function receiveUberOrderRoute(body: unknown): Promise<UberOrderRou
   const { fetchUberOrder } = await import('./uber-eats');
   const details = await fetchUberOrder(ids.orderId);
   const storeId = String(details?.id ?? '') === ids.orderId ? String(details?.store?.id || '') : '';
-  return bindUberOrderRoute(ids.orderId, storeId);
+  const route = await bindUberOrderRoute(ids.orderId, storeId);
+  if (storeId && route.channelStoreId === storeId && details.current_state === 'FINISHED') await rememberUberFinished(ids.orderId, storeId);
+  return route;
 }
 
 /** Checks both identifiers then returns a store with the verified register pinned for the provider request. */
-export async function verifyUberOrderRoute(route: UberOrderRoute, orderId: string, channelStoreId: string, store: ChannelStore | null): Promise<ChannelStore | null> {
+export async function verifyUberOrderRoute(route: UberOrderRoute, orderId: string, channelStoreId: string, store: ChannelStore | null, options: { allowFinished?: boolean } = {}): Promise<ChannelStore | null> {
   if (route.orderId !== orderId || route.channelStoreId !== channelStoreId) throw new UberOrderRouteHold('The Uber order or store identifier differs from the receipt.');
   if (route.viaClover || isViaClover('uber_eats')) throw new UberOrderRouteHold('Uber Eats is linked through Clover.');
   const orig = route.target;
@@ -70,5 +83,6 @@ export async function verifyUberOrderRoute(route: UberOrderRoute, orderId: strin
   if (!current || orig.storeId !== current.storeId || orig.locationCode !== current.locationCode || orig.brandName !== current.brandName || orig.merchantId !== current.merchantId) {
     throw new UberOrderRouteHold('The Uber store mapping or Clover register changed.');
   }
+  if (!options.allowFinished && await hasUberFinished(orderId)) throw new UberOrderRouteHold('This order was already finished on Uber.');
   return store && orig.merchantId ? { ...store, cloverMerchantId: orig.merchantId } : store;
 }

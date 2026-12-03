@@ -4,7 +4,7 @@
 import crypto from 'node:crypto';
 import { logActivity, type Actor } from './activity';
 import { getAdapter } from './adapters';
-import { readUberOrderRoute, verifyUberOrderRoute, UBER_ROUTE_HOLD, UberOrderRouteHold, type UberOrderRoute } from './adapters/uber-order-route';
+import { hasUberFinished, readUberOrderRoute, verifyUberOrderRoute, UBER_ROUTE_HOLD, UberOrderRouteHold, type UberOrderRoute } from './adapters/uber-order-route';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { allCloverMerchants, cloverAutoPrintEnabled, cloverBaseUrl, cloverExpected, cloverInjectionEnabled, cloverToken, defaultCloverMerchant, injectOrder, type InjectResult } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, cloverOrderTypeForOrder, cloverTotalGap, describeMappingWarnings, findCloverOrderByTitle, mapOrderLines, platformFoodCents, printKitchenTicket } from './pos/clover-order';
@@ -48,10 +48,14 @@ async function patchTimeline(order: StoredOrder, patch: OrderTimeline, extra: Pa
   return (await getRepo().patchOrder(order.id, patch, extra)) ?? { ...order, ...extra, timeline: { ...(order.timeline ?? {}), ...patch } };
 }
 
+function finishedOnUber(order: StoredOrder) {
+  return order.channel === 'uber_eats' && !order.viaPos && !order.viaHub && hasUberFinished(order.externalOrderId);
+}
+
 async function autoPrint(order: StoredOrder, merchantId?: string | null): Promise<StoredOrder> {
   if (!order.posOrderId || !cloverAutoPrintEnabled()) return order;
   // Scheduled orders print at their fire time (see scheduling.ts), not when they arrive.
-  if (isWaitingScheduled(order)) return order;
+  if (isWaitingScheduled(order) || await finishedOnUber(order)) return order;
   const p = await printKitchenTicket(order.posOrderId, order.timeline?.posMerchantId ?? merchantId, order.locationCode);
   await getRepo().addEvent(order.id, p.ok ? 'printed' : 'print_failed', { message: p.message, printEventId: p.printEventId });
   // printError is what the board/alerts key on ("Ticket not printed" + Reprint); a successful print clears it.
@@ -360,7 +364,9 @@ export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: str
   if (isDirectSkipOrder(order) && !posOrderId?.trim() && !order.posOrderId?.trim()) {
     return { order, accept: { channel: 'skip', status: 'blocked', ok: false, message: 'Skip requires a Clover order ID for automatic confirmation.' } };
   }
+  if (await finishedOnUber(current)) return { order: (await repo.getOrder(order.id)) ?? current };
   const accept = await actionsFor(current).acceptOrder(current, posOrderId);
+  if (await finishedOnUber(current)) return { order: (await repo.getOrder(order.id)) ?? current, accept };
   if (accept.ok && (await cancelledMeanwhile())) {
     // Cancelled during the accept call itself: keep the cancellation, never write 'accepted' over it.
     await repo.addEvent(order.id, 'needs_attention', { reason: 'Accepted on the platform, but the platform cancelled the order meanwhile — check the platform; the Clover copy is removed.' });

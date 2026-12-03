@@ -19,7 +19,7 @@ export interface FoodHubRepo {
   insertOrderIfNew(order: NormalizedOrder & { locationCode?: string; createdAt?: string }): Promise<{ order: StoredOrder; isNew: boolean }>;
   getOrder(id: string): Promise<StoredOrder | null>;
   findOrder(channel: ChannelKey, externalOrderId: string): Promise<StoredOrder | null>;
-  updateOrder(id: string, patch: Partial<StoredOrder>): Promise<StoredOrder | null>;
+  updateOrder(id: string, patch: Partial<StoredOrder>, onlyInStatuses?: OrderStatus[]): Promise<StoredOrder | null>;
   /**
    * Merges a timeline patch (plus optional top-level fields) into the order as stored NOW, so two writers
    * (courier webhook + operator click, auto-complete + cancel) do not overwrite each other's timeline fields.
@@ -110,10 +110,10 @@ const memoryRepo: FoodHubRepo = {
     for (const o of memState().orders.values()) if (o.channel === channel && o.externalOrderId === externalOrderId) return o;
     return null;
   },
-  async updateOrder(id, patch) {
+  async updateOrder(id, patch, onlyInStatuses) {
     const s = memState();
     const cur = s.orders.get(id);
-    if (!cur) return null;
+    if (!cur || (onlyInStatuses && !onlyInStatuses.includes(cur.status))) return null;
     const next = { ...cur, ...patch, updatedAt: nowIso() };
     s.orders.set(id, next);
     return next;
@@ -384,7 +384,7 @@ function supabaseRepo(): FoodHubRepo {
       const data = must(res);
       return data ? rowToOrder(data) : null;
     },
-    async updateOrder(id, patch) {
+    async updateOrder(id, patch, onlyInStatuses) {
       const row: Row = { ...orderToRow(patch), updated_at: nowIso() };
       // Order details (lines, amounts…) live in the data column: merge them when they change.
       if (DATA_FIELDS.some((f) => f in patch)) {
@@ -395,7 +395,9 @@ function supabaseRepo(): FoodHubRepo {
           row.data = merged;
         }
       }
-      const res = await db.from('fh_orders').update(row).eq('id', id).select('*').maybeSingle();
+      let update = db.from('fh_orders').update(row).eq('id', id);
+      if (onlyInStatuses) update = update.in('status', onlyInStatuses);
+      const res = await update.select('*').maybeSingle();
       const data = must(res);
       return data ? rowToOrder(data) : null;
     },

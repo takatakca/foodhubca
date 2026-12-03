@@ -92,6 +92,35 @@ export function detectPlatform(order: any, orderTypes: Labels, tenders: Labels):
   return null;
 }
 
+// Clover truncates nested payments after 100. The order-scoped collection has its own pagination.
+async function readFullOrderPayments(mid: string, token: string, orderId: string, expanded: any[], now: number) {
+  const limit = 1000;
+  const orderPath = '/v3/merchants/' + encodeURIComponent(mid) + '/orders/' + encodeURIComponent(orderId);
+  const payments = new Map<string, any>();
+  let anchor: string | undefined;
+  for (;;) {
+    const response = await cloverGet(mid, token, 'orders/' + encodeURIComponent(orderId) + '/payments', {
+      expand: 'order,tender', filter: 'createdTime<=' + now, limit: String(limit),
+      offset: String(Math.max(0, payments.size - 1)),
+    });
+    const rows = response?.elements;
+    if (!Array.isArray(rows) || rows.length > limit || (anchor && rows[0]?.id !== anchor)) {
+      throw new Error('Incomplete Clover order payments page');
+    }
+    for (const row of anchor ? rows.slice(1) : rows) {
+      if (typeof row?.id !== 'string' || !row.id || row.order?.id !== orderId || payments.has(row.id)
+        || (row.order.href && !new URL(row.order.href, cloverBaseUrl()).pathname.endsWith(orderPath))) {
+        throw new Error('Inconsistent Clover order payments page');
+      }
+      payments.set(row.id, row);
+    }
+    if (rows.length < limit) break;
+    anchor = rows[rows.length - 1].id;
+  }
+  if (expanded.some(row => !payments.has(row?.id))) throw new Error('Expanded Clover payment disappeared during the read');
+  return [...payments.values()];
+}
+
 function linesOf(order: any): OrderLine[] {
   const items: any[] = order?.lineItems?.elements ?? [];
   return items.filter((li) => !li?.refunded).map((li) => {
@@ -162,12 +191,23 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
         return cloverGet(mid, token, path, query);
       }
     };
+    const completePayments = async (co: any) => {
+      if (co.payments?.elements?.length !== 100) return co;
+      const elements = await readFullOrderPayments(mid, token, co.id, co.payments.elements, now);
+      return { ...co, payments: { elements } };
+    };
     const importOrder = async (co: any, fromPayment?: ChannelKey) => {
       const id = co.id;
       if (known.has(id) || isCloverOperatorTestOrder(co)) return;
       const created = co.createdTime;
       if (!Number.isSafeInteger(created) || created <= 0) throw new Error('Invalid Clover order creation time');
       if (created > until) throw new Error('Clover order is still within the intake delay');
+      // A visible platform tender can still be followed by taxes or tips outside the expansion.
+      // The payment path already completed the list when it verified the link to this order.
+      if (!fromPayment) {
+        co = await completePayments(co);
+        if (isCloverOperatorTestOrder(co)) return;
+      }
       const payments: any[] = (co.payments?.elements ?? []).filter((p: any) => !p.voided && (!p.result || p.result === 'SUCCESS'));
       const channel = detectPlatform({ ...co, payments: { elements: payments } }, orderTypes, tenders) ?? fromPayment;
       if (fromPayment && channel !== fromPayment) throw new Error('Clover order and payment identify different platforms');
@@ -256,9 +296,11 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
           if (typeof id !== 'string' || !id) throw new Error('Platform payment is missing its Clover order');
           // An old direct order is outside the recent orders cache but its Clover ID still belongs to Food Hub.
           if (known.has(id) || (await repo.listOrders({ posOrderId: id, limit: 1 })).length) return;
-          const detail = await readOrders('orders/' + encodeURIComponent(id), new URLSearchParams());
+          let detail = await readOrders('orders/' + encodeURIComponent(id), new URLSearchParams());
           if (detail?.id !== id || !Array.isArray(detail.payments?.elements)) throw new Error('Incomplete Clover order for platform payment');
           if (detail.deletedTime || /^(voided|cancelled|canceled|refunded)$/i.test(String(detail.state)) || detail.paymentState === 'REFUNDED') return;
+          if (isCloverOperatorTestOrder(detail)) return;
+          detail = await completePayments(detail);
           const linked = detail.payments.elements.find((p: any) => p?.id === payment.id);
           if (!linked) throw new Error('Clover order does not yet show the platform payment');
           if (linked.voided || (linked.result && linked.result !== 'SUCCESS')) return;

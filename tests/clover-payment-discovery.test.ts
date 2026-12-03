@@ -12,7 +12,7 @@ const original = globalThis.fetch;
 const cash = { id: 'cash', label: 'Cash' };
 const uber = { id: 'uber', label: 'Uber Eats' };
 const makePayment = (id: string, tender = uber) => ({
-  id, modifiedTime: now + minute, order: { id: 'old-order' }, tender, result: 'SUCCESS', amount: 1900, voided: false,
+  id, createdTime: now + minute, modifiedTime: now + minute, order: { id: 'old-order' }, tender, result: 'SUCCESS', amount: 1900, voided: false,
 });
 const makeOrder = (id: string, createdTime: number) => ({
   id, createdTime, modifiedTime: createdTime, title: 'Register order', note: '', total: 1900, currency: 'CAD',
@@ -47,7 +47,19 @@ beforeEach(() => {
     if (response) return response;
     if (path === 'order_types') return Response.json({ elements: [] });
     if (path === 'tenders') return Response.json({ elements: [uber, cash] });
-    if (path.startsWith('orders/')) return Response.json(orders.find(o => 'orders/' + o.id === path) ?? {});
+    if (path.startsWith('orders/')) {
+      const [, id, resource] = path.split('/');
+      const detail = orders.find(o => o.id === id);
+      if (!detail) return new Response(null, { status: 404 });
+      if (resource === 'payments') {
+        expect(q.get('expand')).toBe('order,tender');
+        const filter = q.get('filter');
+        expect(filter).toMatch(/^createdTime<=\d+$/);
+        const rows = detail.payments.elements.filter(p => p.createdTime <= Number(filter?.slice(13)));
+        return Response.json({ elements: rows.slice(offset, offset + Number(q.get('limit'))) });
+      }
+      return Response.json({ ...detail, payments: { elements: detail.payments.elements.slice(0, 100) } });
+    }
     const field = path === 'orders' ? 'createdTime' : 'modifiedTime';
     const records = path === 'orders' ? orders : path === 'payments' ? payments : null;
     if (!records) throw Error('Unexpected Clover request ' + path);
@@ -59,7 +71,10 @@ beforeEach(() => {
     const end = Number(upper.slice(field.length + 1));
     const rows = records.filter((row: any) => row[field] >= start && row[field] < end)
       .sort((a: any, b: any) => a[field] - b[field]);
-    return Response.json({ elements: rows.slice(offset, offset + Number(q.get('limit'))) });
+    const page = rows.slice(offset, offset + Number(q.get('limit')));
+    return Response.json({ elements: path === 'orders'
+      ? page.map(row => ({ ...row, payments: { elements: (row as ReturnType<typeof makeOrder>).payments.elements.slice(0, 100) } }))
+      : page });
   });
 });
 afterEach(() => { globalThis.fetch = original; vi.unstubAllEnvs(); });
@@ -149,6 +164,61 @@ describe('Clover native orders paid after the creation scan', () => {
     expect((await read(now + minute)).posOrderIds).toEqual(['old-order']);
     expect((await read(now + 2 * minute)).imported).toBe(0);
   });
+
+  it.each(['allowed', '403', '404', 'foreign order', 'foreign merchant', 'unlisted payment', 'conflicting tender'])(
+    'reads a payment beyond the first 100 on the same order (%s)', async fault => {
+      await read(now);
+      const late = pay();
+      const prefix = Array.from({ length: 1000 }, (_, i) => ({
+        ...makePayment('cash-' + i, cash), tipAmount: 1, taxAmount: 2,
+      }));
+      orders[0].payments.elements.unshift(...prefix);
+      const scoped = 'orders/old-order/payments';
+      if (fault === '403' || fault === '404') fail = path => path === scoped ? new Response(null, { status: Number(fault) }) : undefined;
+      if (fault === 'foreign order') orders[0].payments.elements[1000] = { ...late, order: { id: 'other-order' } };
+      if (fault === 'foreign merchant') {
+        const foreignOrder = { id: 'old-order', href: 'https://clover.example/v3/merchants/OTHER_REGISTER/orders/old-order' };
+        orders[0].payments.elements[1000] = { ...late, order: foreignOrder };
+      }
+      if (fault === 'unlisted payment') orders[0].payments.elements[1000] = { ...late, id: 'unrelated' };
+      if (fault === 'conflicting tender') orders[0].payments.elements[1000] = { ...late, tender: cash };
+      const result = await read(now + 2 * minute);
+      if (fault !== 'allowed') {
+        expect(result.error).toBeTruthy();
+        expect(await getRepo().getKv(paymentKey)).toBe(now);
+        expect(await getRepo().listOrders()).toHaveLength(0);
+        fail = undefined;
+        orders[0].payments.elements[1000] = late;
+        expect((await read(now + 3 * minute)).imported).toBe(1);
+      } else {
+        expect(result.posOrderIds).toEqual(['old-order']);
+      }
+      expect(await getRepo().listOrders()).toMatchObject([{ channel: 'uber_eats', tip: 10, tax: 20 }]);
+      expect(calls.filter(c => c.path === scoped).map(c => c.offset)).toContain(999);
+      expect((await read(now + 4 * minute)).imported).toBe(0);
+      expect(calls.every(c => c.method === 'GET')).toBe(true);
+    },
+  );
+
+  it.each(['creation with platform in first 100', 'creation with platform outside first 100', 'payment in first 100'])(
+    'uses all payment amounts for %s', async source => {
+      if (source === 'payment in first 100') await read(now);
+      const platform = makePayment('platform');
+      platform.createdTime = now - 3 * minute;
+      platform.modifiedTime = now + minute;
+      const cashPayments = Array.from({ length: 104 }, (_, index) => ({
+        ...makePayment('cash-' + index, cash), createdTime: now - 4 * minute, tipAmount: 2, taxAmount: 3,
+      }));
+      const seen = orders[0].payments.elements;
+      if (source === 'creation with platform outside first 100') seen.push(...cashPayments, platform);
+      else seen.push(platform, ...cashPayments);
+      if (source === 'payment in first 100') payments.push(platform);
+      expect((await read(now + 2 * minute)).posOrderIds).toEqual(['old-order']);
+      expect(await getRepo().listOrders()).toMatchObject([{ channel: 'uber_eats', tip: 2.08, tax: 3.12 }]);
+      expect(calls.some(c => c.path === 'orders/old-order/payments')).toBe(true);
+      expect((await read(now + 4 * minute)).imported).toBe(0);
+    },
+  );
 
   it('retains the creation window when a successful response has no list, but continues reading late tenders', async () => {
     await getRepo().setKv(createdKey, now - 60 * minute);

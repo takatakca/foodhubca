@@ -15,14 +15,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      BASELINE_SHA: 711b4339480d6df8f63918007ddefc43d1504c0b
-      CANDIDATE_SHA: b4913feacd78c58920ec2f57ae18dd1dd65c3929
+      BASELINE_SHA: 9fa90dbded2bdd2418e3ad8ca900bbbcde01a017
+      CANDIDATE_SHA: b019e506a3aaade446fcd786a419a25bfdbaa1b8
       LAB_PROFILE: combined
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: env.LAB_PROFILE == 'combined'
+        with:
+          node-version: 22
+      - name: Build the candidate's React heartbeat for the local kitchen page
+        if: env.LAB_PROFILE == 'combined'
+        run: bash scripts/qa/android-webview-lab/prepare-heartbeat.sh "$PWD" "$RUNNER_TEMP/foodhub-webview-fixture" "$CANDIDATE_SHA"
       - uses: gradle/actions/wrapper-validation@v4
       - uses: actions/setup-java@v5
         with:

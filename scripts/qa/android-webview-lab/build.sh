@@ -28,7 +28,7 @@ openssl x509 -req -in "$runtime/server.csr" -CA "$runtime/ca.crt" -CAkey "$runti
 openssl verify -purpose sslserver -verify_ip 10.0.2.2 -CAfile "$runtime/ca.crt" "$runtime/server.crt"
 
 versions=(fixed)
-if [[ $profile == standalone ]]; then versions=(baseline fixed); fi
+if [[ $profile == standalone || $profile == combined ]]; then versions=(baseline fixed); fi
 for version in "${versions[@]}"; do
   case "$version" in
     baseline) revision=$before ;;

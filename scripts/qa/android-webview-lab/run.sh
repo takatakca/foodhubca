@@ -277,7 +277,7 @@ PY
   exit
 fi
 
-if [[ $profile == standalone ]]; then
+if [[ $profile == standalone || $profile == combined ]]; then
   install baseline
   # The new Android guest can report a transient transport error while its network initializes.
   launch guest-network-ready success
@@ -289,11 +289,17 @@ if [[ $profile == standalone ]]; then
 fi
 
 install fixed
+if [[ $profile == combined ]]; then
+  launch enrolled enrolled
+  ledger wait enrolled /kitchen 200
+  wait_for_webview 'Synthetic enrolled tablet'
+fi
 launch after-503 retry
 ledger wait after-503 /kitchen 503,200
 ledger exact after-503 /kitchen 503,200 --minimum-delay 8
 wait_for_webview 'Synthetic kitchen ready'
 if [[ $profile == combined ]]; then
+  ledger wait after-503 /api/foodhub/devices/heartbeat 200
   ledger wait after-503 /api/foodhub/kitchen/print-queue 401,401 --native --timeout 45 --minimum-delay 13
 fi
 sleep 12
@@ -312,7 +318,10 @@ sleep 13
 ledger exact after-image-503 /kitchen 200
 ledger exact after-image-503 /status.png 503
 if [[ $profile == combined ]]; then
-  ledger readonly
+  launch other-site foreign
+  ledger wait other-site /fixture/other-site-loaded 204
+  wait_for_webview 'Synthetic other site'
+  ledger heartbeat
   exit
 fi
 

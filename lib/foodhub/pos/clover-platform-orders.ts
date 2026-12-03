@@ -92,6 +92,35 @@ export function detectPlatform(order: any, orderTypes: Labels, tenders: Labels):
   return null;
 }
 
+// Clover truncates nested payments after 100. The order-scoped collection has its own pagination.
+async function readFullOrderPayments(mid: string, token: string, orderId: string, expanded: any[], now: number) {
+  const limit = 1000;
+  const orderPath = '/v3/merchants/' + encodeURIComponent(mid) + '/orders/' + encodeURIComponent(orderId);
+  const payments = new Map<string, any>();
+  let anchor: string | undefined;
+  for (;;) {
+    const response = await cloverGet(mid, token, 'orders/' + encodeURIComponent(orderId) + '/payments', {
+      expand: 'order,tender', filter: 'createdTime<=' + now, limit: String(limit),
+      offset: String(Math.max(0, payments.size - 1)),
+    });
+    const rows = response?.elements;
+    if (!Array.isArray(rows) || rows.length > limit || (anchor && rows[0]?.id !== anchor)) {
+      throw new Error('Incomplete Clover order payments page');
+    }
+    for (const row of anchor ? rows.slice(1) : rows) {
+      if (typeof row?.id !== 'string' || !row.id || row.order?.id !== orderId || payments.has(row.id)
+        || (row.order.href && !new URL(row.order.href, cloverBaseUrl()).pathname.endsWith(orderPath))) {
+        throw new Error('Inconsistent Clover order payments page');
+      }
+      payments.set(row.id, row);
+    }
+    if (rows.length < limit) break;
+    anchor = rows[rows.length - 1].id;
+  }
+  if (expanded.some(row => !payments.has(row?.id))) throw new Error('Expanded Clover payment disappeared during the read');
+  return [...payments.values()];
+}
+
 function linesOf(order: any): OrderLine[] {
   const items: any[] = order?.lineItems?.elements ?? [];
   return items.filter((li) => !li?.refunded).map((li) => {
@@ -259,7 +288,12 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
           const detail = await readOrders('orders/' + encodeURIComponent(id), new URLSearchParams());
           if (detail?.id !== id || !Array.isArray(detail.payments?.elements)) throw new Error('Incomplete Clover order for platform payment');
           if (detail.deletedTime || /^(voided|cancelled|canceled|refunded)$/i.test(String(detail.state)) || detail.paymentState === 'REFUNDED') return;
-          const linked = detail.payments.elements.find((p: any) => p?.id === payment.id);
+          if (isCloverOperatorTestOrder(detail)) return;
+          let linked = detail.payments.elements.find((p: any) => p?.id === payment.id);
+          if (!linked && detail.payments.elements.length === 100) {
+            detail.payments.elements = await readFullOrderPayments(mid, token, id, detail.payments.elements, now);
+            linked = detail.payments.elements.find((p: any) => p.id === payment.id);
+          }
           if (!linked) throw new Error('Clover order does not yet show the platform payment');
           if (linked.voided || (linked.result && linked.result !== 'SUCCESS')) return;
           if ((linked.tender?.id && payment.tender?.id && linked.tender.id !== payment.tender.id)

@@ -16,7 +16,7 @@ import { getRepo, type Doc } from '../repo';
 import { SCREEN_ENTRY_PREFIX, screenEntryStoreRef } from '../screen-entry-id';
 import type { ChannelKey, ChannelStore, StoredOrder } from '../types';
 import { expectedPayout, getFees, planFor, type Expected, type FeeConfig } from './fees';
-import { headerSignature, isPlaceholder, lineId, parseStatement, statementStoreRef, withoutYearZero, type ColumnMapping, type FormatKey, type LineKind, type ParsedStatement, type PayoutLine } from './statements';
+import { headerSignature, isPlaceholder, lineId, parseStatement, statementStoreRef, withoutYearZero, type ColumnMapping, type FormatKey, type LineKind, type ParsedStatement, type PayoutLine, type UberReportObservation } from './statements';
 
 export const COL = { imports: 'payout_imports', lines: 'payout_lines', cases: 'recon_cases', deposits: 'payout_deposits', mappings: 'statement_mappings', approvals: 'ledger_approvals' } as const;
 const DAY = 86400_000;
@@ -182,17 +182,19 @@ export async function importStatement(input: { fileName: string; bytes: Uint8Arr
   if (parsed.format === 'generic') await repo.putDocs(COL.mappings, [{ id: `${sig}:${channel}`, at: nowIso(), data: { mapping: parsed.mapping, channel } }]);
 
   let archive = (await repo.listDocs<PayoutLine>(COL.lines, {})).map(normalizeArchivedLine);
+  const previousUberKeys = channel === 'uber_eats' ? new Map(archive.filter(doc => doc.data.channel === channel).map(doc => [doc.id, lineId(channel, doc.data, 0)])) : null;
   if (parsed.format === 'uber_payment_details') {
     archive = await restoreUberStoreNames(parsed, archive, input.fileName);
     archive = await prepareUberHistory(parsed.lines, archive);
   }
   const importId = crypto.randomUUID();
   const occurrences = new Map<string, number>();
-  const lines: PayoutLine[] = parsed.lines.map((l) => {
+  const lines: PayoutLine[] = parsed.lines.map(({ uberReportValues, ...l }) => {
     const base = lineId(channel, l, 0);
     const n = occurrences.get(base) ?? 0;
     occurrences.set(base, n + 1);
-    return { ...l, id: n ? lineId(channel, l, n) : base, importId, importIds: [importId], channel };
+    return { ...l, id: n ? lineId(channel, l, n) : base, importId, importIds: [importId], channel,
+      ...(uberReportValues && { uberReportObservations: [{ ...uberReportValues, importId, row: l.row }] }) };
   });
   const incomingIds = new Map(lines.map((l) => [l.id, l]));
   const existing = new Map<string, Doc<PayoutLine>>();
@@ -232,14 +234,55 @@ export async function importStatement(input: { fileName: string; bytes: Uint8Arr
     const importIds = previous ? [...lineImportIds(previous.data), importId] : [importId];
     return { id, key: refKey(l.orderRef) ?? refKey(l.orderRef2), at: lineAt(l), data: { ...l, id, importId: importIds[0], importIds } };
   });
-  await repo.putDocs(COL.lines, docs);
+  const storeLines = async () => {
+    if (previousUberKeys) {
+      // Only this source's membership is owned by this import. Overlapping files may have started from the same archive.
+      const incoming = docs.map((doc, i) => ({ ...doc, data: { ...doc.data, importId, importIds: [importId],
+        uberDescriptionImportId: importId, uberReportObservations: lines[i].uberReportObservations } }));
+      const inserted = await repo.insertMissingDocs(COL.lines, incoming);
+      newLines = inserted.size;
+      await eachBatch(incoming.filter(doc => !inserted.has(doc.id)), async doc => {
+        await updateUberPayoutLine(doc.id, current => {
+          if (!current) return doc;
+          const normalized = normalizeArchivedLine(current);
+          const currentKey = lineId(channel, normalized.data, 0);
+          const sameIdentity = currentKey === lineId(channel, doc.data, 0);
+          if (!sameIdentity && currentKey !== previousUberKeys.get(doc.id)) {
+            throw new Error('The Uber statement store changed during this import. Recheck the original statements before retrying.');
+          }
+          const ids = lineImportIds(current.data);
+          if (ids.includes(importId)) return current;
+          const observations = [...(current.data.uberReportObservations ?? []), ...(doc.data.uberReportObservations ?? [])];
+          // Keep the first financial breakdown on an overlap. Only the established historic-ID upgrade may replace it.
+          const row = sameIdentity ? normalized : doc;
+          return { ...row, data: { ...row.data,
+            ...(doc.data.uberStoreUuid && { uberStoreUuid: doc.data.uberStoreUuid, storeRef: doc.data.storeRef || row.data.storeRef }),
+            ...(doc.data.uberExternalStoreId && { uberExternalStoreId: doc.data.uberExternalStoreId }),
+            uberDescriptionImportId: current.data.uberDescriptionImportId ?? current.data.importId,
+            importId: ids[0], importIds: [...ids, importId], uberReportObservations: observations } };
+        });
+      });
+    } else await repo.putDocs(COL.lines, docs);
+  };
   const dates = statementDates(lines);
   const record: StatementImport = {
     id: importId, channel, fileName: input.fileName.slice(0, 120), format: parsed.format, rows: parsed.lines.length + parsed.skipped, lines: lines.length, newLines,
     skipped: parsed.skipped, totalNet: r2(lines.reduce((s, l) => s + l.net, 0)), ...dates, periodRule: PERIOD_RULE,
     importedBy: input.actor.name, importedAt: nowIso(), source: input.source ?? 'upload',
   };
-  await repo.putDocs(COL.imports, [{ id: importId, at: record.importedAt, key: channel, data: record }]);
+  try {
+    await storeLines();
+    record.newLines = newLines;
+    await repo.putDocs(COL.imports, [{ id: importId, at: record.importedAt, key: channel, data: record }]);
+  } catch (err) {
+    // A write can land while its answer is lost. Retain a committed import; remove only this uncommitted source
+    // when the database confirms the header is absent. Other importers may already share these monetary lines.
+    const committed = await repo.getDoc<StatementImport>(COL.imports, importId).catch(() => undefined);
+    if (!committed) {
+      if (committed === null && previousUberKeys) await eachBatch(docs, d => unlinkUberSource(d.id, importId));
+      throw err;
+    }
+  }
   await logActivity({ actor: input.actor.name, source: input.actor.source, kind: 'settings', action: 'statement_import', status: 'success', channel,
     summary: `${CHANNEL_LABELS[channel]} statement imported: ${record.fileName} — ${record.lines} line(s), ${record.newLines} new, ${record.totalNet.toFixed(2)} $ net${record.periodFrom ? ` (${record.periodFrom} → ${record.periodTo})` : ''}` });
   return { ok: true, import: record };
@@ -303,6 +346,40 @@ export function lineImportIds(l: Pick<PayoutLine, 'importId' | 'importIds'>): st
   return l.importIds?.length ? l.importIds : [l.importId];
 }
 
+/** Bound the number of concurrent database requests for a large recurring statement. */
+async function eachBatch<T>(values: T[], work: (value: T) => Promise<void>) {
+  for (let i = 0; i < values.length; i += 24) {
+    const finished = await Promise.allSettled(values.slice(i, i + 24).map(work));
+    for (const result of finished) if (result.status === 'rejected') throw result.reason;
+  }
+}
+
+/** Re-read a contested row after an overlapping upload or removal, keeping source facts together. */
+async function updateUberPayoutLine(id: string, edit: (doc: Doc<PayoutLine> | null) => Doc<PayoutLine> | null) {
+  const repo = getRepo();
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const snapshot = await repo.getDocSnapshot<PayoutLine>(COL.lines, id);
+    const current = snapshot?.doc ?? null;
+    const next = edit(current);
+    if (next === current) return;
+    if (!snapshot && next && await repo.insertDocIfNew(COL.lines, next)) return;
+    if (snapshot && (next ? await repo.replaceDocIfVersion(COL.lines, next, snapshot.version)
+      : await repo.deleteDocIfVersion(COL.lines, id, snapshot.version))) return;
+  }
+  throw new Error('The Uber statement row is being updated by another import. Retry the operation.');
+}
+
+async function unlinkUberSource(lineId: string, importId: string) {
+  await updateUberPayoutLine(lineId, current => {
+    if (!current || !lineImportIds(current.data).includes(importId)) return current;
+    const ids = lineImportIds(current.data).filter(source => source !== importId);
+    if (!ids.length) return null;
+    return { ...current, data: { ...current.data, importId: ids[0], importIds: ids,
+      uberDescriptionImportId: current.data.uberDescriptionImportId ?? current.data.importId,
+      uberReportObservations: current.data.uberReportObservations?.filter(o => o.importId !== importId) } };
+  });
+}
+
 export async function deleteImport(id: string, actor: Actor): Promise<boolean> {
   const repo = getRepo();
   const imp = await repo.getDoc<StatementImport>(COL.imports, id);
@@ -311,8 +388,12 @@ export async function deleteImport(id: string, actor: Actor): Promise<boolean> {
   // Lines another statement also contains stay with that statement; only lines nobody else references go.
   const gone = docs.filter((d) => lineImportIds(d.data).length === 1);
   const kept = docs.filter((d) => lineImportIds(d.data).length > 1).map((d) => { const ids = lineImportIds(d.data).filter((x) => x !== id); return { ...d, data: { ...d.data, importId: ids[0], importIds: ids } }; });
-  await repo.deleteDocs(COL.lines, gone.map((d) => d.id));
-  if (kept.length) await repo.putDocs(COL.lines, kept);
+  if (imp.data.channel === 'uber_eats') {
+    await eachBatch(docs, doc => unlinkUberSource(doc.id, id));
+  } else {
+    await repo.deleteDocs(COL.lines, gone.map((d) => d.id));
+    if (kept.length) await repo.putDocs(COL.lines, kept);
+  }
   await repo.deleteDocs(COL.imports, [id]);
   await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: 'statement_deleted', status: 'success', channel: imp.data.channel,
     summary: `Statement removed: ${imp.data.fileName} (${gone.length} line(s) removed${kept.length ? `, ${kept.length} kept — also in another statement` : ''})` });
@@ -378,7 +459,7 @@ export interface OrderRecon {
   caseStatus: CaseStatus | null;
 }
 
-export interface UnmatchedLine { id: string; channel: ChannelKey; ref: string | null; alternateRef?: string | null; storeRef?: string | null; storeUuid?: string; kind: string; description: string; orderDate: string | null; payoutDate: string | null; net: number }
+export interface UnmatchedLine { uberReportObservations?: (Pick<UberReportObservation, 'importId' | 'row' | 'orderStatus' | 'orderAcceptTime'> & { fileName: string })[]; id: string; channel: ChannelKey; ref: string | null; alternateRef?: string | null; storeRef?: string | null; storeUuid?: string; kind: string; description: string; orderDate: string | null; payoutDate: string | null; net: number }
 
 export interface ChannelSummary {
   channel: ChannelKey;
@@ -434,9 +515,9 @@ export async function listImports(): Promise<Doc<StatementImport>[]> {
 }
 
 /** Days covered by each platform's imported statements (an order is only "missing" inside a covered period). */
-async function coverage(): Promise<Record<string, Array<[string, string]>>> {
+function coverage(imports: Doc<StatementImport>[]): Record<string, Array<[string, string]>> {
   const out: Record<string, Array<[string, string]>> = {};
-  for (const d of await listImports()) {
+  for (const d of imports) {
     const i = d.data;
     if (i.periodFrom && i.periodTo) (out[i.channel] ??= []).push([i.periodFrom, i.periodTo]);
   }
@@ -618,7 +699,7 @@ export async function reconcile(q: { from: string; to: string; channels?: Channe
   const repo = getRepo();
   const now = q.now ?? Date.now();
   const fromMs = Date.parse(q.from); const toMs = Date.parse(q.to);
-  const [fees, orders, wide, lineDocs, cover, stores, caseDocs] = await Promise.all([
+  const [fees, orders, wide, lineDocs, imports, stores, caseDocs] = await Promise.all([
     getFees(),
     repo.listOrders({ since: q.from, until: q.to, limit: 50_000, locationCodes: q.locationCodes, excludeCloverOperatorTests: true }),
     repo.listOrders({ since: new Date(fromMs - 60 * DAY).toISOString(), until: new Date(toMs + 30 * DAY).toISOString(), limit: WIDE_ORDER_LIMIT, excludeCloverOperatorTests: true }),
@@ -627,10 +708,12 @@ export async function reconcile(q: { from: string; to: string; channels?: Channe
       // Before the sentinel was recognized, the sort key used the undated order's year 0000.
       repo.listDocs<PayoutLine>(COL.lines, { until: '0001-01-01T00:00:00.000Z' }),
     ]).then(([recent, historic]) => [...recent, ...historic].map(normalizeArchivedLine)),
-    coverage(),
+    listImports(),
     repo.listStores(),
     repo.listDocs<ReconCase>(COL.cases, {}),
   ]);
+  const cover = coverage(imports);
+  const uberSources = new Map(imports.filter(i => i.data.channel === 'uber_eats').map(i => [i.id, i.data.fileName]));
   const caseStatus = new Map(caseDocs.map((d) => [d.id, d.data.status]));
   const inScope = (ch: ChannelKey) => !q.channels?.length || q.channels.includes(ch);
   const lines = lineDocs.map((d) => d.data).filter((l) => inScope(l.channel));
@@ -691,7 +774,30 @@ export async function reconcile(q: { from: string; to: string; channels?: Channe
       alternateRef: primary && alternate && primary !== alternate ? l.orderRef2 : null, storeRef: refKey(l.storeRef) ? l.storeRef : null,
       ...(l.uberStoreUuid && { storeUuid: l.uberStoreUuid }),
       kind: l.kind, description: l.description, orderDate: l.orderDate, payoutDate: l.payoutDate, net: l.net };
-    if (view.ref && (l.kind === 'order' || l.kind === 'refund' || l.kind === 'adjustment' || l.kind === 'error_charge')) unmatched.push(view);
+    if (view.ref && (l.kind === 'order' || l.kind === 'refund' || l.kind === 'adjustment' || l.kind === 'error_charge')) {
+      if (l.uberDescriptionImportId && !uberSources.has(l.uberDescriptionImportId)) view.description = '';
+      if (l.uberReportObservations?.length) {
+        // Historical deduplication may enrich a storeless payout with a later store. Show an observation only
+        // under the storefront that its own source identified, even if its economic line gained a stronger match.
+        const memberships = new Set(lineImportIds(l));
+        const active = l.uberReportObservations.flatMap(o => {
+          const fileName = uberSources.get(o.importId);
+          const sameStore = o.sourceStoreUuid ? o.sourceStoreUuid === l.uberStoreUuid
+            : !l.uberStoreUuid && statementStoreRef(o.sourceStoreRef) === statementStoreRef(l.storeRef);
+          return fileName !== undefined && memberships.has(o.importId) && sameStore ? [{ ...o, fileName }] : [];
+        });
+        const observations = active.filter(o => o.orderStatus || o.orderAcceptTime).map(({ importId, row, fileName, orderStatus, orderAcceptTime }) => (
+          { importId, row, fileName, orderStatus, orderAcceptTime }
+        ));
+        if (observations.length) view.uberReportObservations = observations;
+        // The legacy description includes the first import's status. That status can outlive its source.
+        const notes = active.filter(o => o.paymentDescription);
+        const distinct = new Set(notes.map(o => o.paymentDescription));
+        view.description = distinct.size <= 1 ? notes[0]?.paymentDescription || ''
+          : notes.map(o => `${o.fileName} [${o.row}] — ${o.paymentDescription}`).join(' · ');
+      }
+      unmatched.push(view);
+    }
     else other.push(view);
   }
 

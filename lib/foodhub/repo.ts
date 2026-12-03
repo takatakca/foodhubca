@@ -102,6 +102,8 @@ export interface FoodHubRepo {
   hasUnboundUberNotice(orderId: string): Promise<boolean>;
   /** Insert atomically and return whether this caller created the document. */
   insertDocIfNew<T>(collection: string, doc: Doc<T>): Promise<boolean>;
+  /** Insert missing documents in batches and return the IDs created by this call. */
+  insertMissingDocs<T>(collection: string, docs: Doc<T>[]): Promise<Set<string>>;
   /** Read a document and its opaque revision for a subsequent conditional write. */
   getDocSnapshot<T>(collection: string, id: string): Promise<DocSnapshot<T> | null>;
   /** Replaces an existing document only if the revision still matches. A false result requires a fresh read. */
@@ -415,6 +417,11 @@ const memoryRepo: FoodHubRepo = {
     col.set(doc.id, JSON.parse(JSON.stringify(doc)));
     st.docs.set(collection, col);
     return true;
+  },
+  async insertMissingDocs(collection, docs) {
+    const inserted = new Set<string>();
+    for (const doc of docs) if (await this.insertDocIfNew(collection, doc)) inserted.add(doc.id);
+    return inserted;
   },
   async getDocSnapshot<T>(collection: string, id: string) {
     const doc = memState().docs?.get(collection)?.get(id) as Doc<T> | undefined;
@@ -863,6 +870,15 @@ function supabaseRepo(): FoodHubRepo {
       if (res.error?.code === '23505') return false;
       must(res);
       return true;
+    },
+    async insertMissingDocs(collection, docs) {
+      const inserted = new Set<string>();
+      for (let i = 0; i < docs.length; i += 500) {
+        const rows = docs.slice(i, i + 500).map(d => ({ collection, id: d.id, key: d.key ?? null, at: d.at ?? null, data: d.data, updated_at: nowIso() }));
+        const saved = must(await db.from('fh_docs').upsert(rows, { onConflict: 'collection,id', ignoreDuplicates: true }).select('id'));
+        for (const row of saved ?? []) inserted.add(row.id);
+      }
+      return inserted;
     },
     async getDocSnapshot<T>(collection: string, id: string) {
       const row = must(await db.from('fh_docs').select('id,key,at,data,xmin,updated_at')

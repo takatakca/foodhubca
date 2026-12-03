@@ -1,3 +1,13 @@
+## 2026-12-03 — Heure d’acceptation et statut des relevés Uber (#304)
+
+Une ligne financière Uber sans commande rapprochée affiche les valeurs de **chaque relevé source** avec le nom du fichier et son numéro de ligne de données. Le lecteur conserve le texte de la cellule, par exemple une heure sans date ni fuseau. Une heure et un statut présents dans des fichiers différents restent deux observations distinctes. Le rapprochement conserve les véritables notes de paiement et retire les observations du relevé supprimé. Les rapprochements monétaires gardent leurs identifiants, périodes et montants.
+
+Les anciens imports conservaient parfois un statut dans leur description et n’archivaient aucune heure structurée. Réimporter le fichier d’origine pour retrouver la paire de cellules. Une vitrine connue uniquement grâce à un autre relevé ne reçoit pas les observations de la ligne sans vitrine identifiée. Les mouvements à montant nul que l’import financier ignore, y compris une commande marquée non exécutée, restent exclus du tableau financier. La comparaison avec la caisse ou la tablette demande le reçu correspondant.
+
+Le format natif anglais utilise les colonnes **Order Status** et **Order Accept Time**. Un export canadien français dont le mappage financier Uber a déjà été confirmé peut fournir « Statut de la commande » et « Heure d’acceptation de la commande ». La reconnaissance financière automatique et les droits d’accès demeurent ceux du rapprochement existant. [Glossaire du rapport Uber au Canada](https://help.uber.com/fr-CA/merchants-and-restaurants/article/examen-du-rapport-sur-les-informations-de-paiement?nodeId=081e858d-6b68-411b-bfbb-b5e86d2f8cff)
+
+Les essais locaux utilisent des relevés fictifs. Avant un retour à l’ancienne version, suspendre aussi les imports concurrents et les suppressions, y compris les livraisons de rapports par webhook. L’ancienne version ne préserve pas les observations ni leurs liens lors des chevauchements. Conserver les rapports originaux pour pouvoir les réimporter sur une version compatible. La comparaison physique et l’enquête marchande restent suivies dans #46.
+
 ## 3 décembre 2026 — Rejeu d’une commande terminée sur Uber et lecture du relevé en caisse
 
 En simulation sur le serveur publié, une commande terminée sur la tablette fournisseur pendant une réaffectation a déclenché une création et une demande d’impression dans Clover après restauration de la cuisine. Le banc de redémarrage vérifie que le rejeu consulte le détail Uber et clôt le reçu lorsque l’état distant est déjà `FINISHED`. Il mesure les créations, demandes d’impression et acceptations auprès des fournisseurs simulés.

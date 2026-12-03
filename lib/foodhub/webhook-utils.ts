@@ -3,8 +3,9 @@ import { after, NextResponse } from 'next/server';
 import { logActivity } from './activity';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { getRepo } from './repo';
+import { isDirectSkip } from './skip-order-receipt';
 import { uberCourierState } from './courier';
-import { isSkipNotice, receiveDoorDashOrder, receiveWebhook, refuseInboxEntry, runInboxEntry, type InboxKind } from './inbox';
+import { isSkipNotice, receiveDoorDashOrder, receiveSkipOrder, receiveWebhook, refuseInboxEntry, runInboxEntry, type InboxKind } from './inbox';
 import type { ActivityKind, ChannelKey, CourierStatus, NormalizedOrder } from './types';
 
 /** What to keep when deferred webhook work fails: the platform already got its 2xx and will not retry. */
@@ -82,7 +83,17 @@ export async function saveThenProcess(input: { channel: ChannelKey; kind: InboxK
 }
 
 /** A parsed order (Skip, TGTG, relay, DoorDash): saved first, processed after the answer. False = answer 503. */
-export function queueOrder(order: NormalizedOrder): Promise<boolean> {
+export async function queueOrder(order: NormalizedOrder): Promise<boolean> {
+  if (isDirectSkip(order)) {
+    try {
+      const { entry, start } = await receiveSkipOrder(order);
+      if (start) after(async () => { await runInboxEntry(entry.id, { kind: entry.kind }); });
+      return true;
+    } catch (error) {
+      console.error('[foodhub] could not retain the first Skip order receipt:', error);
+      return false;
+    }
+  }
   return saveThenProcess({ channel: order.channel, kind: 'order', body: order, reference: order.externalOrderId });
 }
 

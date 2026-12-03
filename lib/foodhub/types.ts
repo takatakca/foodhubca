@@ -12,8 +12,19 @@ export type Marketplace = 'uber_eats' | 'doordash' | 'skip' | 'tgtg' | 'other';
 /** 'dispatched' = handed to the courier; 'failed' = handed back to the platform (Skip tablet). */
 export type OrderStatus = 'new' | 'accepted' | 'ready' | 'dispatched' | 'completed' | 'cancelled' | 'failed';
 
+/** Food Hub destination for the posLocationId supplied with the first direct Skip order. */
+export interface SkipOrderRoute {
+  storeId: string;
+  channelStoreId: string;
+  locationCode: string;
+  brandName: string;
+  merchantId: string | null;
+}
+
 /** When each step happened (Atlas "order status transitions"). ISO timestamps. */
 export interface OrderTimeline {
+  /** Resolved before acknowledging an ordinary, direct JET order. Null records an unmapped restaurant. */
+  skipOrderRoute?: SkipOrderRoute | null;
   /** Results of direct JET fallback requests and notices. Neither observes a physical tablet. */
   skipHandoffRequest?: 'acknowledged' | 'unconfirmed';
   skipBackupReported?: boolean;

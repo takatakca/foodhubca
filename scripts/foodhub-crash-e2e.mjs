@@ -19,7 +19,7 @@
 //      the same enrolled tablet can recover its receipt once the server is back, with one recorded claim.
 // FOODHUB_E2E_INBOX_STUCK_MS (same guard) makes "interrupted" mean 3 s instead of 2 minutes so the check is quick.
 import { spawn, spawnSync } from 'node:child_process';
-import { APP, APP_PORT, MOCK_PORT, appEnv, call, log, mock, skipWebhook, sleep, uberWebhook, waitFor } from './e2e/platform-mock.mjs';
+import { APP, APP_PORT, MOCK_PORT, appEnv, call, log, mock, skipOrder, skipWebhook, sleep, uberWebhook, waitFor } from './e2e/platform-mock.mjs';
 import { startRestProxy } from './e2e/postgrest.mjs';
 
 const REST = String(process.env.FOODHUB_CRASH_POSTGREST_URL || '').replace(/\/+$/, '');
@@ -77,6 +77,10 @@ const uberFetches = (mark, id) => since(mark, 'GET', new RegExp(`/uber/v2/eats/o
 let appLog = '';
 let app = null;
 const baseEnv = appEnv();
+const secondSkipRegister = 'TESTREGISTERB';
+baseEnv.CLOVER_MERCHANT_TOKENS = JSON.stringify({
+  ...JSON.parse(baseEnv.CLOVER_MERCHANT_TOKENS), [secondSkipRegister]: baseEnv.CLOVER_ACCESS_TOKEN,
+});
 for (const k of ['FOODHUB_FORCE_MEMORY', 'SUPABASE_URL', 'FOODHUB_E2E_PROCESS_DELAY_MS', 'FOODHUB_E2E_INBOX_STUCK_MS']) delete baseEnv[k];
 Object.assign(baseEnv, {
   // The test-only hooks act only with FOODHUB_E2E=1 and a run-time NODE_ENV other than production (e2e-hooks.ts).
@@ -140,6 +144,26 @@ try {
   check('DoorDash receives 202 with its original kitchen saved before the listing is reassigned',
     firstDelivery.status === 202 && beforeMove.length === 1 && beforeMove[0].data.doorDashRoute?.target?.locationCode === 'NDG_MAIN'
     && !!originalStore?.id && originalStore.id === movedStore?.id && movedStore.locationCode === 'HOCHELAGA');
+
+  // The first Skip receipt belongs to A even when the listing moves before the worker finishes.
+  const routedId = `skip-first-${RUN}`;
+  const routedListing = `skip-location-${RUN}`;
+  const routedBody = skipOrder(routedId, routedListing, `transmission-${RUN}`);
+  const mapSkip = (locationCode) => call('POST', '/api/foodhub/stores', {
+    body: { channel: 'skip', channelStoreId: routedListing, brandName: 'Po Poulet', locationCode,
+      cloverMerchantId: locationCode === 'NDG_MAIN' ? baseEnv.CLOVER_MERCHANT_ID : secondSkipRegister },
+  });
+  const skipReceipts = () => rest(`fh_docs?collection=eq.skip_order_inbox&data->>reference=eq.${q(routedId)}&select=id,data`);
+  const jetSuccess = () => log.filter((event) => event.method === 'POST' && event.path === `/skip/order/${routedId}/sent-to-pos-success`);
+  const originalSkip = (await mapSkip('NDG_MAIN')).json?.store;
+  const acceptedSkip = await skipWebhook('orders', routedBody);
+  const [firstSkip] = await skipReceipts();
+  const movedSkip = (await mapSkip('HOCHELAGA')).json?.store;
+  check('the ordinary signed JET order is acknowledged with its original kitchen durable in Postgres',
+    acceptedSkip.status === 202 && !!originalSkip?.id && originalSkip.id === movedSkip?.id
+    && movedSkip.locationCode === 'HOCHELAGA' && movedSkip.cloverMerchantId === secondSkipRegister && firstSkip?.data.kind === 'skip_order'
+    && firstSkip.data.skipRoute?.locationCode === 'NDG_MAIN' && firstSkip.data.skipRoute.merchantId === baseEnv.CLOVER_MERCHANT_ID
+    && (await orderRows(routedId, 'skip')).length === 0);
 
   console.log('\n1. Server killed between the 200 and the end of processing → the order is replayed exactly once');
   const mid = `uber-crash-mid-${RUN}`;
@@ -213,6 +237,35 @@ try {
     repeatedDelivery.status === 202 && !!heldDoorDash && afterRepeat.length === 1 && afterRepeat[0].id === heldDoorDash.id
     && afterRepeat[0].data.status === 'failed' && afterRepeat[0].data.attempts === heldDoorDash.data.attempts
     && ddOrders.length === 0 && !log.some((entry) => entry.method === 'PATCH' && entry.path === `/dd/api/v1/orders/${ddId}`));
+  const heldSkip = await waitFor(async () => {
+    const [receipt] = await skipReceipts();
+    return receipt?.data.status === 'failed' && receipt.data.nextAt === null ? receipt : null;
+  }, 30_000);
+  const writesBeforeSkipReplay = cloverOrders(mark1).length;
+  const retriedSkip = await skipWebhook('orders', routedBody);
+  const afterMove = await skipReceipts();
+  check('after the restart Skip redelivery holds one receipt for A and creates no order or POS confirmation for B',
+    !!heldSkip && heldSkip.id === firstSkip?.id && retriedSkip.status === 202 && afterMove.length === 1
+    && afterMove[0].data.status === 'failed' && afterMove[0].data.attempts === heldSkip.data.attempts
+    && (await orderRows(routedId, 'skip')).length === 0 && jetSuccess().length === 0
+    && writesBeforeSkipReplay === 1 && cloverOrders(mark1).length === writesBeforeSkipReplay
+    && !cloverOrders(0).some((event) => event.path.includes(`/merchants/${secondSkipRegister}/`)));
+  if (!heldSkip) throw new Error('Missing held Skip receipt after reassignment');
+  await mapSkip('NDG_MAIN');
+  const replayMark = log.length;
+  const replaySkip = () => call('POST', '/api/foodhub/inbox', { body: { id: heldSkip.id } });
+  const replayResult = await replaySkip();
+  const finalDelivery = await skipWebhook('orders', routedBody);
+  const [finalSkipReceipt] = await skipReceipts();
+  const routedRows = await orderRows(routedId, 'skip');
+  check('restoring the original kitchen and explicitly replaying the held Skip receipt sends exactly one order to its POS',
+    replayResult.json?.entry?.status === 'done' && finalDelivery.status === 202 && finalSkipReceipt?.id === heldSkip.id
+    && finalSkipReceipt.data.status === 'done' && routedRows.length === 1 && routedRows[0].location_code === 'NDG_MAIN'
+    && routedRows[0].status === 'accepted' && routedRows[0].timeline?.skipOrderRoute?.storeId === originalSkip.id
+    && routedRows[0].timeline.skipOrderRoute.locationCode === 'NDG_MAIN'
+    && routedRows[0].timeline.posMerchantId === baseEnv.CLOVER_MERCHANT_ID
+    && cloverOrders(replayMark).length === 1 && prints(replayMark).length === 1
+    && prints(replayMark)[0].body?.orderRef?.id === routedRows[0].pos_order_id && jetSuccess().length === 1);
   const events1 = rows1[0] ? await orderEvents(rows1[0].id) : [];
   check('no duplicate: no "duplicate_delivery" event, no unique-key error in the logs', !events1.some((e) => e.type === 'duplicate_delivery') && !/duplicate key|23505/i.test(appLog), JSON.stringify(events1.map((e) => e.type)));
   await hardKill(app); app = null;

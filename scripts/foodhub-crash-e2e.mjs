@@ -149,14 +149,21 @@ try {
   const movedUberId = `uber-stl-crash-route-${RUN}`;
   const uberStoreId = 'uber-store-stl';
   const uberEventId = `evt-${movedUberId}`;
-  const mapUber = (locationCode, cloverMerchantId) => call('POST', '/api/foodhub/stores', {
-    body: { channel: 'uber_eats', channelStoreId: uberStoreId, brandName: 'Fixture kitchen', locationCode, cloverMerchantId },
-  });
+  const mapUber = async (locationCode, cloverMerchantId) => {
+    const result = await call('POST', '/api/foodhub/stores', {
+      body: { channel: 'uber_eats', channelStoreId: uberStoreId, brandName: listing.brandName, locationCode, cloverMerchantId },
+    });
+    const mapped = result.json?.store;
+    if (!mapped?.id || mapped.locationCode !== locationCode || mapped.cloverMerchantId !== cloverMerchantId) {
+      throw new Error(`Uber fixture mapping failed for ${locationCode} (HTTP ${result.status}): ${result.json?.error ?? 'unexpected destination'}`);
+    }
+    return mapped;
+  };
   const uberDestinations = () => rest(`fh_docs?collection=eq.uber_order_destinations&id=eq.${q(movedUberId)}&select=id,data`);
-  const originalUber = (await mapUber('NDG_MAIN', baseEnv.CLOVER_MERCHANT_ID)).json?.store;
+  const originalUber = await mapUber('NDG_MAIN', baseEnv.CLOVER_MERCHANT_ID);
   const firstUber = await uberWebhook(movedUberId, uberStoreId);
   const [destination] = await uberDestinations();
-  const movedUber = (await mapUber('HOCHELAGA', secondRegister)).json?.store;
+  const movedUber = await mapUber('HOCHELAGA', secondRegister);
   check('Uber gets 200 after its original kitchen and register are durable, before any kitchen order exists',
     firstUber.status === 200 && !!originalUber?.id && movedUber?.id === originalUber.id
     && movedUber.locationCode === 'HOCHELAGA' && destination?.data.channelStoreId === uberStoreId

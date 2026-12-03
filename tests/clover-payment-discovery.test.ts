@@ -174,6 +174,34 @@ describe('Clover native orders paid after the creation scan', () => {
     expect(await getRepo().getKv(paymentKey)).toBe(now + 2 * minute);
   });
 
+  it('shares the very first lower bound when two workers discover an unreadable edge payment', async () => {
+    const edge = makePayment('edge-payment');
+    edge.modifiedTime = now - 86400000 + 1000;
+    edge.order.id = 'unreadable';
+    payments.push(edge);
+    const repo = getRepo();
+    const getKv = repo.getKv.bind(repo);
+    const windowKey = paymentKey + ':window';
+    let observed = 0;
+    let unblock!: () => void;
+    const bothMissing = new Promise<void>(resolve => { unblock = resolve; });
+    const spy = vi.spyOn(repo, 'getKv').mockImplementation(async <T>(key: string) => {
+      const value = await getKv<T>(key);
+      if (key === windowKey && !value && observed < 2) {
+        observed++;
+        if (observed === 2) unblock();
+        await bothMissing;
+      }
+      return value;
+    });
+    try {
+      const runs = await Promise.all([read(now), read(now + minute)]);
+      expect(runs.every(r => r.error)).toBe(true);
+      expect(await getKv(paymentKey)).toBeNull();
+      expect(await getKv(windowKey)).toMatchObject({ since: now - 86400000 });
+    } finally { spy.mockRestore(); }
+  });
+
   it('imports a single receipt when two payment readers overlap', async () => {
     await read(now);
     pay();

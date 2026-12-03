@@ -19,7 +19,16 @@ export async function scanCloverNativeWindow(scan: Scan): Promise<void> {
   const repo = getRepo();
   const cursor = await repo.getKv<number>(scan.key);
   const progressKey = scan.key + ':window';
-  const pending = await repo.getKv<Progress>(progressKey);
+  let pending = await repo.getKv<Progress>(progressKey);
+  if (cursor === null && !pending && scan.start < scan.end) {
+    // Two first runs may begin seconds apart. The later worker must also cover the first one's lower bound.
+    const initial = { since: scan.start, until: Math.min(scan.end, scan.start + DAY), offset: 0 };
+    if (await repo.claimKv(progressKey, initial)) pending = initial;
+    else {
+      pending = await repo.getKv<Progress>(progressKey);
+      if (!pending) throw new Error('Could not read the initial Clover scan window');
+    }
+  }
   const since = cursor ?? pending?.since ?? scan.start;
   if (!Number.isSafeInteger(since) || since < 0) throw new Error('Invalid Clover scan cursor');
   if (since >= scan.end) return;

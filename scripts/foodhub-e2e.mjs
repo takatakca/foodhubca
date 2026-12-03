@@ -1593,6 +1593,45 @@ try {
 
   await runMevScenarios({ call, check, waitFor, sleep, findOrder, uberWebhook, skipWebhook, skipOrder, mevMock, secret: MEV_SECRET, localDay, appLog: () => appLog });
 
+  // Two sources can describe the same paid movement differently. Keep each local time with its own provider status.
+  const proofWorkflow = 'ba19eb32-5808-42bc-8d31-36d54a659112';
+  const evidenceCsv = (status, accepted) => [
+    'Store ID,Order ID,Workflow ID,Order Date,Order Accept Time,Order Status,Total payout,Payout Date,Payout reference ID',
+    `uber-store-uuid-1,ABC21,${proofWorkflow},${today},${accepted},${status},12.34,${today},E2E-PROOF`,
+  ].join('\n');
+  const originalReport = mockState.uberReportCsv;
+  mockState.uberReportCsv = evidenceCsv('Completed', '17:42:31');
+  const reportReceipt = await uberSigned(JSON.stringify({
+    event_type: 'eats.report.success', event_id: 'evt-evidence-report', workflow_id: 'wf-evidence-report',
+    report_type: 'PAYMENT_DETAILS_REPORT', report_metadata: { sections: [{ download_url: `${MOCK}/reports/uber-payment.csv` }] },
+  }));
+  const proofLines = async () => {
+    const result = await call('GET', `/api/foodhub/recon?from=${today}&to=${today}&channels=uber_eats`);
+    return (result.json?.unmatched || []).filter((line) => line.ref === proofWorkflow);
+  };
+  const firstLine = await waitFor(async () => (await proofLines())[0]);
+  mockState.uberReportCsv = originalReport;
+  const providerObservation = firstLine?.uberReportObservations?.[0];
+  check('the signed Uber report preserves its local acceptance time and status on an unmatched payment',
+    reportReceipt.status === 200 && firstLine?.net === 12.34 && providerObservation?.orderStatus === 'Completed'
+    && providerObservation.orderAcceptTime === '17:42:31' && !!providerObservation.importId && !(await findOrder(proofWorkflow)));
+  const reviewUpload = await call('POST', '/api/foodhub/recon/imports', {
+    body: { fileName: 'uber-payment-review.csv', contentBase64: b64(evidenceCsv('Unfulfilled', '17:49:08')) },
+  });
+  const uploadedId = reviewUpload.json?.import?.id;
+  const reviewed = await proofLines();
+  const observations = reviewed[0]?.uberReportObservations || [];
+  check('a second report retains its own status and time while the one payment keeps its amount',
+    !!uploadedId && reviewUpload.json?.import?.newLines === 0 && reviewed.length === 1 && reviewed[0].net === 12.34
+    && observations.length === 2 && observations.some((o) => o.importId === uploadedId && o.orderStatus === 'Unfulfilled' && o.orderAcceptTime === '17:49:08')
+    && observations.some((o) => o.importId === providerObservation?.importId && o.orderStatus === 'Completed' && o.orderAcceptTime === '17:42:31'));
+  if (uploadedId) await call('DELETE', `/api/foodhub/recon/imports?id=${uploadedId}`);
+  const afterRemoval = await proofLines();
+  check('removing the manual report leaves only the observations from the signed Uber report',
+    afterRemoval.length === 1 && afterRemoval[0].uberReportObservations?.length === 1
+    && afterRemoval[0].uberReportObservations[0].importId === providerObservation?.importId && afterRemoval[0].net === 12.34);
+  if (providerObservation?.importId) await call('DELETE', `/api/foodhub/recon/imports?id=${providerObservation.importId}`);
+
   await sleep(300);
   // A webhook "kept in the inbox" (section 41: Uber refusing the order fetch on purpose) is handled, not a crash.
   const crashes = appLog.split('\n').filter((l) => /\[foodhub\] .* failed|Unhandled|TypeError|ReferenceError/.test(l) && !/kept in the inbox/.test(l));

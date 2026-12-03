@@ -19,7 +19,7 @@
 //      the same enrolled tablet can recover its receipt once the server is back, with one recorded claim.
 // FOODHUB_E2E_INBOX_STUCK_MS (same guard) makes "interrupted" mean 3 s instead of 2 minutes so the check is quick.
 import { spawn, spawnSync } from 'node:child_process';
-import { APP, APP_PORT, MOCK_PORT, appEnv, call, log, mock, skipOrder, skipWebhook, sleep, uberWebhook, waitFor } from './e2e/platform-mock.mjs';
+import { APP, APP_PORT, MOCK_PORT, appEnv, call, log, mock, skipOrder, skipWebhook, sleep, uberOrderStates, uberWebhook, waitFor } from './e2e/platform-mock.mjs';
 import { startRestProxy } from './e2e/postgrest.mjs';
 
 const REST = String(process.env.FOODHUB_CRASH_POSTGREST_URL || '').replace(/\/+$/, '');
@@ -162,6 +162,9 @@ try {
   const uberDestinations = () => rest(`fh_docs?collection=eq.uber_order_destinations&id=eq.${q(movedUberId)}&select=id,data`);
   const originalUber = await mapUber('NDG_MAIN', baseEnv.CLOVER_MERCHANT_ID);
   const firstUber = await uberWebhook(movedUberId, uberStoreId);
+  const finishedUberId = `uber-finished-crash-${RUN}`;
+  const finishedEventId = `evt-${finishedUberId}`;
+  const finishedDelivery = await uberWebhook(finishedUberId, uberStoreId);
   const [destination] = await uberDestinations();
   const movedUber = await mapUber('HOCHELAGA', secondRegister);
   check('Uber gets 200 after its original kitchen and register are durable, before any kitchen order exists',
@@ -333,6 +336,15 @@ try {
     redeliveredNewEvent.status === 200 && heldNewEvent?.uberOrderRoute?.target?.storeId === originalUber.id
     && heldNewEvent.uberOrderRoute.target.merchantId === baseEnv.CLOVER_MERCHANT_ID);
   if (!heldUber || !heldNewEvent) throw new Error('Missing held Uber receipt after reassignment');
+  const heldFinished = await waitFor(async () => {
+    const event = await inboxEntry(finishedEventId);
+    return event?.status === 'failed' && event.nextAt === null ? event : null;
+  }, 30_000);
+  check('the second Uber order is held at its first kitchen when the store moves',
+    finishedDelivery.status === 200 && heldFinished?.uberOrderRoute?.target?.storeId === originalUber.id
+    && (await orderRows(finishedUberId)).length === 0);
+  // Staff finished this order on the provider tablet while Food Hub held it for review.
+  uberOrderStates.set(finishedUberId, 'FINISHED');
   await mapUber('NDG_MAIN', baseEnv.CLOVER_MERCHANT_ID);
   const uberReplayMark = log.length;
   const replayUber = (id) => call('POST', '/api/foodhub/inbox', { body: { id } });
@@ -345,6 +357,16 @@ try {
     && movedUberRows[0].timeline?.posMerchantId === baseEnv.CLOVER_MERCHANT_ID && cloverOrders(uberReplayMark).length === 1
     && prints(uberReplayMark).length === 1 && prints(uberReplayMark)[0].body?.orderRef?.id === movedUberRows[0].pos_order_id
     && uberAccepts(0, movedUberId).length === 1);
+  const beforeFinished = log.length;
+  const finishedReplay = await replayUber(finishedEventId);
+  await uberWebhook(finishedUberId, uberStoreId);
+  const finishedReceipt = await inboxEntry(finishedEventId);
+  const finishedRows = await orderRows(finishedUberId);
+  check('replay checks the finished Uber order and records the outcome without sending it to a kitchen again',
+    finishedReplay.status === 200 && finishedReceipt?.status === 'done' && /finished|completed/i.test(finishedReceipt.result)
+    && uberFetches(beforeFinished, finishedUberId).length === 1 && uberAccepts(0, finishedUberId).length === 0
+    && cloverOrders(beforeFinished).length === 0 && prints(beforeFinished).length === 0
+    && finishedRows.every((row) => row.status === 'completed' && !row.pos_order_id));
   const events1 = rows1[0] ? await orderEvents(rows1[0].id) : [];
   check('no duplicate: no "duplicate_delivery" event, no unique-key error in the logs', !events1.some((e) => e.type === 'duplicate_delivery') && !/duplicate key|23505/i.test(appLog), JSON.stringify(events1.map((e) => e.type)));
   await hardKill(app); app = null;

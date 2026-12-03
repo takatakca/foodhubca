@@ -40,6 +40,7 @@ export const uberStatus = new Map();   // store id → { status, offlineReason }
 export const ddDetails = new Map();    // msid → store_details body
 export const knownUberStores = new Set(['uber-store-uuid-1', 'uber-store-stl']);
 export const uberPosData = new Map();  // store id → this app's pos_data (after POST /pos_data)
+export const uberOrderStates = new Map(); // order id → current_state returned by the order-details API
 export const uberCreated = new Map();  // store id → orders waiting for an accept (GET created-orders)
 export const cloverPayments = [
   { id: 'p1', amount: 2500, tipAmount: 300, taxAmount: 326, result: 'SUCCESS', order: { id: 'INSTORE-1' } },
@@ -104,6 +105,7 @@ function uberStoreForOrder(orderId) {
 }
 
 const UBER_ORDER = (id, storeId, readyInMin = 15) => ({
+  ...(uberOrderStates.has(id) && { current_state: uberOrderStates.get(id) }),
   id, display_id: id.toUpperCase().slice(-5), store: { id: storeId, name: 'Po Poulet' }, eater: { first_name: 'Marie' },
   cart: {
     items: [{ id: 'clv-item-1', external_data: 'clv-item-1', title: 'Poulet Grillé', quantity: 2,

@@ -1,3 +1,11 @@
+## 3 décembre 2026 — Rejeu d’une commande terminée sur Uber et lecture du relevé en caisse
+
+En simulation sur le serveur publié, une commande terminée sur la tablette fournisseur pendant une réaffectation a déclenché une création et une demande d’impression dans Clover après restauration de la cuisine. Le banc de redémarrage vérifie que le rejeu consulte le détail Uber et clôt le reçu lorsque l’état distant est déjà `FINISHED`. Il mesure les créations, demandes d’impression et acceptations auprès des fournisseurs simulés.
+
+La recette financière soumet un rapport de paiement par la notification Uber signée, puis importe manuellement une seconde version du même mouvement. Elle vérifie l’heure et le statut présents dans chaque source, le montant compté une fois et le retrait d’une source. Pour retrouver la vente du 2 décembre, il faut la ligne du rapport marchand original et la trace horaire de la caisse ou de la tablette. Une observation de paiement seule ne démontre pas la réception en cuisine.
+
+— signé Codex @ cloud · 2026-12-03
+
 ## 2026-12-03 — Destination d’une commande Uber à la réception (#46)
 
 Sur la base publiée `9fa90dbd`, deux simulations de réaffectation ont produit un ticket et une impression sur la deuxième caisse. La première changeait la cuisine après le HTTP 200. La seconde la changeait pendant la lecture du détail Uber. Le contrôle avec la cuisine stable envoyait un seul ticket à la première caisse.

@@ -49,6 +49,20 @@ describe.each(backends)('reconciliation document concurrency (%s)', (mode) => {
     expect((await snapshot()).doc.data.notes).toEqual([results.indexOf(true)]);
   });
 
+  it('a stale removal cannot erase a payout row claimed by another statement', async () => {
+    const movement = { id, key: 'payout', data: { sources: ['first'] } };
+    const claims = await Promise.all([repo.insertMissingDocs(collection, [movement]), repo.insertMissingDocs(collection, [movement])]);
+    expect(claims.filter(result => result.has(id))).toHaveLength(1);
+    const previous = await snapshot();
+    const retained = { ...previous.doc, data: { sources: ['second'] } };
+    expect(await repo.replaceDocIfVersion(collection, retained, previous.version)).toBe(true);
+    expect(await repo.deleteDocIfVersion(collection, id, previous.version)).toBe(false);
+    const current = await snapshot();
+    expect(current.doc.data.sources).toEqual(['second']);
+    expect(await repo.deleteDocIfVersion(collection, id, current.version)).toBe(true);
+    expect(await snapshot()).toBeNull();
+  });
+
   it('preserves operator notes and status through a stale automatic close, even with identical timestamps', async () => {
     vi.spyOn(Date.prototype, 'toISOString').mockReturnValue('2026-08-01T12:00:00.000Z');
     await repo.putDocs(collection, [openCase()]);

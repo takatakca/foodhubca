@@ -69,7 +69,10 @@ export default async function TablettePage() {
           </p>
           <p className="text-sm text-ink-3">
             Imprimantes compatibles : ESC/POS 58 ou 80 mm en Bluetooth « classique » (SPP) ou en réseau (port 9100). Les imprimantes Bluetooth LE seulement et les imprimantes USB ne sont pas prises en charge.
-            Mise à jour : si Android refuse d’installer la nouvelle version par-dessus l’ancienne, désinstallez l’ancienne d’abord (il faudra refaire les réglages).
+          </p>
+          <p className="text-sm text-ink-3">
+            <strong>Mise à jour d’une tablette enregistrée.</strong> Si Android refuse la mise à jour, gardez l’application installée pour conserver son inscription et ses réglages.
+            Sur cette tablette, relevez son nom et sa succursale dans Réglages → Tablettes. Communiquez-les au responsable pour obtenir une version compatible ou convenir d’une migration approuvée.
           </p>
         </section>
 
@@ -96,7 +99,10 @@ export default async function TablettePage() {
           </p>
           <p className="text-sm text-ink-3">
             Printers that work: ESC/POS 58 or 80 mm, Bluetooth “Classic” (SPP) or network (port 9100). Bluetooth-LE-only and USB printers are not supported.
-            Updating: if Android refuses to install the new version over the old one, uninstall the old one first (the settings must be entered again).
+          </p>
+          <p className="text-sm text-ink-3">
+            <strong>Updating an enrolled tablet.</strong> If Android refuses the update, keep the app installed to preserve its enrolment and settings.
+            On that tablet, note its name and location in Settings → Tablets. Give them to the person managing the tablets so they can provide a compatible version or arrange an approved migration.
           </p>
         </section>
       </main>

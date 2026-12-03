@@ -1,3 +1,9 @@
+## 3 décembre 2026 — Reprise du WebView de cuisine Android
+
+La branche de revue contient la version de production 9fa90dbd. Les sources Android de #302 ont gardé leur contenu pendant cette intégration. Les trois tests JVM de PageRetry couvrent les deux ordres dans lesquels Android peut annoncer la navigation et son erreur, ainsi que le changement de page. Le banc WebView compare le premier 503 sur l’ancien serveur de test et la nouvelle lecture de la page une fois le serveur rétabli.
+
+Pour vérifier l’appareil en service, relever dans sa session existante l’identité de cette tablette renvoyée par la consultation des appareils. La comparer à la cuisine attendue, puis observer un signal authentifié postérieur à l’inscription. L’inscription ou la présence d’une fenêtre seule ne permet pas de conclure que la cuisine reçoit des commandes. La distribution de l’APK et l’essai sur l’appareil marchand restent soumis à la revue du propriétaire. [Reprise précédente sur émulateur](https://github.com/takatakca/foodhubca/actions/runs/46492834890) · [Suivi marchand](https://github.com/takatakca/foodhubca/issues/46)
+
 ## 2026-11-30 — Reprendre la page de cuisine Android après une erreur HTTP temporaire
 
 La tablette utilisait déjà un rappel de dix secondes lorsque le WebView signalait une erreur de transport. Une réponse HTTP 503 à l’ouverture de la page suivait un autre rappel Android et pouvait laisser la page de cuisine sans nouveau chargement après le rétablissement du serveur. Le service natif interroge séparément la file d’impression. Le signal d’écran de la tablette reprend lorsque la page de cuisine est à nouveau chargée.
@@ -5,6 +11,34 @@ La tablette utilisait déjà un rappel de dix secondes lorsque le WebView signal
 Le client réessaie les réponses HTTP 500, 502, 503 et 504 d’une page principale demandée en GET sur l’origine HTTPS configurée. Sur WebView 113, l’essai a observé le 503 avant le rappel de démarrage du même document. Celui-ci conserve la tentative une fois. Le rappel HTTP attend que l’écran soit au premier plan. Un changement de cuisine, une navigation de remplacement ou un chargement réussi l’annule. Le rappel et le bouton de reprise partagent la même tentative. Les erreurs des ressources de la page et les réponses d’authentification gardent leurs traitements habituels. Le motif de l’interruption de la tablette en service et son retour en cuisine restent à observer sur l’appareil inscrit. [Trace de l’émulateur](https://github.com/takatakca/foodhubca/actions/runs/46491815289)
 
 — signé : Codex @ cloud · 2026-11-30
+
+## 2026-12-01 — Cuisine proposée dans la découverte et la connexion Uber (#309)
+
+La découverte et la connexion conservent la rue, le complément, la ville, la province, le code postal et le pays fournis par Uber. La marque se rapproche du catalogue actif séparément de la cuisine. Une adresse doit correspondre à une seule cuisine active pour préremplir cette cuisine et sa caisse Clover. Une adresse absente, contradictoire ou non rapprochée laisse la destination vide. Les résultats limités à un gérant suivent la même règle de périmètre que les fiches historiques ; les caisses proposées restent dans ses cuisines.
+
+La lecture d’une session recalcule les suggestions avec le catalogue actuel, en mode strict. Les sessions de l’ancienne version ont perdu des éléments d’adresse : elles restent consultables mais ne peuvent plus fournir automatiquement une cuisine ou une caisse. Une nouvelle connexion efface les sélections de la précédente, écarte ses réponses tardives et annule les confirmations encore en attente. Une session inactive ne permet pas l’activation. Dans la découverte, un ancien brouillon ou une nouvelle adresse ne restaure pas l’ancienne destination ; les autres champs du brouillon restent disponibles. La fiche d’un magasin déjà lié ouvre sa liaison existante.
+
+Quatorze régressions synthétiques ont échoué avant le correctif. Après correction : 91 tests Uber ciblés, 2 365 tests unitaires (15 ignorés) et 644 contrôles fonctionnels simulés réussis. Chromium 156.0.8078.4 a exercé le français à 390 px et l’anglais à 1 440 px : adresse complète, choix de cuisine, ancien contrat, session inactive, réponse retardée après échec de la nouvelle session et ancien brouillon. La compilation et la revue indépendante ont réussi. Les tests de fournisseur utilisent uniquement des données et services locaux ; aucune activation marchande réelle n’a été effectuée.
+
+Reprise : suivre la CI de la tête de #309 et de la composition `test/merchant-tablet-readiness-20261130`. Lors de la composition avec #312, conserver les deux protections des brouillons : `explicitDestination` et `uberAddressEvidence`. Le correctif ne change ni le schéma ni les liaisons enregistrées. Un ancien serveur rétablit ses anciennes suggestions : revoir la cuisine et la caisse avant toute opération sur un client ancien. Le 1er décembre à 22:50 UTC, le serveur public servait encore `42ab0a4` avec les sept contrôles de santé réussis ; `main` était `711b433`. La cause de cet écart dans le contrôleur Coolify natif reste à établir. La réception réelle en cuisine et sur la ligne commune demeure suivie dans #46.
+
+— signé : Codex (github-work-14ad4f) @ cloud · 2026-12-01
+
+## 2026-12-01 — Adresse et cuisine des magasins Uber connus (#309)
+
+Dans Restaurants → Branchements, une adresse reçue d’Uber doit correspondre à une seule cuisine active pour justifier un déplacement. La fiche montre la cuisine enregistrée, l’ancienne affectation du registre et le résultat de la lecture Uber. Si l’adresse reçue est inconnue ou contradictoire, la cuisine proposée reste vide. Une adresse absente laisse le registre disponible comme suggestion si cette cuisine est active. Une revue historique ouvre la liaison actuelle. Les restrictions de cuisine s’appliquent aux lectures. Le rapprochement ne modifie aucune liaison et ne demande que la portée Uber `eats.store`.
+
+Sur la branche précédente, 16 assertions de régression échouaient. Après correction, 131 tests Uber ont réussi. Chromium a exercé la fiche et les routes en mémoire en français à 390 px et en anglais à 1440 px avec trois magasins synthétiques et un serveur Uber local. Un conflit bloque la liaison individuelle et en lot jusqu’au choix de la cuisine. Une adresse concordante ouvre la destination et le formulaire exige sa caisse Clover. La page écarte une lecture retardée après l’échec d’un rafraîchissement et retrouve les données au succès suivant.
+
+Repli sans migration. Une page récente qui reçoit l’ancien format masque les suggestions et conserve la liste des liaisons. Un ancien client intégral reprend son comportement antérieur. Le propriétaire doit revérifier la cuisine et sa caisse sur une fiche à jour avant d’appliquer un déplacement. La réception en cuisine, la livraison d’appels et les comptes marchands réels restent à confirmer sur les branchements approuvés de #46.
+
+## 2026-12-01 — Découverte des magasins Uber
+
+Une liste complète peut ne contenir aucun magasin. Lorsque le format de réponse, les données de magasin ou la pagination empêchent de terminer la lecture, le tableau de correspondance invite à relancer la découverte. La connexion marchande demande une nouvelle session avant de permettre le choix des cuisines. Deux pages qui contiennent une ligne identique ne l’affichent qu’une fois.
+
+Les 47 tests ciblés couvrent entre autres une reprise de connexion après une réponse incomplète et la conservation du magasin déjà lié. Le changement porte sur la lecture de l’inventaire et son affichage. Le retour à la version précédente utilise les mêmes données et le même schéma. Après revue et publication par le propriétaire, il restera à comparer les identifiants marchands autorisés aux cuisines, puis à suivre une commande jusqu’au reçu de cuisine.
+
+— signé : Codex @ cloud · 2026-12-01
 
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 

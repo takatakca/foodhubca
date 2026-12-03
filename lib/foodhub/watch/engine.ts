@@ -522,6 +522,20 @@ export function firstAlertCallTarget(kind: IncidentKind, sharedPhone: string | n
   return to ? { to, purpose: shared ? 'alert_shared_screen' : 'alert_kitchen' } : null;
 }
 
+async function claimFirstAlertCall(key: string, now: number): Promise<boolean | null> {
+  const reservation = { at: new Date(now).toISOString(), id: crypto.randomUUID() };
+  const repo = getRepo();
+  try {
+    return await repo.claimKv(key, reservation);
+  } catch {
+    // The insert may have committed before its reply was lost. Dispatch has yet to start.
+    await repo.releaseKvIf(key, reservation).catch(() => {
+      console.warn('[Watchtower] Could not confirm cleanup of a first alert call reservation.');
+    });
+    return null;
+  }
+}
+
 async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now: number, quiet: boolean, kitchenPhones: Map<string, string> | null): Promise<boolean> {
   if (i.status !== 'open') return false;
   const rule = s.rules[i.kind] ?? { enabled: true, escalate: false };
@@ -563,7 +577,7 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
     if (target && !waitingForVoice) {
       // Keep the same reservation on a retry, including when the provider's reply is uncertain.
       const claim = screenAlert ? `watch:first-screen-call:${i.id}` : `watch:first-kitchen-call:${i.id}`;
-      const claimed = await getRepo().claimKv(claim, { at: new Date(now).toISOString() }).catch(() => null);
+      const claimed = await claimFirstAlertCall(claim, now);
       retry = claimed === null;
       if (claimed) await call(target.to, target.purpose === 'alert_shared_screen' ? 'screen hotline' : i.locationCode ?? 'kitchen', 'fr', target.purpose);
       else if (claimed === false) called.add(normalizePhone(target.to) ?? target.to);

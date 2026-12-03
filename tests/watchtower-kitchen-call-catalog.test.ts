@@ -84,6 +84,33 @@ async function expectMessages(incidentId: string, called: boolean) {
 }
 
 describe('Waiting DoorDash order when the kitchen phone catalog is unavailable', () => {
+  it('recovers one attributed call after the catalog returns and the reservation acknowledgement is lost', async () => {
+    const { incident } = await openWaitingOrder(KITCHEN_PHONE);
+    const catalogFailure = failCatalog();
+    await tick(1);
+    await expectMessages(incident.id, false);
+    catalogFailure.mockRestore();
+
+    const repo = getRepo();
+    const callKey = `watch:first-kitchen-call:${incident.id}`;
+    const claim = repo.claimKv.bind(repo);
+    const interrupted = vi.spyOn(repo, 'claimKv').mockImplementation(async (key, value) => {
+      const inserted = await claim(key, value);
+      if (key === callKey && inserted) {
+        interrupted.mockRestore();
+        throw new Error('Fixture lost the reply after committing the reservation');
+      }
+      return inserted;
+    });
+    await tick(2);
+    await expectMessages(incident.id, false);
+    expect((await getIncident(incident.id))?.kitchenFirstCallPending).toBe(true);
+    await tick(3);
+    await tick(4);
+    await expectMessages(incident.id, true);
+    expect((await getIncident(incident.id))?.kitchenFirstCallPending).toBeUndefined();
+  });
+
   it('calls the assigned kitchen during the first escalation if the second catalog read succeeds', async () => {
     const { incident } = await openWaitingOrder(KITCHEN_PHONE);
     failCatalog(1);

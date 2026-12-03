@@ -1,3 +1,20 @@
+## 3 décembre 2026 — Réservation du premier appel après reprise du catalogue
+
+La recette applique la reprise de #277 au premier appel d’un écran et à celui d’une commande en attente dans sa cuisine. Les deux catégories conservent leurs clés historiques. Si la base confirme tardivement une réservation avant l’envoi, seule la tentative qui vient d’échouer peut la libérer. Une réponse incertaine du fournisseur conserve sa réservation pour le rapprochement par le propriétaire.
+
+Avant intégration, le banc reproduisait une commande DoorDash sans appel après le retour du catalogue de cuisines et la perte de l’accusé de la base. Après intégration, le gérant reçoit un SMS pendant la panne et la cuisine une seule demande d’appel lors d’un passage suivant. Une deuxième simulation avec deux cuisines, un écran en attente et une tablette hors ligne préserve un reçu par incident vers la ligne commune. Ces appels utilisaient un fournisseur simulé. Lors d’un retour de version, rapprocher en privé les réservations historiques sans reçu avant toute nouvelle tentative. [Essais sur PostgreSQL et repli](https://github.com/takatakca/foodhubca/pull/277)
+
+— signé Codex @ cloud · 2026-12-03
+
+## 2026-12-03 — Perte de confirmation avant le premier appel (#277)
+
+Sur `5d2ff67f`, la perte de la réponse de la base juste après l’écriture de la réservation laisse cette réservation en place avant tout envoi. La branche a été réconciliée avec cette version de production. Seul le journal de travail demandait une résolution manuelle. La libération de la réservation vérifie la valeur complète et l’identifiant de la tentative avant tout envoi.
+
+Dans le scénario de régression, une commande en attente sur un écran DoorDash et une tablette hors ligne appartiennent à deux cuisines différentes. La ligne commune reçoit d’abord la demande de l’écran. Le passage suivant reprend la réservation dont la confirmation a été perdue pour la tablette. Trois passages de surveillance ont produit deux demandes au fournisseur simulé et deux reçus, chacun lié au bon incident. Les 25 contrôles ciblés couvrent également un ancien format de réservation, une réservation concurrente, une panne pendant le nettoyage et une réponse incertaine du fournisseur après envoi.
+
+Pour le repli, rapprocher le dossier, la réservation et le reçu existants avant toute reprise. Un doute après envoi ou une impossibilité de confirmer le nettoyage garde la réservation. La décision de fusion ou de publication appartient au propriétaire. La remise à la tablette physique et la réception au téléphone restent suivies dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-12-03 08:15 UTC
 ## 3 décembre · Conservation de la cuisine des billets Android (#298)
 
 La tablette conserve la cuisine de chaque annulation confirmée pendant une mise à jour et un retour de version. Elle reprend les billets ordinaires et les annulations dans leur ordre de réception. Si un ancien billet d’annulation ne porte plus de cuisine, la tablette demande une vérification manuelle et conserve son identifiant parmi les billets traités. La notification générique respecte le périmètre d’affichage de chaque cuisine.
@@ -489,6 +506,16 @@ Les 114 essais ciblés couvrent le refus au niveau de l’application une fois p
 La passerelle Docker peut lire ses deux fichiers JavaScript en tant qu’utilisateur `node` même si les fichiers sources sont en mode `0600`. L’image de base échouait avec `EACCES` dans ce cas. L’image corrigée a démarré avec les mêmes modes et a acheminé les seize routes simulées en réseau isolé. L’accès anonyme et un identifiant absent ont été refusés. L’intégration réelle des plateformes, les tablettes physiques et l’installation sur le serveur restent à vérifier dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
 
 L’agent Web a reproduit le même refus. Avec les scripts appartenant à `node`, le conteneur a démarré et a transmis un signal signé au service de test local. L’essai a installé hors ligne l’archive officielle de Playwright Core 1.56.1, dont l’empreinte SHA‑512 correspond au fichier de verrouillage. Le registre npm en ligne a été bloqué par la chaîne de certificats du bac à sable. La commande npm existante reste en place. Les 36 essais ciblés sont passés.
+
+— signé : Codex @ cloud · 2026-11-29
+
+## 2026-11-29 — Réservation du premier appel Watchtower
+
+La PR #277 intègre `711b433` après les fusions #275 et #276. La réconciliation manuelle porte sur les deux journaux et conserve leurs entrées. Attendre la vérification du SHA exact avant revue du propriétaire.
+
+Sur `cab173a`, un essai signé avec PostgreSQL isolé a enregistré la réservation, puis perdu sa réponse avant le premier appel. La version déployée a ensuite fermé l’attente sans appel ni reçu. Le correctif donne un identifiant unique à chaque réservation. Si la réponse se perd avant l’envoi, Watchtower tente de supprimer uniquement la réservation exacte de cette tentative, puis réessaie au prochain passage. Les 44 essais ciblés couvrent la reprise, la conservation des anciennes réservations ou des réservations concurrentes, l’échec du nettoyage et une réponse téléphonique incertaine après envoi. L’attribution reste liée à la cuisine de l’incident et au numéro partagé configuré.
+
+La reprise dépend de l’accès à la base pendant le nettoyage. Un arrêt du processus entre la réservation et l’envoi, ou un échec du nettoyage avec une réservation persistante, peut encore exiger une vérification manuelle. Les essais locaux utilisent des données fictives. L’origine du cas en cuisine et la réception réelle de l’appel restent à établir dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé : Codex @ cloud · 2026-11-29
 

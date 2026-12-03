@@ -1612,10 +1612,12 @@ try {
   const firstLine = await waitFor(async () => (await proofLines())[0]);
   mockState.uberReportCsv = originalReport;
   const providerObservation = firstLine?.uberReportObservations?.[0];
+  const linkedOrders = await call('GET', `/api/foodhub/orders?limit=5000&q=${proofWorkflow}`);
   check('the signed Uber report preserves its local acceptance time and status on an unmatched payment',
     reportReceipt.status === 200 && firstLine?.net === 12.34 && providerObservation?.orderStatus === 'Completed'
     && providerObservation.orderAcceptTime === '17:42:31' && providerObservation.row === 1
-    && providerObservation.fileName === 'uber-payment.csv' && !!providerObservation.importId && !(await findOrder(proofWorkflow)));
+    && providerObservation.fileName === 'uber-payment.csv' && !!providerObservation.importId
+    && linkedOrders.status === 200 && Array.isArray(linkedOrders.json?.orders) && linkedOrders.json.orders.length === 0);
   const reviewUpload = await call('POST', '/api/foodhub/recon/imports', {
     body: { fileName: 'uber-payment-review.csv', contentBase64: b64(evidenceCsv('Unfulfilled', '17:49:08')) },
   });

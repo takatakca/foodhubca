@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 // Kitchen tablets: list (with live status) and "make this screen a kitchen tablet".
 export const GET = withPerm('view', async (req, _ctx, actor) => {
   const here = await deviceFromRequest(req);
-  const rows = await listDevices();
+  const rows = await listDevices({ all: true });
   const now = Date.now();
   const devices = rows.filter((d) => !d.revoked && inScope(actor, d.locationCode)).map((d) => deviceForView(d, now));
   return ok({ devices, thisDevice: here ? here.id : null });

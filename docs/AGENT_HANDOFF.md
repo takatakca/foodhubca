@@ -1,3 +1,13 @@
+## 2026-12-03 — Dernière lecture des tablettes dans les réglages (#303)
+
+Sur la tête précédente, trois réponses HTTP 503 successives laissaient la tablette « En ligne » avec « Son actif » 5 min 30 s après son dernier signal. Dans Chromium, le correctif remplace cet état par « État non vérifié », date la dernière lecture réussie et affiche les mesures sous le dernier signal. Une ancienne réponse arrivée après un échec plus récent ne les remet plus au vert. La prochaine lecture réussie rétablit le statut du serveur. Un refus d’accès efface la liste en mémoire. Les parcours français sur téléphone et anglais sur ordinateur ont été rejoués avec deux rôles et des réponses simulées.
+
+Dans un second essai, un opérateur voyait une liste vide alors que sa propre tablette venait d’envoyer un signal signé. Les 500 inscriptions plus récentes appartenaient à une autre cuisine ou avaient été révoquées. La route de consultation lit maintenant l’inventaire paginé avant de filtrer les inscriptions révoquées et les cuisines auxquelles l’utilisateur a accès. Le même essai renvoie une seule tablette en ligne dans la cuisine de l’opérateur.
+
+Le repli réintroduit l’affichage périmé et la limite des 500 inscriptions. Ce changement d’affichage et de consultation ne modifie aucune donnée. La relève et ses reçus suivent la procédure de bascule ci-dessous. La vérification sur la tablette et sur la ligne commune reste ouverte dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-12-03 07:50 UTC
+
 ## 3 décembre 2026 — Reprise du billet DoorDash après arrêt du serveur
 
 La recette réunit la réception DoorDash #314 et les accusés Android #298. Sur `77d6e268`, deux scénarios JVM avec deux cuisines fictives ont testé le transport TCP ESC/POS. Après un accusé d’annulation tronqué, un nouveau processus a relu la même tentative et transmis une seule annulation. L’imprimante simulée a reçu le billet ordinaire et son annulation. Lorsque le billet ordinaire attendait encore dans la file locale, elle a reçu zéro billet. Dans les deux cas, la deuxième cuisine avait une file vide.

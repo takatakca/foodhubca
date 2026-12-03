@@ -21,6 +21,28 @@ class QueueLogicTest {
     }
 
     @Test
+    fun ordinaryClaimCanBeSelectedAgainAfterTheServerChangesItsKitchenOrFireTime() {
+        val order = item("rescheduled")
+        val cancel = item("rescheduled", kind = "cancel")
+        assertTrue(QueueLogic.shouldRetryClaimError(order, 404))
+        assertFalse(QueueLogic.shouldRetryClaimError(cancel, 404))
+        assertFalse(QueueLogic.shouldRetryClaimError(order, 400))
+        assertTrue(QueueLogic.shouldRetryClaimError(order, 503))
+        assertTrue(QueueLogic.shouldRefreshOrderClaim(order, "not_for_kitchen"))
+        assertTrue(QueueLogic.shouldRefreshOrderClaim(order, "already_printed"))
+        assertTrue(QueueLogic.shouldRefreshOrderClaim(order, "conflict"))
+        assertFalse(QueueLogic.shouldRefreshOrderClaim(order, "cancelled"))
+        assertFalse(QueueLogic.shouldRefreshOrderClaim(cancel, "already_printed"))
+
+        val current = "2026-12-03T08:00:00Z"
+        val reported = "2026-12-03T08:05:00Z"
+        assertEquals(current, QueueLogic.nextSince(current, reported, allHandled = false))
+        assertEquals("2026-12-03T08:03:00Z", QueueLogic.nextSince(current, reported, allHandled = true))
+        assertEquals(listOf("rescheduled/order=CLAIM"), steps(QueueLogic.plan(listOf(order), emptySet(), emptySet(), true, false)))
+        assertTrue(QueueLogic.plan(listOf(order), setOf(order.id), emptySet(), true, false).isEmpty())
+    }
+
+    @Test
     fun lostClaimAnswerIsPrintedNotDropped() {
         // Claimed by this tablet (printed = true) but never written down here: the answer was lost, or the app died.
         val plan = QueueLogic.plan(listOf(item("a", printed = true), item("b", printed = true)), seen = setOf("platform:b:order"), pendingIds = emptySet(), print = true, firstRun = false)

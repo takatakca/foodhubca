@@ -4,6 +4,7 @@
 import crypto from 'node:crypto';
 import { logActivity, type Actor } from './activity';
 import { getAdapter } from './adapters';
+import { readUberOrderRoute, verifyUberOrderRoute, UBER_ROUTE_HOLD, UberOrderRouteHold, type UberOrderRoute } from './adapters/uber-order-route';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { allCloverMerchants, cloverAutoPrintEnabled, cloverBaseUrl, cloverExpected, cloverInjectionEnabled, cloverToken, defaultCloverMerchant, injectOrder, type InjectResult } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, cloverOrderTypeForOrder, cloverTotalGap, describeMappingWarnings, findCloverOrderByTitle, mapOrderLines, platformFoodCents, printKitchenTicket } from './pos/clover-order';
@@ -103,9 +104,11 @@ export function screenActions(channel: ChannelKey): Pick<ChannelAdapter, 'accept
  * name is not mapped): it is stored and shown on the Command Center, never sent to Clover, never printed, never
  * accepted automatically — the reason is kept as its POS error until the store is mapped (or a person sends it).
  */
-export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string } = {}): Promise<PipelineOutcome> {
+export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string; uberOrderRoute?: UberOrderRoute } = {}): Promise<PipelineOutcome> {
   const repo = getRepo();
-  const store = n.channelStoreId ? await repo.findStore(n.channel, n.channelStoreId) : null;
+  const route = opts.uberOrderRoute ?? await savedUberDestination(n);
+  let store = n.channelStoreId ? await repo.findStore(n.channel, n.channelStoreId) : null;
+  if (route) store = await verifyUberOrderRoute(route, n.externalOrderId, n.channelStoreId, store);
   const brandName = store?.brandName || n.brandName;
 
   // Link every line and option to the Clover inventory through the brand's master menu (or the menu it shares):
@@ -121,11 +124,14 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
     n.mappingWarnings = mapped.warnings.length ? mapped.warnings : undefined;
   }
 
+  // Menu resolution can take time. Use the original kitchen for storage, and check it again before Clover.
+  if (route) await verifyUberOrderRoute(route, n.externalOrderId, n.channelStoreId, await repo.findStore(n.channel, n.channelStoreId));
   const { order, isNew } = await repo.insertOrderIfNew({ ...n, brandName, locationCode: store?.locationCode });
   if (!isNew) {
     // Stored, but the server stopped before Clover was even tried: this later delivery (inbox recovery, a platform
     // re-delivery, a Replay) finishes the job instead of answering "duplicate" and leaving the kitchen without it.
-    if (neverSentToClover(order)) return resumeUnsentOrder(order);
+    const restoredRoute = route && order.status === 'new' && !order.posOrderId && order.posError?.endsWith(UBER_ROUTE_HOLD);
+    if (restoredRoute || neverSentToClover(order)) return resumeUnsentOrder(order);
     await repo.addEvent(order.id, 'duplicate_delivery', { note: 'Webhook delivered again; ignored.' });
     return { order, duplicate: true };
   }
@@ -173,7 +179,12 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
     ? { ok: false, skipped: true, error: opts.holdClover }
     : routingHold
     ? { ok: false, skipped: false, error: routingHold }
-    : await sendToClover(current, store);
+    : await sendToClover(current, store, route).catch(async (err) => {
+      // A remap during Clover setup can leave the correct local order inserted before its first register write.
+      // Keep it resumable on an immediate replay once the original destination is restored.
+      if (err instanceof UberOrderRouteHold) await repo.updateOrder(order.id, { posError: err.message });
+      throw err;
+    });
   const posOutcome = pos.ok ? { ok: true, posOrderId: pos.posOrderId } : { ok: false, error: pos.error, skipped: pos.skipped };
   if (pos.ok) {
     current = await recordCloverSuccess(current, store, pos);
@@ -283,12 +294,22 @@ async function resumeUnsentOrder(order: StoredOrder): Promise<PipelineOutcome> {
   return { order: (await repo.getOrder(order.id)) ?? current, duplicate: false, resumed: true, pos: sent.pos.ok ? { ok: true, posOrderId: sent.pos.posOrderId } : { ok: false, error: sent.pos.error, skipped: sent.pos.skipped }, accept };
 }
 
+async function savedUberDestination(order: NormalizedOrder): Promise<UberOrderRoute | null> {
+  return order.channel === 'uber_eats' && !order.viaHub && !order.viaPos ? readUberOrderRoute(order.externalOrderId) : null;
+}
+
 /** Puts an order into Clover (the store's merchant, the right order type); its lines are already linked to the inventory. */
-export async function sendToClover(order: StoredOrder, store: ChannelStore | null): Promise<InjectResult> {
+export async function sendToClover(order: StoredOrder, store: ChannelStore | null, route?: UberOrderRoute | null): Promise<InjectResult> {
+  if (route) store = await verifyUberOrderRoute(route, order.externalOrderId, order.channelStoreId, await getRepo().findStore(order.channel, order.channelStoreId));
   const mid = store?.cloverMerchantId || (await defaultCloverMerchant());
   const token = mid ? await cloverToken(mid).catch(() => null) : null;
   const orderTypeId = await cloverOrderTypeForOrder(mid, order, { token, base: cloverBaseUrl() }).catch(() => null);
-  return injectOrder(order, store?.cloverMerchantId, { orderTypeId });
+  if (route) {
+    await verifyUberOrderRoute(route, order.externalOrderId, order.channelStoreId, await getRepo().findStore(order.channel, order.channelStoreId));
+    // injectOrder normally resolves a default register at send time. A bound order may only use the recorded register.
+    if (!route.target?.merchantId) return { ok: false, skipped: !cloverExpected(), error: 'No Clover merchant configured for the original Uber store.' };
+  }
+  return injectOrder(order, route?.target?.merchantId ?? store?.cloverMerchantId, { orderTypeId });
 }
 
 function linkCloverOrder(order: StoredOrder, pos: Extract<InjectResult, { ok: true }>): Promise<StoredOrder> {
@@ -429,10 +450,19 @@ export async function isSendingToClover(orderId: string): Promise<boolean> {
 
 async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: string; attempt?: number }): Promise<CloverResendOutcome> {
   const repo = getRepo();
-  const store = await repo.findStore(order.channel, order.channelStoreId);
+  const route = await savedUberDestination(order);
+  let store = await repo.findStore(order.channel, order.channelStoreId);
+  let routeError: string | undefined;
+  if (route) {
+    try { store = await verifyUberOrderRoute(route, order.externalOrderId, order.channelStoreId, store); }
+    catch (err) {
+      if (!(err instanceof UberOrderRouteHold)) throw err;
+      routeError = err.message;
+    }
+  }
   const tag = { ...(opts.manual ? { manual: true } : {}), ...(opts.by ? { by: opts.by } : {}), ...(opts.attempt ? { attempt: opts.attempt } : {}) };
-  if (cloverKitchenChanged(order, store)) {
-    const error = 'This store is now mapped to a different kitchen. Review the order and store mapping before using "Send to Clover".';
+  if (routeError || cloverKitchenChanged(order, store)) {
+    const error = routeError ?? 'This store is now mapped to a different kitchen. Review the order and store mapping before using "Send to Clover".';
     const previous = order.timeline?.posRetry;
     // Keep an uncertain prior attempt so recovery can look for the original Clover order after the mapping is repaired.
     const posRetry = { ...previous, attempts: previous?.attempts ?? 0, nextAt: null, lastError: error, uncertain: maybeInClover(order) };
@@ -464,7 +494,7 @@ async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: stri
       if (hit) pos = { ok: true, posOrderId: hit.id, merchantId: mid, adopted: true, ...(hit.totalCents !== undefined ? { totalCents: hit.totalCents } : {}) };
     }
   }
-  pos ??= await sendToClover(current, store);
+  pos ??= await sendToClover(current, store, route);
   if (pos.ok) {
     // Read again: another server or a person may have put it in Clover meanwhile, or the platform cancelled it.
     const latest = (await repo.getOrder(order.id)) ?? current;

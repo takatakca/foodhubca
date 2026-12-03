@@ -1,3 +1,15 @@
+## 2026-12-03 — Destination d’une commande Uber à la réception (#46)
+
+Sur la base publiée `9fa90dbd`, deux simulations de réaffectation ont produit un ticket et une impression sur la deuxième caisse. La première changeait la cuisine après le HTTP 200. La seconde la changeait pendant la lecture du détail Uber. Le contrôle avec la cuisine stable envoyait un seul ticket à la première caisse.
+
+Le correctif enregistre la destination dans `fh_docs`, collection `uber_order_destinations`, sous l’identifiant complet de la commande avant d’acquitter l’avis. Uber fournit la commande dans `meta.resource_id` et sa vitrine dans `meta.user_id`. Un avis sans vitrine nécessite une lecture authentifiée du détail avant le 200. Une panne de lecture reçoit 503. Le worker relit le détail et contrôle sa cohérence. La première insertion lie la cuisine, la marque, la caisse et le mode Clover pour les autres avis et le rattrapage. [Documentation Uber](https://developer.uber.com/docs/eats/guides/webhooks#test-the-webhook)
+
+Une modification du magasin, de la cuisine, de la marque ou de la caisse retient l’avis pour vérification. La cuisine d’origine retrouve le rejeu après rétablissement de sa liaison et vérification de la commande sur Uber. Un avis ancien encore ouvert ou une première réception sans cuisine démontrable exige un rapprochement manuel par le propriétaire. Un autre identifiant d’événement ou la liste des commandes en attente ne suffit pas à établir la cuisine antérieure.
+
+**Repli.** Les binaires antérieurs ignorent la destination enregistrée. Lors d’un retour arrière, isoler ces instances du trafic marchand, arrêter les consommateurs et vider les travaux déjà lancés avant toute reconnexion. Bloquer également les webhooks différés, les tâches cron, la synchronisation, le pulse et le rejeu manuel. Maintenir la prise en charge par la plateforme jusqu’au rétablissement d’un binaire compatible ou au rapprochement des commandes. Les deux versions utilisent la table documentaire existante.
+
+Validation locale avec des données fictives. Les 25 régressions couvrent les transferts, la concurrence, les pannes, le statut exposé aux gérants, la première réception sans vitrine signée, le rejeu immédiat après restauration et le changement de version. PostgreSQL et PostgREST isolés ont confirmé qu’un ancien avis encore ouvert empêche la nouvelle version d’envoyer en deuxième cuisine. La preuve de l’incident marchand et les contrôles physiques de cuisine et de téléphone restent suivis dans #46.
+
 ## 2026-12-01 — Cuisine proposée dans la découverte et la connexion Uber (#309)
 
 La découverte et la connexion conservent la rue, le complément, la ville, la province, le code postal et le pays fournis par Uber. La marque se rapproche du catalogue actif séparément de la cuisine. Une adresse doit correspondre à une seule cuisine active pour préremplir cette cuisine et sa caisse Clover. Une adresse absente, contradictoire ou non rapprochée laisse la destination vide. Les résultats limités à un gérant suivent la même règle de périmètre que les fiches historiques ; les caisses proposées restent dans ses cuisines.

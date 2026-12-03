@@ -121,7 +121,7 @@ async function checkNativeReceiptCrash() {
   const register = '/clover/v3/merchants/' + merchant;
   const storeId = 'uber-store-uuid-1';
   const location = 'NDG_MAIN';
-  const brand = 'Native fixture kitchen';
+  const brand = 'PPP Pizzeria';
   const ticketId = 'NATIVELATE' + RUN;
   const externalId = 'clover-' + ticketId;
   const sync = () => call('POST', '/api/foodhub/sync', { body: { force: true } });

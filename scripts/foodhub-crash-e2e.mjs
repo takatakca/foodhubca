@@ -257,12 +257,41 @@ try {
   check('Uber got its 200 and the order was processed live (done after one try)', hook2.status === 200 && finished?.attempts === 1, JSON.stringify(finished && { status: finished.status, attempts: finished.attempts }));
   const before = { rows: (await orderRows(done)).length, clover: cloverOrders(mark2).length, prints: prints(mark2).length, accepts: uberAccepts(mark2, done).length };
   check('one order row, one Clover order, one ticket, one Uber accept before the kill', Object.values(before).every((n) => n === 1), JSON.stringify(before));
+
+  // Interrupt the second order's ordinary tablet claim after the provisional insert, before confirmation.
+  const orderId = finished?.orderId;
+  if (!orderId) throw new Error('Missing completed order for tablet restart');
+  const path = `/api/foodhub/kitchen/print-queue/${encodeURIComponent(orderId)}/printed`;
+  const claimOrdinary = (cookie) => call('POST', path, { auth: false, cookie, body: ordinaryClaim });
+  const suffix = `${ordinaryClaim.deviceId}:order:platform:${orderId}`;
+  const pendingKey = `tablet_print_pending:${suffix}`;
+  const confirmedKey = `tablet_print:${suffix}`;
+  proxy.holdNextInsertResponse(pendingKey);
+  const interruptedClaim = claimOrdinary(tabletCookie).then((reply) => reply.json?.claimed === true, () => false);
+  const pendingRow = await waitFor(() => kv(pendingKey));
+  check('the provisional tablet reservation is in Postgres before the app can confirm it',
+    Boolean(pendingRow?.nonce) && !(await kv(confirmedKey)));
   await hardKill(app); app = null;
+  check('the interrupted tablet request never received permission to print', !(await interruptedClaim));
   check('the server is really gone', !!(await appDown()));
   await sleep(STUCK_MS + 500);
   const restart2 = Date.now();
   app = startApp('boot-4', { FOODHUB_E2E_INBOX_STUCK_MS: String(STUCK_MS), FOODHUB_WATCH_INTERVAL_S: '15' });
   check('restarted on the same database', !!(await appUp()), appLog.slice(-2000));
+  const wrongTablet = await claimOrdinary(otherKitchenCookie);
+  const pendingAfterRestart = await kv(pendingKey);
+  const resumedClaim = await claimOrdinary(tabletCookie);
+  const repeatedClaim = await claimOrdinary(tabletCookie);
+  check('a restarted server finishes the original kitchen reservation once',
+    wrongTablet.status === 404 && pendingAfterRestart?.nonce === pendingRow?.nonce &&
+    resumedClaim.json?.claimed === true && repeatedClaim.json?.claimed === false &&
+    !(await kv(pendingKey)) && Boolean(await kv(confirmedKey)));
+  const reinstalledQueue = await call('GET', `/api/foodhub/kitchen/print-queue?device=${crypto.randomUUID()}`,
+    { auth: false, cookie: tabletCookie });
+  const reinstalledTicket = reinstalledQueue.json?.items?.find((item) => item.orderId === orderId && item.kind === 'order');
+  check('a fresh installation sees the kitchen confirmation and there is one tablet claim event',
+    reinstalledTicket?.printed === false && reinstalledTicket.printedElsewhere === true &&
+    (await orderEvents(orderId)).filter((event) => event.type === 'tablet_printed').length === 1);
   const wrongKitchen = await claimTicket(otherKitchenCookie, cancelClaim);
   const differentAttempt = await claimTicket(tabletCookie, { ...cancelClaim, attemptId: crypto.randomUUID() });
   const recovered = await claimTicket(tabletCookie, cancelClaim);

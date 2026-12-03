@@ -1,3 +1,9 @@
+## 3 décembre 2026 — Reprise du billet ordinaire en cuisine
+
+Le banc de panne réserve un billet ordinaire, vérifie dans PostgreSQL que la réservation existe, puis interrompt le serveur avant que la tablette ait reçu sa réponse. À la reprise, la cuisine d’origine doit pouvoir confirmer une seule fois. Une nouvelle installation doit retrouver la première confirmation de cette cuisine. Le scénario utilise des commandes et des appareils fictifs.
+
+— signé Codex @ cloud · 2026-12-03
+
 ## 3 décembre 2026 — Réservation du premier appel après reprise du catalogue
 
 La recette applique la reprise de #277 au premier appel d’un écran et à celui d’une commande en attente dans sa cuisine. Les deux catégories conservent leurs clés historiques. Si la base confirme tardivement une réservation avant l’envoi, seule la tentative qui vient d’échouer peut la libérer. Une réponse incertaine du fournisseur conserve sa réservation pour le rapprochement par le propriétaire.

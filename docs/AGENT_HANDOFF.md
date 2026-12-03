@@ -1,3 +1,15 @@
+## 3 décembre · Réservation de billets sur deux installations (#287)
+
+La tablette redemande un billet ordinaire si l’admissibilité a changé entre la lecture de la file et la demande d’impression. Le serveur relit la commande après la réservation. Quand elle est encore admissible, PostgreSQL inscrit ensemble le reçu de cette installation et le premier reçu de cuisine dans les clés comprises par les versions déjà publiées. La première attribution reste consultable quand une deuxième tablette effectue sa propre réclamation. Le nouvel événement décrit la réclamation du billet. La sortie papier demande une observation sur place.
+
+Sur PostgreSQL 17 et PostgREST 12 en heure de Montréal, deux commandes d’essai récentes étaient absentes de la fenêtre de quinze minutes sur la version publiée comme sur la recette 65839b10. La correction compare les instants, y compris pour le filtrage des annulations et le tri des billets. Les deux commandes sont apparues après correction. La fréquence de cette situation dans les données marchandes reste à établir.
+
+Un arrêt du processus immédiatement après l’écriture en base a laissé un reçu d’installation sans reçu de cuisine sur les deux anciennes versions de serveur. Sur la correction, la même interruption a laissé les deux reçus, lisibles après redémarrage et retour au code publié. Une ancienne installation qui relit sa commande avec un reçu daté valide rétablit la première attribution. Le reçu historique est indexé par installation. En l’absence de relecture par l’appareil d’origine, un nouveau lecteur ne retrouve pas une marque de cuisine qui manque déjà. Les essais ont utilisé des commandes fictives, des serveurs locaux et deux identités de tablette.
+
+Les cinq parcours Android de la commande ordinaire ont exercé l’annulation, le changement de cuisine, un report et la reprise après redémarrage. Les confirmations d’annulation et leur file locale relèvent également de #298. La signature compatible pour une mise à jour en place et l’impression sur l’équipement marchand restent suivies dans #46.
+
+— signé : Codex @ cloud · 2026-12-03 09:20 UTC
+
 ## 2026-12-01 — Cuisine proposée dans la découverte et la connexion Uber (#309)
 
 La découverte et la connexion conservent la rue, le complément, la ville, la province, le code postal et le pays fournis par Uber. La marque se rapproche du catalogue actif séparément de la cuisine. Une adresse doit correspondre à une seule cuisine active pour préremplir cette cuisine et sa caisse Clover. Une adresse absente, contradictoire ou non rapprochée laisse la destination vide. Les résultats limités à un gérant suivent la même règle de périmètre que les fiches historiques ; les caisses proposées restent dans ses cuisines.

@@ -1,12 +1,14 @@
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as cronWatch } from '../app/api/foodhub/cron/watch/route';
+import { POST as tabletHeartbeat } from '../app/api/foodhub/devices/heartbeat/route';
 import { GET as callStatus } from '../app/api/foodhub/messages/call-status/route';
 import { GET as messages } from '../app/api/foodhub/messages/route';
 import { POST as heartbeat } from '../app/api/foodhub/screens/heartbeat/route';
 import type { Actor } from '../lib/foodhub/activity';
 import { saveLocation } from '../lib/foodhub/catalog';
 import { allDayWeek, saveHours } from '../lib/foodhub/hours';
+import { enrollDevice } from '../lib/foodhub/identity/devices';
 import type { OutboxEntry } from '../lib/foodhub/notify';
 import type { CallStatus } from '../lib/foodhub/notify/call-status';
 import { getRepo } from '../lib/foodhub/repo';
@@ -231,6 +233,70 @@ describe('Screen relay alerts without a console open', () => {
       expect(await readOutbox()).toMatchObject([{ incidentId: incident.id, purpose: 'alert_shared_screen', ok: true, ref: CALL_SID }]);
     } finally {
       claim.mockRestore();
+    }
+  });
+
+  it('recovers the first call for an offline tablet without repeating the waiting screen call from a different kitchen', async () => {
+    const otherKitchen = 'FIXTURE_SECOND_KITCHEN';
+    for (const code of [KITCHEN, otherKitchen]) {
+      await saveLocation({ code, name: code, address: '', active: true, phone: KITCHEN_PHONE });
+    }
+    await saveHours({ locations: { [KITCHEN]: allDayWeek(), [otherKitchen]: allDayWeek() }, brands: {}, holidays: [] });
+    await saveWatchSettings({ enabled: true, screenAlertPhone: SHARED_PHONE, smsAfterMin: 1, unacceptedAfterSec: 60, postToChat: false, aiExplain: false }, OWNER);
+    const screen = await addScreen({ name: 'Waiting screen', platform: 'doordash', locationCode: KITCHEN, viewUrl: 'https://relay.example.test/s01/' }, OWNER);
+    if ('error' in screen) throw new Error(screen.error);
+    const { device, cookie } = await enrollDevice({ name: 'Offline tablet', locationCode: otherKitchen }, OWNER);
+    const response = await tabletHeartbeat(new Request(`${BASE}/devices/heartbeat`, {
+      method: 'POST', headers: { cookie: cookie.split(';')[0], 'content-type': 'application/json' },
+      body: JSON.stringify({ visible: true, soundOn: true }),
+    }));
+    expect(response.status).toBe(200);
+    await reportScreen(screen.id, 'doordash', 0);
+    advanceTo(1);
+    await reportScreen(screen.id, 'doordash', 2);
+    advanceTo(6);
+    await reportScreen(screen.id, 'doordash', 2);
+    await runCron();
+
+    const incidents = await listIncidents({ status: ['open'] });
+    const tablet = incidents.find((incident) => incident.deviceId === device.id && incident.kind === 'device_offline');
+    const waiting = incidents.find((incident) => incident.kind === 'screen_waiting' && incident.locationCode === KITCHEN);
+    if (!tablet || !waiting) throw new Error('Expected independent tablet and screen incidents');
+    expect(tablet.locationCode).toBe(otherKitchen);
+    const key = `watch:first-screen-call:${tablet.id}`;
+    const repo = getRepo();
+    const claim = repo.claimKv.bind(repo);
+    let loseReply = true;
+    const spy = vi.spyOn(repo, 'claimKv').mockImplementation(async (name, value) => {
+      const stored = await claim(name, value);
+      if (stored && name === key && loseReply) {
+        loseReply = false;
+        throw new Error('Lost the tablet reservation acknowledgement');
+      }
+      return stored;
+    });
+    const secondSid = `CA${'3'.repeat(32)}`;
+    try {
+      fetchMock.mockResolvedValueOnce(Response.json({ sid: CALL_SID, status: 'queued' }, { status: 201 }));
+      fetchMock.mockResolvedValueOnce(Response.json({ sid: secondSid, status: 'queued' }, { status: 201 }));
+      for (const minute of [7, 8, 9]) {
+        advanceTo(minute);
+        await reportScreen(screen.id, 'doordash', 2);
+        await runCron();
+        if (minute === 7) {
+          expect(await repo.getKv(key)).toBeNull();
+          expect(await readOutbox()).toMatchObject([{ incidentId: waiting.id, ref: CALL_SID }]);
+        }
+      }
+      expect(fetchMock.mock.calls.map(([, init]) => new URLSearchParams(String(init?.body)).get('To'))).toEqual([SHARED_PHONE, SHARED_PHONE]);
+      const receipts = await readOutbox();
+      expect(receipts).toHaveLength(2);
+      expect(receipts).toEqual(expect.arrayContaining([
+        expect.objectContaining({ incidentId: waiting.id, purpose: 'alert_shared_screen', ref: CALL_SID }),
+        expect.objectContaining({ incidentId: tablet.id, purpose: 'alert_shared_screen', ref: secondSid }),
+      ]));
+    } finally {
+      spy.mockRestore();
     }
   });
 

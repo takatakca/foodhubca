@@ -1,3 +1,11 @@
+## 3 décembre 2026 — Inscription FR/EN sans JavaScript
+
+Sur le site public au commit `9fa90dbded2bdd2418e3ad8ca900bbbcde01a017`, deux visites Chromium à 390 px ont suivi le lien des tarifs vers l’inscription au clavier avec JavaScript désactivé. Dans les deux langues, la page indique comment activer JavaScript et propose l’assistance. Le clavier atteint encore les champs et le bouton d’envoi. Les visites ont utilisé uniquement des lectures.
+
+La PR #305 désactive les champs et le bouton tant que le formulaire n’est pas interactif. Le lien d’assistance reste disponible. La fusion de `main` dans cette branche conserve les parcours marchands de #305 ainsi que les contrôles d’accès et de rattachement Uber de la version publiée. Les quatorze suites ciblées couvrant l’inscription, la connexion, la vitrine, les accès et le rattachement Uber ont réussi avec 220 tests passés et un ignoré. Après la revue, la fusion et le déploiement par le propriétaire, vérifier le SHA servi et refaire les deux parcours publics avec puis sans JavaScript.
+
+— signé Codex @ cloud · 2026-12-03
+
 ## 1er décembre 2026 — Reprise de la connexion par code
 
 La connexion reprend la saisie des six chiffres si l’opérateur recharge le même onglet après avoir consulté son courriel ou son texto. L’onglet conserve la référence du code, le canal et l’expiration indiquée par le serveur. Après rechargement, demander un nouveau code ramène au champ du courriel ou du cellulaire. Une fois le code accepté, le serveur ouvre la destination associée à sa création.
@@ -17,6 +25,34 @@ Les captures de la refonte proviennent d’une installation de démonstration av
 Lors d’une coupure réseau ou d’un retard de lecture, le tableau de bord invite l’équipe à vérifier la commande sur la tablette de la plateforme et dans Clover. L’inscription utilise désormais sa propre adresse d’envoi avec un identifiant stable. Un formulaire resté ouvert durant un retour de version peut réessayer à la reprise. L’ancienne route de l’annuaire garde son contrat. Pour un repli vers 42ab0a4, prévoir que les pages publiques d’inscription de cette ancienne version répondent 404.
 
 — Codex · 2026-11-30
+
+## 2026-12-01 — Cuisine proposée dans la découverte et la connexion Uber (#309)
+
+La découverte et la connexion conservent la rue, le complément, la ville, la province, le code postal et le pays fournis par Uber. La marque se rapproche du catalogue actif séparément de la cuisine. Une adresse doit correspondre à une seule cuisine active pour préremplir cette cuisine et sa caisse Clover. Une adresse absente, contradictoire ou non rapprochée laisse la destination vide. Les résultats limités à un gérant suivent la même règle de périmètre que les fiches historiques ; les caisses proposées restent dans ses cuisines.
+
+La lecture d’une session recalcule les suggestions avec le catalogue actuel, en mode strict. Les sessions de l’ancienne version ont perdu des éléments d’adresse : elles restent consultables mais ne peuvent plus fournir automatiquement une cuisine ou une caisse. Une nouvelle connexion efface les sélections de la précédente, écarte ses réponses tardives et annule les confirmations encore en attente. Une session inactive ne permet pas l’activation. Dans la découverte, un ancien brouillon ou une nouvelle adresse ne restaure pas l’ancienne destination ; les autres champs du brouillon restent disponibles. La fiche d’un magasin déjà lié ouvre sa liaison existante.
+
+Quatorze régressions synthétiques ont échoué avant le correctif. Après correction : 91 tests Uber ciblés, 2 365 tests unitaires (15 ignorés) et 644 contrôles fonctionnels simulés réussis. Chromium 156.0.8078.4 a exercé le français à 390 px et l’anglais à 1 440 px : adresse complète, choix de cuisine, ancien contrat, session inactive, réponse retardée après échec de la nouvelle session et ancien brouillon. La compilation et la revue indépendante ont réussi. Les tests de fournisseur utilisent uniquement des données et services locaux ; aucune activation marchande réelle n’a été effectuée.
+
+Reprise : suivre la CI de la tête de #309 et de la composition `test/merchant-tablet-readiness-20261130`. Lors de la composition avec #312, conserver les deux protections des brouillons : `explicitDestination` et `uberAddressEvidence`. Le correctif ne change ni le schéma ni les liaisons enregistrées. Un ancien serveur rétablit ses anciennes suggestions : revoir la cuisine et la caisse avant toute opération sur un client ancien. Le 1er décembre à 22:50 UTC, le serveur public servait encore `42ab0a4` avec les sept contrôles de santé réussis ; `main` était `711b433`. La cause de cet écart dans le contrôleur Coolify natif reste à établir. La réception réelle en cuisine et sur la ligne commune demeure suivie dans #46.
+
+— signé : Codex (github-work-14ad4f) @ cloud · 2026-12-01
+
+## 2026-12-01 — Adresse et cuisine des magasins Uber connus (#309)
+
+Dans Restaurants → Branchements, une adresse reçue d’Uber doit correspondre à une seule cuisine active pour justifier un déplacement. La fiche montre la cuisine enregistrée, l’ancienne affectation du registre et le résultat de la lecture Uber. Si l’adresse reçue est inconnue ou contradictoire, la cuisine proposée reste vide. Une adresse absente laisse le registre disponible comme suggestion si cette cuisine est active. Une revue historique ouvre la liaison actuelle. Les restrictions de cuisine s’appliquent aux lectures. Le rapprochement ne modifie aucune liaison et ne demande que la portée Uber `eats.store`.
+
+Sur la branche précédente, 16 assertions de régression échouaient. Après correction, 131 tests Uber ont réussi. Chromium a exercé la fiche et les routes en mémoire en français à 390 px et en anglais à 1440 px avec trois magasins synthétiques et un serveur Uber local. Un conflit bloque la liaison individuelle et en lot jusqu’au choix de la cuisine. Une adresse concordante ouvre la destination et le formulaire exige sa caisse Clover. La page écarte une lecture retardée après l’échec d’un rafraîchissement et retrouve les données au succès suivant.
+
+Repli sans migration. Une page récente qui reçoit l’ancien format masque les suggestions et conserve la liste des liaisons. Un ancien client intégral reprend son comportement antérieur. Le propriétaire doit revérifier la cuisine et sa caisse sur une fiche à jour avant d’appliquer un déplacement. La réception en cuisine, la livraison d’appels et les comptes marchands réels restent à confirmer sur les branchements approuvés de #46.
+
+## 2026-12-01 — Découverte des magasins Uber
+
+Une liste complète peut ne contenir aucun magasin. Lorsque le format de réponse, les données de magasin ou la pagination empêchent de terminer la lecture, le tableau de correspondance invite à relancer la découverte. La connexion marchande demande une nouvelle session avant de permettre le choix des cuisines. Deux pages qui contiennent une ligne identique ne l’affichent qu’une fois.
+
+Les 47 tests ciblés couvrent entre autres une reprise de connexion après une réponse incomplète et la conservation du magasin déjà lié. Le changement porte sur la lecture de l’inventaire et son affichage. Le retour à la version précédente utilise les mêmes données et le même schéma. Après revue et publication par le propriétaire, il restera à comparer les identifiants marchands autorisés aux cuisines, puis à suivre une commande jusqu’au reçu de cuisine.
+
+— signé : Codex @ cloud · 2026-12-01
 
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 

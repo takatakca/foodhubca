@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getRepo } from '../lib/foodhub/repo';
+import { lastOrderTimes } from '../lib/foodhub/order-retry';
 import { importCloverPlatformOrders } from '../lib/foodhub/pos/clover-platform-orders';
 import { CLOVER_OPERATOR_TEST_NOTE } from '../lib/foodhub/pos/clover-test-markers';
 
@@ -84,6 +85,164 @@ describe('Clover native orders paid after the creation scan', () => {
     expect((await read(now + 3 * minute)).imported).toBe(0);
     expect(await getRepo().listOrders()).toHaveLength(1);
     expect(calls.every(call => call.method === 'GET')).toBe(true);
+  });
+
+  describe.each(['creation', 'late payment'] as const)('recovering receipt evidence through %s', (feed) => {
+    async function offerReceipt() {
+      // Exercise one cursor alone. The other feed must not repair the interrupted write in the same run.
+      if (feed === 'late payment') await read(now);
+      pay();
+      if (feed === 'creation') payments = [];
+    }
+
+    it.each([false, true])('recovers after an event write loses its reply (persisted: %s)', async (persisted) => {
+      await offerReceipt();
+      const repo = getRepo();
+      const originalAddEvent = repo.addEvent.bind(repo);
+      const failed = vi.spyOn(repo, 'addEvent').mockImplementationOnce(async (...args) => {
+        if (persisted) await originalAddEvent(...args);
+        throw new Error('Receipt event reply unavailable');
+      });
+      try {
+        const first = await read(now + 2 * minute);
+        expect(first.error).toContain('Receipt event reply unavailable');
+        expect(first.posOrderIds).toEqual(['old-order']);
+      } finally {
+        failed.mockRestore();
+      }
+      const saved = (await repo.findOrder('uber_eats', 'clover-old-order'))!;
+      expect(saved).toMatchObject({ viaPos: 'clover', posOrderId: 'old-order' });
+      expect((await repo.listEvents(saved.id)).filter(e => e.type === 'via_clover')).toHaveLength(persisted ? 1 : 0);
+      expect((await lastOrderTimes()).uber_eats).toBeUndefined();
+      const ready = await repo.patchOrder(saved.id, { readyAt: new Date(now).toISOString() }, { status: 'ready' });
+      expect(ready?.status).toBe('ready');
+
+      expect(await read(now + 4 * minute)).toMatchObject({ imported: 0 });
+      expect(await read(now + 5 * minute)).toMatchObject({ imported: 0 });
+      const finished = (await repo.getOrder(saved.id))!;
+      const expectedTimeline = { ...ready!.timeline };
+      expect(expectedTimeline.cloverReceiptPendingFor).toBe(merchant);
+      delete expectedTimeline.cloverReceiptPendingFor;
+      expect(finished).toEqual({ ...ready, updatedAt: finished.updatedAt, timeline: expectedTimeline });
+      expect((await repo.listEvents(saved.id)).find(e => e.type === 'via_clover')).toMatchObject({
+        at: saved.timeline!.seenAt, detail: { cloverCreatedAt: saved.placedAt, cloverImportedAt: saved.timeline!.seenAt },
+      });
+      expect(await repo.listOrders()).toHaveLength(1);
+      expect((await repo.listEvents(saved.id)).filter(e => e.type === 'via_clover')).toEqual([
+        expect.objectContaining({ detail: expect.objectContaining({ cloverOrderId: 'old-order' }) }),
+      ]);
+      expect((await lastOrderTimes()).uber_eats).toBe(saved.placedAt);
+      expect(calls.every(call => call.method === 'GET')).toBe(true);
+    });
+
+    it('recovers a pending native receipt after rollback skips both cursors and Clover no longer returns the sale', async () => {
+      const repo = getRepo();
+      const placedAt = new Date(orders[0].createdTime).toISOString();
+      const importedAt = new Date(now + 2 * minute).toISOString();
+      const readyAt = new Date(now + 6 * minute).toISOString();
+      await offerReceipt();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(importedAt);
+        const interrupted = vi.spyOn(repo, 'addEvent').mockRejectedValueOnce(new Error('Stopped after native insert'));
+        try {
+          expect((await read(now + 2 * minute)).error).toContain('Stopped after native insert');
+        } finally { interrupted.mockRestore(); }
+        const saved = (await repo.findOrder('uber_eats', 'clover-old-order'))!;
+        expect(saved).toMatchObject({ placedAt, raw: { cloverImportedAt: importedAt }, timeline: { cloverReceiptPendingFor: merchant } });
+        expect(await repo.listEvents(saved.id)).toEqual([]);
+        expect((await lastOrderTimes()).uber_eats).toBeUndefined();
+
+        // The old reader advanced both watermarks. No provider row or detail remains to trigger recovery.
+        await repo.setKv(createdKey, now + 5 * minute);
+        await repo.setKv(paymentKey, now + 5 * minute);
+        orders = [];
+        payments = [];
+        calls = [];
+        vi.setSystemTime(readyAt);
+        const finish = repo.finishNativeReceipt.bind(repo);
+        const kitchen = vi.spyOn(repo, 'finishNativeReceipt').mockImplementationOnce(async (snapshot) => {
+          await repo.patchOrder(saved.id, { readyAt, seenAt: readyAt, seenBy: 'Fixture kitchen' }, { status: 'ready' });
+          await finish(snapshot);
+        });
+        try {
+          const restored = await read(now + 7 * minute);
+          expect(restored.error).toBeUndefined();
+          expect(restored.imported).toBe(0);
+          expect(kitchen).toHaveBeenCalledOnce();
+        } finally { kitchen.mockRestore(); }
+
+        const again = await read(now + 9 * minute);
+        expect(again.error).toBeUndefined();
+        expect(again.imported).toBe(0);
+        const [order] = await repo.listOrders();
+        expect(await repo.listOrders()).toHaveLength(1);
+        expect(order).toMatchObject({ id: saved.id, status: 'ready', placedAt, timeline: { readyAt, seenAt: readyAt, seenBy: 'Fixture kitchen' } });
+        expect(order.timeline?.cloverReceiptPendingFor).toBeUndefined();
+        expect(await repo.listEvents(order.id)).toEqual([expect.objectContaining({
+          type: 'via_clover', at: importedAt,
+          detail: expect.objectContaining({ cloverOrderId: 'old-order', cloverCreatedAt: placedAt, cloverImportedAt: importedAt }),
+        })]);
+        expect((await lastOrderTimes()).uber_eats).toBe(placedAt);
+        expect(calls.some(call => call.path.startsWith('orders/'))).toBe(false);
+        expect(calls.every(call => call.method === 'GET')).toBe(true);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('holds the window when only the last-order write fails, then restores the signal without another event', async () => {
+      const repo = getRepo();
+      const otherChannel = new Date(now + minute).toISOString();
+      await repo.setKv('orders:last_at', { doordash: otherChannel });
+      await offerReceipt();
+      const replace = repo.replaceKv.bind(repo);
+      const failed = vi.spyOn(repo, 'replaceKv').mockImplementation(async (key, previous, value) => {
+        if (key === 'orders:last_at') throw new Error('Last-order storage unavailable');
+        return replace(key, previous, value);
+      });
+      try {
+        expect((await read(now + 2 * minute)).error).toContain('Last-order storage unavailable');
+      } finally {
+        failed.mockRestore();
+      }
+      const order = (await repo.findOrder('uber_eats', 'clover-old-order'))!;
+      const events = await repo.listEvents(order.id);
+      expect(events.filter(e => e.type === 'via_clover')).toHaveLength(1);
+      expect(await lastOrderTimes()).toEqual({ doordash: otherChannel });
+      expect((await read(now + 4 * minute)).error).toBeUndefined();
+      expect(await repo.listEvents(order.id)).toEqual(events);
+      expect(await lastOrderTimes()).toEqual({ doordash: otherChannel, uber_eats: order.placedAt });
+    });
+
+    it.each([
+      { origin: 'merchant-scoped historical store', store: `clover:${merchant}`, shouldRecover: true },
+      { origin: 'merchant in the saved receipt', store: 'mapped-store', savedMerchant: merchant, shouldRecover: true },
+      { origin: 'merchant in the saved timeline', store: 'mapped-store', timelineMerchant: merchant, shouldRecover: true },
+      { origin: 'a store mapping without receipt evidence', store: 'mapped-store', shouldRecover: false },
+      { origin: 'the neighboring Clover merchant', store: 'clover:FIXTURE_REGISTER_B', shouldRecover: false },
+      { origin: 'foreign receipt on a local-looking store', store: `clover:${merchant}`, savedMerchant: 'FIXTURE_REGISTER_B', shouldRecover: false },
+      { origin: 'disagreement between the receipt and its saved timeline', store: 'mapped-store', savedMerchant: merchant, timelineMerchant: 'FIXTURE_REGISTER_B', shouldRecover: false },
+      { origin: 'an earlier order at this register', store: `clover:${merchant}`, earlier: true, shouldRecover: false },
+      { origin: 'a different receipt in the stored raw data', store: `clover:${merchant}`, rawId: 'different', shouldRecover: false },
+    ])('checks $origin before restoring the event or last order time', async ({ store, savedMerchant, timelineMerchant, earlier, rawId, shouldRecover }) => {
+      await offerReceipt();
+      const repo = getRepo();
+      // A present-day mapping alone cannot identify which merchant supplied an old receipt.
+      await repo.upsertStore({ channel: 'uber_eats', channelStoreId: 'mapped-store', cloverMerchantId: merchant,
+        brandName: 'Fixture', locationCode: 'HERE', autoAccept: false, online: true, meta: {} });
+      const placedAt = new Date(orders[0].createdTime - (earlier ? minute : 0)).toISOString();
+      const { order } = await repo.insertOrderIfNew({
+        channel: 'uber_eats', marketplace: 'uber_eats', externalOrderId: 'clover-old-order', channelStoreId: store,
+        placedAt, createdAt: placedAt, viaPos: 'clover', fulfillment: 'delivery', currency: 'CAD',
+        subtotal: 19, tax: 0, deliveryFee: 0, tip: 0, discount: 0, total: 19, lines: [],
+        raw: { cloverOrderId: rawId ?? 'old-order', ...(savedMerchant && { cloverMerchantId: savedMerchant }) },
+      }, { status: 'ready', posOrderId: 'old-order', timeline: { readyAt: placedAt, ...(timelineMerchant && { posMerchantId: timelineMerchant }) } });
+      expect((await read(now + 3 * minute)).imported).toBe(0);
+      expect(await repo.getOrder(order.id)).toEqual(order);
+      expect(await repo.listOrders()).toHaveLength(1);
+      expect((await repo.listEvents(order.id)).filter(e => e.type === 'via_clover')).toHaveLength(shouldRecover ? 1 : 0);
+      expect((await lastOrderTimes()).uber_eats).toBe(shouldRecover ? placedAt : undefined);
+      expect(calls.every(call => call.method === 'GET')).toBe(true);
+    });
   });
 
   it('backfills recent payments on upgrade even if the pre-upgrade creation cursor has passed their order', async () => {

@@ -5,8 +5,8 @@
 //   GET  /api/foodhub/kitchen/print-queue?since=<iso>&location=<code>&device=<id>&paper=58|80&lang=fr|en
 //   POST /api/foodhub/kitchen/print-queue/<orderId>/printed  { deviceId, source?, kind? }
 //
-// Never twice: the tablet claims a ticket BEFORE printing it. The claim is an atomic insert (repo.claimKv, a primary
-// key in Supabase) that is read back; only the caller whose nonce comes back prints. One claim per device, order and
+// The tablet reserves a ticket BEFORE printing it. After the order is rechecked, an atomic insert confirms the
+// reservation; only the caller whose confirmation succeeds may print. One claim per device, order and
 // kind ('order' = the ticket, 'cancel' = the short « ANNULÉE » ticket, only for an order this device printed).
 // A cancelled order is never printed. The first claim of a ticket in a kitchen also leaves a kitchen-wide mark: a
 // reinstalled app (new device id, empty memory) is told what the kitchen already printed (printedElsewhere) and does
@@ -89,6 +89,11 @@ export function parseSince(raw: unknown, now = Date.now()): string {
 
 export function claimKey(deviceId: string, kind: PrintKind, source: PrintSource, orderId: string): string {
   return `tablet_print:${deviceId}:${kind}:${source}:${orderId}`;
+}
+
+/** Temporary claim. Older readers also recognize only the separate, confirmed key. */
+export function printReservationKey(deviceId: string, kind: PrintKind, source: PrintSource, orderId: string): string {
+  return `tablet_print_pending:${deviceId}:${kind}:${source}:${orderId}`;
 }
 
 /** Kitchen-wide mark left by the first tablet that printed this ticket (any device). */
@@ -232,9 +237,11 @@ export async function buildPrintQueue(opts: QueueOptions): Promise<{ items: Prin
 
 // ------------------------------------------------------------------ the claim
 
+type OrderPrintRefusal = 'other_kitchen' | 'cancelled' | 'not_cancelled' | 'not_for_kitchen';
+
 export type ClaimResult =
   | { claimed: true; id: string; recovered?: true }
-  | { claimed: false; id?: string; reason: 'already_printed' | 'cancelled' | 'not_cancelled' | 'not_printed_here' | 'not_found' | 'other_kitchen' | 'not_for_kitchen' | 'conflict' };
+  | { claimed: false; id?: string; reason: OrderPrintRefusal | 'already_printed' | 'not_printed_here' | 'not_found' | 'conflict' };
 
 type Found = { source: 'platform'; order: StoredOrder } | { source: 'direct'; order: DirectOrder };
 
@@ -248,6 +255,15 @@ async function findOrder(orderId: string, source?: PrintSource | null): Promise<
     if (d) return { source: 'direct', order: d };
   }
   return null;
+}
+
+function orderPrintRefusal(found: Found, kind: PrintKind, location: string, now?: number): OrderPrintRefusal | null {
+  if (found.order.locationCode !== location) return 'other_kitchen';
+  const cancelled = found.order.status === 'cancelled';
+  if (kind === 'cancel') return cancelled ? null : 'not_cancelled';
+  if (cancelled) return 'cancelled';
+  const toCook = found.source === 'platform' ? platformToCook(found.order, now) : directToCook(found.order);
+  return toCook ? null : 'not_for_kitchen';
 }
 
 export interface CancelPrintAttempt {
@@ -304,40 +320,47 @@ async function previouslyClaimed(opts: ClaimArgs, kind: PrintKind, source: Print
 }
 
 /**
- * Claims one ticket for one device, BEFORE it is printed: written once (atomic insert), then read back. Only a
- * { claimed: true } answer may print. A second call — the same device again, a retry after a lost answer — gets
- * { claimed: false, reason: 'already_printed' }. Ordinary tickets can recover via the queue. A cancellation is
- * hidden from the queue once claimed. Its originating installation can replay a matching confirmed attempt.
+ * Confirms one ticket for one device, before it is printed. A retry can resume the reservation and recheck the
+ * order. Ordinary tickets can recover via the queue. A cancellation is hidden once claimed. Its originating
+ * installation can replay a matching confirmed attempt.
  */
 export async function claimTabletPrint(opts: ClaimArgs): Promise<ClaimResult> {
   const kind: PrintKind = opts.kind === 'cancel' ? 'cancel' : 'order';
   const found = await findOrder(opts.orderId, opts.source);
   if (!found) return { claimed: false, reason: 'not_found' };
   const { source, order } = found;
-  if (order.locationCode !== opts.location) return { claimed: false, reason: 'other_kitchen' };
+  const refusal = orderPrintRefusal(found, kind, opts.location, opts.now);
+  if (refusal === 'other_kitchen') return { claimed: false, reason: refusal };
   const id = `${source}:${order.id}:${kind}`;
-  const cancelled = order.status === 'cancelled';
-  if (kind === 'order') {
-    if (cancelled) return { claimed: false, id, reason: 'cancelled' };
-    const toCook = source === 'platform' ? platformToCook(order as StoredOrder, opts.now) : directToCook(order as DirectOrder);
-    if (!toCook) return { claimed: false, id, reason: 'not_for_kitchen' };
-  } else {
-    if (!cancelled) return { claimed: false, id, reason: 'not_cancelled' };
-    if (!(await getRepo().getKv(claimKey(opts.deviceId, 'order', source, order.id)))) return { claimed: false, id, reason: 'not_printed_here' };
-  }
+  if (refusal) return { claimed: false, id, reason: refusal };
   const repo = getRepo();
-  const key = claimKey(opts.deviceId, kind, source, order.id);
-  const nonce = crypto.randomUUID();
-  const cancelAttempt = cancelAttemptOf(opts, kind);
-  if (cancelAttempt) {
-    const refusal = await cancellationClaimRefusal(opts, source, order.id, id);
-    if (refusal) return refusal;
+  if (kind === 'cancel' && !(await repo.getKv(claimKey(opts.deviceId, 'order', source, order.id)))) {
+    return { claimed: false, id, reason: 'not_printed_here' };
   }
-  const won = await repo.claimKv(key, { at: new Date(opts.now ?? Date.now()).toISOString(), deviceId: opts.deviceId, by: opts.by, nonce, ...(cancelAttempt ? { cancelAttempt } : {}) });
-  if (!won) return previouslyClaimed(opts, kind, source, order.id, id);
-  // Read back: only the nonce we wrote may print (never twice, even if two calls raced through the insert).
-  const back = await repo.getKv<{ nonce?: string }>(key);
-  if (back?.nonce !== nonce) return { claimed: false, id, reason: 'conflict' };
+  const key = claimKey(opts.deviceId, kind, source, order.id);
+  if (await repo.getKv(key)) return previouslyClaimed(opts, kind, source, order.id, id);
+  const pendingKey = printReservationKey(opts.deviceId, kind, source, order.id);
+  const proposed = { at: new Date(opts.now ?? Date.now()).toISOString(), nonce: crypto.randomUUID() };
+  const pending = await repo.claimKv(pendingKey, proposed) ? proposed : await repo.getKv<typeof proposed>(pendingKey);
+  if (!pending?.nonce) return { claimed: false, id, reason: 'conflict' };
+  try {
+    // Recheck after reserving. A pending claim is invisible to the queue and cannot produce a cancel ticket.
+    const current = await findOrder(order.id, source);
+    const currentRefusal = current ? orderPrintRefusal(current, kind, opts.location, opts.now) : 'not_found';
+    if (currentRefusal === 'not_found' || currentRefusal === 'other_kitchen') return { claimed: false, reason: currentRefusal };
+    if (currentRefusal) return { claimed: false, id, reason: currentRefusal };
+    const cancelAttempt = cancelAttemptOf(opts, kind);
+    if (cancelAttempt) {
+      const currentRefusal = await cancellationClaimRefusal(opts, source, order.id, id);
+      if (currentRefusal) return currentRefusal;
+    }
+    const confirmed = await repo.claimKv(key, {
+      at: proposed.at, nonce: pending.nonce, deviceId: opts.deviceId, by: opts.by, ...(cancelAttempt ? { cancelAttempt } : {}),
+    });
+    if (!confirmed) return { claimed: false, id, reason: 'conflict' };
+  } finally {
+    await repo.releaseKvIf(pendingKey, pending).catch(() => undefined);
+  }
   // Kitchen-wide mark (the first tablet wins; never read by the claim itself): a reinstalled app skips it on its first run.
   await repo.claimKv(kitchenPrintKey(kind, source, order.id), { at: new Date(opts.now ?? Date.now()).toISOString(), deviceId: opts.deviceId }).catch(() => false);
   if (source === 'platform') {

@@ -52,6 +52,7 @@ export async function POST(req: Request, ctx: Ctx) {
     } : undefined;
     const result = await claimTabletPrint({ orderId: id, deviceId: b.deviceId, location: caller.location, by: caller.label, source, kind, cancelAttempt });
     if (!result.claimed && (result.reason === 'not_found' || result.reason === 'other_kitchen')) return fail('Order not found in this kitchen.', 404, { claimed: false, reason: result.reason });
+    if (!result.claimed && result.reason === 'conflict') return fail('Print reservation changed. Refresh the queue and retry.', 503, result);
     return ok({ ...result });
   } catch (error) {
     return errorResponse(error, 'POST /api/foodhub/kitchen/print-queue/[orderId]/printed');

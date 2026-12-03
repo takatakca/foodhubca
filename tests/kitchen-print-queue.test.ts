@@ -1,11 +1,12 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET } from '../app/api/foodhub/kitchen/print-queue/route';
 import { POST } from '../app/api/foodhub/kitchen/print-queue/[orderId]/printed/route';
 import { sessionCookieFor } from '../lib/foodhub/auth';
 import { addDirectEvent, getDirectOrder, saveDirectOrder } from '../lib/foodhub/delivery/store';
 import type { DirectOrder } from '../lib/foodhub/delivery/types';
 import { enrollDevice, revokeDevice } from '../lib/foodhub/identity/devices';
-import { buildPrintQueue, claimKey, claimTabletPrint, directKitchenAt, kitchenPrintKey, parseSince } from '../lib/foodhub/kitchen/print-queue';
+import { buildPrintQueue, claimKey, claimTabletPrint, directKitchenAt, kitchenPrintKey, parseSince, printReservationKey } from '../lib/foodhub/kitchen/print-queue';
+import { applyExternalStatus } from '../lib/foodhub/pipeline';
 import { getRepo } from '../lib/foodhub/repo';
 import type { NormalizedOrder, StoredOrder } from '../lib/foodhub/types';
 
@@ -180,7 +181,8 @@ describe('kitchen print queue: never twice, cancelled never printed', () => {
     // Two claims racing for one device: exactly one wins.
     const o2 = await addOrder();
     const race = await Promise.all([1, 2, 3].map(() => claimTabletPrint({ orderId: o2.id, deviceId: DEVICE, location: 'NDG', by: 'test' })));
-    expect(race.filter((r) => r.claimed)).toHaveLength(1);
+    expect(race.filter((result) => result.claimed)).toHaveLength(1);
+    expect(await claimTabletPrint({ orderId: o2.id, deviceId: DEVICE, location: 'NDG', by: 'test' })).toMatchObject({ claimed: false, reason: 'already_printed' });
     expect((await getRepo().listEvents(o.id)).some((e) => e.type === 'tablet_printed')).toBe(true);
   });
 
@@ -246,6 +248,169 @@ describe('kitchen print queue: never twice, cancelled never printed', () => {
     expect(await claimTabletPrint({ orderId: o.id, deviceId: DEVICE, location: 'NDG', by: 't', kind: 'cancel' })).toMatchObject({ claimed: true });
     expect(await claimTabletPrint({ orderId: o.id, deviceId: DEVICE, location: 'NDG', by: 't', kind: 'cancel' })).toMatchObject({ claimed: false, reason: 'already_printed' });
     expect((await buildPrintQueue({ location: 'NDG', deviceId: DEVICE })).items).toEqual([]);
+  });
+
+  it.each(['platform', 'direct'] as const)('does not grant a %s ticket cancelled while this tablet reserves it', async (source) => {
+    const repo = getRepo();
+    const direct = source === 'direct' ? await addDirect() : undefined;
+    const platform = source === 'platform' ? await addOrder() : undefined;
+    const orderId = (direct ?? platform)!.id;
+    const args = { orderId, deviceId: DEVICE, location: 'NDG', by: 'test', source };
+    const deviceKey = claimKey(DEVICE, 'order', source, orderId);
+    const pendingKey = printReservationKey(DEVICE, 'order', source, orderId);
+    const kitchenKey = kitchenPrintKey('order', source, orderId);
+    const originalClaim = repo.claimKv.bind(repo);
+    let cancelledDuringReservation = false;
+    const reservation = vi.spyOn(repo, 'claimKv').mockImplementation(async (key, value) => {
+      const saved = await originalClaim(key, value);
+      if (saved && !cancelledDuringReservation && (key === pendingKey || key === deviceKey)) {
+        cancelledDuringReservation = true;
+        if (direct) await addDirectEvent(direct, 'cancelled', 'Order cancelled', 'test', { status: 'cancelled' });
+        else if (platform) await applyExternalStatus(platform.channel, platform.externalOrderId, 'cancelled', { reason: 'Customer cancelled' });
+      }
+      return saved;
+    });
+    try {
+      expect(await claimTabletPrint(args)).toMatchObject({ claimed: false, reason: 'cancelled' });
+    } finally {
+      reservation.mockRestore();
+    }
+    expect(cancelledDuringReservation).toBe(true);
+    expect(await repo.getKv(deviceKey)).toBeNull();
+    expect(await repo.getKv(pendingKey)).toBeNull();
+    expect(await repo.getKv(kitchenKey)).toBeNull();
+    if (platform) {
+      const types = (await repo.listEvents(orderId)).map((event) => event.type);
+      expect(types).toContain('platform_status');
+      expect(types).not.toContain('tablet_printed');
+      expect(types).not.toContain('tablet_cancel_printed');
+    }
+    expect((await buildPrintQueue({ location: 'NDG', deviceId: DEVICE })).items).toEqual([]);
+    expect(await claimTabletPrint({ ...args, kind: 'cancel' })).toMatchObject({ claimed: false, reason: 'not_printed_here' });
+  });
+
+  it('leaves the same device free to retry if rereading the reserved order fails', async () => {
+    const repo = getRepo();
+    const order = await addOrder();
+    const args = { orderId: order.id, deviceId: DEVICE, location: 'NDG', by: 'test', source: 'platform' as const };
+    const deviceKey = claimKey(DEVICE, 'order', 'platform', order.id);
+    const kitchenKey = kitchenPrintKey('order', 'platform', order.id);
+    const getOrder = vi.spyOn(repo, 'getOrder')
+      .mockResolvedValueOnce(order)
+      .mockRejectedValueOnce(new Error('Temporary order read failure'));
+    try {
+      await expect(claimTabletPrint(args)).rejects.toThrow('Temporary order read failure');
+    } finally {
+      getOrder.mockRestore();
+    }
+    expect(await repo.getKv(deviceKey)).toBeNull();
+    expect(await repo.getKv(kitchenKey)).toBeNull();
+    expect((await repo.listEvents(order.id)).map((event) => event.type)).not.toContain('tablet_printed');
+
+    expect(await claimTabletPrint(args)).toMatchObject({ claimed: true });
+    expect(await repo.getKv(printReservationKey(DEVICE, 'order', 'platform', order.id))).toBeNull();
+    expect(await claimTabletPrint(args)).toMatchObject({ claimed: false, reason: 'already_printed' });
+    expect((await repo.listEvents(order.id)).filter((event) => event.type === 'tablet_printed')).toHaveLength(1);
+  });
+
+  it('excludes provisional claims from recovery and from cancellation tickets', async () => {
+    const repo = getRepo();
+    const active = await addOrder({ displayId: 'PENDING' });
+    const cancelled = await addOrder({ displayId: 'CANCELLED-PENDING' });
+    await repo.patchOrder(cancelled.id, { cancelledAt: ago(0) }, { status: 'cancelled' });
+    for (const order of [active, cancelled]) {
+      await repo.claimKv(printReservationKey(DEVICE, 'order', 'platform', order.id), {
+        at: ago(0), nonce: order.id,
+      });
+    }
+
+    const queue = await buildPrintQueue({ location: 'NDG', deviceId: DEVICE });
+    expect(queue.items).toMatchObject([{ orderId: active.id, printed: false, printedElsewhere: false }]);
+    expect(await claimTabletPrint({
+      orderId: cancelled.id, deviceId: DEVICE, location: 'NDG', by: 'test', source: 'platform', kind: 'cancel',
+    })).toMatchObject({ claimed: false, reason: 'not_printed_here' });
+    expect(await repo.getKv(kitchenPrintKey('order', 'platform', cancelled.id))).toBeNull();
+    expect(await repo.listEvents(cancelled.id)).toEqual([]);
+  });
+
+  it('resumes a provisional claim left by an interrupted request and publishes recovery only after confirmation', async () => {
+    const repo = getRepo();
+    const order = await addOrder({ displayId: 'INTERRUPTED' });
+    const args = { orderId: order.id, deviceId: DEVICE, location: 'NDG', by: 'test', source: 'platform' as const };
+    const deviceKey = claimKey(DEVICE, 'order', 'platform', order.id);
+    const pendingKey = printReservationKey(DEVICE, 'order', 'platform', order.id);
+    await repo.claimKv(pendingKey, { at: ago(2), nonce: order.id });
+
+    expect((await buildPrintQueue({ location: 'NDG', deviceId: DEVICE })).items[0]).toMatchObject({ printed: false });
+    expect(await repo.getKv(deviceKey)).toBeNull();
+    expect(await claimTabletPrint(args)).toMatchObject({ claimed: true });
+    expect(await repo.getKv(deviceKey)).toMatchObject({ deviceId: DEVICE });
+    expect(await repo.getKv(pendingKey)).toBeNull();
+    expect(await claimTabletPrint(args)).toMatchObject({ claimed: false, reason: 'already_printed' });
+    expect((await buildPrintQueue({ location: 'NDG', deviceId: DEVICE })).items[0]).toMatchObject({ printed: true });
+    expect((await repo.listEvents(order.id)).map((event) => event.type)).toEqual(['tablet_printed']);
+  });
+
+  it('recognizes a confirmed reservation saved by an earlier release', async () => {
+    const repo = getRepo();
+    const order = await addOrder();
+    await repo.claimKv(claimKey(DEVICE, 'order', 'platform', order.id), { at: ago(1), deviceId: DEVICE, by: 'test', nonce: 'old' });
+
+    expect((await buildPrintQueue({ location: 'NDG', deviceId: DEVICE })).items[0]).toMatchObject({ printed: true });
+    expect(await claimTabletPrint({ orderId: order.id, deviceId: DEVICE, location: 'NDG', by: 'test', source: 'platform' }))
+      .toMatchObject({ claimed: false, reason: 'already_printed' });
+    expect(await repo.getKv(printReservationKey(DEVICE, 'order', 'platform', order.id))).toBeNull();
+  });
+
+  it('returns a retryable response when another request may have confirmed the reservation', async () => {
+    const repo = getRepo();
+    const order = await addOrder();
+    const originalClaim = repo.claimKv.bind(repo);
+    const confirmation = vi.spyOn(repo, 'claimKv').mockImplementation(async (key, value) => {
+      const saved = await originalClaim(key, value);
+      return key === claimKey(DEVICE, 'order', 'platform', order.id) ? false : saved;
+    });
+    try {
+      const response = await claim(order.id, { deviceId: DEVICE, source: 'platform', location: 'NDG' }, await ownerCookie());
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ ok: false, claimed: false, reason: 'conflict' });
+    } finally {
+      confirmation.mockRestore();
+    }
+    expect((await buildPrintQueue({ location: 'NDG', deviceId: DEVICE })).items[0]).toMatchObject({ printed: true });
+  });
+
+  it('only one same-device request can confirm a held provisional claim', async () => {
+    const repo = getRepo();
+    const order = await addOrder({ displayId: 'OVERLAP' });
+    const args = { orderId: order.id, deviceId: DEVICE, location: 'NDG', by: 'test', source: 'platform' as const };
+    let entered!: () => void;
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => { entered = resolve; });
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const getOrder = vi.spyOn(repo, 'getOrder').mockResolvedValueOnce(order).mockImplementationOnce(async () => {
+      entered();
+      await held;
+      return order;
+    });
+    const first = claimTabletPrint(args);
+    try {
+      const reachedReread = await Promise.race([waiting.then(() => true), first.then(() => false)]);
+      expect(reachedReread).toBe(true);
+      const pendingKey = printReservationKey(DEVICE, 'order', 'platform', order.id);
+      expect(await repo.getKv(pendingKey)).toMatchObject({ nonce: expect.any(String) });
+      expect((await buildPrintQueue({ location: 'NDG', deviceId: DEVICE })).items[0]).toMatchObject({ printed: false });
+      expect(await claimTabletPrint(args)).toMatchObject({ claimed: true });
+      release();
+      expect(await first).toMatchObject({ claimed: false, reason: 'conflict' });
+      expect(await repo.getKv(pendingKey)).toBeNull();
+      expect((await buildPrintQueue({ location: 'NDG', deviceId: DEVICE })).items[0]).toMatchObject({ printed: true });
+      expect((await repo.listEvents(order.id)).filter((event) => event.type === 'tablet_printed')).toHaveLength(1);
+    } finally {
+      release();
+      await first.catch(() => undefined);
+      getOrder.mockRestore();
+    }
   });
 
   it('own orders: claimed once, and a cancelled own order is not printed', async () => {

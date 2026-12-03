@@ -499,6 +499,15 @@ Un essai Chromium sur PostgreSQL a reproduit le défaut de la réponse perdue. L
 
 The French and English Food Hub landing and pricing pages link to a merchant signup form. Submissions enter the existing owner-only restaurant lead queue. A Food Hub signup requires durable storage in production. The public form confirms receipt of an application. Keep marketplace publication and provider activation behind the existing approval process. After the owner releases the change, check the exact deployed SHA, both locale routes and the approved merchant follow-up path. Physical order, screen and provider proof is tracked in [issue #46](https://github.com/takatakca/foodhubca/issues/46).
 
+
+## 2026-11-30 — Réservation du ticket Android et état de la commande
+
+La tablette peut reprendre une réservation provisoire après un délai réseau ou une interruption. Food Hub relit la commande, son état et sa cuisine avant de confirmer le ticket. La file et un éventuel repli continuent à lire la marque de confirmation existante. Une annulation détectée à la relecture ne provoque ni ticket principal ni ticket d’annulation pour cette tentative. Si deux demandes atteignent la confirmation, une seule obtient la marque et l’autre relit la file.
+
+Les essais simulés couvrent les commandes de plateforme et les commandes directes, l’interruption, le conflit, l’échec de lecture et les marques de confirmation antérieures. Le ticket et les annulations qui suivent l’envoi à l’imprimante restent à vérifier avec la tablette physique dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
 ## 2026-11-29 — Portée de lecture du statut Uber pendant la synchronisation
 
 Sur `cab173a`, une application fictive disposant de `eats.store` seul ne pouvait pas lire le statut périodique. Food Hub demandait deux ensembles plus larges de portées, tous deux refusés par le fournisseur simulé. La lecture programmée du statut utilise maintenant le jeton `eats.store` déjà employé pour la vérification manuelle. L’activation et les écritures restent sur leur chemin de jeton et leurs garde-fous existants. [Référence Uber](https://developer.uber.com/docs/eats/references/api/v1/get-eats-stores-storeid-status)

@@ -2,6 +2,8 @@
 
 Le scénario PostgreSQL de la recette envoie un avis de relève JET signé pour un restaurant rattaché à la cuisine A, avant toute commande ordinaire. Il déplace la vitrine en B, arrête le serveur et contrôle à la reprise la cuisine du dossier, le premier reçu et la rediffusion. Une relève signalée par Skip demande toujours une vérification sur la tablette du restaurant.
 
+La recette Clover conserve le même horodatage sur un ticket initialement générique. Un paiement Uber identifié survient plus tard. Les contrôles vérifient la lecture de ce ticket sur sa caisse, une seule vente locale, le montant et l’absence de nouvelle demande de création ou d’impression sur Clover. Pour la vente marchande du 2 décembre, retrouver la référence d’origine et le reçu de caisse ou de tablette reste indispensable.
+
 La PR #302 traite les réponses HTTP temporaires à la page principale de la tablette Android. L’acceptation physique exige le premier signal authentifié de l’appareil déjà inscrit dans la bonne cuisine. La fusion et le déploiement de la version approuvée appartiennent au propriétaire.
 
 ## 2026-12-03 — Heure d’acceptation et statut des relevés Uber (#304)

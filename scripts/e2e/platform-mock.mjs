@@ -270,7 +270,17 @@ export const mock = http.createServer(async (req, res) => {
     if (p.endsWith('/tag_items') && req.method === 'POST') { for (const e of body?.elements || []) cloverTagLinks.push({ item: e.item?.id, tag: e.tag?.id }); return send(200, {}); }
     if (p.endsWith('/items')) return send(200, { elements: Number(url.searchParams.get('offset') || 0) ? [] : cloverItems.map((i) => (url.searchParams.get('expand') || '').includes('tags') ? { ...i, tags: { elements: cloverTagLinks.filter((l) => l.item === i.id).map((l) => ({ id: l.tag })) } } : i) });
     if (p.endsWith('/modifier_groups')) return send(200, { elements: [{ id: 'grp-1', name: 'Sauce', minRequired: 0, maxAllowed: 1, modifiers: { elements: [{ id: 'mod-1', name: 'Piri-piri', price: 100 }] } }] });
-    if (p.endsWith('/payments')) return send(200, { elements: Number(url.searchParams.get('offset') || 0) ? [] : cloverPayments });
+    if (p.endsWith('/payments')) {
+      const filters = url.searchParams.getAll('filter');
+      const lower = filters.find(f => f.startsWith('modifiedTime>='));
+      const upper = filters.find(f => f.startsWith('modifiedTime<'));
+      const payments = cloverPayments.filter(payment => (!payment.mid || payment.mid === mid)
+        && (!lower || payment.modifiedTime >= Number(lower.slice('modifiedTime>='.length)))
+        && (!upper || payment.modifiedTime < Number(upper.slice('modifiedTime<'.length))));
+      const offset = Number(url.searchParams.get('offset') || 0);
+      const limit = Number(url.searchParams.get('limit') || 100);
+      return send(200, { elements: payments.slice(offset, offset + limit) });
+    }
     if (p.endsWith('/refunds')) return send(200, { elements: Number(url.searchParams.get('offset') || 0) ? [] : cloverRefunds });
     return send(404, {});
   }

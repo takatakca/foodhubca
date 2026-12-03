@@ -1067,9 +1067,19 @@ try {
     payments: { elements: [{ id: 'P-DDN', amount: 2499, taxAmount: 301, tipAmount: 0, tender: { id: 'T-DDN', label: 'DoorDash' } }] },
   });
   cloverPayments.push({ id: 'P-DDN', amount: 2499, taxAmount: 301, tipAmount: 0, result: 'SUCCESS', order: { id: 'DDNATIVE-1' }, tender: { id: 'T-DDN', label: 'DoorDash' } });
+  // This register ticket has no marketplace identity until a later payment supplies the tender.
+  const oldTicketTime = cloverNativeOrders.find(order => order.id === 'DDNATIVE-1').createdTime;
+  const lateTicket = { mid: 'MAINMERCHANT', id: 'NATIVELATEPAY', title: 'Pickup receipt', currency: 'CAD',
+    createdTime: oldTicketTime, modifiedTime: oldTicketTime, state: 'open', total: 1234,
+    lineItems: { elements: [{ name: 'Test meal', price: 1234 }] }, payments: { elements: [] } };
+  cloverNativeOrders.push(lateTicket);
+  const lateTicketUrl = `/api/foodhub/orders?limit=5000&q=clover-${lateTicket.id}`;
   const injectsBefore = sent('POST', /\/atomic_order\/orders$/).length;
   const sy38 = await call('POST', '/api/foodhub/sync', { body: { force: true } });
   const main38 = sy38.json?.report?.clover?.find((c) => c.merchantId === 'MAINMERCHANT');
+  const unclassified = await call('GET', lateTicketUrl);
+  check('a register ticket with no marketplace identification stays off the Food Hub order board',
+    sy38.status === 200 && unclassified.status === 200 && Array.isArray(unclassified.json?.orders) && unclassified.json.orders.length === 0);
   check('sync reads the DoorDash order Clover received by itself', main38?.platformOrders === 1, JSON.stringify(main38));
   check('…and it is never counted as an in-store sale ($35.00)', main38?.net === 35, JSON.stringify(main38));
   const native = (await call('GET', '/api/foodhub/orders?limit=500')).json.orders.find((o) => o.externalOrderId === 'clover-DDNATIVE-1');
@@ -1637,6 +1647,28 @@ try {
     && survivor.importId === providerObservation?.importId && survivor.fileName === 'uber-payment.csv' && survivor.row === 1
     && survivor.orderStatus === 'Completed' && survivor.orderAcceptTime === '17:42:31' && afterRemoval[0].net === 12.34);
   if (providerObservation?.importId) await call('DELETE', `/api/foodhub/recon/imports?id=${providerObservation.importId}`);
+
+  const paidAt = Date.now() - 1;
+  const latePayment = { id: 'NATIVELATEPAYMENT', mid: lateTicket.mid, createdTime: paidAt, modifiedTime: paidAt,
+    result: 'SUCCESS', amount: 1234, order: { id: lateTicket.id }, tender: { id: 'T-LATE-UBER', label: 'Uber Eats' } };
+  lateTicket.payments.elements.push(latePayment);
+  cloverPayments.push(latePayment);
+  const beforeLateSync = log.length;
+  const withPayment = await call('POST', '/api/foodhub/sync', { body: { force: true } });
+  const afterPayment = await call('GET', lateTicketUrl);
+  const [lateOrder] = afterPayment.json?.orders || [];
+  const lateCount = result => result.json?.report?.clover?.find(merchant => merchant.merchantId === lateTicket.mid)?.platformOrders;
+  check('a later Uber payment identifies an older Clover ticket even when its own order timestamp never changes',
+    withPayment.status === 200 && lateCount(withPayment) === 1 && afterPayment.status === 200 && afterPayment.json?.orders?.length === 1
+    && lateOrder.channel === 'uber_eats' && lateOrder.viaPos === 'clover' && lateOrder.posOrderId === lateTicket.id && lateOrder.total === 12.34
+    && log.slice(beforeLateSync).some(e => e.method === 'GET' && e.path.endsWith(`/merchants/${lateTicket.mid}/orders/${lateTicket.id}`)));
+  const repeatSync = await call('POST', '/api/foodhub/sync', { body: { force: true } });
+  const afterRepeat = await call('GET', lateTicketUrl);
+  const posWrites = log.slice(beforeLateSync).filter(e => e.path.startsWith('/clover/') && e.method !== 'GET'
+    && /\/(?:orders|print_event|payments)(?:\/|$)/.test(e.path));
+  check('repeating the sync preserves the one original register ticket without issuing a Clover sale, payment or print',
+    repeatSync.status === 200 && lateCount(repeatSync) === 0 && afterRepeat.status === 200
+    && afterRepeat.json?.orders?.length === 1 && !!lateOrder?.id && afterRepeat.json.orders[0].id === lateOrder.id && posWrites.length === 0);
 
   await sleep(300);
   // A webhook "kept in the inbox" (section 41: Uber refusing the order fetch on purpose) is handled, not a crash.

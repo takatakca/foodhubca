@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { createServiceClient, hasSupabaseEnv } from '../supabase/server';
+import { uberNotificationIds } from './adapters/uber-notification';
 import { nowIso } from './config';
 import type { PendingPlatformEvents } from './courier';
 import { skipHandoffEvent } from './skip-handoff';
@@ -97,6 +98,8 @@ export interface FoodHubRepo {
   putDocs<T>(collection: string, docs: Doc<T>[]): Promise<void>;
   /** Atomically replace a document only if its stored data still matches the snapshot. */
   replaceDocIfUnchanged<T>(collection: string, doc: Doc<T>, expected: T): Promise<boolean>;
+  /** A pending signed Uber notification received before order destinations were recorded. */
+  hasUnboundUberNotice(orderId: string): Promise<boolean>;
   /** Insert atomically and return whether this caller created the document. */
   insertDocIfNew<T>(collection: string, doc: Doc<T>): Promise<boolean>;
   /** Read a document and its opaque revision for a subsequent conditional write. */
@@ -394,6 +397,15 @@ const memoryRepo: FoodHubRepo = {
     if (!docs || !current || !isDeepStrictEqual(current.data, expected)) return false;
     docs.set(doc.id, JSON.parse(JSON.stringify(doc)));
     return true;
+  },
+  async hasUnboundUberNotice(orderId) {
+    const open = ['received', 'processing', 'failed'];
+    for (const { key, data } of memState().docs?.get('webhook_inbox')?.values() ?? []) {
+      if (!key || !open.includes(key) || data.kind !== 'uber' || data.channel !== 'uber_eats' || data.uberOrderRoute) continue;
+      const ids = uberNotificationIds(data.body);
+      if (ids?.orderId === orderId) return true;
+    }
+    return false;
   },
   async insertDocIfNew(collection, doc) {
     const st = memState();
@@ -825,6 +837,22 @@ function supabaseRepo(): FoodHubRepo {
       const result = await db.from('fh_docs').update(row)
         .eq('collection', collection).eq('id', doc.id).eq('data', JSON.stringify(expected)).select('id').maybeSingle();
       return Boolean(must(result));
+    },
+    async hasUnboundUberNotice(orderId) {
+      // Select only the identifiers needed to recognize legacy pending notifications, including URL-only notices.
+      // New signed receipts already have uberOrderRoute; historical completed/refused entries never enter this scan.
+      for (let start = 0; ; start += 500) {
+        const rows = must(await db.from('fh_docs').select('event:data->body->>event_type,meta:data->body->meta,href:data->body->>resource_href')
+          .eq('collection', 'webhook_inbox').in('key', ['received', 'processing', 'failed'])
+          .eq('data->>channel', 'uber_eats').eq('data->>kind', 'uber').is('data->uberOrderRoute', null)
+          .in('data->body->>event_type', ['orders.notification', 'orders.scheduled.notification'])
+          .order('id').range(start, start + 499)) ?? [];
+        if (rows.some((row) => {
+          const ids = uberNotificationIds({ event_type: row.event, meta: row.meta, resource_href: row.href });
+          return ids?.orderId === orderId;
+        })) return true;
+        if (rows.length < 500) return false;
+      }
     },
     async insertDocIfNew(collection, doc) {
       const res = await db.from('fh_docs').insert({

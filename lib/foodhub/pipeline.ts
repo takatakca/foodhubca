@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { isDirectSkip, SKIP_CLOVER_INTAKE_HOLD, SKIP_LEGACY_ROUTE, SkipOrderRouteChanged, verifiedSkipStore } from './skip-order-receipt';
 import { logActivity, type Actor } from './activity';
 import { getAdapter } from './adapters';
+import { readUberOrderRoute, verifyUberOrderRoute, UBER_ROUTE_HOLD, UberOrderRouteHold, type UberOrderRoute } from './adapters/uber-order-route';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { allCloverMerchants, cloverAutoPrintEnabled, cloverBaseUrl, cloverExpected, cloverInjectionEnabled, cloverToken, defaultCloverMerchant, injectOrder, type InjectResult } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, cloverOrderTypeForOrder, cloverTotalGap, describeMappingWarnings, findCloverOrderByTitle, mapOrderLines, platformFoodCents, printKitchenTicket } from './pos/clover-order';
@@ -145,9 +146,11 @@ export function screenActions(channel: ChannelKey): Pick<ChannelAdapter, 'accept
  * name is not mapped): it is stored and shown on the Command Center, never sent to Clover, never printed, never
  * accepted automatically — the reason is kept as its POS error until the store is mapped (or a person sends it).
  */
-export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string; doorDashRoute?: DoorDashOrderRoute; skipRoute?: SkipOrderRoute | null; resumeHeld?: boolean } = {}): Promise<PipelineOutcome> {
+export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string; doorDashRoute?: DoorDashOrderRoute; uberOrderRoute?: UberOrderRoute; skipRoute?: SkipOrderRoute | null; resumeHeld?: boolean } = {}): Promise<PipelineOutcome> {
   const repo = getRepo();
+  const route = opts.uberOrderRoute ?? await savedUberDestination(n);
   let store = opts.doorDashRoute ? await verifiedDoorDashStore(n, opts.doorDashRoute) : n.channelStoreId ? await repo.findStore(n.channel, n.channelStoreId) : null;
+  if (route) store = await verifyUberOrderRoute(route, n.externalOrderId, n.channelStoreId, store);
   if (opts.skipRoute !== undefined) {
     // An older ticket already has its own kitchen. A signed cancellation or fallback can safely close that ticket
     // even when the original intake had no register binding. Never create a new ticket from the new mapping here.
@@ -180,13 +183,16 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
     if (noticeOnArrival.isNew) await noteLastOrder(n.channel, noticeOnArrival.order.createdAt);
     return { order: noticeOnArrival.order, duplicate: !noticeOnArrival.isNew, pos: heldBeforeClover(noticeOnArrival.order) };
   }
+  // Menu resolution can take time. Use the original kitchen for storage, and check it again before Clover.
+  if (route) await verifyUberOrderRoute(route, n.externalOrderId, n.channelStoreId, await repo.findStore(n.channel, n.channelStoreId));
   const { order, isNew } = await repo.insertOrderIfNew(seed);
   if (!isNew) {
     // Stored, but the server stopped before Clover was even tried: this later delivery (inbox recovery, a platform
     // re-delivery, a Replay) finishes the job instead of answering "duplicate" and leaving the kitchen without it.
     if (opts.doorDashRoute && (order.viaHub || order.viaPos || order.channelStoreId !== n.channelStoreId || order.locationCode !== store?.locationCode
       || order.brandName !== store?.brandName || (order.timeline?.posMerchantId && order.timeline.posMerchantId !== store?.cloverMerchantId))) throw new DoorDashRouteHold();
-    if (neverSentToClover(order, Date.now(), opts.resumeHeld)) {
+    const restoredRoute = route && order.status === 'new' && !order.posOrderId && order.posError?.endsWith(UBER_ROUTE_HOLD);
+    if (restoredRoute || neverSentToClover(order, Date.now(), opts.resumeHeld)) {
       if (opts.doorDashRoute && !order.doorDashOrderRoute) throw new DoorDashRouteHold();
       if (opts.skipRoute !== undefined && (!isDirectSkip(order) || order.timeline?.skipOrderRoute === undefined)) throw new SkipOrderRouteChanged();
       return resumeUnsentOrder(order);
@@ -239,7 +245,12 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
     ? { ok: false, skipped: true, error: opts.holdClover }
     : routingHold
     ? { ok: false, skipped: false, error: routingHold }
-    : await sendToClover(current, store);
+    : await sendToClover(current, store, route).catch(async (err) => {
+      // A remap during Clover setup can leave the correct local order inserted before its first register write.
+      // Keep it resumable on an immediate replay once the original destination is restored.
+      if (err instanceof UberOrderRouteHold) await repo.updateOrder(order.id, { posError: err.message });
+      throw err;
+    });
   const posOutcome = pos.ok ? { ok: true, posOrderId: pos.posOrderId } : { ok: false, error: pos.error, skipped: pos.skipped };
   if (pos.ok) {
     current = await recordCloverSuccess(current, store, pos);
@@ -351,8 +362,13 @@ async function resumeUnsentOrder(order: StoredOrder): Promise<PipelineOutcome> {
   return { order: (await repo.getOrder(order.id)) ?? current, duplicate: false, resumed: true, pos: sent.pos.ok ? { ok: true, posOrderId: sent.pos.posOrderId } : { ok: false, error: sent.pos.error, skipped: sent.pos.skipped }, accept };
 }
 
+async function savedUberDestination(order: NormalizedOrder): Promise<UberOrderRoute | null> {
+  return order.channel === 'uber_eats' && !order.viaHub && !order.viaPos ? readUberOrderRoute(order.externalOrderId) : null;
+}
+
 /** Puts an order into Clover (the store's merchant, the right order type); its lines are already linked to the inventory. */
-export async function sendToClover(order: StoredOrder, store: ChannelStore | null): Promise<InjectResult> {
+export async function sendToClover(order: StoredOrder, store: ChannelStore | null, route?: UberOrderRoute | null): Promise<InjectResult> {
+  if (route) store = await verifyUberOrderRoute(route, order.externalOrderId, order.channelStoreId, await getRepo().findStore(order.channel, order.channelStoreId));
   if (order.doorDashOrderRoute) {
     const verified = await verifiedDoorDashStore(order, order.doorDashOrderRoute);
     if (order.doorDashOrderRoute.target?.foodHubOnly) return { ok: false, skipped: true, error: 'Clover was not configured for this Food Hub order.' };
@@ -367,7 +383,12 @@ export async function sendToClover(order: StoredOrder, store: ChannelStore | nul
     if (isViaClover('skip')) throw new SkipOrderRouteChanged(SKIP_CLOVER_INTAKE_HOLD);
     store = await verifiedSkipStore(await getRepo().findStore('skip', order.channelStoreId), origin);
   }
-  return injectOrder(order, store?.cloverMerchantId, { orderTypeId });
+  if (route) {
+    await verifyUberOrderRoute(route, order.externalOrderId, order.channelStoreId, await getRepo().findStore(order.channel, order.channelStoreId));
+    // injectOrder normally resolves a default register at send time. A bound order may only use the recorded register.
+    if (!route.target?.merchantId) return { ok: false, skipped: !cloverExpected(), error: 'No Clover merchant configured for the original Uber store.' };
+  }
+  return injectOrder(order, route?.target?.merchantId ?? store?.cloverMerchantId, { orderTypeId });
 }
 
 function linkCloverOrder(order: StoredOrder, pos: Extract<InjectResult, { ok: true }>): Promise<StoredOrder> {
@@ -523,17 +544,19 @@ export async function isSendingToClover(orderId: string): Promise<boolean> {
 
 async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: string; attempt?: number }): Promise<CloverResendOutcome> {
   const repo = getRepo();
+  const route = await savedUberDestination(order);
   let store: ChannelStore | null = null;
   let routeError: string | undefined;
   try {
     store = order.doorDashOrderRoute ? await verifiedDoorDashStore(order, order.doorDashOrderRoute) : await repo.findStore(order.channel, order.channelStoreId);
+    if (route) store = await verifyUberOrderRoute(route, order.externalOrderId, order.channelStoreId, store);
     if (isDirectSkip(order)) {
       if (isViaClover('skip')) routeError = SKIP_CLOVER_INTAKE_HOLD;
       else if (order.timeline?.skipOrderRoute === undefined) routeError = SKIP_LEGACY_ROUTE;
       else store = await verifiedSkipStore(store, order.timeline.skipOrderRoute);
     }
   } catch (error) {
-    if (!(error instanceof DoorDashRouteHold || error instanceof SkipOrderRouteChanged)) throw error;
+    if (!(error instanceof DoorDashRouteHold || error instanceof SkipOrderRouteChanged || error instanceof UberOrderRouteHold)) throw error;
     routeError = error.message;
   }
   const tag = { ...(opts.manual ? { manual: true } : {}), ...(opts.by ? { by: opts.by } : {}), ...(opts.attempt ? { attempt: opts.attempt } : {}) };
@@ -571,9 +594,9 @@ async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: stri
     }
   }
   try {
-    pos ??= await sendToClover(current, store);
+    pos ??= await sendToClover(current, store, route);
   } catch (error) {
-    if (!(error instanceof SkipOrderRouteChanged)) throw error;
+    if (!(error instanceof SkipOrderRouteChanged || error instanceof UberOrderRouteHold || error instanceof DoorDashRouteHold)) throw error;
     const posRetry = { ...current.timeline?.posRetry, attempts: current.timeline?.posRetry?.attempts ?? 0, nextAt: null, lastError: error.message };
     const held = await patchTimeline(current, { posRetry }, { posError: error.message });
     await repo.addEvent(order.id, 'needs_attention', { reason: error.message, ...tag });

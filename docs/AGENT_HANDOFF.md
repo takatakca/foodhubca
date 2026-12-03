@@ -1,3 +1,11 @@
+## 3 décembre · Conservation de la cuisine des billets Android (#298)
+
+La tablette conserve la cuisine de chaque annulation confirmée pendant une mise à jour et un retour de version. Elle reprend les billets ordinaires et les annulations dans leur ordre de réception. Si un ancien billet d’annulation ne porte plus de cuisine, la tablette demande une vérification manuelle et conserve son identifiant parmi les billets traités. La notification générique respecte le périmètre d’affichage de chaque cuisine.
+
+Le banc local utilise les bibliothèques Kotlin des deux versions, deux cuisines fictives, des préférences sur disque et un récepteur TCP ESC/POS. Il vérifie la migration au démarrage, le passage par l’ancienne version et la reprise dans la cuisine d’origine. Les essais unitaires couvrent aussi l’ordre des billets en attente et la revue des éléments sans attribution. Les résultats d’intégration et l’APK du dernier commit sont suivis sur la PR #298. Le contrôle sur la tablette et l’imprimante physiques reste inscrit dans #46.
+
+— signé : Codex @ cloud · 2026-12-03 08:00 UTC
+
 ## 2026-12-02 — Réception des billets Android sur la version courante
 
 La réconciliation de #298 avec main `5d2ff67f` concerne les deux journaux de projet. La branche conserve le serveur de réclamation des billets, la file locale Android et les contrôles d’identité de la tablette.

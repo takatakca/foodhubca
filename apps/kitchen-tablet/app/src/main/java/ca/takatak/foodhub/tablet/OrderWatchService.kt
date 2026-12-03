@@ -295,8 +295,8 @@ class OrderWatchService : Service() {
 
     private fun nextPending(): PendingTicket? = prefs.pending.firstOrNull { ticket ->
         val scope = ticket.cancelScope
-        scope == null || System.currentTimeMillis() - ticket.since > QueueLogic.PAPER_MAX_MS ||
-            currentCancelContext(scope) && QueueLogic.shouldPrint(prefs.autoPrint, prefs.printerType)
+        !ticket.isCancellation || scope != null && (System.currentTimeMillis() - ticket.since > QueueLogic.PAPER_MAX_MS ||
+            currentCancelContext(scope) && QueueLogic.shouldPrint(prefs.autoPrint, prefs.printerType))
     }
 
     private fun printerProblem(message: String) {

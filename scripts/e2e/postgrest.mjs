@@ -24,21 +24,25 @@ export function serviceRoleJwt(secret, { ttlS = 6 * 3600, now = Date.now() } = {
 /** Listens on 127.0.0.1:`port` and forwards /rest/v1/* to `target` (PostgREST root) without the prefix. */
 export function startRestProxy({ target, port }) {
   const to = new URL(target);
-  let heldInsertKey = null;
+  let heldInsert = null;
   const server = http.createServer((req, res) => {
     const m = /^\/rest\/v1(\/.*)?$/.exec(req.url.split('?')[0]);
     if (!m) { res.writeHead(404, { 'content-type': 'application/json' }); res.end(JSON.stringify({ message: `not served by the crash-check proxy: ${req.url}` })); return; }
     const rest = req.url.slice('/rest/v1'.length) || '/';
     const headers = { ...req.headers, host: to.host };
-    const watchInsert = heldInsertKey && req.method === 'POST' && m[1] === '/fh_kv';
+    const watchInsert = req.method === 'POST' && m[1] === heldInsert?.path ? heldInsert : null;
     const chunks = [];
     if (watchInsert) req.on('data', (chunk) => chunks.push(chunk));
     const up = http.request({ hostname: to.hostname, port: to.port || 80, method: req.method, path: `${to.pathname.replace(/\/$/, '')}${rest.startsWith('/') ? rest : `/${rest}`}`, headers }, (r) => {
-      if (watchInsert && r.statusCode === 201 && JSON.parse(Buffer.concat(chunks).toString()).key === heldInsertKey) {
-        // Postgres committed this specific row. The crash test kills the app while it waits for this response.
-        heldInsertKey = null;
-        r.resume();
-        return;
+      if (watchInsert && heldInsert === watchInsert && r.statusCode === 201) {
+        const row = JSON.parse(Buffer.concat(chunks).toString());
+        if (Object.entries(watchInsert.fields).every(([key, value]) => row[key] === value)) {
+          // Postgres committed this specific row. The crash test kills the app while it waits for this response.
+          heldInsert = null;
+          r.resume();
+          watchInsert.committed();
+          return;
+        }
       }
       res.writeHead(r.statusCode || 502, r.headers);
       r.pipe(res);
@@ -50,7 +54,9 @@ export function startRestProxy({ target, port }) {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', () => resolve({
       url: `http://127.0.0.1:${server.address().port}`,
-      holdNextInsertResponse(key) { heldInsertKey = key; },
+      holdNextInsertResponse(table, fields) {
+        return new Promise((committed) => { heldInsert = { path: '/' + table, fields, committed }; });
+      },
       close: () => new Promise((r) => server.close(() => r())),
     }));
   });

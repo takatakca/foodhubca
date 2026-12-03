@@ -17,9 +17,10 @@
 //   2. checks a signed Skip cancellation and fallback survive that same crash and remain deduplicated on redelivery;
 //   3. restarts after the kitchen tablet claims a DoorDash cancellation and a second Uber order finishes:
 //      the same enrolled tablet can recover its receipt once the server is back, with one recorded claim.
+// A separate native Clover scenario runs first, before any other Uber order updates the last-order timestamp.
 // FOODHUB_E2E_INBOX_STUCK_MS (same guard) makes "interrupted" mean 3 s instead of 2 minutes so the check is quick.
 import { spawn, spawnSync } from 'node:child_process';
-import { APP, APP_PORT, MOCK_PORT, appEnv, call, log, mock, skipOrder, skipWebhook, sleep, uberOrderStates, uberWebhook, waitFor } from './e2e/platform-mock.mjs';
+import { APP, APP_PORT, MOCK_PORT, appEnv, call, cloverNativeOrders, cloverPayments, log, mock, skipOrder, skipWebhook, sleep, uberOrderStates, uberWebhook, waitFor } from './e2e/platform-mock.mjs';
 import { startRestProxy } from './e2e/postgrest.mjs';
 
 const REST = String(process.env.FOODHUB_CRASH_POSTGREST_URL || '').replace(/\/+$/, '');
@@ -113,6 +114,99 @@ async function hardKill(proc) {
   await Promise.race([exited, sleep(10_000)]);
 }
 
+// Run before the webhook cases so the native receipt can advance Uber's last-order timestamp.
+async function checkNativeReceiptCrash() {
+  console.log('Native Clover receipt: late Uber payment interrupted after the order insert');
+  const merchant = baseEnv.CLOVER_MERCHANT_ID;
+  const register = '/clover/v3/merchants/' + merchant;
+  const storeId = 'uber-store-uuid-1';
+  const location = 'NDG_MAIN';
+  const brand = 'Native fixture kitchen';
+  const ticketId = 'NATIVELATE' + RUN;
+  const externalId = 'clover-' + ticketId;
+  const sync = () => call('POST', '/api/foodhub/sync', { body: { force: true } });
+  const nativeEnv = { CLOVER_MERCHANT_TOKENS: '{}' };
+  const rows = () => rest(`fh_orders?channel=eq.uber_eats&external_order_id=eq.${q(externalId)}&select=id,pos_order_id,channel_store_id,location_code,data`);
+  const lastUber = async () => (await kv('orders:last_at'))?.uber_eats;
+  app = startApp('native-intake', nativeEnv);
+  if (!(await appUp())) throw new Error('Native Clover test app did not start');
+  const mapped = await call('POST', '/api/foodhub/stores', { body: {
+    channel: 'uber_eats', channelStoreId: storeId, brandName: brand, locationCode: location, cloverMerchantId: merchant,
+  } });
+  if (mapped.json?.store?.cloverMerchantId !== merchant) throw new Error('Native Clover fixture register was not mapped');
+
+  const prior = await lastUber();
+  const ordersCursor = 'clover_platform_orders_since:' + merchant;
+  const createdTime = Math.max(Date.now() - 125_000, (Date.parse(prior) || 0) + 1, (await kv(ordersCursor)) ?? 0);
+  if (createdTime > Date.now()) throw new Error('The previous receipt or Clover cursor in the test database is in the future');
+  // Clover waits two minutes before reading a register order. A reused database can have a recent receipt.
+  await sleep(Math.max(0, createdTime + 120_001 - Date.now()));
+  const ticket = { mid: merchant, id: ticketId, title: brand + ' pickup receipt', currency: 'CAD', createdTime, modifiedTime: createdTime,
+    state: 'open', total: 1234, lineItems: { elements: [{ name: 'Test meal', price: 1234 }] }, payments: { elements: [] } };
+  cloverNativeOrders.push(ticket);
+  const unclassified = await sync();
+  check('the register ticket passed the order cursor without a marketplace sale',
+    unclassified.json?.ran === true && (await kv(ordersCursor)) > createdTime && (await rows()).length === 0);
+
+  const mark = log.length;
+  const paidAt = Date.now();
+  const payment = { mid: merchant, id: 'PAY' + RUN, createdTime: paidAt, modifiedTime: paidAt, result: 'SUCCESS',
+    amount: ticket.total, order: { id: ticketId }, tender: { id: 'T-LATE-UBER', label: 'Uber Eats' } };
+  ticket.payments.elements.push(payment);
+  cloverPayments.push(payment);
+  const committed = proxy.holdNextInsertResponse('fh_orders', { channel: 'uber_eats', external_order_id: externalId });
+  const interrupted = sync().then((reply) => reply.status === 200, () => false);
+  if (!await Promise.race([committed.then(() => true), sleep(30_000).then(() => false)])) {
+    throw new Error('PostgREST did not acknowledge the targeted native order insert to the crash proxy');
+  }
+  const [original] = await rows();
+  const placedAt = new Date(createdTime).toISOString();
+  check('the held response follows a committed native sale on the mapped register and kitchen',
+    !!original?.id && original.pos_order_id === ticketId && original.channel_store_id === storeId && original.location_code === location &&
+    original.data.viaPos === 'clover' && original.data.raw?.cloverMerchantId === merchant && original.data.placedAt === placedAt);
+  if (!original?.id) throw new Error('The committed native sale is missing');
+  check('the payment feed identified the ticket before any native receipt event or last-order update',
+    log.slice(mark).some((e) => e.method === 'GET' && e.path === register + '/payments' &&
+      new URLSearchParams(e.query).get('orderBy') === 'modifiedTime ASC') &&
+    log.slice(mark).some((e) => e.method === 'GET' && e.path === register + '/orders/' + ticketId) &&
+    !(await orderEvents(original.id)).some((e) => e.type === 'via_clover') && (await lastUber()) === prior);
+  await hardKill(app); app = null;
+  check('the interrupted native sync lost its response when the process was killed', !(await interrupted) && !!(await appDown()));
+
+  app = startApp('native-replay', nativeEnv);
+  if (!(await appUp())) throw new Error('Native Clover test app did not restart');
+  // The killed sync owns a durable 90-second lease. Retry through the normal route until it expires.
+  const recovered = await waitFor(async () => {
+    const reply = await sync();
+    if (reply.json?.reason !== 'A sync is already running (another instance)') return reply;
+    await sleep(2000);
+    return null;
+  }, 110_000);
+  const nativeReport = (reply) => reply?.json?.report?.clover?.find((c) => c.merchantId === merchant);
+  async function recoveredReceipt() {
+    const matches = await rows();
+    const events = (await orderEvents(original.id)).filter((e) => e.type === 'via_clover');
+    return matches.length === 1 && matches[0].id === original.id && matches[0].pos_order_id === ticketId &&
+      matches[0].data.raw?.cloverMerchantId === merchant && matches[0].location_code === location &&
+      matches[0].channel_store_id === storeId && events.length === 1 && events[0].detail?.cloverOrderId === ticketId &&
+      await lastUber() === placedAt;
+  }
+  check('the first sync after the crash restored one native event and the original Uber order time on the same sale',
+    recovered?.json?.ran === true && !!nativeReport(recovered) && !nativeReport(recovered).platformOrdersError && await recoveredReceipt());
+  // Clover can report the same payment again with a newer modification time and unchanged sale details.
+  const repeatMark = log.length;
+  payment.modifiedTime = Date.now();
+  const repeated = await sync();
+  check('redelivery of the same payment kept the native sale, register, kitchen, event and order time',
+    repeated.json?.ran === true && nativeReport(repeated)?.platformOrders === 0 && !nativeReport(repeated).platformOrdersError &&
+    log.slice(repeatMark).some((e) => e.method === 'GET' && e.path === register + '/orders/' + ticketId) && await recoveredReceipt());
+  const effects = log.slice(mark).filter((e) => !['GET', 'HEAD'].includes(e.method) &&
+    !(e.method === 'POST' && e.path === '/uber/oauth/v2/token'));
+  check('the interrupted sync and both replays issued no external mutations, tickets, payments or calls',
+    effects.length === 0, effects.map((e) => e.method + ' ' + e.path).join(', '));
+  await hardKill(app); app = null;
+}
+
 // ---------------- run ----------------
 await new Promise((r) => mock.listen(MOCK_PORT, '127.0.0.1', r));
 const proxy = await startRestProxy({ target: REST, port: PROXY_PORT });
@@ -121,6 +215,7 @@ baseEnv.NEXT_PUBLIC_SUPABASE_URL = proxy.url;
 try {
   console.log('\n0. Food Hub on a real Postgres (postgres + PostgREST, the pair Supabase runs)');
   check('PostgREST answers with the service_role key and the Food Hub schema is installed', Array.isArray(await rest('fh_orders?select=id&limit=1')));
+  await checkNativeReceiptCrash();
   app = startApp('boot-1', { FOODHUB_E2E_PROCESS_DELAY_MS: '60000' });
   check('the built app starts on the database', !!(await appUp()), appLog.slice(-2000));
   const store = (await call('POST', '/api/foodhub/stores', { body: { channel: 'uber_eats', channelStoreId: 'uber-store-uuid-1', brandName: 'Po Poulet', locationCode: 'NDG_MAIN' } })).json?.store;
@@ -455,7 +550,7 @@ try {
   const suffix = `${ordinaryClaim.deviceId}:order:platform:${orderId}`;
   const pendingKey = `tablet_print_pending:${suffix}`;
   const confirmedKey = `tablet_print:${suffix}`;
-  proxy.holdNextInsertResponse(pendingKey);
+  proxy.holdNextInsertResponse('fh_kv', { key: pendingKey });
   const interruptedClaim = claimOrdinary(tabletCookie).then((reply) => reply.json?.claimed === true, () => false);
   const pendingRow = await waitFor(() => kv(pendingKey));
   check('the provisional tablet reservation is in Postgres before the app can confirm it',
@@ -517,7 +612,7 @@ try {
     && finalEvents.some((e) => e.type === 'routed_to_skip_tablet' && e.detail?.source === 'provider_notice'));
 
   const crashes = appLog.split('\n').filter((l) => /\[foodhub\] .* failed|Unhandled|TypeError|ReferenceError/.test(l) && !/kept in the inbox/.test(l));
-  check('no background job crashed in any of the four boots', crashes.length === 0, crashes.slice(0, 3).join(' | '));
+  check('no background job crashed during the crash-replay checks', crashes.length === 0, crashes.slice(0, 3).join(' | '));
 } catch (e) {
   failed += 1;
   console.log(`  FAIL  the check itself stopped: ${e instanceof Error ? e.stack : e}`);

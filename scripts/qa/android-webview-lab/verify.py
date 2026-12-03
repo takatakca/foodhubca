@@ -25,6 +25,8 @@ while True:
         assert writes and all(entry["scenario"] == "after-503" and entry["method"] == "POST"
                               and entry["path"] == "/api/foodhub/devices/heartbeat" and entry["status"] == 200
                               and entry["kitchen"] == "A" and not entry["native"] for entry in writes), writes
+        assert all(entry.get("battery_requested") and entry.get("battery_unknown") for entry in writes), (
+            "Expected the unresolved battery request to precede a heartbeat with unknown battery and charging", writes)
         pages = [entry for entry in ledger if entry["scenario"] == "after-503" and entry["path"] == "/kitchen"]
         assert [page["status"] for page in pages] == [503, 200]
         assert all(page["kitchen"] == "A" for page in pages), "Lost the enrolled tablet cookie during retry"
@@ -34,7 +36,8 @@ while True:
         other = [entry for entry in ledger if entry["path"] == "/fixture/other-site-loaded"]
         assert other and all(entry["kitchen"] is None for entry in other), "Opaque site used an enrolled session"
         print(f'503 → 200 → React heartbeat for A after {writes[0]["at"] - pages[1]["at"]:.3f}s. '
-              f'{len(writes)} accepted browser signal(s) for A, none for B or other pages.')
+              f'{len(writes)} accepted browser signal(s) for A with the battery request pending and both readings null, '
+              'none for B or other pages.')
         break
     if args.assertion == "readonly":
         assert ledger and all(entry["method"] == "GET" for entry in ledger), "Unexpected fixture mutation"

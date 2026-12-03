@@ -22,6 +22,14 @@ sessions = {secrets.token_urlsafe(24): kitchen for kitchen in ("A", "B")}
 cookie_name = "fixture_tablet"
 tablet_a_cookie = next(token for token, kitchen in sessions.items() if kitchen == "A")
 heartbeat_path = "/api/foodhub/devices/heartbeat"
+# Set a path-scoped witness synchronously when the real component asks the browser for a battery.
+# The pending promise never supplies a reading. The app still uses the browser's normal fetch.
+pending_battery = """<script>
+Object.defineProperty(navigator, 'getBattery', { value() {
+  document.cookie = 'fixture_battery_read=1; Secure; SameSite=Strict; Path=/api/foodhub/devices/heartbeat';
+  return new Promise(() => {});
+} });
+</script>"""
 
 
 class Kitchen(BaseHTTPRequestHandler):
@@ -62,7 +70,7 @@ class Kitchen(BaseHTTPRequestHandler):
                 else:
                     status, title = 200, "Synthetic kitchen ready"
                     if scenario in ("before-503", "after-503") and (runtime / "heartbeat.js").is_file():
-                        message = '<div id="tablet"></div><script defer src="/fixture/heartbeat.js"></script>'
+                        message = pending_battery + '<div id="tablet"></div><script defer src="/fixture/heartbeat.js"></script>'
             elif path == "/fixture/heartbeat.js" and scenario in ("before-503", "after-503") and (runtime / "heartbeat.js").is_file():
                 status, javascript = 200, True
                 message = (runtime / "heartbeat.js").read_text()
@@ -97,6 +105,7 @@ class Kitchen(BaseHTTPRequestHandler):
         scenario = (runtime / "scenario").read_text().strip().split()[0]
         path = urlsplit(self.path).path
         status = 405
+        payload = None
         if path == heartbeat_path:
             status = 403
             if self.kitchen() and self.headers.get("Origin") == origin:
@@ -111,7 +120,7 @@ class Kitchen(BaseHTTPRequestHandler):
                         and {"battery", "charging"} <= payload.keys()):
                     status = 200
         with ledger_lock:
-            self.record(scenario, path, status)
+            self.record(scenario, path, status, payload)
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -121,12 +130,16 @@ class Kitchen(BaseHTTPRequestHandler):
         cookies = SimpleCookie(self.headers.get("Cookie", ""))
         return sessions.get(cookies[cookie_name].value) if cookie_name in cookies else None
 
-    def record(self, scenario, path, status):
+    def record(self, scenario, path, status, payload=None):
         # Query strings can contain installation identifiers. Keep only paths and traffic semantics.
         agent = self.headers.get("User-Agent", "")
         entry = dict(scenario=scenario, path=path, status=status, method=self.command,
                      native=agent.startswith("FoodHubTablet/"), tablet_page=" FoodHubTablet/" in agent,
                      kitchen=self.kitchen(), at=time.monotonic())
+        if path == heartbeat_path and isinstance(payload, dict):
+            marker = SimpleCookie(self.headers.get("Cookie", "")).get("fixture_battery_read")
+            entry["battery_requested"] = marker is not None and marker.value == "1"
+            entry["battery_unknown"] = all(key in payload and payload[key] is None for key in ("battery", "charging"))
         with (runtime / "ledger.jsonl").open("a") as ledger:
             ledger.write(json.dumps(entry) + "\n")
 

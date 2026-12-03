@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 40
     env:
       BASELINE_SHA: 9fa90dbded2bdd2418e3ad8ca900bbbcde01a017
-      CANDIDATE_SHA: b019e506a3aaade446fcd786a419a25bfdbaa1b8
+      CANDIDATE_SHA: 8112f0a976025f84f34ab3aad19e8187fb1eeb08
       LAB_PROFILE: combined
     steps:
       - uses: actions/checkout@v4

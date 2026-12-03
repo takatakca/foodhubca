@@ -4,6 +4,61 @@ Audit seulement : aucun code modifié, aucune PR fusionnée, aucune migration ni
 Les PR nº 277 et nº 278 attendent la décision du propriétaire et n'ont pas été touchées.
 Données relevées le 2026-12-01 entre 22 h 45 et 23 h 00 UTC (17 h 45 à 18 h 00 à Montréal).
 
+## 0. Mise à jour du 2026-12-03 à 07 h 55 UTC. Elle remplace les chiffres plus bas, y compris ceux du 2026-12-02.
+
+Méthode `docs/taktak-skills/verification_deploiement.md` : tête de `main`, révision servie et contenu servi vérifiés
+séparément, en lecture seule. Aucune fusion, migration ou action sur un secret ou sur la bascule.
+
+**Production = `main` = `5d2ff67f766706598a4cbdd6def443952b1a0e86`, inchangé depuis le 2026-12-01 à 23 h 46 UTC.**
+`/api/release` a renvoyé `5d2ff67f…` deux fois, à 15 s d'intervalle (07 h 54 UTC), et `/api/health` répond 200.
+**La PR nº 160 est servie : oui.** `39871ee9` est un ancêtre de `5d2ff67`, qui a 66 commits de plus. Aucune fusion
+depuis #313.
+
+**35 PR ouvertes** (34, plus la nouvelle #314). Depuis le 2026-12-02, les agents ont remis à niveau sur `5d2ff67` les
+PR 286, 292, 293, 295, 298, 303, 306, 307, 310 et 312. #293 et #295 ne sont plus en brouillon. Toutes les CI des têtes
+sont vertes, et aucune n'est en cours.
+
+| État avec `main` 5d2ff67 | PR |
+|---|---|
+| Fusion propre (20) | 278, 280, 281, 282, 283, 284, 285, 286, 287, 288, 292, 293, 295, 298, 303, 306, 307, 310, 312, 314 |
+| Conflit dans les journaux seulement (14) | 277, 289, 290, 291, 294, 297, 299, 300, 301, 302, 304, 305, 308, 311 |
+| Conflit de code avec `main` | 296 (`scripts/a11y-check.mjs`) |
+| Brouillons (22) | 280–303 sauf 293 et 295 |
+
+**Nouvelle PR #314** « Conserver la cuisine et la caisse de la première réception DoorDash » (`fix/bind-doordash-order-receipt`,
+`84ea596`) : 17 fichiers, à jour sur `main`, CI verte, aucune migration ni fichier d'infrastructure. Elle est en conflit
+de code avec 303, 304, 306, 307 et 310 (`lib/foodhub/repo.ts`), avec 284 (`inbox`) et avec 296.
+
+**Blocage nouveau, B7 : #310 dépend d'une modification de base.** La tête `d5953fd` ajoute la fonction PostgreSQL
+`public.fh_apply_skip_lifecycle` à `supabase/INSTALL_ALL.sql` et à `supabase/foodhub.sql` (173 lignes chacun). Le code
+l'appelle (`db.rpc('fh_apply_skip_lifecycle', …)` dans `lib/foodhub/repo.ts`), et la description de la PR exige que le
+propriétaire installe ce SQL et vérifie son exécution par le rôle de service **avant** de publier. Comme la bascule de
+Supabase vers PostgreSQL Coolify n'est pas terminée, **#310 ne doit pas être fusionnée** tant que le propriétaire n'a
+pas dit sur quelle base installer la fonction, et quand. Aucune autre PR n'ajoute de DDL. Les scripts SQL de #286
+(`preflight-device-heartbeat-rollback.sql`, `preflight-tablet-first-call.sql`) sont en lecture seule.
+
+**Conflits de code entre PR** (journaux exclus) : 62 paires, contre 33 le 2026-12-01. Les remises à niveau ont fait
+diverger les branches. `lib/foodhub/repo.ts` et `scripts/a11y-check.mjs` en concentrent la plus grande partie. Les PR
+qui en ont le plus : 306 (13 paires), 296 (12), 303 (10), 310 (10), 295 (9), 304 (9), 312 (8) et 314 (7).
+
+**B2.** La tête de #306 (`fc28001`, à jour sur `main`) passe seule `locate`, `windows`, `verify` et `Crash replay`.
+#294 (brouillon, 6 commits de retard) reste en conflit avec elle (`Status-Screens.ps1`,
+`tests/screens-relay-windows.test.ts`). L'assemblage `test/merchant-tablet-readiness-20261130` est passé à
+`eddebde`. Il contient `main` et 18 têtes exactes : 292 à 296, 298, 299, 301, 303 à 308, 310 à 312 et 314. `Crash replay` y
+est vert, mais `verify` était **encore en cours** à 07 h 55 UTC : non vérifié.
+
+**Prêtes à fusionner une par une** (pas brouillon, propres, CI verte, sans migration) : 293, 295, 306, 307, 312 et 314.
+Elles sont en conflit entre elles sur `lib/foodhub/repo.ts` : après chaque fusion, les suivantes devront être
+reconciliées. **#310 : bloquée (B7). #277 et #278 : décision du propriétaire, non touchées.**
+
+**Gestes du propriétaire** (liste courte) :
+1. Décider de #310 : sur quelle base installer `fh_apply_skip_lifecycle` (Supabase ou PostgreSQL Coolify), et quand,
+   par rapport à la bascule.
+2. Décider de #277 et de #278.
+3. Choisir la méthode de fusion : l'assemblage `eddebde` une fois sa CI verte, ou des fusions une par une avec
+   reconciliation de `repo.ts`.
+4. Passer en revue les 22 brouillons, ou déléguer leur passage en « prêt ».
+
 ## 0. Mise à jour du 2026-12-02, vers 03 h 45 UTC (22 h 45 à Montréal, le 1er décembre). Elle remplace les chiffres plus bas.
 
 **Production = `main` = `5d2ff67f766706598a4cbdd6def443952b1a0e86`.**
@@ -215,3 +270,4 @@ commandes, webhooks, menus et Clover, ajouter `rm -rf .next && npx next build --
 — signé : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-01 23:00 UTC
 — mise à jour signée : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-02 03:50 UTC
 — contrôle signé : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-02 04:22 UTC
+— mise à jour signée : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-03 08:00 UTC

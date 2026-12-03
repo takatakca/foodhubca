@@ -37,6 +37,8 @@ export interface OrderTimeline {
   skipCancelledAfterFulfillment?: 'dispatched' | 'completed';
   /** Courier receipt that first moved a direct Skip order out of its kitchen. */
   skipDriverHandoffReceipt?: string;
+  /** The native import and its source register survived a restart before receipt bookkeeping completed. */
+  cloverReceiptPendingFor?: string;
   acceptedAt?: string;
   /** 'auto' or the username who accepted. */
   acceptedBy?: string;

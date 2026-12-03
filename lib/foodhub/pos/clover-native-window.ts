@@ -3,7 +3,9 @@ import { getRepo } from '../repo';
 const PAGE = 100;
 const MAX_PAGES = 10;
 const DAY = 24 * 3600_000;
-type Progress = { since: number; until: number; offset: number; anchor?: string };
+const INITIAL_GAPS = 'clover_native_initial_gaps';
+type Bounds = { since: number; until: number };
+type Progress = Bounds & { offset: number; anchor?: string; initialSince?: number };
 
 interface Scan {
   key: string;
@@ -14,6 +16,10 @@ interface Scan {
   visit(row: any): Promise<void>;
 }
 
+function newWindow(since: number, end: number, initialSince?: number): Progress {
+  return { since, until: Math.min(end, since + DAY), offset: 0, initialSince };
+}
+
 /** Each feed owns its cursor. An interrupted page can be replayed because the sale is inserted by identity. */
 export async function scanCloverNativeWindow(scan: Scan): Promise<void> {
   const repo = getRepo();
@@ -21,20 +27,41 @@ export async function scanCloverNativeWindow(scan: Scan): Promise<void> {
   const progressKey = scan.key + ':window';
   let pending = await repo.getKv<Progress>(progressKey);
   if (cursor === null && !pending && scan.start < scan.end) {
-    // Two first runs may begin seconds apart. The later worker must also cover the first one's lower bound.
-    const initial = { since: scan.start, until: Math.min(scan.end, scan.start + DAY), offset: 0 };
+    const initial = newWindow(scan.start, scan.end, scan.start);
     if (await repo.claimKv(progressKey, initial)) pending = initial;
     else {
       pending = await repo.getKv<Progress>(progressKey);
       if (!pending) throw new Error('Could not read the initial Clover scan window');
     }
   }
+  // The later of two first workers can win the initial reservation and finish before the older
+  // worker reads it. Persist the uncovered prefix separately so a restart still visits its rows.
+  const initialSince = pending?.initialSince;
+  if (initialSince !== undefined && scan.start < initialSince && scan.start < scan.end) {
+    const until = Math.min(initialSince, scan.end);
+    const id = scan.key + ':initial:' + scan.start + ':' + until;
+    await repo.insertDocIfNew(INITIAL_GAPS, { id, key: scan.key, at: new Date(scan.start).toISOString(),
+      data: { since: scan.start, until } });
+  }
+  const [gap] = await repo.listDocs<Bounds>(INITIAL_GAPS, { keys: [scan.key], limit: 1 });
+  if (gap) {
+    // Give a previously blocked prefix the same bounded, resumable pagination as the main feed.
+    await scanRange({ ...scan, key: gap.id, start: gap.data.since, end: gap.data.until },
+      await repo.getKv<number>(gap.id), await repo.getKv<Progress>(gap.id + ':window'));
+    if ((await repo.getKv<number>(gap.id) ?? gap.data.since) < gap.data.until) return;
+    await repo.deleteDocs(INITIAL_GAPS, [gap.id]);
+  }
+  await scanRange(scan, cursor, pending);
+}
+
+async function scanRange(scan: Scan, cursor: number | null, pending: Progress | null): Promise<void> {
+  const repo = getRepo();
   const since = cursor ?? pending?.since ?? scan.start;
   if (!Number.isSafeInteger(since) || since < 0) throw new Error('Invalid Clover scan cursor');
   if (since >= scan.end) return;
-  let window: Progress = pending?.since === since && pending.until <= scan.end
-    ? pending : { since, until: Math.min(scan.end, since + DAY), offset: 0 };
-  // Save the initial lower bound even if the first provider request fails or the server stops.
+  const progressKey = scan.key + ':window';
+  let window = pending?.since === since && pending.until <= scan.end
+    ? pending : newWindow(since, scan.end, pending?.initialSince);
   if (window !== pending) await repo.setKv(progressKey, window);
   for (let page = 0; page < MAX_PAGES; page++) {
     const offset = Math.max(0, window.offset - 1);

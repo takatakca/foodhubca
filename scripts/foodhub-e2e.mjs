@@ -1614,7 +1614,8 @@ try {
   const providerObservation = firstLine?.uberReportObservations?.[0];
   check('the signed Uber report preserves its local acceptance time and status on an unmatched payment',
     reportReceipt.status === 200 && firstLine?.net === 12.34 && providerObservation?.orderStatus === 'Completed'
-    && providerObservation.orderAcceptTime === '17:42:31' && !!providerObservation.importId && !(await findOrder(proofWorkflow)));
+    && providerObservation.orderAcceptTime === '17:42:31' && providerObservation.row === 1
+    && providerObservation.fileName === 'uber-payment.csv' && !!providerObservation.importId && !(await findOrder(proofWorkflow)));
   const reviewUpload = await call('POST', '/api/foodhub/recon/imports', {
     body: { fileName: 'uber-payment-review.csv', contentBase64: b64(evidenceCsv('Unfulfilled', '17:49:08')) },
   });
@@ -1622,14 +1623,17 @@ try {
   const reviewed = await proofLines();
   const observations = reviewed[0]?.uberReportObservations || [];
   check('a second report retains its own status and time while the one payment keeps its amount',
-    !!uploadedId && reviewUpload.json?.import?.newLines === 0 && reviewed.length === 1 && reviewed[0].net === 12.34
-    && observations.length === 2 && observations.some((o) => o.importId === uploadedId && o.orderStatus === 'Unfulfilled' && o.orderAcceptTime === '17:49:08')
+    !!uploadedId && uploadedId !== providerObservation?.importId && reviewUpload.json?.import?.newLines === 0 && reviewed.length === 1 && reviewed[0].net === 12.34
+    && observations.length === 2 && observations.some((o) => o.importId === uploadedId && o.row === 1
+      && o.fileName === 'uber-payment-review.csv' && o.orderStatus === 'Unfulfilled' && o.orderAcceptTime === '17:49:08')
     && observations.some((o) => o.importId === providerObservation?.importId && o.orderStatus === 'Completed' && o.orderAcceptTime === '17:42:31'));
   if (uploadedId) await call('DELETE', `/api/foodhub/recon/imports?id=${uploadedId}`);
   const afterRemoval = await proofLines();
+  const survivor = afterRemoval[0]?.uberReportObservations?.[0];
   check('removing the manual report leaves only the observations from the signed Uber report',
     afterRemoval.length === 1 && afterRemoval[0].uberReportObservations?.length === 1
-    && afterRemoval[0].uberReportObservations[0].importId === providerObservation?.importId && afterRemoval[0].net === 12.34);
+    && survivor.importId === providerObservation?.importId && survivor.fileName === 'uber-payment.csv' && survivor.row === 1
+    && survivor.orderStatus === 'Completed' && survivor.orderAcceptTime === '17:42:31' && afterRemoval[0].net === 12.34);
   if (providerObservation?.importId) await call('DELETE', `/api/foodhub/recon/imports?id=${providerObservation.importId}`);
 
   await sleep(300);

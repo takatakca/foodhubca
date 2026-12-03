@@ -359,11 +359,14 @@ try {
     && uberAccepts(0, movedUberId).length === 1);
   const beforeFinished = log.length;
   const finishedReplay = await replayUber(finishedEventId);
-  await uberWebhook(finishedUberId, uberStoreId);
+  const repeatedFinished = await uberWebhook(finishedUberId, uberStoreId);
+  const [terminal] = await rest(`fh_docs?collection=eq.uber_finished_orders&id=eq.${q(finishedUberId)}&select=id,data`);
   const finishedReceipt = await inboxEntry(finishedEventId);
   const finishedRows = await orderRows(finishedUberId);
   check('replay checks the finished Uber order and records the outcome without sending it to a kitchen again',
-    finishedReplay.status === 200 && finishedReceipt?.status === 'done' && /finished|completed/i.test(finishedReceipt.result)
+    finishedReplay.status === 200 && repeatedFinished.status === 200 && finishedReceipt?.status === 'done'
+    && finishedReceipt.result === 'Order already finished on Uber.' && terminal?.data.state === 'FINISHED'
+    && terminal.data.channelStoreId === uberStoreId
     && uberFetches(beforeFinished, finishedUberId).length === 1 && uberAccepts(0, finishedUberId).length === 0
     && cloverOrders(beforeFinished).length === 0 && prints(beforeFinished).length === 0
     && finishedRows.length === 0);

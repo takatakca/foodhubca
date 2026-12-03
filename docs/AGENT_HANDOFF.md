@@ -274,6 +274,19 @@ Validation de la composition : 12 suites ciblées, 174 tests réussis et 14 cas 
 Preuves restantes : les 26 tests ignorés du check comprennent 14 cas Windows, 8 cas de l’agent web et 4 cas à fixtures privées ou service live. Les dépendances de l’agent ont ensuite été installées et son exécution ciblée exigée avec `REQUIRE_RELAY_CHROMIUM=1`. Chrome for Testing complet 156.0.8078.4 a été refusé avant toute assertion par l’environnement local lors de la création de sa socket ; ces 8 cas ne sont donc pas comptés comme exécutés. La CI Ubuntu avec Chrome et la CI Windows PowerShell 5.1 doivent fournir ces preuves sur l’arbre publié. Aucun test ni contrôle n’a été désactivé pour contourner le blocage. La preuve de réception réelle en restaurant reste suivie dans #46.
 
 — signé : Codex (github-work-14ad4f / pr-ci-audit) @ cloud · 2026-12-01
+## 3 décembre 2026 — Reprise du WebView de cuisine Android
+
+La branche de revue contient la version de production 9fa90dbd. Les sources Android de #302 ont gardé leur contenu pendant cette intégration. Les trois tests JVM de PageRetry couvrent les deux ordres dans lesquels Android peut annoncer la navigation et son erreur, ainsi que le changement de page. Le banc WebView compare le premier 503 sur l’ancien serveur de test et la nouvelle lecture de la page une fois le serveur rétabli.
+
+Pour vérifier l’appareil en service, relever dans sa session existante l’identité de cette tablette renvoyée par la consultation des appareils. La comparer à la cuisine attendue, puis observer un signal authentifié postérieur à l’inscription. L’inscription ou la présence d’une fenêtre seule ne permet pas de conclure que la cuisine reçoit des commandes. La distribution de l’APK et l’essai sur l’appareil marchand restent soumis à la revue du propriétaire. [Reprise précédente sur émulateur](https://github.com/takatakca/foodhubca/actions/runs/46492834890) · [Suivi marchand](https://github.com/takatakca/foodhubca/issues/46)
+
+## 2026-11-30 — Reprendre la page de cuisine Android après une erreur HTTP temporaire
+
+La tablette utilisait déjà un rappel de dix secondes lorsque le WebView signalait une erreur de transport. Une réponse HTTP 503 à l’ouverture de la page suivait un autre rappel Android et pouvait laisser la page de cuisine sans nouveau chargement après le rétablissement du serveur. Le service natif interroge séparément la file d’impression. Le signal d’écran de la tablette reprend lorsque la page de cuisine est à nouveau chargée.
+
+Le client réessaie les réponses HTTP 500, 502, 503 et 504 d’une page principale demandée en GET sur l’origine HTTPS configurée. Sur WebView 113, l’essai a observé le 503 avant le rappel de démarrage du même document. Celui-ci conserve la tentative une fois. Le rappel HTTP attend que l’écran soit au premier plan. Un changement de cuisine, une navigation de remplacement ou un chargement réussi l’annule. Le rappel et le bouton de reprise partagent la même tentative. Les erreurs des ressources de la page et les réponses d’authentification gardent leurs traitements habituels. Le motif de l’interruption de la tablette en service et son retour en cuisine restent à observer sur l’appareil inscrit. [Trace de l’émulateur](https://github.com/takatakca/foodhubca/actions/runs/46491815289)
+
+— signé : Codex @ cloud · 2026-11-30
 
 ## 2026-12-01 — Cuisine proposée dans la découverte et la connexion Uber (#309)
 

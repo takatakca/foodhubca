@@ -30,7 +30,7 @@ import { e2eHookMs } from './e2e-hooks';
 import { getRepo, type Doc, type DocFilter } from './repo';
 import { matchesSkipReceipt, SKIP_LIFECYCLE_INBOX } from './skip-cancel-receipt';
 import { completeDoorDashTarget, DOORDASH_ORDER_INBOX, doorDashOrderReceiptId, DoorDashRouteHold, readDoorDashRoute, receiptPrefix, type DoorDashOrderRoute } from './doordash/order-receipt';
-import { getLegacySkipReceipt, getSkipOrderReceipt, isDirectSkip, matchesSkipOrderReceipt, readSkipRoute, SKIP_CLOVER_INTAKE_HOLD, SKIP_LEGACY_ROUTE,
+import { getLegacySkipReceipt, getSkipOrderReceipt, isDirectSkip, matchesSkipOrderReceipt, firstSkipIntakeRoute, skipFallbackDestination, SKIP_CLOVER_INTAKE_HOLD, SKIP_LEGACY_ROUTE,
   SKIP_ORDER_INBOX, SKIP_ORDER_PREFIX, SKIP_ROUTE_CHANGED, skipOrderReceiptId, SkipOrderRouteChanged, type SkipOrderReceipt } from './skip-order-receipt';
 import type { ChannelKey, NormalizedOrder, Role, SkipOrderRoute } from './types';
 
@@ -160,7 +160,7 @@ async function storeLocations(): Promise<Map<string, string>> {
   return new Map((await getRepo().listStores()).map((s) => [`${s.channel}:${s.channelStoreId}`, s.locationCode]));
 }
 
-type ReceiptSource = Pick<InboxEntry, 'channel' | 'kind' | 'body' | 'doorDashRoute' | 'resolvedDoorDashRoute' | 'skipRoute' | 'uberOrderRoute' | 'sandbox'>;
+type ReceiptSource = Pick<InboxEntry, 'channel' | 'kind' | 'body' | 'doorDashRoute' | 'resolvedDoorDashRoute' | 'skipRoute' | 'uberOrderRoute' | 'sandbox'> & { receivedAt?: string };
 const LEGACY_ROUTE_REVIEW = 'This older DoorDash receipt has no confirmed kitchen or Clover register. The owner must verify the order with the merchant before confirming its destination.';
 
 function unboundDoorDashOrder(e: ReceiptSource): NormalizedOrder | null {
@@ -222,19 +222,18 @@ async function visibleTo(e: ReceiptSource, locations: string[] | undefined, wher
   if (e.kind === 'order' && isDirectSkip(e.body as NormalizedOrder)) return false;
   if (isSkipNotice(e.kind)) {
     const body = e.body as { orderID?: string; order?: { orderId?: string } } | null;
-    const reference = e.kind === 'skip_backup' ? body?.order?.orderId : body?.orderID;
+    if (e.kind === 'skip_backup') {
+      const restaurant = inboxStoreRef(e);
+      if (!restaurant || !body?.order?.orderId) return false;
+      const destination = await skipFallbackDestination({ externalOrderId: String(body.order.orderId), channelStoreId: restaurant }, e);
+      return Boolean(destination?.locationCode && locations.includes(destination.locationCode));
+    }
+    const reference = body?.orderID;
     if (!reference) return false;
     const order = await getRepo().findOrder('skip', String(reference));
-    if (order) {
-      if (e.kind === 'skip_backup' && inboxStoreRef(e) !== order.channelStoreId) return false;
-      return Boolean(!order.viaHub && !order.viaPos && order.locationCode && locations.includes(order.locationCode));
-    }
+    if (order) return Boolean(!order.viaHub && !order.viaPos && order.locationCode && locations.includes(order.locationCode));
     const received = await getSkipOrderReceipt(String(reference));
-    if (received) {
-      if (e.kind === 'skip_backup' && inboxStoreRef(e) !== received.body.channelStoreId) return false;
-      return Boolean(received.skipRoute && locations.includes(received.skipRoute.locationCode));
-    }
-    if (e.kind !== 'skip_backup' || await getLegacySkipReceipt(String(reference))) return false;
+    return Boolean(received?.skipRoute && locations.includes(received.skipRoute.locationCode));
   }
   const loc = e.doorDashRoute ? (e.resolvedDoorDashRoute ?? e.doorDashRoute).target?.locationCode : where.get(`${e.channel}:${inboxStoreRef(e) ?? ''}`);
   return Boolean(loc && locations.includes(loc));
@@ -399,7 +398,7 @@ export async function receiveDoorDashOrder(body: unknown, order: NormalizedOrder
  * Saves a webhook before the platform gets its answer. Throws when it cannot be saved: the route answers 503, after
  * refuseInboxEntry with the same id and receivedAt (the write may have landed with only its answer lost).
  */
-export async function receiveWebhook(input: { channel: ChannelKey; kind: InboxKind; body: unknown; reference?: string | null; id?: string; receivedAt?: string; sandbox?: string | null }): Promise<InboxEntry> {
+export async function receiveWebhook(input: { channel: ChannelKey; kind: InboxKind; body: unknown; keptPayload?: boolean; reference?: string | null; id?: string; receivedAt?: string; sandbox?: string | null }): Promise<InboxEntry> {
   const at = input.receivedAt ?? nowIso();
   // `id`: the platform's own event id when it has one (Uber event_id — adapters/uber-inbox.ts), so a re-delivery is recognised.
   const route = input.kind === 'uber' && input.channel === 'uber_eats' ? await receiveUberOrderRoute(input.body) : null;
@@ -409,6 +408,16 @@ export async function receiveWebhook(input: { channel: ChannelKey; kind: InboxKi
     if (inboxForId(entry.id) !== collection) throw new Error('Missing Skip notification receipt ID.');
     const doc = { id: entry.id, key: 'received', at, data: entry };
     if (!validInboxRow(collection, doc)) throw new Error('Skip notification does not match its receipt ID.');
+    if (entry.kind === 'skip_backup') {
+      const existing = await getInboxEntry(entry.id, entry.kind);
+      if (existing) return existing;
+      // A job replayed from an older server has no evidence of the kitchen when the notice arrived.
+      if (!input.keptPayload) {
+        const restaurant = inboxStoreRef(entry);
+        entry.skipRoute = restaurant && entry.reference
+          ? await firstSkipIntakeRoute({ externalOrderId: entry.reference, channelStoreId: restaurant }, 'backup') : null;
+      }
+    }
     const inserted = await getRepo().insertDocIfNew(collection, doc);
     if (inserted) return entry;
     const original = await getInboxEntry(entry.id);
@@ -448,10 +457,7 @@ export async function receiveSkipOrder(order: NormalizedOrder): Promise<{ entry:
       return { entry: legacy, start: false };
     }
     const at = nowIso();
-    const previous = await repo.findOrder('skip', reference);
-    if (previous && previous.channelStoreId !== order.channelStoreId) throw new SkipOrderRouteChanged();
-    // An older materialized order cannot acquire today's location through a fresh HTTP delivery.
-    const skipRoute = previous ? previous.timeline?.skipOrderRoute ?? null : await readSkipRoute(await repo.findStore('skip', order.channelStoreId));
+    const skipRoute = await firstSkipIntakeRoute(order, 'ordinary');
     const entry: SkipOrderReceipt = { id: skipOrderReceiptId(reference), channel: 'skip', kind: 'skip_order', reference,
       status: 'refused', revision: crypto.randomUUID(), receivedAt: at, updatedAt: at, attempts: 0, body: order, skipRoute, ...(isViaClover('skip') && { skipViaClover: true }) };
     await repo.insertDocIfNew(SKIP_ORDER_INBOX, { id: entry.id, key: entry.status, at, data: entry });

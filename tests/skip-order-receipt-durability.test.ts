@@ -114,9 +114,13 @@ it.each(['read', 'write'] as const)('returns 503 when the initial receipt %s fai
 it('reserves the first route through a lost insert acknowledgement without allowing a sweep or replay', async () => {
   const repo = getRepo();
   const insert = repo.insertDocIfNew.bind(repo);
-  vi.spyOn(repo, 'insertDocIfNew').mockImplementationOnce(async (collection, doc) => {
-    await insert(collection, doc);
-    throw new Error('Fixture lost insert acknowledgement');
+  const receiptWrite = vi.spyOn(repo, 'insertDocIfNew').mockImplementation(async (collection, doc) => {
+    const written = await insert(collection, doc);
+    if (collection === SKIP_ORDER_INBOX) {
+      receiptWrite.mockRestore();
+      throw new Error('Fixture lost insert acknowledgement');
+    }
+    return written;
   });
   expect((await post()).status).toBe(503);
   expect(workers).toHaveLength(0);

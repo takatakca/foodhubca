@@ -21,6 +21,11 @@ export interface SkipOrderRoute {
   merchantId: string | null;
 }
 
+export function isSkipRouteForStore(route: SkipOrderRoute | null | undefined, store: string): route is SkipOrderRoute {
+  return Boolean(route && route.storeId && route.brandName && route.locationCode && route.channelStoreId === store &&
+    (route.merchantId === null || typeof route.merchantId === 'string'));
+}
+
 /** When each step happened (Atlas "order status transitions"). ISO timestamps. */
 export interface OrderTimeline {
   /** Resolved before acknowledging an ordinary, direct JET order. Null records an unmapped restaurant. */

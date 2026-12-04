@@ -594,6 +594,16 @@ try {
   if (picked([{ name: 'Platform screens wall' }]).length) {
     await verifyScreensWallStatus({ call, newContext, appUrl: APP, relayUrl: MOCK, token: SCREENS_TOKEN });
   }
+  if (picked([{ name: 'TGTG ticket after blocked popup' }]).length) {
+    const ctx = await newContext('owner', { viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+    try {
+      const { checkTgtgTicketUi } = await import('./e2e/tgtg-ticket-ui.mjs');
+      await checkTgtgTicketUi(ctx, APP);
+      console.log('  PASS  TGTG ticket after blocked popup (keyboard and one simulated handover)');
+    } finally {
+      await ctx.close();
+    }
+  }
 
   // ---------------- a new platform order: the alert pops up over the console ----------------
   // A made-up DoorDash store of the test brand (never a real store id), then one order on it. Clover is the local

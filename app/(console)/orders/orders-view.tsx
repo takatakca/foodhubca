@@ -18,7 +18,7 @@ import { Tabs } from '@/components/ui/tabs';
 import { Table, Td, Th, Tr } from '@/components/ui/table';
 import { useNow } from '@/components/ui/timer';
 import { OrderCard, type BoardOrder } from '@/components/live/order-card';
-import { OrderDrawer, STATUS_TONE, statusLabel } from '@/components/live/order-drawer';
+import { cloverOperatorTestLabel, OrderDrawer, STATUS_TONE, statusLabel } from '@/components/live/order-drawer';
 import { usePulse, useRefreshOn, useScopeHref } from '@/components/live/pulse';
 import { CollapsibleFilters } from '@/components/live/collapsible-filters';
 import { orderNumber, plurals } from '@/components/live/words';
@@ -31,6 +31,7 @@ import { useFilters } from '@/lib/ui/range';
 import { useFinanceRead } from '@/lib/ui/use-finance-read';
 import { useI18n } from '@/lib/i18n/client';
 import { cn } from '@/lib/ui/cn';
+import { isStoredCloverOperatorTest } from '@/lib/foodhub/pos/clover-test-markers';
 import { channelName } from '@/lib/foodhub/scope';
 
 type View = 'active' | 'scheduled' | 'history';
@@ -119,7 +120,8 @@ function useBoardOrderState({ allBrands = false }: { allBrands?: boolean } = {})
     const d = await api<{ orders: BoardOrder[] }>(`/api/foodhub/orders?${q}`).catch(() => null);
     if (!d) return;
     const now = Date.now();
-    const orders = allBrands ? d.orders : d.orders.filter((o) => o.createdAt >= since || Boolean(['new', 'accepted'].includes(o.status) && o.timeline?.fireAt && !o.timeline.firedAt && Date.parse(o.timeline.fireAt) > now));
+    const liveOrders = d.orders.filter((o) => !isStoredCloverOperatorTest(o));
+    const orders = allBrands ? liveOrders : liveOrders.filter((o) => o.createdAt >= since || Boolean(['new', 'accepted'].includes(o.status) && o.timeline?.fireAt && !o.timeline.firedAt && Date.parse(o.timeline.fireAt) > now));
     if (request === sequence.current) setState({ key, orders, at: now });
   }, [scope, brandKey, channelKey, allBrands, key]);
   useEffect(() => { load(); return invalidate; }, [load, sig, invalidate]);
@@ -275,14 +277,16 @@ function History({ onOpen }: { onOpen: (id: string) => void }) {
     const s = q.trim().toLowerCase().replace(/^#/, '');
     return (rows ?? []).filter((o) => !s || [o.displayId, o.externalOrderId, o.customerName, o.posOrderId, o.brandName].some((v) => v && String(v).toLowerCase().includes(s)));
   }, [rows, q]);
-  const counted = shown.filter((o) => o.status !== 'cancelled');
+  const operatorTests = new Set(shown.filter(isStoredCloverOperatorTest).map((o) => o.id));
+  const orders = shown.filter((o) => !operatorTests.has(o.id));
+  const counted = orders.filter((o) => o.status !== 'cancelled');
   const sales = counted.reduce((a, o) => a + Number(o.total || 0), 0);
   const anyFilter = Boolean(status || q.trim() || site.kitchen || site.brand || site.channel);
   // The file name never carries a brand: it may be sent to an accountant who sees every brand.
   function csv() {
     downloadCsv(`commandes-${filters.from}-${filters.to}`, [
-      ['Date', 'Heure', 'Plateforme', 'No', 'Marque', 'Succursale', 'Client', 'Statut', 'Mode', 'Sous-total', 'Taxes', 'Pourboire', 'Total', 'Clover'],
-      ...shown.map((o) => [o.createdAt.slice(0, 10), timeOf(o.createdAt, loc), o.channel, o.displayId || o.externalOrderId, o.brandName ?? '', o.locationCode ?? '', o.customerName ?? '', o.status, o.fulfillment, o.subtotal, o.tax, o.tip, o.total, o.posOrderId ?? '']),
+      ['Date', 'Heure', 'Plateforme', 'No', 'Marque', 'Succursale', 'Client', 'Statut', 'Mode', 'Sous-total', 'Taxes', 'Pourboire', 'Total', 'Clover', ...(operatorTests.size ? [t('Type de fiche', 'Record type')] : [])],
+      ...shown.map((o) => [o.createdAt.slice(0, 10), timeOf(o.createdAt, loc), operatorTests.has(o.id) ? '' : o.channel, o.displayId || o.externalOrderId, o.brandName ?? '', o.locationCode ?? '', o.customerName ?? '', o.status, o.fulfillment, o.subtotal, o.tax, o.tip, o.total, o.posOrderId ?? '', ...(operatorTests.size ? [operatorTests.has(o.id) ? cloverOperatorTestLabel(t) : ''] : [])]),
     ]);
   }
   const clearAll = () => { setStatus(''); setQ(''); setSite({ kitchen: null, brand: null, channel: undefined }); };
@@ -290,7 +294,8 @@ function History({ onOpen }: { onOpen: (id: string) => void }) {
   const activeFilters = [filters.preset !== 'today', Boolean(status), Boolean(site.kitchen), Boolean(site.brand), Boolean(site.channel)].filter(Boolean).length;
   const search = (cls: string) => <div className={cn('relative', cls)}><Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-ink-3" aria-hidden /><Input inputSize="sm" className="h-11 w-full pl-8 sm:h-9 md:w-56" aria-label={t('Chercher une commande', 'Search an order')} placeholder={t('No, client, Clover…', '#, customer, Clover…')} value={q} onChange={(e) => setQ(e.target.value)} /></div>;
   const counts = plurals(counted.length, ['commande'], ['order']);
-  const cancelledWords = plurals(shown.length - counted.length, ['annulée'], ['cancelled', 'cancelled']);
+  const cancelledWords = plurals(orders.length - counted.length, ['annulée'], ['cancelled', 'cancelled']);
+  const testWords = plurals(operatorTests.size, ['essai Clover', 'essais Clover'], ['Clover test']);
   const extra: ReactNode = (
     <>
       <ScopeChips className="contents" />
@@ -305,7 +310,7 @@ function History({ onOpen }: { onOpen: (id: string) => void }) {
   return (
     <div>
       <Hint id="orders.filters"><CollapsibleFilters active={activeFilters} lead={search('w-full')}><FilterBar filters={filters} set={set} locations={locations} brands={brands} showBrands={false} showChannels={false} extra={extra} /></CollapsibleFilters></Hint>
-      <div className="text-body mb-3 flex flex-wrap gap-x-4 gap-y-1" aria-live="polite">{rows === null ? <Skeleton className="h-5 w-56" /> : <><span className="font-semibold text-ink">{t(counts[0], counts[1])}</span><span><strong className="num">{money(sales, loc)}</strong> <span className="text-ink-3">{t('ventes', 'sales')}</span></span><span className="text-ink-3">{t(cancelledWords[0], cancelledWords[1])}</span></>}</div>
+      <div className="text-body mb-3 flex flex-wrap gap-x-4 gap-y-1" aria-live="polite">{rows === null ? <Skeleton className="h-5 w-56" /> : <><span className="font-semibold text-ink">{t(counts[0], counts[1])}</span><span><strong className="num">{money(sales, loc)}</strong> <span className="text-ink-3">{t('ventes', 'sales')}</span></span><span className="text-ink-3">{t(cancelledWords[0], cancelledWords[1])}</span>{operatorTests.size > 0 && <span className="text-ink-3">{t(testWords[0], testWords[1])}</span>}</>}</div>
       <Card>
         {rows === null ? <SkeletonTable rows={6} cols={6} className="border-0 shadow-none" />
           : shown.length === 0 ? (
@@ -325,13 +330,13 @@ function History({ onOpen }: { onOpen: (id: string) => void }) {
                     {shown.slice(0, limit).map((o) => (
                       <Tr key={o.id} className="cursor-pointer" onClick={() => onOpen(o.id)}>
                         <Td className="whitespace-nowrap text-ink-2">{timeOf(o.createdAt, loc, filters.from !== filters.to)}</Td>
-                        <Td><PlatformTag channel={o.channel} /></Td>
+                        <Td>{operatorTests.has(o.id) ? <Badge tone="info">{cloverOperatorTestLabel(t)}</Badge> : <PlatformTag channel={o.channel} />}</Td>
                         {/* The order number is a real button: keyboard users open the order with Tab + Enter. */}
                         <Td className="font-bold"><button type="button" onClick={(e) => { e.stopPropagation(); onOpen(o.id); }} className="-mx-1 rounded px-1 font-bold hover:underline">#{orderNumber(o)}</button></Td>
                         <Td>{o.brandName ?? '—'}</Td>
                         <Td className="text-ink-2">{o.locationCode ? shortLoc(locName(o.locationCode)) : '—'}</Td>
                         <Td className={o.customerName ? 'text-ink-2' : 'text-ink-3'}>{o.customerName || t('Client inconnu', 'Unknown customer')}</Td>
-                        <Td><span className="flex flex-wrap items-center gap-1"><Badge tone={STATUS_TONE[o.status]}>{statusLabel(t, o.status)}</Badge><MevBadge mev={o.timeline?.mev} /></span></Td>
+                        <Td><span className="flex flex-wrap items-center gap-1"><Badge tone={STATUS_TONE[o.status]}>{statusLabel(t, o.status, o.viaPos)}</Badge><MevBadge mev={o.timeline?.mev} /></span></Td>
                         <Td align="right" className={cn('font-semibold', o.status === 'cancelled' && 'text-ink-3 line-through')}>{money(o.total, loc)}</Td>
                       </Tr>
                     ))}
@@ -343,14 +348,15 @@ function History({ onOpen }: { onOpen: (id: string) => void }) {
                 {shown.slice(0, limit).map((o) => (
                   <li key={o.id}>
                     <button type="button" onClick={() => onOpen(o.id)} className="flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left hover:bg-raised">
-                      <PlatformMark channel={o.channel} size="sm" />
+                      {!operatorTests.has(o.id) && <PlatformMark channel={o.channel} size="sm" />}
                       <span className="min-w-0 flex-1">
                         <span className="flex min-w-0 items-baseline gap-2"><span className="shrink-0 font-extrabold whitespace-nowrap">#{orderNumber(o)}</span><span className="text-small truncate text-ink-3">{o.brandName ?? '—'}</span></span>
                         <span className="text-small block text-ink-3">{timeOf(o.createdAt, loc, filters.from !== filters.to)}</span>
+                        {operatorTests.has(o.id) && <Badge tone="info">{cloverOperatorTestLabel(t)}</Badge>}
                       </span>
                       <span className="text-right">
                         <span className={cn('num text-body block font-bold', o.status === 'cancelled' && 'text-ink-3 line-through')}>{money(o.total, loc)}</span>
-                        <Badge tone={STATUS_TONE[o.status]}>{statusLabel(t, o.status)}</Badge>
+                        <Badge tone={STATUS_TONE[o.status]}>{statusLabel(t, o.status, o.viaPos)}</Badge>
                         <MevBadge mev={o.timeline?.mev} />
                       </span>
                     </button>

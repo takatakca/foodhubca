@@ -12,6 +12,7 @@
 // Money: integer cents; the restaurant's own supply only (no platform courier tip, platform delivery / service fee or
 // platform-funded promotion); GST and QST rounded one by one; the tip (pourb) only when the restaurant keeps it, and
 // never inside the total.
+import { isStoredCloverOperatorTest } from '../pos/clover-test-markers';
 import crypto from 'node:crypto';
 import type { DirectOrder } from '../delivery/types';
 import type { OrderLine, StoredOrder } from '../types';
@@ -90,7 +91,7 @@ export interface MapCtx {
   referenceSaleKey?: string;
 }
 
-export type Exclusion = 'log_order' | 'dry_run' | 'not_final' | 'cancelled_before_sale' | 'awaiting_payment' | 'tender_unknown' | MevReview;
+export type Exclusion = 'operator_test' | 'log_order' | 'dry_run' | 'not_final' | 'cancelled_before_sale' | 'awaiting_payment' | 'tender_unknown' | MevReview;
 export type MapResult = { ok: true; sale: FoodHubSaleV1; contentHash: string } | { ok: false; reason: Exclusion; detail?: string };
 
 /** Exclusions a person must look at (the order's data cannot make a truthful invoice). */
@@ -212,6 +213,7 @@ export function storedIsFinal(o: Pick<StoredOrder, 'status' | 'channel'>, trigge
 
 export function storedExclusion(o: StoredOrder, opts: { dryRun?: boolean } = {}): Exclusion | null {
   if (opts.dryRun) return 'dry_run';
+  if (isStoredCloverOperatorTest(o)) return 'operator_test';
   // The Too Good To Go daily bag count is never a sale: it is typed after the day, for many customers at once, with no
   // customer left to hand an invoice to. Revenu Québec wants each meal's invoice at payment and each sale sent « sans
   // délai ». Each bag is its own LVT sale, printed at pickup: a TGTG e-mail order, or « Sac remis » (tgtg.ts).

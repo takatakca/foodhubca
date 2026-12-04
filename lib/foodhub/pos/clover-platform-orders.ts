@@ -22,6 +22,7 @@ import type { ChannelKey, NormalizedOrder, OrderLine } from '../types';
 import { cloverBaseUrl, cloverToken } from './clover';
 import { isPlatformTender, platformFromLabel } from './platform-labels';
 import { cloverOrderTitle, normName, normalizeCloverOrderTitle } from './clover-order';
+import { isCloverOperatorTestOrder } from './clover-test-markers';
 import { noteLastOrder } from '../order-retry';
 import { mevOnOrderChange } from '../mev/hooks';
 
@@ -140,7 +141,7 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
       for (const co of rows) {
         const id = String(co?.id ?? '');
         const created = Number(co?.createdTime) || 0;
-        if (!id || created > until || known.has(id)) continue;
+        if (!id || created > until || known.has(id) || isCloverOperatorTestOrder(co)) continue;
         const channel = detectPlatform(co, orderTypes, tenders);
         if (!channel) continue; // an in-store order
         const titleId = String(co?.title ?? '').replace(/^[^#]*#\s*/, '').trim().toLowerCase();
@@ -177,7 +178,8 @@ export async function importCloverPlatformOrders(mid: string, opts: { now?: numb
           total: co?.total != null ? fromCents(Number(co.total)) : subtotal,
           notes: co?.note ? String(co.note).slice(0, 500) : undefined,
           lines,
-          raw: { cloverOrderId: id, title: co?.title ?? null, orderType: label || null, state: co?.state ?? null },
+          // Preserve the ingress decision before dropping payment provenance. A real receipt may have a test-shaped title or note.
+          raw: { cloverOrderId: id, title: co?.title ?? null, orderType: label || null, state: co?.state ?? null, cloverOperatorTest: false },
           viaPos: 'clover',
           locationCode: location,
           createdAt: new Date(created || now).toISOString(),

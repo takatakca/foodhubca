@@ -30,11 +30,12 @@ import { getRepo } from '../repo';
 import { addDirectEvent, getDirectOrder, listDirectOrders, nextOrderNumber, saveDirectOrder } from '../delivery/store';
 import type { DirectEvent, DirectLine, DirectOrder, PaymentState } from '../delivery/types';
 import { allCloverMerchants, cloverBaseUrl, cloverToken } from './clover';
-import { cloverFetch } from './clover-http';
+import { cloverFetch, cloverFetchJson } from './clover-http';
 import { normName } from './clover-order';
 import { detectPlatform, platformFromLabel } from './clover-platform-orders';
 
 const SINCE_KEY = (mid: string) => `clover_website_orders_since:${mid}`;
+const SCAN_KEY = (mid: string) => `clover_website_orders_scan:${mid}`;
 const TICK_KEY = 'clover_website_orders_tick';
 /** A few seconds, so an order Food Hub itself just created has its Clover id saved first (its title excludes it anyway). */
 const MIN_AGE_MS = 10_000;
@@ -46,8 +47,9 @@ const FRESH_MS = 90 * 60_000;
 /** Open website orders are re-read from Clover for this long after they were placed. */
 const OPEN_WINDOW_MS = 12 * 3600_000;
 const MAX_REFRESH = 25;
-const MAX_PAGES = 5;
+const MAX_PROBES = 5;
 const PAGE = 100;
+const MAX_SINGLE_MILLISECOND_PAGE = 1000;
 const EXPAND = 'lineItems,lineItems.modifications,payments,orderType,customers';
 const OPEN: DirectOrder['status'][] = ['new', 'in_kitchen', 'ready'];
 
@@ -91,9 +93,14 @@ function pinnedTypes(): string[] {
   return String(process.env.FOODHUB_CLOVER_WEBSITE_ORDER_TYPES || '').split(/[,;\n]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
 }
 
+/** A label Clover sent with the reference; blank counts as missing, as in platform detection. */
+function inlineLabel(ref: { label?: unknown } | undefined): string | undefined {
+  return typeof ref?.label === 'string' && ref.label.trim() ? ref.label.trim() : undefined;
+}
+
 function orderTypeOf(co: any, orderTypes: Map<string, string>): { id: string; label: string } {
   const id = String(co?.orderType?.id ?? '');
-  return { id, label: String(co?.orderType?.label ?? orderTypes.get(id) ?? '') };
+  return { id, label: inlineLabel(co?.orderType) ?? orderTypes.get(id) ?? '' };
 }
 
 /** True when the order type is one of the merchant's online-ordering types (never a platform's). False while switched off. */
@@ -207,37 +214,59 @@ export function cloverLines(co: any): DirectLine[] {
 
 // ---------------------------------------------------------------- Clover reads
 
-export async function cloverGet(mid: string, token: string, path: string, qs: Record<string, string> = {}): Promise<{ status: number; json: any }> {
+type CloverQuery = URLSearchParams | Record<string, string>;
+
+function cloverReadRequest(mid: string, token: string, path: string, qs: CloverQuery) {
   const q = new URLSearchParams(qs);
-  const res = await cloverFetch(`${cloverBaseUrl()}/v3/merchants/${encodeURIComponent(mid)}/${path}${q.toString() ? `?${q}` : ''}`, {
+  return {
+    url: `${cloverBaseUrl()}/v3/merchants/${encodeURIComponent(mid)}/${path}${q.toString() ? `?${q}` : ''}`,
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-  });
+  };
+}
+
+export async function cloverGet(mid: string, token: string, path: string, qs: CloverQuery = {}): Promise<{ status: number; json: any }> {
+  const { url, headers } = cloverReadRequest(mid, token, path, qs);
+  const res = await cloverFetch(url, { headers });
   const json = await res.json().catch(() => null);
   return { status: res.status, json };
 }
 
-export async function labelMaps(mid: string, token: string): Promise<{ orderTypes: Map<string, string>; tenders: Map<string, string> }> {
-  const read = async (path: 'order_types' | 'tenders') => {
-    const m = new Map<string, string>();
-    const r = await cloverGet(mid, token, path, { limit: '200' }).catch(() => null);
-    for (const e of Array.isArray(r?.json?.elements) ? r!.json.elements : []) if (e?.id) m.set(String(e.id), String(e.label ?? e.labelKey ?? ''));
-    return m;
-  };
-  const [orderTypes, tenders] = await Promise.all([read('order_types'), read('tenders')]);
-  return { orderTypes, tenders };
+function readWebsiteClover(mid: string, token: string, path: string, qs: CloverQuery = {}) {
+  const { url, headers } = cloverReadRequest(mid, token, path, qs);
+  return cloverFetchJson(url, { headers });
 }
 
-/** One Clover order: the object, null when Clover says it does not exist (deleted), undefined on any other answer. */
+export async function labelMaps(mid: string, token: string, get = cloverGet) {
+  const read = async (path: 'order_types' | 'tenders') => {
+    const labels = new Map<string, string>();
+    const r = await get(mid, token, path, { limit: '200' }).catch(() => null);
+    const rows = r && r.status >= 200 && r.status < 300 && Array.isArray(r.json?.elements) ? r.json.elements : null;
+    for (const e of rows ?? []) if (e?.id) labels.set(String(e.id), String(e.label ?? e.labelKey ?? ''));
+    return { labels, readable: rows !== null };
+  };
+  const [orderTypes, tenders] = await Promise.all([read('order_types'), read('tenders')]);
+  return { orderTypes: orderTypes.labels, tenders: tenders.labels, orderTypesReadable: orderTypes.readable, tendersReadable: tenders.readable };
+}
+
+/** An unreadable catalog matters only when an order still needs its labels to rule out a marketplace. */
+function unreadableClassificationCatalog(co: any, kind: CloverOrderKind, maps: Awaited<ReturnType<typeof labelMaps>>): 'order_types' | 'tenders' | null {
+  if (kind === 'foodhub' || kind === 'platform') return null;
+  if (!maps.orderTypesReadable && co.orderType?.id && !inlineLabel(co.orderType)) return 'order_types';
+  if (!maps.tendersReadable && (co.payments?.elements ?? []).some((payment: any) => payment?.tender?.id && !inlineLabel(payment.tender))) return 'tenders';
+  return null;
+}
+
+/** Return the requested Clover order, null for a 404, or undefined when the answer cannot confirm either. */
 async function cloverOrder(mid: string, token: string, id: string): Promise<any | null | undefined> {
-  const r = await cloverGet(mid, token, `orders/${encodeURIComponent(id)}`, { expand: `${EXPAND},refunds` }).catch(() => null);
+  const path = `orders/${encodeURIComponent(id)}`;
+  let r = await readWebsiteClover(mid, token, path, { expand: `${EXPAND},refunds` }).catch(() => null);
+  if (r?.status === 400) {
+    // Clover refused the nested expansion. Read the essentials before interpreting the answer.
+    r = await readWebsiteClover(mid, token, path, { expand: 'lineItems,payments,orderType,refunds' }).catch(() => null);
+  }
   if (!r) return undefined;
   if (r.status === 404) return null;
-  if (r.status === 400) {
-    // Clover refused the nested expansion: read it again with the essentials only.
-    const r2 = await cloverGet(mid, token, `orders/${encodeURIComponent(id)}`, { expand: 'lineItems,payments,orderType,refunds' }).catch(() => null);
-    return r2 && r2.status >= 200 && r2.status < 300 ? r2.json : r2?.status === 404 ? null : undefined;
-  }
-  return r.status >= 200 && r.status < 300 ? r.json : undefined;
+  return r.status >= 200 && r.status < 300 && r.json?.id === id ? r.json : undefined;
 }
 
 /** Clover ids of the orders Food Hub created itself (platform orders, our own phone / website orders). */
@@ -401,7 +430,106 @@ export async function upsertCloverOnlineOrder(mid: string, co: any, opts: { now?
 
 // ---------------------------------------------------------------- poller
 
-export interface CloverWebsiteImport { merchantId: string; imported: number; updated: number; closed: number; error?: string }
+type OrderRange = readonly [from: number, until: number];
+type WebsiteScan = { watermark: number | null; until: number; remaining: OrderRange[] };
+
+async function readOrderRange(mid: string, token: string, [from, until]: OrderRange) {
+  const limit = until - from === 1 ? MAX_SINGLE_MILLISECOND_PAGE : PAGE;
+  const query = (expand: string) => new URLSearchParams([
+    ['expand', expand], ['limit', String(limit)], ['filter', `createdTime>=${from}`], ['filter', `createdTime<${until}`],
+  ]);
+  let r = await readWebsiteClover(mid, token, 'orders', query(EXPAND));
+  if (r.status === 400) r = await readWebsiteClover(mid, token, 'orders', query('lineItems,payments,orderType'));
+  if (r.status < 200 || r.status >= 300) throw new Error(`Clover orders HTTP ${r.status}`);
+  if (!Array.isArray(r.json?.elements)) throw new Error('Clover orders response is missing an elements array.');
+  const rows: any[] = r.json.elements;
+  if (rows.length > limit) throw new Error('Clover returned more orders than requested.');
+  const ids = new Set<string>();
+  for (const row of rows) {
+    const created = Number(row?.createdTime);
+    if (typeof row?.id !== 'string' || !row.id || ids.has(row.id) || !Number.isSafeInteger(created) || created < from || created >= until) {
+      throw new Error('Clover returned invalid or repeated orders in the requested time range.');
+    }
+    ids.add(row.id);
+  }
+  return { rows, full: rows.length === limit };
+}
+
+export interface CloverWebsiteImport { merchantId: string; imported: number; updated: number; closed: number; pending?: true; error?: string }
+
+async function scanWebsiteOrders(mid: string, token: string, now: number, out: CloverWebsiteImport): Promise<boolean> {
+  const repo = getRepo();
+  const until = now - MIN_AGE_MS + 1;
+  const cursor = await repo.getKv<number>(SINCE_KEY(mid));
+  const watermark = typeof cursor === 'number' && Number.isSafeInteger(cursor) && cursor > 0 ? cursor : null;
+  const since = watermark ?? now - FIRST_LOOKBACK_MS;
+  if (since >= until) return false;
+  const scanKey = SCAN_KEY(mid);
+  const saved = await repo.getKv<WebsiteScan>(scanKey);
+  const resumable = saved && saved.watermark === watermark && (saved.remaining.length || saved.until - 1 - OVERLAP_MS > (watermark ?? 0)) ? saved : null;
+  let scan: WebsiteScan = resumable ?? { watermark, until, remaining: [[since, until]] };
+  if (scan.until > until || (saved?.watermark ?? 0) > (watermark ?? 0)) {
+    out.pending = true;
+    return false;
+  }
+  if (!resumable) {
+    const started = saved ? await repo.replaceKvIf(scanKey, saved, scan) : await repo.claimKv(scanKey, scan);
+    if (!started) {
+      out.pending = true;
+      return false;
+    }
+  }
+
+  let listed = false;
+  if (scan.remaining.length) {
+    const maps = await labelMaps(mid, token, readWebsiteClover);
+    const known = await knownFoodHubCloverIds(scan.remaining[0][0]);
+    for (let read = 0; read < MAX_PROBES && scan.remaining.length; read++) {
+      const [range, ...rest] = scan.remaining;
+      const [from, end] = range;
+      const { rows, full } = await readOrderRange(mid, token, range);
+      listed = true;
+      let remaining = rest;
+      if (full) {
+        if (end - from === 1) throw new Error('Clover filled the order limit at one creation timestamp. Import cursor retained.');
+        const midTime = from + Math.floor((end - from) / 2);
+        remaining = [[from, midTime], [midTime, end], ...rest];
+      } else {
+        // An order that needs an unreadable catalog keeps the range for the next run, after the rest of it is imported:
+        // one undecided order must not keep the others from the kitchen. A repeated import updates the same document.
+        let unavailable: string | null = null;
+        for (const co of rows) {
+          const kind = classifyCloverOrder(co, { ...maps, known });
+          const missing = unreadableClassificationCatalog(co, kind, maps);
+          if (missing) {
+            unavailable ??= missing;
+            continue;
+          }
+          if (kind !== 'website') continue;
+          const res = await upsertCloverOnlineOrder(mid, co, { now });
+          if (res.created) out.imported++;
+          else if (res.changed) out.updated++;
+        }
+        if (unavailable) throw new Error(`Clover ${unavailable} could not be read. Import cursor retained.`);
+      }
+      const checkpoint = { ...scan, remaining };
+      if (!(await repo.replaceKvIf(scanKey, scan, checkpoint))) {
+        out.pending = true;
+        return listed;
+      }
+      scan = checkpoint;
+    }
+  }
+  if (scan.remaining.length) {
+    out.pending = true;
+  } else {
+    const next = scan.until - 1 - OVERLAP_MS;
+    const current = await repo.getKv<number>(SINCE_KEY(mid));
+    if (current === null) await repo.claimKv(SINCE_KEY(mid), next);
+    else if (next > current) await repo.replaceKvIf(SINCE_KEY(mid), current, next);
+  }
+  return listed;
+}
 
 /** New website orders since the last run, then the open ones re-read from Clover (Clover is the source of truth). */
 export async function importCloverWebsiteOrders(mid: string, opts: { now?: number } = {}): Promise<CloverWebsiteImport> {
@@ -409,35 +537,14 @@ export async function importCloverWebsiteOrders(mid: string, opts: { now?: numbe
   if (!cloverWebsiteOrdersEnabled()) return out;
   const token = await cloverToken(mid);
   if (!token) return { ...out, error: `No Clover API token for merchant ${mid}` };
-  const repo = getRepo();
   const now = opts.now ?? Date.now();
-  const until = now - MIN_AGE_MS;
-  const since = Math.max((await repo.getKv<number>(SINCE_KEY(mid))) ?? 0, now - FIRST_LOOKBACK_MS);
+  let listed = false;
   try {
-    let listed = false;
-    if (since < until) {
-      const maps = await labelMaps(mid, token);
-      const known = await knownFoodHubCloverIds(since);
-      for (let page = 0; page < MAX_PAGES; page++) {
-        const qs = (expand: string) => ({ filter: `createdTime>=${since}`, expand, limit: String(PAGE), offset: String(page * PAGE) });
-        let r = await cloverGet(mid, token, 'orders', qs(EXPAND));
-        if (r.status === 400) r = await cloverGet(mid, token, 'orders', qs('lineItems,payments,orderType'));
-        if (r.status < 200 || r.status >= 300) throw new Error(`Clover orders HTTP ${r.status}`);
-        listed = true;
-        const rows: any[] = Array.isArray(r.json?.elements) ? r.json.elements : [];
-        for (const co of rows) {
-          const created = Number(co?.createdTime) || 0;
-          if (!co?.id || created > until) continue;
-          if (classifyCloverOrder(co, { ...maps, known }) !== 'website') continue;
-          const res = await upsertCloverOnlineOrder(mid, co, { now });
-          if (res.created) out.imported++;
-          else if (res.changed) out.updated++;
-        }
-        if (rows.length < PAGE) break;
-      }
-      await repo.setKv(SINCE_KEY(mid), until - OVERLAP_MS);
-    }
-
+    listed = await scanWebsiteOrders(mid, token, now, out);
+  } catch (error) {
+    out.error = error instanceof Error ? error.message : String(error);
+  }
+  try {
     // Mirror: re-read the open ones. A 404 counts as "deleted in Clover" only when Clover answered the token this run.
     const open = (await listDirectOrders({ since: new Date(now - OPEN_WINDOW_MS).toISOString(), limit: 1000 }))
       .filter((o) => o.source === 'clover_online' && o.posMerchantId === mid && o.sourceRef && OPEN.includes(o.status));
@@ -451,8 +558,8 @@ export async function importCloverWebsiteOrders(mid: string, opts: { now?: numbe
       if (co === undefined) continue;
       if (co === null && !listed) {
         // Make sure the token still works before calling the order deleted.
-        const probe = await cloverGet(mid, token, 'order_types', { limit: '1' }).catch(() => null);
-        if (!probe || probe.status < 200 || probe.status >= 300) continue;
+        const probe = await readWebsiteClover(mid, token, 'order_types', { limit: '1' }).catch(() => null);
+        if (!probe || probe.status < 200 || probe.status >= 300 || !Array.isArray(probe.json?.elements)) continue;
         listed = true;
       }
       const r = await applyCloverState(o, readCloverOrderState(co));
@@ -460,7 +567,8 @@ export async function importCloverWebsiteOrders(mid: string, opts: { now?: numbe
     }
     return out;
   } catch (error) {
-    return { ...out, error: error instanceof Error ? error.message : String(error) };
+    const refreshError = error instanceof Error ? error.message : String(error);
+    return { ...out, error: out.error ? `${out.error} Open order refresh failed: ${refreshError}` : refreshError };
   }
 }
 
@@ -543,9 +651,11 @@ export async function handleCloverOrderEvents(body: any, now = Date.now()): Prom
         if ((await applyCloverState(existing, readCloverOrderState(co))).changed) out.updated++;
         continue;
       }
-      maps ??= await labelMaps(mid, token);
+      maps ??= await labelMaps(mid, token, readWebsiteClover);
       known ??= await knownFoodHubCloverIds(now);
       const kind = classifyCloverOrder(co, { ...maps, known });
+      // Reconsider this order on a later event. A failed lookup must not fill the negative cache.
+      if (unreadableClassificationCatalog(co, kind, maps)) continue;
       if (kind !== 'website') {
         // Remember it only once Clover has finished building it (an order type set): a website order can start bare.
         if (kind !== 'other' || co?.orderType?.id) rememberNotWebsite(oid, now);

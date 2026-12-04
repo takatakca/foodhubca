@@ -66,6 +66,8 @@ export interface FoodHubRepo {
   /** Replace an existing JSON value only if it still equals the snapshot. */
   replaceKv(key: string, before: Record<string, string>, next: Record<string, string>): Promise<boolean>;
   setKv(key: string, value: unknown): Promise<void>;
+  /** Atomically replace an existing value that still matches the caller's snapshot. */
+  replaceKvIf(key: string, expected: unknown, value: unknown): Promise<boolean>;
   /**
    * Write `key` only if it does not exist yet, in one atomic step (Supabase: INSERT on the primary key; the database
    * refuses a duplicate). True = this caller claimed it; false = it was already there (another run or container).
@@ -274,6 +276,12 @@ const memoryRepo: FoodHubRepo = {
     return true;
   },
   async setKv(key, value) { memState().kv.set(key, JSON.parse(JSON.stringify(value))); },
+  async replaceKvIf(key, expected, value) {
+    const kv = memState().kv;
+    if (!isDeepStrictEqual(kv.get(key), expected)) return false;
+    kv.set(key, JSON.parse(JSON.stringify(value)));
+    return true;
+  },
   async claimKv(key, value) {
     const kv = memState().kv;
     if (kv.has(key)) return false;
@@ -705,6 +713,11 @@ function supabaseRepo(): FoodHubRepo {
     },
     async setKv(key, value) {
       must(await db.from('fh_kv').upsert({ key, value, updated_at: nowIso() }, { onConflict: 'key' }));
+    },
+    async replaceKvIf(key, expected, value) {
+      const updated = must(await db.from('fh_kv').update({ value, updated_at: nowIso() }).eq('key', key)
+        .eq('value', JSON.stringify(expected)).select('key').maybeSingle());
+      return updated !== null;
     },
     async claimKv(key, value) {
       const res = await db.from('fh_kv').insert({ key, value, updated_at: nowIso() });

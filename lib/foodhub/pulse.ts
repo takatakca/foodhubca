@@ -44,7 +44,10 @@ export async function buildPulse(opts: { locationCodes?: string[]; now?: number 
   const dayStart = startOfLocalDayMs(now);
 
   const [orders, stores, incidentsDocs, devices, sync, prep] = await Promise.all([
-    repo.listOrders({ since: new Date(Math.min(dayStart, now - 6 * 3600_000)).toISOString(), limit: 1500, locationCodes: scope }),
+    repo.listOrders({
+      since: new Date(Math.min(dayStart, now - 6 * 3600_000)).toISOString(),
+      limit: 1500, locationCodes: scope, excludeCloverOperatorTests: true,
+    }),
     repo.listStores(),
     repo.listDocs<Incident>(INCIDENTS, { since: new Date(now - 3 * 86400_000).toISOString(), limit: 1000 }),
     listDevices(),

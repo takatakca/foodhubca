@@ -15,6 +15,8 @@
 // the cancellation alarm and the Watchtower (incidents, kitchen-phone call, SMS / call / chat tests, copilot).
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { unzipSync } from 'fflate';
 import { runMevScenarios } from './e2e/mev-scenarios.mjs';
 // Simulated platforms + HTTP helpers, shared with verify:crash (scripts/foodhub-crash-e2e.mjs).
 import {
@@ -126,6 +128,20 @@ try {
   ids.uberFail = await mk({ channel: 'uber_eats', channelStoreId: 'uber-store-stl', brandName: 'Po Poulet', locationCode: 'SAINT_LEONARD', cloverMerchantId: 'FAILMERCHANT' });
   ids.tgtg = await mk({ channel: 'tgtg', channelStoreId: 'tgtg-ndg', brandName: 'Po Poulet', locationCode: 'NDG_MAIN' });
   check('7 store mappings saved', Object.values(ids).every((s) => s?.id));
+  // Two tabs of the same owner. A change to how the store handles orders invalidates the first tab's removal.
+  const trialLink = { channel: 'skip', channelStoreId: 'fixture-disconnect', brandName: 'Po Poulet', locationCode: 'NDG_MAIN', autoAccept: false };
+  const trialStore = (await call('POST', '/api/foodhub/stores/create', { body: trialLink })).json?.store;
+  const listedTrial = async () => (await call('GET', '/api/foodhub/stores')).json.stores.find((s) => s.id === trialStore?.id);
+  const firstView = await listedTrial();
+  const removalPath = `/api/foodhub/stores/remove?id=${encodeURIComponent(trialStore?.id ?? '')}`;
+  const removeViewed = (view) => call('DELETE', removalPath, { headers: { 'If-Match': `"${view?.removalVersion}"` } });
+  const revised = await call('POST', '/api/foodhub/stores', { body: { ...trialLink, id: trialStore?.id, autoAccept: true } });
+  const staleRemoval = await removeViewed(firstView);
+  const latestView = await listedTrial();
+  check('changed order acceptance is preserved when the first tab disconnects its old mapping',
+    revised.status === 200 && firstView?.autoAccept === false && staleRemoval.status === 409
+      && staleRemoval.json?.code === 'mapping_changed' && latestView?.autoAccept === true);
+  check('the owner can disconnect from the updated mapping', (await removeViewed(latestView)).status === 200 && !(await listedTrial()));
   const known = (await call('GET', '/api/foodhub/stores/known')).json?.stores || [];
   check('your 7 Uber Eats store UUIDs are pre-loaded with their brand, waiting for a location', known.length === 7 && known.every((k) => k.suggestedBrand && !k.mapped) && known.find((k) => k.name === 'Nutri Shake')?.suggestedBrand === 'Nutrition Shake', JSON.stringify(known.map((k) => [k.name, k.suggestedBrand])));
   const disc = await call('POST', '/api/foodhub/stores/discover', { body: { channel: 'uber_eats' } });
@@ -1537,7 +1553,7 @@ try {
     check('relay heartbeat refuses a wrong token', (await agent([{ id: 's01', state: 'blank' }], 'wrong-token-wrong-token-wrong')).status === 401);
     const first = await agent([{ id: 's01', state: 'blank' }, { id: 's03', state: 'blank' }, { id: 's04', state: 'blank' }, { id: 's99', state: 'ok' }]);
     const cmd = (id) => first.json?.commands?.find((c) => c.id === id);
-    check('each new screen is sent to its platform\'s sign-in page once', cmd('s01')?.kind === 'open' && cmd('s01').url === 'https://order.doordash.com/' && cmd('s03')?.url === 'https://merchants.ubereats.com/manager/orders' && cmd('s04')?.url === 'https://restaurants.skipthedishes.com/' && first.json?.unknown?.includes('s99'), first.text.slice(0, 300));
+    check('each new screen is sent to its platform\'s sign-in page once', cmd('s01')?.kind === 'open' && cmd('s01').url === 'https://merchant-portal.doordash.com/' && cmd('s03')?.url === 'https://merchants.ubereats.com/orders' && cmd('s04')?.url === 'https://restaurants.skipthedishes.com/' && first.json?.unknown?.includes('s99'), first.text.slice(0, 300));
     check('the command is handed over once', ((await agent([{ id: 's01', state: 'login' }])).json?.commands ?? []).length === 0);
     const sw = await call('PATCH', '/api/foodhub/screens/s02', { body: { platform: 'skip' } });
     const after = await agent([{ id: 's02', state: 'ok', title: '(2) Orders' }]);
@@ -1549,6 +1565,13 @@ try {
     const got = await call('GET', '/api/foodhub/screens/layout');
     check('wall layout shared with every device', put.status === 200 && got.json?.wall?.view === '24' && got.json.wall.order[0] === 's04', got.text.slice(0, 200));
     check('sharing a layout needs a sign-in', (await call('PUT', '/api/foodhub/screens/layout', { auth: false, body: { wall: {} } })).status === 401);
+    const kitDir = new URL('../deploy/screens/windows/', import.meta.url);
+    const kitFiles = JSON.parse(await readFile(new URL('locator-files.json', kitDir), 'utf8'));
+    const kitResponse = await fetch(`${APP}/api/foodhub/screens/windows-locator`, { headers: { authorization: basic } });
+    const kit = kitResponse.ok ? unzipSync(new Uint8Array(await kitResponse.arrayBuffer())) : {};
+    const kitMatches = await Promise.all(kitFiles.map(async name => kit[name] && Buffer.from(kit[name]).equals(await readFile(new URL(name, kitDir)))));
+    check('the built server delivers the complete Windows relay kit to the authorized account',
+      kitResponse.status === 200 && Object.keys(kit).length === kitFiles.length && kitMatches.every(Boolean));
     const csp = async (path) => (await fetch(`${APP}${path}`, { headers: { authorization: basic }, redirect: 'manual' })).headers.get('content-security-policy') || '';
     check('anti-clickjacking: console pages and sign-in can only be framed by Food Hub and Clover', /frame-ancestors 'self' https:\/\/\*\.clover\.com/.test(await csp('/stores/screens')) && /frame-ancestors/.test(await csp('/login')), await csp('/stores/screens'));
     check('the storefront keeps its own framing rules (embeddable on brand sites)', !/frame-ancestors 'self' https:\/\/\*\.clover/.test(await csp('/commander/')));

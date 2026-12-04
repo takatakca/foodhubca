@@ -35,6 +35,17 @@ même si elle conserve les profils et leurs connexions. Ne supprimez ni ne rempl
 La liste accepte jusqu’à 99 écrans, dont 18 DoorDash + 18 Uber Eats + 18 Skip ; ce plafond ne garantit pas que le PC
 dispose de la mémoire nécessaire pour les faire tourner tous à la fois.
 
+**Changement de plateforme depuis Food Hub.** Le numéro de l’écran et son profil restent les mêmes. Quand l’agent redémarre, il retrouve le portail affecté dans le profil. Si deux onglets de cette plateforme correspondent, choisissez le bon restaurant sur le PC et fermez l’autre onglet. Si le portail a été fermé, choisissez **Page de connexion** sur la fiche de cet écran. Vérifiez ensuite le restaurant dans le portail officiel.
+
+Lorsque le navigateur est arrêté, le superviseur vérifie l’affectation de l’écran avant d’ouvrir la page dans son profil. Si Food Hub est configuré et injoignable, le navigateur s’ouvre sur une page vide. Une fois la liaison revenue, **Page de connexion** permet d’ouvrir le bon portail. Un serveur historique reprend l’adresse de l’installation.
+
+Le ZIP **FoodHub-Comptes.exe** contient l’application de comptes et le localisateur. Pour mettre à jour un relais déjà installé, publier d’abord le serveur, puis copier les scripts `windows/Start-Screens.ps1`, `windows/Screens-Common.ps1` et les modules `agent/agent.mjs`, `agent/commands.mjs`, `agent/portals.mjs` de la même version dans le kit existant, aux emplacements indiqués par `kit.json`. Garder les profils, la configuration de chaque écran et le fichier `.env`. Le processus de surveillance chargera les scripts mis à jour à son prochain lancement. Pour revenir à l’ancienne version, restaurer les fichiers précédents sur le PC avant de rétablir le serveur.
+
+Après la mise à jour des scripts, le relais ouvre Uber Eats Orders ou le Portail marchand DoorDash au prochain
+démarrage d’un navigateur qui utilisait l’ancienne adresse par défaut. Une fenêtre déjà ouverte garde sa page et
+son profil. Les adresses personnalisées, y compris les liens de succursale, gardent leur destination.
+Pour Skip, le lien ouvre le Portail partenaire. Vérifiez la réception sur l’application Live Orders de la succursale.
+
 ## Les 10 étapes (environ 20 minutes)
 
 1. **Node 22.** Installez la version LTS depuis nodejs.org (suivant, suivant, terminer). Chrome ou Edge est déjà là.
@@ -142,6 +153,17 @@ no secret), `…\logs\<id>.log` (the log, rotated at 5 MB), `…\kit.json` (wher
 it rewrites configurations and the startup screen list, although it preserves profiles and their sign-ins. Do not
 delete or replace the `profile` folders. Lists support up to 99 screens, including 18 DoorDash + 18 Uber Eats + 18 Skip;
 this limit does not guarantee enough PC memory to run them all at once.
+
+**Changing a screen’s platform from Food Hub.** The slot keeps its screen ID and browser profile. A restarted agent finds the assigned portal in that profile. If two matching merchant tabs are open, check the restaurant on the PC and close the other tab. If the required tab was closed, choose **Sign-in page** in Food Hub for this screen and verify the restaurant in the official portal.
+
+When the browser is closed, the watchdog checks the slot’s assignment before opening a page in its profile. If a configured Food Hub is unreachable, the browser opens a blank page. When the connection returns, choose **Sign-in page** to open the assigned portal. An older server uses the installed start address.
+
+The **FoodHub-Comptes.exe** ZIP contains the account application and the screen locator. To upgrade an installed relay, publish the server first. Copy `windows/Start-Screens.ps1`, `windows/Screens-Common.ps1` and the `agent/agent.mjs`, `agent/commands.mjs` and `agent/portals.mjs` modules from the same release into the kit paths recorded in `kit.json`. Preserve profiles, screen configurations and `.env`. The watchdog loads its updated script on its next start. For rollback, restore the previous relay files before restoring the server.
+
+After updating the scripts, the next browser start opens Uber Eats Orders or the DoorDash Merchant Portal for
+screens configured with the former default. An open window keeps its current page and profile. Custom addresses,
+including store-specific links, keep their destinations. Skip opens the Partner Portal. Verify order receipt in
+the store's Live Orders app.
 
 ## The 10 steps (about 20 minutes)
 

@@ -3,10 +3,81 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain ESM module without types
-import { ALLOWED_HOSTS, ORDER_APPS, allowedUrl, commandsFor, matchScreenPage, packageForUrl } from '../deploy/screens/agent/commands.mjs';
+import { ALLOWED_HOSTS, ORDER_APPS, allowedUrl, assignedOpenAllowed, assignmentTarget, commandsFor, matchScreenPage, packageForUrl } from '../deploy/screens/agent/commands.mjs';
 // @ts-expect-error plain ESM module without types
 import { buildCompose, envTemplate, generate, pickRange, PLATFORMS, validateScreens } from '../deploy/screens/generate-lib.mjs';
 import { allowedScreenUrl, SCREEN_ALLOWED_HOSTS, screenStartUrl } from '../lib/foodhub/screens';
+
+import { currentPortalEntry, isWebOrderView, PORTAL_ENTRY } from '../deploy/screens/agent/portals.mjs';
+
+describe('merchant portal entries and counts', () => {
+  it('upgrades exactly the historical entry for that platform on the next launch', () => {
+    expect(currentPortalEntry('uber', 'HTTPS://MERCHANTS.UBEREATS.COM/manager/orders/')).toBe(PORTAL_ENTRY.ubereats);
+    expect(currentPortalEntry('doordash', 'https://ORDER.DOORDASH.COM')).toBe(PORTAL_ENTRY.doordash);
+    for (const url of ['https://order.doordash.com:443/', 'https://order.doordash.com/?', 'https://order.doordash.com/#',
+      'https://order.doordash.com/merchant', 'https://order.doordash.com.evil.test/', 'https://x@order.doordash.com/']) {
+      expect(currentPortalEntry('doordash', url)).toBe(url);
+    }
+    const migration = validateScreens([
+      { id: 'dd', platform: 'doordash', name: 'First', mode: 'web', startUrl: 'https://order.doordash.com/' },
+      { id: 'ub', platform: 'uber', name: 'Second', mode: 'web', startUrl: 'https://merchants.ubereats.com/manager/orders' },
+      { id: 'sk', platform: 'skip', name: 'Third', mode: 'web', startUrl: 'https://orders.example.test/custom' },
+    ]);
+    const compose = buildCompose(migration.screens).services;
+    for (const [id, entry] of [['dd', PORTAL_ENTRY.doordash], ['ub', PORTAL_ENTRY.ubereats], ['sk', 'https://orders.example.test/custom']]) {
+      expect(compose[id].environment.CHROME_CLI).toContain(entry);
+      expect(compose[id + '-agent'].environment.SCREEN_START_URL).toBe(entry);
+    }
+    expect(currentPortalEntry('skip', 'https://order.doordash.com/')).toBe('https://order.doordash.com/');
+    expect(currentPortalEntry('uber', 'https://merchants.ubereats.com/Manager/orders')).toBe('https://merchants.ubereats.com/Manager/orders');
+  });
+
+  it('restores a screen assignment for observation without accepting an external URL or another screen’s hint', () => {
+    const assigned = { id: 's04', platform: 'ubereats', origin: 'https://merchants.ubereats.com' };
+    const installed = 'https://merchant-portal.doordash.com/merchant/orders/active';
+    expect(assignmentTarget(assigned, 's04', installed)).toBe(PORTAL_ENTRY.ubereats);
+    expect(assignmentTarget(assigned, 's05', installed)).toBeUndefined();
+    expect(assignedOpenAllowed(assigned, installed)).toBe(false);
+    expect(assignedOpenAllowed(assigned, 'https://auth.uber.com/v2/')).toBe(true);
+    expect(assignedOpenAllowed(undefined, installed)).toBe(true);
+    expect(assignedOpenAllowed({ id: 's04', platform: 'other', origin: null }, installed)).toBe(false);
+    for (const origin of ['https://fake.example', 'https://merchants.ubereats.com/?secret=fixture', 'https://x@merchants.ubereats.com',
+      'https://merchant-portal.doordash.com', undefined]) {
+      expect(assignmentTarget({ ...assigned, origin }, 's04', installed)).toBeUndefined();
+    }
+    expect(assignmentTarget({ ...assigned, origin: 'https://merchant.uber.com' }, 's04', installed)).toBe('https://merchant.uber.com');
+    // The locally installed custom page is retained when the kit identifies its provider, including the old "uber" spelling.
+    const local = 'https://relay-site.example/active';
+    expect(assignmentTarget(assigned, 's04', local, 'uber')).toBe(local);
+    expect(assignmentTarget(assigned, 's04', local, 'skip')).toBe(PORTAL_ENTRY.ubereats);
+    expect(assignmentTarget({ ...assigned, platform: 'other', origin: null }, 's04', installed)).toBeNull();
+    expect(assignmentTarget(undefined, 's04', installed)).toBeUndefined();
+  });
+
+  it('binds the official redirected app to its own relay without adopting consumer logins', () => {
+    expect(matchScreenPage(PORTAL_ENTRY.ubereats, 'https://merchants-beta.ubereats.com/')).toMatchObject({ state: 'ok' });
+    expect(matchScreenPage('https://order.doordash.com/', PORTAL_ENTRY.doordash + 'merchant/')).toMatchObject({ state: 'ok' });
+    expect(matchScreenPage(PORTAL_ENTRY.doordash, 'https://identity.doordash.com/auth')).toMatchObject({ state: 'login' });
+    expect(matchScreenPage(PORTAL_ENTRY.ubereats, 'https://www.ubereats.com/login')).toBeNull();
+    expect(matchScreenPage(PORTAL_ENTRY.doordash, 'https://merchants-beta.ubereats.com/')).toBeNull();
+  });
+
+  it('uses the badge only when both the page and title identify the order view', () => {
+    for (const url of [PORTAL_ENTRY.ubereats, 'https://merchants-beta.ubereats.com/', 'https://merchant-portal.doordash.com/merchant/orders/active']) {
+      expect(isWebOrderView(url, '(4) Orders')).toBe(true);
+      expect(isWebOrderView(url, 'Commandes en cours')).toBe(true);
+      expect(isWebOrderView(url, '(4) Messages')).toBe(false);
+    }
+    for (const url of [PORTAL_ENTRY.doordash, PORTAL_ENTRY.skip, 'https://merchants.ubereats.com/manager/orders',
+      'https://www.ubereats.com/orders', 'https://merchants-beta.ubereats.com.evil.test/', PORTAL_ENTRY.ubereats + '#/history',
+      PORTAL_ENTRY.ubereats + '?tab=completed', PORTAL_ENTRY.ubereats + '?view=messages', PORTAL_ENTRY.ubereats + '?type=%68istory',
+      'https://merchant-portal.doordash.com/merchant/orders/history']) {
+      expect(isWebOrderView(url, '(2) Orders')).toBe(false);
+    }
+    expect(isWebOrderView(undefined, '(2) Commandes')).toBe(true);
+    expect(isWebOrderView(undefined, '(2) News')).toBe(false);
+  });
+});
 
 describe('open command: the agents accept exactly what Food Hub sends', () => {
   it('same allowed sites as Food Hub', () => {
@@ -27,7 +98,7 @@ describe('open command: the agents accept exactly what Food Hub sends', () => {
       { id: 's01', kind: 'tap', x: 1 },
     ] };
     expect(commandsFor(body, 's01')).toEqual([
-      { kind: 'open', url: 'https://order.doordash.com/' },
+      { kind: 'open', url: 'https://merchant-portal.doordash.com/' },
       { kind: 'reload' },
       { kind: 'refused', reason: 'open refused (not a platform address): https://evil.example/login' },
       { kind: 'refused', reason: 'unknown command: tap' },

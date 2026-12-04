@@ -7,6 +7,7 @@ import { getAdapter } from './adapters';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { allCloverMerchants, cloverAutoPrintEnabled, cloverBaseUrl, cloverExpected, cloverInjectionEnabled, cloverToken, defaultCloverMerchant, injectOrder, type InjectResult } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, cloverOrderTypeForOrder, cloverTotalGap, describeMappingWarnings, findCloverOrderByTitle, mapOrderLines, platformFoodCents, printKitchenTicket } from './pos/clover-order';
+import { isStoredCloverOperatorTest } from './pos/clover-test-markers';
 import { cloverRetryDelaysS, noteLastOrder, scheduleCloverRetry } from './order-retry';
 import { settleInClover } from './clover-settle';
 import { mevOnOrderChange } from './mev/hooks';
@@ -21,6 +22,7 @@ import { applyCourierUpdate, pendingKey, readPending } from './courier';
 import { getBrandMenu } from './menu/shared';
 import { prepFor } from './prep';
 import { isWaitingScheduled, scheduledInfo } from './scheduling';
+import { DOORDASH_PRINT_ROUTE_HOLD, DoorDashRouteHold, storedDoorDashRouteMatches, verifiedDoorDashStore, type DoorDashOrderRoute } from './doordash/order-receipt';
 import { getRepo } from './repo';
 import { localTimeLabel } from './time';
 import { CANCEL_REASON_LABELS, type CancelReason, type ChannelAdapter, type ChannelKey, type ChannelResult, type ChannelStore, type NormalizedOrder, type OrderStatus, type OrderTimeline, type StoredOrder } from './types';
@@ -51,7 +53,9 @@ async function autoPrint(order: StoredOrder, merchantId?: string | null): Promis
   if (!order.posOrderId || !cloverAutoPrintEnabled()) return order;
   // Scheduled orders print at their fire time (see scheduling.ts), not when they arrive.
   if (isWaitingScheduled(order)) return order;
-  const p = await printKitchenTicket(order.posOrderId, order.timeline?.posMerchantId ?? merchantId, order.locationCode);
+  const p = await storedDoorDashRouteMatches(order)
+    ? await printKitchenTicket(order.posOrderId, order.timeline?.posMerchantId ?? merchantId, order.locationCode)
+    : { ok: false, message: DOORDASH_PRINT_ROUTE_HOLD, printEventId: undefined };
   await getRepo().addEvent(order.id, p.ok ? 'printed' : 'print_failed', { message: p.message, printEventId: p.printEventId });
   // printError is what the board/alerts key on ("Ticket not printed" + Reprint); a successful print clears it.
   return patchTimeline(order, p.ok ? { printedAt: nowIso(), printError: undefined } : { printError: p.message });
@@ -103,9 +107,9 @@ export function screenActions(channel: ChannelKey): Pick<ChannelAdapter, 'accept
  * name is not mapped): it is stored and shown on the Command Center, never sent to Clover, never printed, never
  * accepted automatically — the reason is kept as its POS error until the store is mapped (or a person sends it).
  */
-export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string } = {}): Promise<PipelineOutcome> {
+export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string; doorDashRoute?: DoorDashOrderRoute } = {}): Promise<PipelineOutcome> {
   const repo = getRepo();
-  const store = n.channelStoreId ? await repo.findStore(n.channel, n.channelStoreId) : null;
+  const store = opts.doorDashRoute ? await verifiedDoorDashStore(n, opts.doorDashRoute) : n.channelStoreId ? await repo.findStore(n.channel, n.channelStoreId) : null;
   const brandName = store?.brandName || n.brandName;
 
   // Link every line and option to the Clover inventory through the brand's master menu (or the menu it shares):
@@ -121,11 +125,17 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
     n.mappingWarnings = mapped.warnings.length ? mapped.warnings : undefined;
   }
 
-  const { order, isNew } = await repo.insertOrderIfNew({ ...n, brandName, locationCode: store?.locationCode });
+  const seed = { ...n, brandName, locationCode: store?.locationCode, doorDashOrderRoute: opts.doorDashRoute };
+  const { order, isNew } = await repo.insertOrderIfNew(seed);
   if (!isNew) {
     // Stored, but the server stopped before Clover was even tried: this later delivery (inbox recovery, a platform
     // re-delivery, a Replay) finishes the job instead of answering "duplicate" and leaving the kitchen without it.
-    if (neverSentToClover(order)) return resumeUnsentOrder(order);
+    if (opts.doorDashRoute && (order.viaHub || order.viaPos || order.channelStoreId !== n.channelStoreId || order.locationCode !== store?.locationCode
+      || order.brandName !== store?.brandName || (order.timeline?.posMerchantId && order.timeline.posMerchantId !== store?.cloverMerchantId))) throw new DoorDashRouteHold();
+    if (neverSentToClover(order)) {
+      if (opts.doorDashRoute && !order.doorDashOrderRoute) throw new DoorDashRouteHold();
+      return resumeUnsentOrder(order);
+    }
     await repo.addEvent(order.id, 'duplicate_delivery', { note: 'Webhook delivered again; ignored.' });
     return { order, duplicate: true };
   }
@@ -195,6 +205,7 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
   // soon as Clover has it — never before (posBlocksAccept), and only for a mapped store.
   const acceptNow = Boolean(store) && (store?.autoAccept || n.viaHub === 'screen');
   if (acceptNow && !posBlocksAccept && !opts.holdClover) {
+    if (opts.doorDashRoute && !(await verifiedDoorDashStore(current, opts.doorDashRoute)).autoAccept) return { order: current, duplicate: false, pos: posOutcome };
     const r = await autoAcceptAfterClover(current, pos.ok ? pos.posOrderId : undefined);
     current = r.order;
     accept = r.accept;
@@ -285,6 +296,11 @@ async function resumeUnsentOrder(order: StoredOrder): Promise<PipelineOutcome> {
 
 /** Puts an order into Clover (the store's merchant, the right order type); its lines are already linked to the inventory. */
 export async function sendToClover(order: StoredOrder, store: ChannelStore | null): Promise<InjectResult> {
+  if (order.doorDashOrderRoute) {
+    const verified = await verifiedDoorDashStore(order, order.doorDashOrderRoute);
+    if (order.doorDashOrderRoute.target?.foodHubOnly) return { ok: false, skipped: true, error: 'Clover was not configured for this Food Hub order.' };
+    store = verified;
+  }
   const mid = store?.cloverMerchantId || (await defaultCloverMerchant());
   const token = mid ? await cloverToken(mid).catch(() => null) : null;
   const orderTypeId = await cloverOrderTypeForOrder(mid, order, { token, base: cloverBaseUrl() }).catch(() => null);
@@ -429,10 +445,15 @@ export async function isSendingToClover(orderId: string): Promise<boolean> {
 
 async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: string; attempt?: number }): Promise<CloverResendOutcome> {
   const repo = getRepo();
-  const store = await repo.findStore(order.channel, order.channelStoreId);
+  let heldRoute = false;
+  const store = order.doorDashOrderRoute ? await verifiedDoorDashStore(order, order.doorDashOrderRoute).catch((error) => {
+    if (!(error instanceof DoorDashRouteHold)) throw error;
+    heldRoute = true;
+    return null;
+  }) : await repo.findStore(order.channel, order.channelStoreId);
   const tag = { ...(opts.manual ? { manual: true } : {}), ...(opts.by ? { by: opts.by } : {}), ...(opts.attempt ? { attempt: opts.attempt } : {}) };
-  if (cloverKitchenChanged(order, store)) {
-    const error = 'This store is now mapped to a different kitchen. Review the order and store mapping before using "Send to Clover".';
+  if (heldRoute || cloverKitchenChanged(order, store)) {
+    const error = heldRoute ? new DoorDashRouteHold().message : 'This store is now mapped to a different kitchen. Review the order and store mapping before using "Send to Clover".';
     const previous = order.timeline?.posRetry;
     // Keep an uncertain prior attempt so recovery can look for the original Clover order after the mapping is repaired.
     const posRetry = { ...previous, attempts: previous?.attempts ?? 0, nextAt: null, lastError: error, uncertain: maybeInClover(order) };
@@ -518,6 +539,7 @@ export function acceptNeedsClover(order: Pick<StoredOrder, 'posOrderId' | 'posEr
 
 /** Which actions make sense for an order right now (the UI shows only these buttons). */
 export function allowedActions(order: StoredOrder): OrderAction[] {
+  if (isStoredCloverOperatorTest(order)) return [];
   const a: OrderAction[] = [];
   // Received through Clover's own platform integration: Food Hub only follows it. The kitchen can still move it
   // on its own screen (Ready / Completed) and reprint it; nothing is sent to the platform.
@@ -559,6 +581,7 @@ export async function runOrderAction(orderId: string, action: OrderAction, opts:
   const repo = getRepo();
   const order = await repo.getOrder(orderId);
   if (!order) return { order: null, result: { ok: false, message: 'Order not found.' } };
+  if (isStoredCloverOperatorTest(order)) return { order, result: { ok: false, message: 'This historical Clover test is read-only.' } };
   const actor = opts.actor ?? { username: 'owner', name: 'Owner', source: 'dashboard' as const };
   const tag = `${CHANNEL_LABELS[order.channel]} #${order.displayId || order.externalOrderId.slice(0, 8)}`;
   const log = (status: 'success' | 'failed' | 'info', message: string) => logActivity({
@@ -664,8 +687,8 @@ export async function runOrderAction(orderId: string, action: OrderAction, opts:
   if (action === 'retry_pos' || action === 'print') {
     if (action === 'print') {
       const store = await repo.findStore(order.channel, order.channelStoreId);
-      const p = cloverKitchenChanged(order, store)
-        ? { ok: false, message: CLOVER_REPRINT_KITCHEN_CHANGED }
+      const p = cloverKitchenChanged(order, store) || !(await storedDoorDashRouteMatches(order))
+        ? { ok: false, message: order.doorDashOrderRoute ? DOORDASH_PRINT_ROUTE_HOLD : CLOVER_REPRINT_KITCHEN_CHANGED }
         : await printKitchenTicket(order.posOrderId!, order.timeline?.posMerchantId ?? store?.cloverMerchantId, order.locationCode);
       await repo.addEvent(order.id, p.ok ? 'printed' : 'print_failed', { message: p.message, manual: true, by: actor.name });
       const updated = await patchTimeline(order, p.ok ? { printedAt: nowIso(), printError: undefined } : { printError: p.message });

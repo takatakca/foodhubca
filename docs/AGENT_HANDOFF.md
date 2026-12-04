@@ -1,3 +1,56 @@
+## 2026-12-02 — Réouverture des magasins après une panne de tablette (#293)
+
+Quand la tablette revient, que la garde est désactivée ou que la dernière tablette est révoquée, Food Hub suit chaque demande de réouverture. Un refus certain permet un nouvel essai pour le magasin concerné. Une réponse en attente, une réponse HTTP 202 ou la perte de la réponse demande de vérifier la fiche chez le fournisseur. Les modifications manuelles et les changements de cuisine ou de fiche gardent priorité. L’historique et le panneau Garde distinguent les opérations abouties, en attente et à vérifier.
+
+**Vérification en environnement isolé.** Avec PostgreSQL et PostgREST, deux magasins fictifs ont été mis en pause. Au retour de la tablette, l’un a rouvert et l’autre a refusé. Seul ce dernier a reçu une nouvelle demande après cinq minutes. Les essais Chromium FR/EN ont également suivi une deuxième panne pendant une reprise, les incertitudes affichées et les réglages en cours d’édition. La CI inclut le cas PostgreSQL.
+
+**Déploiement et retour arrière.** La branche utilise le schéma existant. Les réservations sont conservées dans le magasin clé-valeur. Sur la même base de test, après un accusé 202, le minuteur de la révision publique `5d2ff67f` a envoyé une deuxième demande à l’échéance. Cette révision peut aussi rouvrir des magasins pendant une panne de lecture des réglages. Avant de rétablir l’ancien moteur, le propriétaire doit arrêter les instances qui exécutent la garde et son minuteur, vérifier auprès des plateformes les demandes en attente et rapprocher le résultat avec les pauses conservées. Le redémarrage suppose un seul ordonnanceur et des demandes réconciliées. Désactiver la garde dans la console déclenche la reprise de ses pauses. Si le processus s’arrête entre un accusé incertain et la mise à jour du suivi de cuisine, un nouvel épisode peut masquer la bannière. Vérifier aussi le registre des demandes pour le magasin concerné.
+
+La revue et la mise en production appartiennent au propriétaire. Une pause créée par une ancienne version ne portait aucun jeton. Une intervention ancienne qui a réécrit exactement le même motif, la même échéance et la même affectation peut rester indiscernable de la pause initiale. Le suivi du véritable parcours commande, tablette et appel se poursuit dans la [checklist marchande](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7339793317).
+
+— signé Codex @ cloud · 2026-12-02
+
+## 2026-12-02 — Signal d’impression des commandes web Clover
+À l’import et à la relecture, le miroir utilise les articles non remboursés du billet de cuisine. Le premier article que Clover marque comme imprimé ajoute un événement et son horodatage. Le journal d’activité distingue l’import du signal d’impression. Une nouvelle lecture du même signal conserve le premier événement.
+En simulation, deux caisses partageaient le même compte Clover. La commande est apparue dans la cuisine configurée. Une marque limitée à un article remboursé a laissé le billet sans signal. Après le marquage d’un article encore à préparer, la relecture a conservé un seul événement. L’observation du billet sur le matériel prévu reste à obtenir pendant l’essai autorisé. Les anciennes entrées restent des traces de la version qui les a écrites. [Checklist marchande](https://github.com/takatakca/foodhubca/issues/46)
+
+## 3 décembre 2026 — Initialisation du navigateur de test du relais
+Sur les compositions 868f9ba8 et 238d5cbc, la préparation de la suite web du relais a atteint sa limite de 40 secondes avant le premier scénario. Les journaux de ces deux exécutions ne désignent pas l’étape concernée. Le banc demande désormais à Chromium un port de débogage disponible et lit le port choisi dans le profil temporaire. Le premier scénario attend que le navigateur ait adopté l’adresse de son nouvel onglet interne. Les traces indiquent le temps écoulé au lancement de Chromium, à la lecture du port, à l’ouverture de l’onglet et au démarrage du relais.
+Sur la machine d’essai, un autre serveur occupant le port IPv4 fixe a reçu la demande du client et répondu HTTP 404. Avec les deux adresses de boucle locale déjà occupées, Chromium ne pouvait pas ouvrir ce port et son lancement a expiré. Dans les deux cas, le port attribué par Chromium a permis au client de joindre le bon profil. Dix lancements isolés ont pris de 283 à 523 ms. Pour le même onglet interne, cinq navigations ont atteint l’adresse en 20 à 33 ms et cinq navigations ont attendu le chargement complet en 214 à 248 ms. Ces mesures portent sur le banc avec services marchands simulés.
+— signé Codex @ cloud · 2026-12-03
+
+## 2 décembre 2026 — Relevé portable du relais Windows
+Le localisateur de #306 conserve la plateforme d’installation même dans un ancien relevé. La plateforme observée et son heure restent inconnues avec cet exporteur. Le ZIP restitue le relevé complet d’un exporteur capable d’identifier le portail ouvert, y compris après un changement de plateforme. La confirmation du compte marchand et du ticket de cuisine se fait sur le poste du restaurant. [Guide du poste Windows](EXISTING_PC_RELAY.md)
+— signé : Codex @ cloud · 2026-12-02
+
+## 2 décembre 2026 — Comparer la destination d’un appel de relève
+Dans Alertes, ouvrir la fiche puis « Voir les reçus d’appel ». Sur le reçu du premier appel d’une tablette hors ligne, d’un écran indisponible ou d’un écran en attente, un propriétaire ayant accès à toutes les cuisines peut choisir « Comparer le numéro appelé ». Le serveur lit l’appel existant dans Twilio et compare le numéro complet à la ligne commune actuelle ou, à défaut, à la ligne de la cuisine de l’incident. La réponse contient le résultat, l’origine du réglage et l’heure de lecture. La comparaison reste en mémoire pour cette consultation.
+Les essais locaux utilisent des reçus fictifs, dont deux numéros avec les mêmes quatre derniers chiffres. Une destination masquée, une réponse Twilio indisponible et un changement de réglage ou de cuisine pendant la lecture laissent la comparaison indéterminée. Si le serveur revient à la version précédente pendant que la fiche est ouverte, la comparaison affiche son indisponibilité. L’ancien serveur refuse la requête avant de lire Twilio ou de mémoriser un statut. Après revue et publication par le propriétaire, utiliser un appel existant pour la comparaison et recueillir séparément la confirmation de la personne ayant répondu. [Suivi marchand #46](https://github.com/takatakca/foodhubca/issues/46)
+
+## 2 décembre 2026 — Retrouver l’alerte d’un appel
+La branche #307 reprend le main `5d2ff67`. Dans Alertes → Messages envoyés, le propriétaire peut ouvrir l’incident qui a suscité un appel et retrouver son résultat vérifié après rechargement. Le résultat est lié au reçu, à la demande fournisseur et à l’incident. Un second appel vers le même numéro garde son propre état. Ouvrir une fiche ou consulter l’historique lit les données enregistrées. « Vérifier l’appel » consulte le fournisseur si une issue terminale n’a pas encore été enregistrée.
+Un gérant affecté à une cuisine et une tablette jumelée consultent l’historique de leurs cuisines autorisées. Cet écran indique que l’historique est indisponible s’il rencontre une ancienne version du serveur pendant un retour arrière. Une fiche reliée encore dans la période de 30 jours peut s’ouvrir même lorsque 500 alertes plus récentes la précèdent. Une fiche hors période ou hors périmètre affiche une indication dans la console.
+Les essais utilisent des incidents et des destinations fictifs. Le résultat de l’appel réel déjà émis, la réception sur la ligne commune et le premier signal de la tablette sont suivis dans le [dossier de mise en service](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7335483454).
+
+## 2 décembre 2026 — Brouillons de branchement sur la version Uber en production
+La branche de #312 intègre le main `5d2ff67`. Quand un gérant rouvre un ancien brouillon de création, la console redemande sa marque et sa cuisine. Si la fiche vient de la découverte Uber, la console vérifie ensuite si l’adresse reçue correspond encore à une seule cuisine. Un changement efface la caisse précédemment saisie. Le retrait conserve sa vérification de la liaison affichée.
+Les 64 tests ciblés de création, de retrait et de rapprochement Uber ont réussi avec des données fictives. Les preuves de réception en succursale se trouvent dans la [fiche de mise en service](https://github.com/takatakca/foodhubca/issues/46).
+
+## 1er décembre 2026 — Retrait d’une liaison dans Magasins → Branchements
+Un retrait porte sur la liaison affichée au moment du choix. Si un collègue modifie la succursale, la marque, la caisse Clover ou une protection pendant les six secondes d’annulation, la console conserve la liaison, recharge la liste et invite à revoir la fiche. Une actualisation du statut commercial permet de terminer le retrait prévu. Deux confirmations de la même suppression créent une seule entrée dans le journal.
+Sur la version précédente, une réaffectation entre le choix et le retrait donnait un succès HTTP et perdait la nouvelle cuisine. Le scénario corrigé et sept autres cas de retrait ont réussi avec des restaurants fictifs dans le dépôt mémoire. Le serveur vérifie aussi la révision PostgreSQL juste avant la suppression, sans migration de table. La recette en succursale et la réception des commandes restent suivies dans [la fiche de mise en service](https://github.com/takatakca/foodhubca/issues/46).
+En cas de repli, la nouvelle console échoue sur le serveur précédent si un retrait était en attente, car son chemin de retrait n’y existe pas. Rafraîchir la console après avoir remplacé les instances. Les anciens clients utilisant la route par identifiant sur le nouveau serveur bénéficient du contrôle entre la lecture du serveur et la suppression. Ils ne transmettent pas la version de la fiche qu’ils avaient affichée.
+— Codex · 2026-12-01
+
+## Destination d’un magasin ajouté manuellement
+Dans Magasins → Branchements, « Ajouter un magasin » demande la plateforme, la marque et la cuisine. Le groupe « Destination des commandes » réunit la marque, la cuisine et la caisse Clover. Le numéro externe et les protections du menu se trouvent dans la section dépliable. Un ancien brouillon conserve le numéro de magasin et redemande la destination. Pour modifier une liaison existante, ouvrir sa ligne avec « Modifier ». Un conflit à la création garde le brouillon et la liaison en place. Les scénarios Chromium et API utilisent des magasins fictifs. La validation de la boutique dans son portail et du ticket dans la cuisine reste suivie sur [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+## 2 décembre 2026 — Première réception DoorDash avant une réaffectation
+Food Hub conserve la première livraison de la commande dans la boîte de réception avant de répondre HTTP 202. Le traitement différé, les relances et les tickets planifiés se fondent sur la liaison enregistrée à cet instant. Si le magasin a changé de cuisine ou de caisse, la commande attend une vérification. La ligne d’origine reste visible pour la cuisine concernée. Une fiche sans liaison à la réception reste à examiner par le propriétaire. La commande stable d’un magasin configuré pour Food Hub seul garde son circuit.
+Sur deux cuisines fictives, l’ancienne version envoyait à la seconde cuisine la commande reçue pour la première. Les 22 scénarios de réception et les 122 tests voisins couvrent la réaffectation, le double envoi, le changement de caisse par défaut, le ticket planifié et la perte d’un accusé de stockage. Dans PostgreSQL 17 et PostgREST isolés, le nouveau worker a retenu la commande après redémarrage. Une ancienne instance qui reçoit la rediffusion peut encore créer son propre reçu et l’envoyer à la cuisine réaffectée.
+Une livraison ancienne dépourvue de destination enregistrée attend une vérification, y compris si la plateforme la rediffuse. Dans Réglages → Plateformes, le propriétaire vérifie que la commande reste à préparer et confirme la cuisine et la caisse d’origine. Le serveur écarte une proposition périmée et rattache les copies identiques à la commande déjà traitée. Avec une ancienne version du serveur, la nouvelle action est refusée avant tout envoi. Vingt parcours Chromium en français et en anglais ont exercé le formulaire, ses restrictions et le retour de version.
+Pour la publication et le repli, suspendre les livraisons et les rediffusions DoorDash vers les anciennes instances, laisser terminer les traitements en cours et rapprocher les reçus ouverts avec les commandes et caisses d’origine avant la remise en trafic. Vérifier aussi les tickets planifiés avant de réactiver l’ancien planificateur. En simulation, il a envoyé une demande d’impression sur la caisse d’origine après la réaffectation. Une seule version doit alors recevoir les livraisons. La vérification sur une cuisine, une tablette et une caisse réelles reste suivie dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
 ## 2026-12-01 — Cuisine proposée dans la découverte et la connexion Uber (#309)
 
 La découverte et la connexion conservent la rue, le complément, la ville, la province, le code postal et le pays fournis par Uber. La marque se rapproche du catalogue actif séparément de la cuisine. Une adresse doit correspondre à une seule cuisine active pour préremplir cette cuisine et sa caisse Clover. Une adresse absente, contradictoire ou non rapprochée laisse la destination vide. Les résultats limités à un gérant suivent la même règle de périmètre que les fiches historiques ; les caisses proposées restent dans ses cuisines.
@@ -26,7 +79,99 @@ Les 47 tests ciblés couvrent entre autres une reprise de connexion après une r
 
 — signé : Codex @ cloud · 2026-12-01
 
+## 2026-11-30 — Garde des tablettes hors ligne
+
+Une lecture interrompue des réglages pouvait rouvrir un magasin pendant une panne de tablette. La garde conserve désormais les pauses et décisions manuelles pendant cette interruption. Si les horaires sont indisponibles, un signal de retour de la tablette ou une désactivation explicite permet toujours de reprendre. Si les réglages sont illisibles, le formulaire propose de réessayer avant toute édition. Quatre cas reproduisaient le défaut sur la version en production. Les essais utilisent des cuisines et des connecteurs simulés. Le contrôle de la tablette, de la cuisine et de la ligne téléphonique réelle reste suivi dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Références et preuves des commandes importées de Clover
+
+Les quatre rapports par commande gardent leurs colonnes. Pour un import Clover, les colonnes d’identifiants fournisseur restent vides. Le rapport de transactions conserve la référence affichée et le numéro de commande Clover. Le paiement de l’import porte la mention « Not verified ». Le rapport d’étapes omet l’acceptation que l’importateur déduisait de l’heure de création Clover.
+
+Le détail FR/EN distingue l’import, la marque à confirmer, la demande d’impression et les événements reçus de la tablette. Le volet web distingue l’import, le paiement signalé par Clover et son marqueur d’impression. Le rapprochement d’une commande DoorDash exige encore le relevé marchand au niveau de la commande. [Observations dans #46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7287580832)
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Commandes de vérification Clover dans l’historique Uber
+
+L’enquête sur les anciennes commandes a identifié deux imports Uber provenant du test Clover intégré. Le correctif reconnaît les marqueurs produits par Food Hub avant l’import et conserve les commandes marchandes dont le code ressemble à un essai. Les anciens essais restent consultables avec leurs références et leur note. Les vues de vente, les opérations de cuisine et l’alerte de commande en attente écartent ces enregistrements. Le correctif ne nécessite aucune migration.
+
+Les essais de régression utilisent une caisse et des commandes synthétiques. Le suivi de terrain conserve les preuves du test Clover et les conditions restantes pour une commande marchande jusqu’au ticket. [Enquête sur les trois commandes historiques](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7274659428)
+
+— signé : Codex @ cloud · 2026-11-30
+
+## Comptes restaurants sur le PC Windows
+
+## 1er décembre 2026 — Vérifier le restaurant après une réaffectation
+
+Si la cuisine, l’adresse de la fenêtre de tablette ou la liste effective des magasins change, Food Hub ferme la surveillance de l’ancienne affectation. Pendant cette vérification, seuls les responsables autorisés obtiennent l’adresse de la fenêtre et peuvent la piloter depuis Food Hub. Sur le mur, un responsable ouvre le portail officiel, vérifie le nom et l’adresse du restaurant, puis confirme le restaurant affiché. Food Hub accepte le premier signal reçu après la confirmation. Une observation déjà en transit peut avoir été lue sur le poste juste avant la confirmation. La réception d’une commande réelle se vérifie en cuisine. Une absence de signal après confirmation déclenche la règle hors ligne pendant les heures d’ouverture. Les changements de nom et le réordre de la même liste conservent le suivi. Changer uniquement de plateforme demande un nouveau signal du fournisseur. Un transfert déjà en attente conserve l’exigence de confirmation.
+
+[Procédure de publication et de repli du relais](PLATFORM_SCREENS.md#changing-the-restaurant-assigned-to-a-screen). Une ancienne version du serveur ignore le marqueur de confirmation. Le repli dépend donc de l’état des affectations. La voix, les transferts et les comptes exercés sur cette branche sont simulés. L’acceptation terrain comprend toujours la commande dans la bonne cuisine et la réception sur la ligne commune.
+
+— Codex · 2026-12-01
+
+
+## 1er décembre 2026 — Changer la cuisine pendant qu’un relais envoie son état
+
+Un écran déplacé vers une autre cuisine ou une autre plateforme conserve sa nouvelle affectation lorsqu’un rapport du relais était déjà en cours. Une instruction d’ouverture destinée au nouveau fournisseur attend le prochain rapport. Deux rapports simultanés se partagent une seule instruction de recharge. Si le gérant retire l’écran, un rapport déjà parti laisse la fiche supprimée. Le serveur peut attribuer une instruction même si sa réponse au relais se perd. Au redémarrage, le relais retrouve le portail ouvert grâce à l’affectation officielle. La recharge ponctuelle n’a pas d’accusé d’exécution du navigateur. Vérifier la fenêtre du relais avant de redemander cette recharge.
+
+Le test local a utilisé deux processus et PostgreSQL 17 avec des écrans fictifs. Il a reproduit ces quatre cas avant le correctif, puis les a rejoués avec succès. Le serveur lit aussi les anciennes fiches. Aucune migration de données n’est nécessaire. En cas de repli, suspendre les modifications d’affectation le temps de remplacer les instances du serveur. L’ancien serveur peut écraser une modification concurrente. Le suivi de la réception en cuisine et des appels sur la ligne commune reste dans [la fiche de mise en service](https://github.com/takatakca/foodhubca/issues/46).
+
+— Codex · 2026-12-01
+
+## 1er décembre 2026 — Retrouver le portail après une réaffectation
+
+Lorsqu’un écran passe de DoorDash à Uber Eats, le relais Web demande à Food Hub la plateforme affectée avant son premier signal. Après un redémarrage de l’agent, il retrouve le portail déjà ouvert dans le profil de cet écran. Si deux fenêtres marchandes de la même plateforme sont candidates, le mur demande une vérification sur le PC. Fermer la fenêtre étrangère permet de reprendre la lecture de l’autre. Si la fenêtre attendue est absente, utiliser **Page de connexion** depuis l’écran concerné, puis vérifier le restaurant et son adresse dans le portail.
+
+Publier le serveur avant le relais. Le ZIP de **FoodHub-Comptes.exe** fournit l’application et le repérage des écrans. Sur un poste qui héberge le relais, mettre aussi à jour les scripts du kit identifiés par `kit.json` et les modules de l’agent du même commit. Garder les profils, `.env` et les fichiers `screen.json`. Pour le repli, restaurer d’abord les scripts et l’agent précédents, puis le serveur. Les anciens relais continuent de recevoir les commandes habituelles. Après un repli vers un ancien serveur, le démarrage retrouve les paramètres locaux d’installation. [Guide du relais Windows](../deploy/screens/windows/README-WINDOWS.md)
+
+— Codex · 2026-12-01
+
+
+Sur le PC qui héberge le relais, extraire **FoodHub-Comptes-Windows.zip**, ouvrir **FoodHub-Comptes.exe** et choisir **Retrouver mes écrans du relais**. Sélectionner la plateforme et l’identifiant de la succursale, puis **Afficher la fenêtre**. La recherche utilise également le lanceur de démarrage du relais pour retrouver un dossier personnalisé. Si plusieurs installations apparaissent, l’opérateur choisit la sienne. Le programme réaffiche le navigateur déjà ouvert pour cet écran. L’opérateur vérifie ensuite l’adresse et la succursale dans le portail officiel. Sur un nouveau poste, **Mes profils locaux** sert à préparer des sessions indépendantes. [Guide du programme Windows](../deploy/screens/windows/accounts/DEMARRER.txt)
+
+Pour le service Web, Uber Eats Orders s’ouvre dans Chrome. DoorDash s’ouvre dans son portail marchand. Le portail partenaire Skip sert à la gestion du compte et Skip oriente la cuisine vers **Partner Live Orders** pour recevoir les commandes. Un compteur de notifications sur une page de gestion ne permet pas de dire si une commande attend. [Uber Eats Orders](https://merchants.ubereats.com/orders) · [DoorDash](https://merchant-portal.doordash.com/) · [Skip Partner](https://partners.skipthedishes.com/)
+
+Le workflow **Windows restaurant accounts** produit le ZIP testé. Le propriétaire peut le publier depuis le workflow existant. Pour le changement de surveillance, publier d’abord le serveur et le mur, puis mettre à jour le relais. Pour revenir en arrière, rétablir le relais avant le serveur. Pour la preuve marchande, rapprocher une commande autorisée du ticket ou de la tablette de la cuisine et vérifier le reçu d’appel et l’attribution sur la ligne commune.
+
+— signé : Codex @ cloud · 2026-12-01
+
+## 30 novembre 2026 — Reprendre la connexion depuis le mur des tablettes
+
+Pendant une coupure, le mur affiche l’heure de la dernière lecture, retire les compteurs et permet de réessayer, y compris en plein écran. Un panier Clover en cours peut reprendre après la coupure si la même cuisine et les mêmes magasins sont toujours affectés à l’écran. Le mur efface le brouillon si l’accès a été refusé ou si l’affectation a changé.
+
+Sur le poste Windows qui héberge les applications, extraire le kit dans un dossier local. `Find-Screens.cmd` affiche les installations reconnues. `Check-Screens.cmd` enregistre l’inventaire local des processus et des ports du relais. Si plusieurs installations existent, choisir le dossier correspondant au poste. Garder le relevé dans le dossier privé du projet. [Guide du poste Windows](EXISTING_PC_RELAY.md)
+
+Publier d’abord la console et Watchtower, puis mettre à jour l’agent sur le poste. Lorsqu’un portail ouvre sa fenêtre de connexion officielle, le relais suit la fenêtre au premier plan. Une fenêtre de connexion ouverte en arrière-plan peut rester ouverte après le retour au portail. Si le premier plan est indéterminé, le mur invite à vérifier la fenêtre sur le PC. Watchtower conserve alors l’incident de la cuisine et suspend les relances jusqu’à une nouvelle observation. Une perte du signal du relais déclenche toujours la surveillance hors ligne. Si un retour à la version précédente est nécessaire, rétablir d’abord l’agent du navigateur, puis Watchtower et la console. Le kit de diagnostic peut s’utiliser indépendamment de ces mises à jour. Pour accepter le parcours en restaurant, rapprocher une commande autorisée du ticket de la bonne cuisine et vérifier le reçu d’un appel sur la ligne commune.
+
+— signé : Codex @ cloud · 2026-11-30 23:52 UTC
+
+## 2026-11-30 — Retrouver le relais existant et préserver la connexion Android
+
+Point d’entrée en production : [Magasins → Tablettes virtuelles](https://foodhub.on2go.ca/stores/screens). Le propriétaire a signalé une installation existante. Les enregistrements disponibles situent un essai du kit sur son PC Windows. Le nom du poste actuellement actif et les comptes effectivement ouverts restent à constater sur ce poste. Le kit Windows conserve des profils Chrome. Le mode Android héberge les applications marchandes dans des appareils virtuels persistants sur Linux.
+
+Le repérage du kit Windows sur le poste existant est décrit dans [le guide du PC](EXISTING_PC_RELAY.md). Le relais Android laisse la connexion officielle se terminer lorsqu’il reconnaît le passage vers un onglet d’authentification Chrome. À la fin, le signal reprend l’état observé de l’application marchande. Confirmer ensuite, sur le relais autorisé, la succursale, le retour dans l’application et le reçu de commande de la cuisine prévue.
+
+Dans la première version du localisateur, la rubrique « Retrouver le relais Windows » permettait à un gestionnaire de télécharger trois fichiers. Le kit décrit ci-dessus y ajoute le relevé local. Le navigateur de test a obtenu l’archive en français et en anglais. Le serveur a retourné 403 au compte opérateur. Le [test Windows PowerShell 5.1](https://github.com/takatakca/foodhubca/actions/runs/46518810662) exerce le double-clic et le cas où Windows interdit l’exécution. L’installation du restaurant reste à observer sur son propre poste.
+
+Le relais Android distingue désormais les notifications actives et une lecture impossible. Un incident déjà ouvert reste en attente pendant l’interruption. Une lecture positive doit de nouveau satisfaire le délai avant une relance. Publier la console et le service d’alertes avant de mettre à jour l’agent du relais afin qu’ils interprètent le signal de lecture interrompue. Une lecture à zéro clôt l’incident.
+
+— Codex · 2026-11-30
+
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
+
+## 30 novembre 2026 — Retrouver le reçu d’un appel de cuisine
+
+Dans Alertes, le propriétaire peut ouvrir un incident, consulter ses reçus d’appel et vérifier le statut d’une demande déjà acceptée par le fournisseur. Le résultat final et l’heure de sa vérification restent associés au reçu exact. Une ligne occupée, un appel sans réponse et un appel terminé apparaissent distinctement. L’acquittement de l’incident par une personne reste une observation séparée. Après publication, consulter un reçu de la cuisine concernée et comparer le résultat avec l’observation de l’équipe selon [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+## 30 novembre 2026 — Premier appel par cuisine
+
+Dans Réglages → Alertes, le propriétaire peut simuler la relève de toutes les cuisines actives. La vue indique la ligne commune, le numéro de la cuisine ou l’absence de destination utilisable. Elle compte les numéros distincts après normalisation et présente séparément les trois règles de relève et l’état de configuration du service vocal. Une erreur de lecture apparaît comme inconnue. Le contrôle respecte les restrictions de compte et ne transmet aucun appel.
+
+Dans le même lot, une alerte de réception indique désormais l’heure de la dernière activité locale et le nombre de magasins dont l’ouverture est prévue. Un essai, une saisie sur écran ou un import Clover peuvent produire ce signal. Au passage suivant, Watchtower corrige le diagnostic actif en conservant son acquittement, son niveau et son historique. Les incidents archivés conservent leur texte d’origine.
+
+Après revue et publication par le propriétaire, ouvrir la simulation avec les réglages enregistrés. Pour la preuve de réception, suivre l’essai autorisé dans [#46](https://github.com/takatakca/foodhubca/issues/46).
 
 Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.
 
@@ -91,6 +236,7 @@ Si l’annulation arrive pendant le premier envoi, Food Hub ferme la commande su
 La vérification dans Réglages → Canaux lit les pages d’étiquettes et d’articles du marchand. Une réponse incomplète, en erreur ou répétée interrompt le diagnostic et l’affectation. Le résultat affiché porte sur les étiquettes configurées. La confirmation de réception du ticket et la preuve d’appel sont suivies dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46). La branche part de #178 et suit la [file de publication](https://github.com/takatakca/foodhubca/issues/155).
 
 — Codex @ navigateur marchand · 2026-11-27
+
 ## 2026-11-26 — Arrivée des commandes Uber Eats par Clover
 
 Quand Uber Eats est configuré via Clover, Food Hub conserve les nouvelles notifications Uber directes et les commandes directes ou relayées encore en file pour vérification. La reprise manuelle applique la même règle. La récupération ne consulte plus les nouvelles commandes côté Uber. L’import natif lit les commandes chez Clover, et les annulations et états des commandes directes déjà reçues continuent d’être traités.
@@ -314,6 +460,7 @@ Guides: [UNIFIED_PLATFORM_WORKSPACES.md](UNIFIED_PLATFORM_WORKSPACES.md), [EXIST
 - **Déploiement** : aucun depuis cette branche ; Contabo/Coolify auto par GitHub App natif, pas Actions ancien contrôleur. Dernière preuve publique de SHA enregistrée pour `027b602a12da39b1244e17b813bc51a7496a0217` dans PR #49 ; la version actuelle de `main` n'a pas été prouvée par ce relevé.
 - **Accès nécessaires** : droits GitHub pour PR et CI ; validation navigateur/tablette ; opérateur Coolify et comptes externes seulement pour autres tâches, jamais partager de secrets.
 - **Prochaine action exacte** : vérifier les deux workflows de la PR #63 sur son dernier HEAD et corriger l'échec éventuel, puis propriétaire revoit/fusionne. Après publication, utiliser `npm run verify:live -- --url https://foodhub.on2go.ca/ --sha SHA40` depuis un réseau approprié pour confirmer la version en production.
+
 ## Relève prioritaire — 2026-10-16 (la suite ancienne est historique)
 
 - **Dépôt/source** : `takatakca/foodhubca`, `main` `12ba64d9f6941698118533d40d3f381ff709065c`, propriétaire seul autorisé à fusionner `main` (`CLAUDE.md`).
@@ -326,6 +473,7 @@ Guides: [UNIFIED_PLATFORM_WORKSPACES.md](UNIFIED_PLATFORM_WORKSPACES.md), [EXIST
 - **Déploiement** : Coolify natif GitHub App sur Contabo, non contrôlé par Actions. Ancienne preuve opérateur du SHA `027b602a12da39b1244e17b813bc51a7496a0217` (PR #49). La présence en production du nouveau `main` n'est pas prouvée par cette session. **La branche de ce correctif n'est pas déployée**.
 - **Accès requis** : GitHub branche/PR accessibles ; pour confirmer production, réseau externe et accès autorisé Coolify ; pour les commandes certifiées, comptes des plateformes et approbation propriétaire, sans publier de secrets.
 - **Prochaine action exacte** : contrôler CI + image de la PR #62 sur son HEAD, corriger toute erreur puis soumettre au propriétaire ; tester ensuite Tab / Shift+Tab / Échap / focus rendu aux boutons dans un navigateur. Après fusion et livraison Coolify, comparer `/api/release` au SHA `main` exact via `npm run verify:live -- --url https://foodhub.on2go.ca/ --sha SHA40` et vérifier santé.
+
 ## Preuve de déploiement retrouvée — 2026-10-15 12:49 UTC
 
 La [description actualisée de la PR #49](https://github.com/takatakca/foodhubca/pull/49) consigne une **publication native Coolify réussie** après la fusion : déploiement [aq1pgwnyhwlebyteeqyhrmlr](https://coolify.takatak.ca/project/ci7kj4c0vvthwhqpvebogolb/environment/theoc1ynrzvwglqhyowcikka/application/1ijktzayh4dbcnn37igo8ktv/deployment/aq1pgwnyhwlebyteeqyhrmlr), statut `Webhook / Success`, mise à jour glissante terminée à 12:47:48 UTC. SHA rapporté à `/api/release` : `027b602a12da39b1244e17b813bc51a7496a0217` (même que `main` relevé). Les contrôles HTTPS rapportent annuaire/CORS public OK, santé HTTP 200 + base OK, login 200, commandes anonymes 401. Docker : 807 tests unitaires réussis (2 ignorés) et 536 E2E simulés réussis ; rollback et médias conservés.

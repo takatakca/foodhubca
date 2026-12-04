@@ -59,6 +59,9 @@ if ($ScreensFile) {
   if ($null -ne $kit) { $wanted = @(Get-Prop $kit 'ids') }
   foreach ($c in @(Get-ScreenConfigs $root)) {
     if ($null -ne $wanted -and $wanted.Count -gt 0 -and ($wanted -notcontains $c.id)) { continue }
+    # Update the in-memory launch target only. The watchdog adopts an existing browser on this profile.
+    $launchUrl = Resolve-ScreenStartUrl ([string]$c.platform) ([string](Get-Prop $c 'startUrl'))
+    $c | Add-Member -NotePropertyName startUrl -NotePropertyValue $launchUrl -Force
     $screens += $c
   }
 }
@@ -99,6 +102,7 @@ function Get-AgentEnvironment {
     FOODHUB_SCREENS_AGENT_TOKEN = (Get-EnvValue $dotenv 'FOODHUB_SCREENS_AGENT_TOKEN')
     SCREEN_ID = $screenId
     SCREEN_START_URL = [string]$Screen.startUrl
+    SCREEN_PLATFORM = [string]$Screen.platform
     CDP_URL = ('http://127.0.0.1:' + $Screen.port)
     NODE_NO_WARNINGS = '1'
   }
@@ -107,8 +111,57 @@ function Get-AgentEnvironment {
   return @{ env = $e; missing = @() }
 }
 
-function Get-BrowserArguments {
+function Get-ColdStartUrl {
   param($Screen)
+  $installed = [string]$Screen.startUrl
+  $connection = (Get-AgentEnvironment $Screen).env
+  if ($null -eq $connection) { return $installed } # Local setup, before the hub and token are supplied.
+
+  try {
+    $hub = [Uri]$connection.FOODHUB_URL
+    if (-not $hub.IsAbsoluteUri -or $hub.UserInfo -or $hub.Query -or $hub.Fragment -or
+        ($hub.Scheme -ne 'https' -and -not ($hub.Scheme -eq 'http' -and $hub.IsLoopback))) { return 'about:blank' }
+    $lookup = @{ assignmentFor = $connection.SCREEN_ID; screens = @() } | ConvertTo-Json -Compress
+    $headers = @{ Authorization = 'Bearer ' + $connection.FOODHUB_SCREENS_AGENT_TOKEN }
+    $response = Invoke-WebRequest -UseBasicParsing -Uri ($hub.AbsoluteUri.TrimEnd('/') + '/api/foodhub/screens/heartbeat') `
+      -Method Post -Headers $headers -ContentType 'application/json' -Body $lookup -MaximumRedirection 0 -TimeoutSec 3 -ErrorAction Stop
+    if ([int]$response.StatusCode -ne 200) { return 'about:blank' }
+    $reply = ConvertFrom-Json -InputObject $response.Content
+    if ($reply.ok -isnot [bool] -or -not $reply.ok -or $reply.commands -isnot [array] -or $reply.commands.Count -ne 0 -or
+        $reply.unknown -isnot [array] -or $reply.unknown.Count -ne 0) { return 'about:blank' }
+    if ($null -eq $reply.PSObject.Properties['assignment']) { return $installed } # Older hub.
+    $assignment = $reply.assignment
+    if ($null -eq $assignment -or $assignment.id -isnot [string] -or $assignment.id -cne $connection.SCREEN_ID -or
+        $assignment.platform -isnot [string] -or $null -eq $assignment.PSObject.Properties['origin']) { return 'about:blank' }
+    $provider = switch -CaseSensitive ($assignment.platform) {
+      'ubereats' { 'uber' }
+      'doordash' { 'doordash' }
+      'skip'     { 'skip' }
+      default    { return 'about:blank' }
+    }
+    if ($null -ne $assignment.origin) {
+      if ($assignment.origin -isnot [string]) { return 'about:blank' }
+      $origin = [Uri]$assignment.origin
+      if (-not $origin.IsAbsoluteUri -or $origin.Scheme -ne 'https' -or $origin.UserInfo -or
+          $origin.GetLeftPart([UriPartial]::Authority) -cne $assignment.origin) { return 'about:blank' }
+      $originProvider = switch -Regex ($origin.DnsSafeHost) {
+        '(^|\.)uber(eats)?\.com$' { 'uber' }
+        '(^|\.)doordash\.com$' { 'doordash' }
+        '(^|\.)skipthedishes\.com$' { 'skip' }
+        default { return 'about:blank' }
+      }
+      if ($originProvider -ne $provider) { return 'about:blank' }
+    }
+    if ($provider -eq $Screen.platform) { return $installed }
+    return $script:Platforms[$provider].startUrl
+  } catch {
+    # Keep a configured slot neutral when its assignment cannot be verified. Never log response bodies or headers.
+    return 'about:blank'
+  }
+}
+
+function Get-BrowserArguments {
+  param($Screen, [string]$LaunchUrl)
   $profileDir = [string]$Screen.profileDir
   $argList = @(
     ('--user-data-dir=' + $profileDir),
@@ -117,7 +170,7 @@ function Get-BrowserArguments {
     '--disable-features=TranslateUI',
     ('--window-position=' + $Screen.window.x + ',' + $Screen.window.y),
     ('--window-size=' + $Screen.window.width + ',' + $Screen.window.height),
-    [string]$Screen.startUrl
+    $LaunchUrl
   )
   # Every start opens the order page in one fresh tab, like the Docker kit (CHROME_CLI). The sign-in lives in the
   # profile (cookies), not in the tab list, so nothing is lost. --restore-last-session is NOT used on purpose: measured
@@ -150,14 +203,65 @@ function Read-AgentOutput {
   }
 }
 
+function Get-WatchdogBrowserState {
+  param($Processes, $Screen)
+  $state = 'absent'
+  $profile = [string]$Screen.profileDir
+  $portFlag = '--remote-debugging-port=' + $Screen.port
+  foreach ($process in @($Processes)) {
+    if ($null -eq $process -or $process.Name -notin @('chrome.exe', 'msedge.exe')) { continue }
+    $line = [string]$process.CommandLine
+    if ($line.IndexOf($profile, [StringComparison]::OrdinalIgnoreCase) -lt 0 -and
+        $line.IndexOf($portFlag, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+    # The launcher quotes a complete switch or its value. Leave ambiguous escaping alone.
+    if ($line.Contains('\"') -or ([regex]::Matches($line, '"').Count % 2) -ne 0) { return 'conflict' }
+    $arguments = @([regex]::Matches($line, '(?:[^"\s]+|"[^"]*")+') | ForEach-Object { $_.Value.Replace('"', '') })
+    if ($arguments -like '--type=*') { continue }
+    $profiles = @()
+    $ports = @()
+    for ($i = 0; $i -lt $arguments.Count; $i++) {
+      $arg = $arguments[$i]
+      if ($arg -like '--user-data-dir=*') { $profiles += $arg.Substring('--user-data-dir='.Length) }
+      elseif ($arg -eq '--user-data-dir' -and $i + 1 -lt $arguments.Count) { $profiles += $arguments[++$i] }
+      elseif ($arg -like '--remote-debugging-port=*') { $ports += $arg }
+    }
+    if ($profiles -notcontains $profile -and $ports -notcontains $portFlag) { continue }
+    if ($state -eq 'ready' -or $profiles.Count -ne 1 -or $profiles[0] -ne $profile -or
+        $ports.Count -ne 1 -or $ports[0] -ne $portFlag) { return 'conflict' }
+    $state = 'ready'
+  }
+  return $state
+}
+
+function Test-ScreenPortBusy {
+  param($Screen)
+  foreach ($listener in [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()) {
+    if ($listener.Port -eq [int]$Screen.port) {
+      Write-ScreenLog $Screen.logPath ('browser deferred: port ' + $Screen.port + ' is already occupied')
+      return $true
+    }
+  }
+  return $false
+}
+
 function Start-ScreenBrowser {
   param($Screen)
-  $argList = @(Get-BrowserArguments $Screen)
-  if ($DryRun) { Write-Host ("WOULD START browser  " + $Screen.id + ": " + $browser + " " + ($argList -join ' ')); return $null }
+  if ($DryRun) {
+    $argList = @(Get-BrowserArguments $Screen ([string]$Screen.startUrl))
+    Write-Host ("WOULD START browser  " + $Screen.id + ": " + $browser + " " + ($argList -join ' '))
+    return $true
+  }
+  if (Test-ScreenPortBusy $Screen) { return $false }
+  $argList = @(Get-BrowserArguments $Screen (Get-ColdStartUrl $Screen))
+  # A user may have opened the original profile while the hub was answering. Keep its window and tabs untouched.
+  $browserState = Get-WatchdogBrowserState @(Get-RelayProcesses) $Screen
+  if ($browserState -eq 'ready') { return $true }
+  if ($browserState -eq 'conflict') { return $false }
+  if (Test-ScreenPortBusy $Screen) { return $false }
   New-Item -ItemType Directory -Path $Screen.profileDir -Force | Out-Null
   $p = Start-ChildProcess -FilePath $browser -ArgumentList $argList
   Write-ScreenLog $Screen.logPath ('browser started pid=' + $p.Id + ' port=' + $Screen.port + ' exe=' + $browser)
-  return $p
+  return $true
 }
 
 function Start-ScreenAgent {
@@ -184,12 +288,21 @@ function Invoke-WatchdogPass {
   $procs = @(Get-RelayProcesses)
   foreach ($s in $screens) {
     $id = [string]$s.id
-    # Browser: adopt a window already open on this profile, else start one.
-    $b = Find-BrowserProcess -Processes $procs -ProfileDir ([string]$s.profileDir)
-    if ($null -eq $b) {
+    # A profile or port in use by another window cannot be adopted or reopened for this agent.
+    $browserState = Get-WatchdogBrowserState $procs $s
+    if ($browserState -eq 'absent') {
       if (-not $First) { Write-ScreenLog $s.logPath 'browser gone: restarting' }
-      [void](Start-ScreenBrowser $s)
-    } elseif ($First -and -not $DryRun) { Write-ScreenLog $s.logPath ('browser already running pid=' + $b.ProcessId + ' (kept)') }
+      if (-not (Start-ScreenBrowser $s)) { $browserState = 'conflict' }
+    } elseif ($browserState -eq 'ready' -and $First -and -not $DryRun) { Write-ScreenLog $s.logPath 'browser already running (kept)' }
+    if ($browserState -eq 'conflict') {
+      if (-not $DryRun) { Write-ScreenLog $s.logPath 'browser and agent deferred: cannot verify the screen profile and port' }
+      if ($children.ContainsKey($id)) {
+        $owned = $children[$id].agent
+        if (-not $owned.HasExited) { $owned.Kill() }
+        $children.Remove($id)
+      }
+      continue
+    }
     # Agent: on the first pass an agent left by an earlier run is stopped and started again (its output is captured
     # by this run); afterwards an agent that is gone is restarted.
     if ($children.ContainsKey($id)) {

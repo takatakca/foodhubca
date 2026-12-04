@@ -5,6 +5,8 @@
 //            same list as Food Hub's allowedScreenUrl); anything else is refused and never opened.
 // Pure, shared by agent.mjs (web) and android.mjs (Android), tested in tests/screens-relay-commands.test.ts.
 
+import { currentPortalEntry, PORTAL_ENTRY } from './portals.mjs';
+
 export const ALLOWED_HOSTS = Object.freeze(['doordash.com', 'ubereats.com', 'uber.com', 'skipthedishes.com']);
 
 /** The platforms' Android order apps (same names as generate-lib.mjs PLATFORMS), by site. */
@@ -29,7 +31,8 @@ export const allowedUrl = (url) => siteOf(url) !== null;
 /** The Android order app to launch for a platform address, or null. */
 export const packageForUrl = (url) => { const s = siteOf(url); return s ? ORDER_APPS[s] : null; };
 
-const MERCHANT_HOSTS = new Set(['order.doordash.com', 'merchants.ubereats.com', 'restaurants.skipthedishes.com']);
+const MERCHANT_HOSTS = new Set(['order.doordash.com', 'merchant-portal.doordash.com', 'merchants.ubereats.com',
+  'merchants-beta.ubereats.com', 'restaurant-dashboard.uber.com', 'restaurants.skipthedishes.com']);
 const LOGIN_HOSTS = ['auth.uber.com', 'identity.doordash.com'];
 const LOGIN_PATH = /\/(login|signin|sign-in|log-in|auth)(\/|$)/i;
 
@@ -40,16 +43,46 @@ function webAddress(raw) {
   } catch { return null; }
 }
 
+/** Only the authenticated hub's current provider/origin for this slot can change what the agent observes.
+ * No path, query, or credential from this read-only response can become a navigation command.
+ * undefined = unsupported or malformed response (legacy hub); null = no merchant target for this assignment. */
+export function assignmentTarget(assignment, screenId, installedUrl, installedPlatform) {
+  if (!assignment || assignment.id !== screenId) return undefined;
+  const { platform, origin } = assignment;
+  if (!Object.hasOwn(PORTAL_ENTRY, platform) && platform !== 'other') return undefined;
+  const canonical = PORTAL_ENTRY[platform];
+  const app = canonical && packageForUrl(canonical);
+  if (origin !== null && (!allowedUrl(origin) || new URL(origin).origin !== origin || (app && packageForUrl(origin) !== app))) return undefined;
+  const local = webAddress(installedUrl);
+  const localApp = packageForUrl(installedUrl);
+  const initialPlatform = installedPlatform === 'uber' ? 'ubereats' : installedPlatform;
+  // Earlier kit versions omitted SCREEN_PLATFORM. Their customized, non-provider origins lack a verified binding.
+  if (local && (local.origin === origin || (!localApp && initialPlatform === platform))) return installedUrl;
+  if (origin && (!canonical || new URL(canonical).origin !== origin)) return origin;
+  if (app && localApp === app) return installedUrl;
+  return canonical ?? null;
+}
+
+/** A known official assignment also constrains an explicit open (e.g. a misconfigured server override). */
+export function assignedOpenAllowed(assignment, url) {
+  if (assignment === undefined) return true; // The explicit command still uses the older official-site allowlist.
+  if (!assignment) return false;
+  if (assignment.platform === 'other') return !!assignment.origin && webAddress(url)?.origin === assignment.origin;
+  const expectedApp = packageForUrl(PORTAL_ENTRY[assignment.platform]);
+  return !!expectedApp && expectedApp === packageForUrl(url);
+}
+
 /** Match the configured origin or a known merchant/sign-in redirect for the same provider. */
 export function matchScreenPage(startUrl, pageUrl) {
   const start = webAddress(startUrl);
   const page = webAddress(pageUrl);
   if (!start || !page) return null;
-  const login = LOGIN_PATH.test(page.pathname) || LOGIN_HOSTS.some((host) => page.hostname === host || page.hostname.endsWith(`.${host}`));
+  const identityHost = LOGIN_HOSTS.includes(page.hostname);
+  const login = LOGIN_PATH.test(page.pathname) || identityHost;
   const state = login ? 'login' : 'ok';
   if (start.origin === page.origin) return { state, priority: start.pathname === page.pathname ? 3 : 2 };
   const provider = packageForUrl(start);
-  if (provider && provider === packageForUrl(page) && (login || MERCHANT_HOSTS.has(page.hostname))) return { state, priority: 1 };
+  if (provider && provider === packageForUrl(page) && (identityHost || MERCHANT_HOSTS.has(page.hostname) || (page.hostname === 'www.doordash.com' && /^\/merchant\/login\/?$/.test(page.pathname)))) return { state, priority: 1 };
   return null;
 }
 
@@ -61,7 +94,7 @@ export function commandsFor(body, screenId) {
   const list = Array.isArray(body?.commands) ? body.commands : [];
   return list.filter((c) => c && c.id === screenId).map((c) => {
     if (c.kind === 'reload') return { kind: 'reload' };
-    if (c.kind === 'open') return allowedUrl(c.url) ? { kind: 'open', url: String(c.url) } : { kind: 'refused', reason: `open refused (not a platform address): ${String(c.url ?? '').slice(0, 80)}` };
+    if (c.kind === 'open') return allowedUrl(c.url) ? { kind: 'open', url: currentPortalEntry(null, String(c.url)) } : { kind: 'refused', reason: `open refused (not a platform address): ${String(c.url ?? '').slice(0, 80)}` };
     return { kind: 'refused', reason: `unknown command: ${String(c.kind ?? '').slice(0, 20)}` };
   });
 }

@@ -1,4 +1,5 @@
 import { inScope, withPerm } from '@/lib/foodhub/auth';
+import { can } from '@/lib/foodhub/session';
 import { getCatalog } from '@/lib/foodhub/catalog';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
 import { addScreen, agentToken, listScreens, orderPaths, protectedStoreIds, screenStatus } from '@/lib/foodhub/screens';
@@ -9,7 +10,12 @@ export const dynamic = 'force-dynamic';
 // `orderPaths`: how each platform's orders reach Food Hub and Clover (the screens never carry orders themselves).
 export const GET = withPerm('view', async (_req, _ctx, actor) => {
   const now = Date.now();
-  const screens = (await listScreens()).filter((s) => inScope(actor, s.locationCode)).map((s) => ({ ...s, status: screenStatus(s, now), protectedStoreIds: protectedStoreIds(s) }));
+  const manage = can(actor.role, 'stores:map');
+  const screens = (await listScreens()).filter((s) => inScope(actor, s.locationCode)).map((s) => ({
+    ...s, status: screenStatus(s, now), protectedStoreIds: protectedStoreIds(s),
+    // The window may still show the former restaurant. Only an authorized manager needs it to check the assignment.
+    ...(s.bindingConfirmationId && !manage ? { viewUrl: '', command: null } : {}),
+  }));
   return ok({ screens, agentConfigured: !!agentToken(), orderPaths: await orderPaths() });
 });
 

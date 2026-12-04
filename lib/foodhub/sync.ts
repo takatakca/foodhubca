@@ -1,3 +1,4 @@
+import { GUARD_REASON } from './store-availability/common';
 // TAKATAK Food Hub — automatic sync engine.
 //
 // Every run (dashboard auto-trigger every 2 min, Vercel cron, or "Sync now"):
@@ -133,6 +134,20 @@ async function pool<T, R>(items: T[], size: number, fn: (t: T) => Promise<R>): P
 
 type Fetched = { ok: boolean; state: PlatformState; detail?: string; until?: string | null; error?: string };
 
+// Providers may echo a generic pause and Uber sends the guard deadline with whole-second precision.
+function agreesWithGuardPause(store: ChannelStore, fetched: Fetched): boolean {
+  if (fetched.state !== 'paused') return false;
+  if (fetched.until) {
+    const precision = store.channel === 'uber_eats' ? 1000 : 1;
+    if (Math.floor(Date.parse(fetched.until) / precision) !== Math.floor(Date.parse(store.pausedUntil ?? '') / precision)) return false;
+  }
+  const detail = fetched.detail?.trim().toLowerCase();
+  const guard = GUARD_REASON.toLowerCase();
+  if (!detail || detail === guard) return true;
+  return store.channel === 'uber_eats' ? detail === 'paused' || detail === 'offline'
+    : detail === 'operational_issues' || detail === `operational_issues — ${guard}`;
+}
+
 /** Polls one store; `timedOut` reports back so the caller can stop hammering a platform that stopped answering. */
 async function pollStore(store: ChannelStore, opts: { skipReason?: string; timedOut?: (v: boolean) => void; onUberScopeRefused?: (reason: string) => void } = {}): Promise<StoreSyncRow> {
   const base = { storeId: store.id, channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, channelStoreId: store.channelStoreId };
@@ -166,19 +181,29 @@ async function pollStore(store: ChannelStore, opts: { skipReason?: string; timed
     return { ...base, polled: false, ok: true, state, detail: previous?.detail, changed: false };
   }
 
-  if (!fetched.ok && fetched.state === 'unknown') {
+  const guardPause = store.meta?.tabletGuardPause !== null && previous?.detail === GUARD_REASON
+    && previous.state === 'paused' && !store.online && !!store.pausedUntil && store.lastStatusSource === 'foodhub';
+  if ((!fetched.ok || guardPause) && fetched.state === 'unknown') {
     // Keep the last good state but record the error so the dashboard can flag it.
-    const status: PlatformStatus = { ...(previous ?? { state: 'unknown', source: 'sync' }), checkedAt: nowIso(), source: 'sync', error: fetched.error } as PlatformStatus;
-    await getRepo().updateStore(store.id, { meta: { ...store.meta, platformStatus: status } });
-    return { ...base, polled: true, ok: false, state: previous?.state ?? 'unknown', detail: previous?.detail, error: fetched.error, changed: false };
+    const error = fetched.error || 'The provider did not report the current state.';
+    const source = guardPause ? 'dashboard' : 'sync';
+    const status: PlatformStatus = { ...previous, state: previous?.state ?? 'unknown', checkedAt: nowIso(), source, error };
+    await getRepo().updateStore(store.id, { meta: { ...store.meta, platformStatus: status } }, store);
+    return { ...base, polled: true, ok: false, state: status.state, detail: status.detail, error, changed: false };
   }
 
-  // A pause made from TAKATAK stays "from TAKATAK" (with its reason and re-open time) as long as the platform agrees on the state.
-  const keepDashboard = previous?.source === 'dashboard' && previous.state === fetched.state;
+  const guardReplaced = guardPause && !agreesWithGuardPause(store, fetched);
+  const keepDashboard = previous && previous.state === fetched.state
+    && (guardPause ? !guardReplaced : previous.source === 'dashboard');
   const status: PlatformStatus = keepDashboard
-    ? { ...previous, checkedAt: nowIso(), error: fetched.ok ? undefined : fetched.error }
+    ? { ...previous, source: 'dashboard', checkedAt: nowIso(), error: fetched.ok ? undefined : fetched.error }
     : { state: fetched.state, detail: fetched.detail, until: fetched.until ?? null, checkedAt: nowIso(), source: 'sync', error: fetched.ok ? undefined : fetched.error };
   const patch: Partial<ChannelStore> = { meta: { ...store.meta, platformStatus: status } };
+  if (guardReplaced) {
+    patch.meta = { ...patch.meta, tabletGuardPause: null };
+    patch.pausedUntil = null;
+    patch.lastStatusSource = `${store.channel}:platform`;
+  }
   // The platform is the source of truth for whether the store takes orders.
   if (fetched.state === 'online' && !store.online) { patch.online = true; patch.pausedUntil = null; patch.lastStatusSource = `${store.channel}:platform`; }
   if ((fetched.state === 'paused' || fetched.state === 'deactivated') && store.online) {
@@ -186,8 +211,8 @@ async function pollStore(store: ChannelStore, opts: { skipReason?: string; timed
     patch.pausedUntil = fetched.state === 'paused' ? fetched.until ?? null : null;
     patch.lastStatusSource = `${store.channel}:platform`;
   }
-  await getRepo().updateStore(store.id, patch);
-  const changed = previous?.state !== fetched.state;
+  const saved = await getRepo().updateStore(store.id, patch, store);
+  const changed = Boolean(saved) && previous?.state !== fetched.state;
   if (changed && previous) {
     await logActivity({ actor: CHANNEL_LABELS[store.channel], source: 'platform', kind: 'store_status', action: `platform_${fetched.state}`, status: fetched.state === 'online' ? 'success' : 'info',
       channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, storeId: store.id,
@@ -209,7 +234,7 @@ export async function autoCompleteOldOrders(now = Date.now()): Promise<number> {
   if (!(minutes > 0)) return 0;
   const repo = getRepo();
   // Scheduled (advance) orders wait for their fire time: their age only starts counting from fireAt, never before.
-  const stale = (await repo.listOrders({ statuses: ['accepted', 'ready', 'dispatched'], limit: 1000 }))
+  const stale = (await repo.listOrders({ statuses: ['accepted', 'ready', 'dispatched'], limit: 1000, excludeCloverOperatorTests: true }))
     .filter((o) => !(o.timeline?.fireAt && Date.parse(o.timeline.fireAt) > now))
     .filter((o) => now - autoCompleteBaseMs(o) > minutes * 60_000)
     // Never sweep up ancient open orders (an upgrade, a long outage): only those expected done in the last 48 h.

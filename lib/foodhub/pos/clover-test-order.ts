@@ -7,7 +7,7 @@
 // total Clover computed, tax included (PAID). Each step reports what Clover really answered — nothing is shown as done
 // unless Clover confirmed it.
 // The order is clearly marked TEST, is never stored in Food Hub (no kitchen screen, no analytics, no payout check) and
-// is never read back as a platform order ("<platform> #<order>" titles are Food Hub's own). 3 test orders per hour per
+// is never read back as a platform order (the generated test markers identify it). 3 test orders per hour per
 // merchant at most.
 import crypto from 'node:crypto';
 import { logActivity } from '../activity';
@@ -16,6 +16,7 @@ import type { StoredOrder } from '../types';
 import { cloverOrderTotalCents, cloverOrderTypeFor, cloverTenderFor, platformLabel, postCloverPayment } from './clover-books';
 import { cloverTokenFor, injectOrder, printCloverOrder } from './clover';
 import { connectedCloverMerchantIds } from './clover-oauth';
+import { CLOVER_OPERATOR_TEST_NOTE, CLOVER_OPERATOR_TEST_PAYMENT_PREFIX } from './clover-test-markers';
 
 const LIMIT = 3;
 const WINDOW_MS = 60 * 60_000;
@@ -54,7 +55,7 @@ export function testOrder(now = new Date()): StoredOrder {
     tip: 0,
     discount: 0,
     total: 19.5,
-    notes: 'TEST ORDER — Food Hub check, not a real order / COMMANDE TEST — vérification Food Hub, pas une vraie commande',
+    notes: CLOVER_OPERATOR_TEST_NOTE,
     lines: [
       { name: 'TEST · Poutine', quantity: 1, unitPrice: 12.5, total: 14.5, notes: 'No onions / Sans oignons', modifiers: [{ name: 'Extra cheese / Extra fromage', quantity: 1, unitPrice: 2 }] },
       { name: 'TEST · Soft drink / Boisson', quantity: 2, unitPrice: 2.5, total: 5, modifiers: [] },
@@ -117,7 +118,7 @@ export async function sendCloverTestOrder(merchantId: string, nowMs = Date.now()
   else if (!total) steps.push({ key: 'paid', ok: false, detail: { fr: 'Clover n’a pas renvoyé le total de la commande.', en: 'Clover did not return the order total.' } });
   else {
     const subtotalCents = Math.round(order.subtotal * 100);
-    const paid = await postCloverPayment(merchantId, posOrderId, { amount: total, taxAmount: Math.max(0, total - subtotalCents), tenderId: tender.id, externalPaymentId: `foodhub-test-${order.displayId}` });
+    const paid = await postCloverPayment(merchantId, posOrderId, { amount: total, taxAmount: Math.max(0, total - subtotalCents), tenderId: tender.id, externalPaymentId: `${CLOVER_OPERATOR_TEST_PAYMENT_PREFIX}${order.displayId}` });
     const amount = (total / 100).toFixed(2);
     steps.push({ key: 'paid', ok: paid.ok, detail: paid.ok
       ? { fr: `${amount.replace('.', ',')} $ ${order.currency}, taxes de Clover comprises — mode « ${label} »`, en: `${amount} ${order.currency}, Clover’s taxes included — tender “${label}”` }

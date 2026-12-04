@@ -25,6 +25,12 @@ The documented `C:\FoodHub\screens\` source directory is an example, not a verif
 
 The installer does not delete existing profile contents (`New-Item -Force` creates/reuses directories), but it rewrites `screen.json` and `kit.json`; changing the list also changes which IDs start. Therefore installation is not a read-only status check and should not be rerun before discovering existing state.
 
+## Retrouver le dossier sur le PC Windows
+
+Sur le PC qui servait aux écrans, ouvrez **Magasins → Tablettes virtuelles → Retrouver le relais Windows** et extrayez le ZIP. Double-cliquez sur `Find-Screens.cmd` pour retrouver le dossier. Si vous travaillez depuis le dépôt, les mêmes fichiers se trouvent dans `deploy/screens/windows`. La fenêtre conserve le résultat. Dans PowerShell, vous pouvez aussi lancer `.\Find-Screens.ps1` sur le compte Windows qui utilisait les écrans. Le script vérifie la tâche **FoodHub Screens**, son raccourci de démarrage, le dossier local par défaut et tout dossier indiqué par `FOODHUB_SCREENS_ROOT` ou `-Root`. Il affiche les dossiers avec un `kit.json` reconnu, les sources et le nombre d’écrans configurés. L’option `-AsJson` fournit le même résultat structuré.
+
+`found` confirme l’emplacement d’une configuration. `not_found` signifie qu’aucune configuration n’a été trouvée aux emplacements vérifiés. `inconclusive` indique qu’une source n’a pas pu être vérifiée, par exemple un ancien raccourci sans chemin explicite. Le localisateur ne lance aucun script trouvé et ne lit ni profils, ni journaux, ni fichiers de configuration confidentiels. Gardez les chemins complets dans les notes privées. Pour relever les écrans de cette installation, double-cliquez sur `Check-Screens.cmd` dans le dossier extrait. Choisissez le dossier du relais si le programme le demande. Le fichier JSON horodaté indique la plateforme d’installation (`installedPlatform`), les processus et l’état du port. Si le kit a pu identifier un portail ouvert, `observedPlatform` et `observedAt` indiquent la plateforme observée et l’heure. Un ancien exporteur laisse ces deux valeurs à `null`, même si le navigateur fonctionne. En cas de retour à un ancien kit, gardez ses relevés comme inventaire du poste et refaites l’observation du portail avec le kit actuel. Pour confirmer le compte marchand et la livraison d’une commande, il faut ensuite les observer sur la tablette de la cuisine.
+
 ## Read-only checks on the existing PC
 
 In PowerShell on that PC, determine the existing root and script location:

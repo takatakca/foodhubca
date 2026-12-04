@@ -113,7 +113,22 @@ its sign-in loses orders without anyone noticing.
 ## Windows instead of Docker
 
 Run Chrome once per screen with its own profile and debugging port, e.g.
-`chrome.exe --user-data-dir=C:\screens\uber-1 --remote-debugging-port=9222 https://merchants.ubereats.com/manager/orders`,
+`chrome.exe --user-data-dir=C:\screens\uber-1 --remote-debugging-port=9222 https://merchants.ubereats.com/orders`,
 run `deploy/screens/agent/agent.mjs` with Node 22 for each (`CDP_URL=http://127.0.0.1:9222`, `SCREEN_START_URL` set to the browser's merchant order URL),
-and expose the desktop to Food Hub with Apache Guacamole (RDP → https web view). Docker on Linux is simpler and cheaper;
-use Windows only if the platform's app is Windows-only.
+and use the existing private HTTPS desktop view if the store has one. On an installed PC, keep its assigned profile and port. If an old launch left a browser error on screen, use **Sign-in page** for the intended restaurant after the update. See the [provider entry points and instructions for Skip live orders](ORDER_SCREENS_RESCUE.md).
+
+## Changing the restaurant assigned to a screen
+
+A change to the kitchen, the live window address or the set of merchant store IDs invalidates the previous screen reading, including during a platform switch. This also applies when the last store is removed. The physical profile and screen ID stay in place. A name change or reordering the same stores preserves the reading. When only the platform changes, the relay waits for evidence from the new provider. A pending restaurant check still requires a manager.
+
+On the screens wall, open the assigned portal and compare the restaurant name and address with the kitchen and stores in Food Hub. Use **Confirm the restaurant shown** once the correct account is visible. While confirmation is pending, the assigned manager can open the window to check the account and request an open/reload command, but its readings cannot supply an order count, escalate the old kitchen’s alert or authorize Clover entry. Confirmation starts the first-heartbeat timeout. The server accepts the first signal **received after confirmation**. The relay does not timestamp the browser observation on the wire, so a signal already in transit can arrive after the manager confirms. A positive count must qualify for the configured delay. To verify an actual order, trace its receipt in the intended kitchen. Silence beyond the ordinary offline threshold can open an outage incident during the kitchen’s service hours.
+
+### Release and rollback
+
+Deploy the server, Watchtower and screens wall together. Before moving stores or kitchens, verify the served revision. A mixed deployment with older processes cannot enforce the confirmation. The new fields require no database migration.
+
+Before an owner rolls the server back to the previous release (including `42ab0a4`), freeze changes to kitchen/store assignments. On the guarded version, inspect the screens in every affected kitchen. A manager must verify each pending restaurant on its actual portal. Wait for a fresh signal **after** that confirmation and verify the intended screen and store list. Let a Watchtower run reconcile the historical incidents. Retain the verified profiles and keep assignments fixed for the entire period on the old release. An older Watchtower cannot distinguish account changes in the same kitchen, and its Clover entry route does not enforce a pending confirmation.
+
+If an affected screen cannot be verified, keep the guarded server, Watchtower and wall in service for these operations. If a rollback of other features is needed, use a validated build retaining those guards. The previous release cannot safely run with pending, active relay screens. In a PostgreSQL rehearsal it stored a count of three from the old kitchen and its Watchtower requested a call naming the new kitchen. The restored candidate masked those readings again and required confirmation before accepting a fresh receipt. A call already dispatched remains in the provider history.
+
+If a full rollback must happen before a restaurant can confirm, the owner can isolate that screen first. Preserve its configuration in the private project record, stop its relay and drain in-flight writes, then remove just the Food Hub screen registration on the guarded version. Preserve the browser profile. Verify that the registration is absent before starting old workers. In the rehearsal four old heartbeats received an unknown-screen reply with no recreated row or call. Keep that slot unregistered until the guarded version returns and the operator can re-enroll, verify the restaurant and check a fresh signal. Re-enabling a phone rule or restoring an older database snapshot cannot confirm which account is displayed on a restaurant PC.

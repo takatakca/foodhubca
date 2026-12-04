@@ -160,6 +160,7 @@ try {
     { name: 'Console overview', path: '/', who: 'owner' },
     { name: 'Orders board', path: '/orders', who: 'owner' },
     { name: 'Kitchen (dark theme)', path: '/kitchen', who: 'owner', kitchen: true },
+    { name: 'New store mapping', path: '/stores/mapping', who: 'owner', dialog: true, prepare: openNewStore },
     { name: 'Go-live', path: '/settings/go-live', who: 'owner' },
     { name: 'Settings → Autopilot', path: '/settings/autopilot', who: 'owner' },
   ];
@@ -190,11 +191,41 @@ try {
       close: async () => { for (const c of Object.values(made)) await c.close(); },
     };
   }
+  // Exercise the manual path without submitting a store or touching a platform.
+  async function openNewStore(page) {
+    await page.getByRole('button', { name: /Ajouter un magasin|Add a store/i }).first().click();
+    const dialog = page.getByRole('dialog', { name: /Brancher un magasin|Connect a store/i });
+    const platform = dialog.getByRole('combobox', { name: /^Plateforme|^Platform/i });
+    const brand = dialog.getByRole('combobox', { name: /Marque|Brand/i });
+    const kitchen = dialog.getByRole('combobox', { name: /Cuisine|Kitchen/i });
+    const save = dialog.getByRole('button', { name: /Enregistrer|Save/i });
+    await dialog.getByRole('textbox', { name: /Identifiant du magasin|Store id/i }).fill('fixture-store');
+    if (await platform.inputValue() || await brand.inputValue() || await kitchen.inputValue() || await save.isEnabled()) {
+      throw new Error('A new store received a destination before the operator chose it');
+    }
+    await platform.selectOption('doordash');
+    await brand.selectOption({ index: 1 });
+    if (await save.isEnabled()) throw new Error('A new store can be saved without a kitchen');
+    await kitchen.selectOption({ index: 1 });
+    if (!(await save.isEnabled())) throw new Error('The explicit brand and kitchen did not enable Save');
+    const disclosure = dialog.locator('details').filter({ hasText: /protections du menu|menu protections/i });
+    const summary = disclosure.locator('summary');
+    await summary.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    const numberField = disclosure.getByRole('textbox', { name: /Numéro du magasin|Platform store number/i });
+    if (!(await numberField.evaluate(el => el === document.activeElement))) {
+      throw new Error('Keyboard navigation skipped the store protections');
+    }
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Enter');
+  }
   /** Open a page and wait until it has settled: data loaded, entrance animations over (no half-faded text for contrast). */
   async function open(ctx, pg) {
     const page = await ctx.newPage();
     const res = await page.goto(`${APP}${pg.path}`, { waitUntil: 'load', timeout: 30000 });
     await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+    if (pg.prepare) await pg.prepare(page);
     await page.evaluate(() => Promise.race([
       Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))),
       new Promise((r) => setTimeout(r, 3000)),
@@ -305,6 +336,38 @@ try {
       }
     }
   }
+  async function checkFullscreenScreenDialog() {
+    const wall = { name: 'Tablet wall fullscreen dialog', path: '/stores/screens', who: 'owner' };
+    if (!picked([wall]).length) return;
+    const ctx = await newContext('owner', { viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    try {
+      const viewUrl = 'https://wall-fixture.example.invalid/screen';
+      await ctx.route(viewUrl, (route) => route.fulfill({ contentType: 'text/html', body: '<title>Test relay</title>' }));
+      const screen = await call('POST', '/api/foodhub/screens', { body: {
+        name: 'Écran de démonstration', platform: 'doordash', locationCode: brand.locationCode, viewUrl,
+      } });
+      if (!screen.json?.screen?.id) throw new Error(`Test screen not created (HTTP ${screen.status})`);
+
+      const page = await open(ctx, wall);
+      await page.getByRole('button', { name: 'Plein écran', exact: true }).click();
+      await page.waitForFunction(() => document.fullscreenElement !== null);
+      const tile = page.getByRole('region', { name: 'DoorDash — Écran de démonstration' });
+      const edit = tile.getByRole('button', { name: 'Modifier', exact: true });
+      await edit.click();
+      const dialog = page.getByRole('dialog');
+      await dialog.waitFor();
+      if (!await dialog.evaluate(panel => document.fullscreenElement?.contains(panel))) {
+        throw new Error('The screen dialog is outside the active fullscreen wall');
+      }
+      await dialog.getByRole('button', { name: 'Fermer / Close', exact: true }).click({ timeout: 5000 });
+      await dialog.waitFor({ state: 'detached' });
+      if (!await edit.evaluate(button => button === document.activeElement)) throw new Error('Focus did not return to the screen action');
+      console.log('  PASS  Tablet wall: dialog reachable by pointer in fullscreen; focus restored on close');
+    } finally {
+      await ctx.close();
+    }
+  }
+
   // ---------------- reduced motion ----------------
   // Less motion can be asked for two ways: the system setting (prefers-reduced-motion: reduce) and the console's own
   // "Moins d'animations" switch (html[data-motion="reduce"], system motion left normal). Each one is checked at phone and
@@ -461,6 +524,7 @@ try {
   await scanAll(picked(PAGES));
   await motionPass(picked(PAGES), false);
   await checkPricingKeyboard();
+  await checkFullscreenScreenDialog();
 
   // ---------------- a new platform order: the alert pops up over the console ----------------
   // A made-up DoorDash store of the test brand (never a real store id), then one order on it. Clover is the local

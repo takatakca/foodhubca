@@ -27,7 +27,9 @@ jobs:
           node-version: 22
           cache: npm
       - name: Install
-        run: npm ci
+        run: |
+          npm ci
+          npm ci --prefix deploy/screens/agent
       - name: Production dependency audit (high+)
         run: npm audit --omit=dev --audit-level=high
       - name: Typecheck
@@ -35,6 +37,9 @@ jobs:
       - name: Lint
         run: npm run lint
       - name: Unit tests
+        # The hosted Ubuntu runner provides full Chrome. The relay exercises actual tab focus over CDP.
+        env:
+          REQUIRE_RELAY_CHROMIUM: "1"
         run: npm test
       - name: Build
         id: build
@@ -130,6 +135,10 @@ jobs:
             sleep 1
           done
           echo "PostgREST did not come up"; docker logs postgrest; exit 1
+      - name: Tablet guard on PostgreSQL and PostgREST
+        env:
+          FOODHUB_GUARD_POSTGRES_E2E: '1'
+        run: npx vitest run tests/tablet-guard-postgres.test.mjs
       - name: Crash replay check (npm run verify:crash)
         run: npm run verify:crash
       - name: PostgREST log

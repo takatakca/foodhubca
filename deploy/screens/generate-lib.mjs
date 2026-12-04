@@ -6,13 +6,15 @@
 // Values that must stay out of git (Food Hub token, view password, screen ids) are read from .env at run time.
 // Guide: docs/PLATFORM_SCREENS_RELAY.md.
 
+import { currentPortalEntry, PORTAL_ENTRY } from './agent/portals.mjs';
+
 // Package names are the platforms' ORDER apps on Google Play (checked 2026-10-29): "DoorDash Order Manager",
 // "Uber Eats Order Manager" (not the Uber "Manager" analytics app), "Skip - Partner".
 export const PLATFORMS = Object.freeze({
-  uber: { label: 'Uber Eats', startUrl: 'https://merchants.ubereats.com/manager/orders', package: 'com.uber.restaurants' },
-  doordash: { label: 'DoorDash', startUrl: 'https://order.doordash.com/', package: 'com.dd.ddmerchant' },
+  uber: { label: 'Uber Eats', startUrl: PORTAL_ENTRY.ubereats, package: 'com.uber.restaurants' },
+  doordash: { label: 'DoorDash', startUrl: PORTAL_ENTRY.doordash, package: 'com.dd.ddmerchant' },
   // Same start page as Food Hub's (FOODHUB_SCREEN_START_SKIP); Skip's live orders may only be on its Partner app (Android).
-  skip: { label: 'Skip', startUrl: 'https://restaurants.skipthedishes.com/', package: 'ca.skipthedishes.dashboard' },
+  skip: { label: 'Skip', startUrl: PORTAL_ENTRY.skip, package: 'ca.skipthedishes.dashboard' },
 });
 export const MODES = Object.freeze(['web', 'android']);
 export const WEB_VIEW_PORT_BASE = 3100;      // host port of screen n's web view = 3100 + n (first screen = 3101)
@@ -122,7 +124,7 @@ export function validateScreens(input) {
     const p = PLATFORMS[platform];
     let startUrl = null, pkg = null;
     if (mode === 'web') {
-      startUrl = typeof raw.startUrl === 'string' && raw.startUrl.trim() ? raw.startUrl.trim() : p?.startUrl ?? null;
+      startUrl = typeof raw.startUrl === 'string' && raw.startUrl.trim() ? currentPortalEntry(platform, raw.startUrl.trim()) : p?.startUrl ?? null;
       const bad = startUrl ? checkUrl(startUrl) : 'startUrl is required';
       if (bad) errors.push(`${at}: startUrl ${bad}`);
       if (raw.package != null) errors.push(`${at}: package is only for mode android`);
@@ -164,7 +166,7 @@ export function buildCompose(screens, opts = {}) {
       };
       services[`${svc}-agent`] = {
         build: './agent', restart: 'unless-stopped', network_mode: `service:${svc}`,
-        environment: { ...agentEnv, SCREEN_START_URL: s.startUrl },
+        environment: { ...agentEnv, SCREEN_START_URL: s.startUrl, SCREEN_PLATFORM: s.platform },
       };
     } else {
       android++;

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CalendarDays, Download, Flame, Lock, Plus, ShieldAlert, Tablet, Trash2 } from 'lucide-react';
 import { Badge, PlatformTag, type Tone } from '@/components/ui/badge';
 import { Button, ButtonLink } from '@/components/ui/button';
@@ -11,7 +11,7 @@ import { Table, Td, Th, Tr } from '@/components/ui/table';
 import { SectionPicker } from '@/components/stores/section-picker';
 import { statusDetailText } from '@/components/stores/status-detail';
 import { useToast } from '@/components/ui/toast';
-import { useRefreshOn } from '@/components/live/pulse';
+import { REFRESH_EVENT, useRefreshOn } from '@/components/live/pulse';
 import { shortLoc, useViewer } from '@/components/shell/viewer';
 import { StoresTabs } from '../stores-tabs';
 import { api, ApiError, timeOf } from '@/lib/ui/api';
@@ -289,37 +289,97 @@ function WeekGrid({ windows }: { windows: DraftWindow[] }) {
 
 // ---------------------------------------------------------------- Garde tablette éteinte
 
+type GuardPanelState = Pick<GuardState, 'storeIds' | 'blocked' | 'failed' | 'unconfirmed' | 'untilMs'> & {
+  heldReopenCount?: number;
+  resume?: { retryCount: number; heldCount: number; nextAt: number };
+};
+
+type GuardEditor =
+  | { status: 'loading' | 'unavailable' | 'retrying' }
+  | { status: 'ready'; cfg: GuardConfig; edited?: boolean; state: GuardPanelState | null; refreshFailed?: boolean; tz?: string };
+
 function GuardSettings({ code }: { code: string }) {
   const { t, loc } = useI18n();
   const { can } = useViewer();
   const toast = useToast();
   const editable = can('stores:map');
-  const [cfg, setCfg] = useState<GuardConfig | null>(null);
-  const [state, setState] = useState<GuardState | null>(null);
-  const [tz, setTz] = useState<string | undefined>();
+  const [editor, setEditor] = useState<GuardEditor>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  const recoveredSettings = useRef<HTMLDivElement>(null);
+  const saveVersion = useRef(0);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    api<{ guard: Record<string, GuardConfig>; state: Record<string, GuardState>; timeZone?: string }>('/api/foodhub/store-availability/guard')
-      .then((r) => { setCfg(r.guard[code] ?? { enabled: false, graceMin: 5, pauseMin: 30, channels: [...CHANNELS] }); setState(r.state[code] ?? null); setTz(r.timeZone); })
-      .catch(() => setCfg({ enabled: false, graceMin: 5, pauseMin: 30, channels: [...CHANNELS] }));
-  }, [code]);
+    const controller = new AbortController();
+    let reading = false;
+    async function readStatus() {
+      if (reading) return;
+      reading = true;
+      const versionAtRead = saveVersion.current;
+      try {
+        const r = await api<{ guard: Record<string, GuardConfig>; state: Record<string, GuardPanelState>; timeZone?: string }>('/api/foodhub/store-availability/guard', { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        const cfg = r.guard[code];
+        setEditor((current) => {
+          if (!cfg) return { status: 'unavailable' };
+          // A delayed read must not overwrite a draft or a save that completed after the read started.
+          const preserveForm = current.status === 'ready' && (current.edited || versionAtRead !== saveVersion.current);
+          return { status: 'ready', cfg: preserveForm ? current.cfg : cfg, edited: preserveForm && current.edited, state: r.state[code] ?? null, tz: r.timeZone };
+        });
+      } catch (e) {
+        if (controller.signal.aborted) return;
+        const denied = e instanceof ApiError && (e.status === 401 || e.status === 403);
+        setEditor((current) => current.status === 'ready' && !denied ? { ...current, state: null, refreshFailed: true } : { status: 'unavailable' });
+      } finally {
+        reading = false;
+      }
+    }
+    void readStatus();
+    const timer = window.setInterval(readStatus, 30_000);
+    window.addEventListener(REFRESH_EVENT, readStatus);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener(REFRESH_EVENT, readStatus);
+    };
+  }, [code, attempt]);
+
+  const ready = editor.status === 'ready';
+  useEffect(() => {
+    if (ready && attempt > 0 && document.activeElement === document.body) recoveredSettings.current?.focus();
+  }, [ready, attempt]);
 
   async function save(next: GuardConfig) {
     setSaving(true);
     try {
       const r = await api<{ guard: GuardConfig }>('/api/foodhub/store-availability/guard', { method: 'PUT', json: { locationCode: code, config: next } });
-      setCfg(r.guard);
+      saveVersion.current++;
+      setEditor((current) => current.status === 'ready' && current.cfg === next ? { ...current, cfg: r.guard, edited: false } : current);
       toast.success(r.guard.enabled ? t('Garde tablette activée', 'Tablet guard on') : t('Garde tablette arrêtée', 'Tablet guard off'));
     } catch (e) { if (!cancelled(e)) toast.error(errText(t, e)); } finally { setSaving(false); }
   }
-  if (!cfg) return <Skeleton className="h-64" />;
-  const set = (p: Partial<GuardConfig>) => setCfg({ ...cfg, ...p });
+  const header = <CardHeader icon={<ShieldAlert className="size-4" />} title={t('Garde tablette éteinte', 'Tablet-off guard')}
+    subtitle={t('Si toutes les tablettes de la cuisine sont éteintes pendant les heures d’ouverture, les commandes arrivent sans que personne les voie.', 'If every kitchen tablet is off during opening hours, orders arrive and nobody sees them.')} />;
+  if (editor.status !== 'ready') return (
+    <Card>
+      {header}
+      <div className="space-y-3 px-5 pb-5">
+        {editor.status === 'loading' ? <div role="status"><span className="sr-only">{t('Chargement des réglages de la garde tablette…', 'Loading tablet guard settings…')}</span><Skeleton className="h-64" /></div> : <>
+          <Banner tone="stop">{t('Impossible de charger les réglages de la garde tablette.', 'Could not load the tablet guard settings.')}</Banner>
+          <Button variant="outline" loading={editor.status === 'retrying'} onClick={() => { setEditor({ status: 'retrying' }); setAttempt((n) => n + 1); }}>{t('Réessayer', 'Try again')}</Button>
+        </>}
+      </div>
+    </Card>
+  );
+
+  const { cfg, state, tz } = editor;
+  const resume = state?.resume;
+  const heldReopenCount = resume?.heldCount ?? state?.heldReopenCount ?? 0;
+  const set = (p: Partial<GuardConfig>) => setEditor((current) => current.status === 'ready' ? { ...current, cfg: { ...current.cfg, ...p }, edited: true } : current);
   return (
     <Card>
-      <CardHeader icon={<ShieldAlert className="size-4" />} title={t('Garde tablette éteinte', 'Tablet-off guard')}
-        subtitle={t('Si toutes les tablettes de la cuisine sont éteintes pendant les heures d’ouverture, les commandes arrivent sans que personne les voie.', 'If every kitchen tablet is off during opening hours, orders arrive and nobody sees them.')} />
-      <div className="space-y-5 px-5 pb-5">
-        <Banner tone="warn">{t('Attention : une fois activée, la garde met vos magasins en pause automatiquement, pour une durée limitée. Elle rouvre seulement ce qu’elle a mis en pause, dès qu’une tablette revient. Les magasins « ne pas toucher » ne sont jamais touchés.', 'Careful: once on, the guard pauses your stores automatically, for a limited time. It reopens only what it paused, as soon as a tablet is back. “Do not touch” stores are never touched.')}</Banner>
+      {header}
+      <div ref={recoveredSettings} tabIndex={-1} role="group" aria-label={t('Réglages de la garde tablette', 'Tablet guard settings')} className="space-y-5 px-5 pb-5">
+        <Banner tone="warn">{t('La garde peut mettre les magasins autorisés en pause pour une durée limitée. Quand une tablette revient, elle demande la réouverture des magasins qui portent encore sa pause. Les magasins « ne pas toucher » sont toujours exclus.', 'The guard can temporarily pause eligible stores. When a tablet comes back online, it requests reopening for the stores that still carry its pause. “Do not touch” stores are always excluded.')}</Banner>
         <Switch checked={cfg.enabled} disabled={!editable} onChange={(v) => set({ enabled: v })} label={t('Activer la garde pour cette cuisine', 'Turn on the guard for this kitchen')} description={t('Éteinte par défaut.', 'Off by default.')} />
         <div><div className="mb-2 text-body font-semibold text-ink-2">{t('Tablettes éteintes depuis', 'Tablets off for')}</div>
           <Group label={t('Tablettes éteintes depuis', 'Tablets off for')}><Chips size="lg" disabled={!editable} value={cfg.graceMin} onChange={(v) => editable && set({ graceMin: v })} options={[3, 5, 10, 15, 30].map((m) => ({ value: m, label: `${m} min` }))} /></Group></div>
@@ -327,9 +387,24 @@ function GuardSettings({ code }: { code: string }) {
           <Group label={t('Durée de la pause', 'Pause length')}><Chips size="lg" disabled={!editable} value={cfg.pauseMin} onChange={(v) => editable && set({ pauseMin: v })} options={[15, 30, 60, 90, 120].map((m) => ({ value: m, label: durationText(m) }))} /></Group></div>
         <div><div className="mb-2 text-body font-semibold text-ink-2">{t('Plateformes à mettre en pause', 'Platforms to pause')}</div>
           <Group label={t('Plateformes à mettre en pause', 'Platforms to pause')}><Chips size="lg" disabled={!editable} value={cfg.channels} onChange={(c) => editable && set({ channels: cfg.channels.includes(c) ? cfg.channels.filter((x) => x !== c) : [...cfg.channels, c] })} options={CHANNELS.map((c) => ({ value: c, label: CHANNEL_NAME[c] }))} /></Group></div>
-        {state && state.storeIds.length > 0 && <Banner tone="info">{t(`La garde a ${countFr(state.storeIds.length, 'magasin')} en pause jusqu’à ${hubTime(new Date(state.untilMs).toISOString(), loc, tz)}.`, `The guard has ${countEn(state.storeIds.length, 'store')} paused until ${hubTime(new Date(state.untilMs).toISOString(), loc, tz)}.`)}</Banner>}
-        {state && (state.blocked ?? 0) > 0 && <Banner tone="stop">{t(`${countFr(state.blocked, 'magasin')} non mis en pause : rien n’a été envoyé (la connexion à la plateforme est éteinte ou a refusé).`, `${countEn(state.blocked, 'store')} not paused: nothing was sent (the platform connection is off or refused).`)}</Banner>}
-        {state && (state.failed ?? 0) > 0 && <Banner tone="stop">{t(`${countFr(state.failed, 'magasin')} non mis en pause : la plateforme a refusé ou n’a pas répondu. La garde réessaie toutes les ${cfg.pauseMin / 2} min.`, `${countEn(state.failed, 'store')} not paused: the platform refused or did not answer. The guard tries again every ${cfg.pauseMin / 2} min.`)}</Banner>}
+        {state && !resume && state.storeIds.length > 0 && <Banner tone="info">{t(`La garde a ${countFr(state.storeIds.length, 'magasin')} en pause jusqu’à ${hubTime(new Date(state.untilMs).toISOString(), loc, tz)}.`, `The guard has ${countEn(state.storeIds.length, 'store')} paused until ${hubTime(new Date(state.untilMs).toISOString(), loc, tz)}`)}</Banner>}
+        {state && !resume && (state.blocked ?? 0) > 0 && <Banner tone="stop">{t(`La demande de pause n’a pas été envoyée pour ${countFr(state.blocked, 'magasin')}. Vérifiez la connexion à la plateforme.`, `The pause request was not sent for ${countEn(state.blocked, 'store')}. Check the platform connection.`)}</Banner>}
+        {editor.refreshFailed && <Banner tone="stop">{t('Le statut de la garde est indisponible. Nouvelle lecture dans 30 secondes.', 'Guard status is unavailable. It will be checked again in 30 seconds.')}</Banner>}
+        {state && !resume && (state.failed ?? 0) > 0 && <Banner tone="stop">{state.unconfirmed === undefined
+          ? t(`Vérifiez la mise en pause de ${countFr(state.failed, 'magasin')} sur la plateforme.`, `Check the pause status of ${countEn(state.failed, 'store')} on the platform.`)
+          : t(`La plateforme a refusé la mise en pause de ${countFr(state.failed, 'magasin')}.`, `The platform declined the pause for ${countEn(state.failed, 'store')}.`)}</Banner>}
+        {state && (state.unconfirmed ?? 0) > 0 && <Banner tone="warn">{t(
+          `Mise en pause à vérifier pour ${countFr(state.unconfirmed, 'magasin')}. Consultez le statut sur la plateforme avant une nouvelle demande.`,
+          `Pause needs verification for ${countEn(state.unconfirmed, 'store')}. Check the status on the platform before requesting it again.`,
+        )}</Banner>}
+        {resume && resume.retryCount > 0 && <Banner tone="warn">{t(
+          `Réouverture à retenter pour ${countFr(resume.retryCount, 'magasin')}. Prochain essai prévu à partir de ${whenText(new Date(resume.nextAt).toISOString(), loc, tz)}.`,
+          `Reopening will be retried for ${countEn(resume.retryCount, 'store')}. Next attempt scheduled from ${whenText(new Date(resume.nextAt).toISOString(), loc, tz)}`,
+        )}</Banner>}
+        {heldReopenCount > 0 && <Banner tone="warn">{t(
+          `Réouverture à vérifier pour ${countFr(heldReopenCount, 'magasin')}. Consultez le statut sur la plateforme avant une nouvelle demande.`,
+          `Reopening needs verification for ${countEn(heldReopenCount, 'store')}. Check the status on the platform before requesting it again.`,
+        )}</Banner>}
         {editable && <Button variant="brand" size="lg" loading={saving} disabled={!cfg.channels.length} onClick={() => save(cfg)}>{t('Enregistrer', 'Save')}</Button>}
       </div>
     </Card>
@@ -426,7 +501,9 @@ const EVENT_TEXT: Record<string, [string, string]> = {
 };
 /** Names the automations write under (GUARD_ACTOR / BUSY_ACTOR in store-availability/common.ts), shown in the viewer's language. */
 const ACTOR_TEXT: Record<string, [string, string]> = { 'Garde tablette': ['Garde tablette', 'Tablet guard'], 'Calendrier occupé': ['Calendrier occupé', 'Busy schedule'] };
-const RESULT_TONE: Record<HistoryResult, Tone> = { ok: 'go', blocked: 'wait', failed: 'stop' };
+const RESULT_TONE: Record<HistoryResult, Tone> = {
+  ok: 'go', blocked: 'wait', failed: 'stop', pending: 'wait', unconfirmed: 'wait', superseded: 'neutral', skipped: 'neutral',
+};
 
 function History() {
   const { t, loc } = useI18n();
@@ -448,7 +525,11 @@ function History() {
     setRows(null);
     api<{ rows: HistoryRow[]; total: number; truncated?: boolean; timeZone?: string }>(`/api/foodhub/store-availability/history?${query}`).then((r) => { setRows(r.rows); setTotal(r.total); setTruncated(Boolean(r.truncated)); setTz(r.timeZone); }).catch(() => setRows([]));
   }, [query]);
-  const resultText = (r: HistoryResult) => ({ ok: t('fait', 'done'), blocked: t('bloqué (non envoyé)', 'blocked (not sent)'), failed: t('échec', 'failed') })[r];
+  const resultText = (r: HistoryResult) => ({
+    ok: t('fait', 'done'), blocked: t('bloqué (non envoyé)', 'blocked (not sent)'), failed: t('échec', 'failed'),
+    pending: t('en attente', 'pending'), unconfirmed: t('à vérifier', 'unconfirmed'),
+    superseded: t('cible ou pause modifiée', 'listing or pause changed'), skipped: t('ignoré', 'skipped'),
+  })[r];
 
   return (
     <Card>

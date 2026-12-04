@@ -120,10 +120,10 @@ export async function buildAnalytics(q: AnalyticsQuery, now = Date.now()) {
   const [catalog, hours, curRaw, prevRaw, stores, history] = await Promise.all([
     getCatalog(),
     getHours(),
-    repo.listOrders({ since: new Date(from).toISOString(), until: q.to, limit: ROW_CAP, locationCodes: q.locationCodes }),
-    repo.listOrders({ since: new Date(prevFrom).toISOString(), until: new Date(prevTo).toISOString(), limit: ROW_CAP, locationCodes: q.locationCodes }),
+    repo.listOrders({ since: new Date(from).toISOString(), until: q.to, limit: ROW_CAP, locationCodes: q.locationCodes, excludeCloverOperatorTests: true }),
+    repo.listOrders({ since: new Date(prevFrom).toISOString(), until: new Date(prevTo).toISOString(), limit: ROW_CAP, locationCodes: q.locationCodes, excludeCloverOperatorTests: true }),
     repo.listStores(),
-    repo.listOrders({ since: new Date(from - 90 * 86400_000).toISOString(), until: new Date(from).toISOString(), limit: ROW_CAP, locationCodes: q.locationCodes }),
+    repo.listOrders({ since: new Date(from - 90 * 86400_000).toISOString(), until: new Date(from).toISOString(), limit: ROW_CAP, locationCodes: q.locationCodes, excludeCloverOperatorTests: true }),
   ]);
   const cur = filterOrders(curRaw, q);
   const prev = filterOrders(prevRaw, q);

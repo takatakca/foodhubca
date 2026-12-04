@@ -16,7 +16,7 @@ export async function GET(req: Request) {
   const since = new Date(Number.isFinite(asked) ? Math.max(asked, floor) : Date.now() - 86400_000).toISOString();
   const limit = Math.min(500, Math.max(1, Number(u.searchParams.get('limit')) || 200));
   const repo = getRepo();
-  const [orders, stores] = await Promise.all([repo.listOrders({ since, limit }), repo.listStores()]);
+  const [orders, stores] = await Promise.all([repo.listOrders({ since, limit, excludeCloverOperatorTests: true }), repo.listStores()]);
   const byStore = new Map(stores.map((s) => [`${s.channel}|${s.channelStoreId}`, s.cloverMerchantId ?? null]));
   return ok({ since, orders: orders.map((o) => orderView(o, (x) => byStore.get(`${x.channel}|${x.channelStoreId}`) ?? null)) });
 }

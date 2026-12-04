@@ -327,6 +327,10 @@ Le message après saisie d’une commande depuis un écran et le détail d’une
 ## 2026-11-30 — Sélection des reprises automatiques Clover
 Le balayage sélectionne au plus 500 reprises dues, de la plus ancienne échéance à la plus récente. Les commandes déjà reçues par Clover, sans échéance valide ou dont l’échéance est future ne prennent pas de place dans ce lot. La reprise relit la commande avant de travailler et conserve les contrôles de confirmation, de liaison et de date limite. Une reprise expirée conserve le signal de revue existant.
 Le test reproduit le problème sur le SHA de production `42ab0a4e` avec des fournisseurs fictifs. La configuration marchande, les données de production et le schéma restent inchangés. Si le travail archivé de #265 est repris, inclure sa propre échéance DoorDash protégée dans la sélection sans exposer cette échéance aux anciennes versions.
+## 2026-11-30 — Montréal midnight in the end-to-end fixtures
+When the simulated Clover report rolls into a new day, the mock excludes dated payments before the requested `createdTime` bound. The synthetic payment without a tender is dated from its injected order, so the same-day checks still verify exclusion by order ID. Both Too Good To Go bag dates come from the accepted webhook order's persisted timestamp, even when the date changes before later tests run.
+The first verification attempt for #278 returned the prior-day Clover fixture after midnight. The first image attempt for #275 showed the same Clover mismatch and a duplicate bag date. Both boundary checks failed against the original fixture and pass with the correction, including the spring daylight-saving case. The exact compiled verification result belongs in the review record. [#278 verification](https://github.com/takatakca/foodhubca/actions/runs/46356110168) · [#275 image](https://github.com/takatakca/foodhubca/actions/runs/46356239401)
+This branch changes the mock, test scenarios and continuity notes. Merchant data, connector behavior and the deployed application are outside this change.
 
 — signé : Codex @ cloud · 2026-11-30
 

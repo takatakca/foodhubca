@@ -350,6 +350,16 @@ L’agent Web a reproduit le même refus. Avec les scripts appartenant à `node`
 
 — signé : Codex @ cloud · 2026-11-29
 
+## 2026-11-29 — Dernier avis de statut Skip daté
+
+Sur `cab173a`, un essai signé avec un magasin fictif a montré qu’un avis d’ouverture retardé pouvait effacer une mise hors ligne plus récente. Un second essai a reçu HTTP 400 pour le format JET Connect publié avec `restaurantID`, `status`, `reason` et `happenedAt`. Le changement accepte ce format et les avis historiques par service. Il confirme les avis valides en renvoyant le contenu reçu. Les avis documentés incomplets et les formats mélangés sont refusés avant toute mise à jour. [Schéma JET Connect](https://uk.api.just-eat.io/docs/openapi.yaml)
+
+Food Hub compare l’heure des deux formats en tenant compte du fuseau et de toutes les fractions de seconde. Lorsque l’avis enregistré porte une date reconnue, il conserve son statut si un avis valide porte une date plus ancienne, égale ou absente. La comparaison des avis historiques enregistrés utilise leur date d’origine même s’ils contiennent des champs supplémentaires. Les avis historiques sans date reconnue restent applicables avant la première date reconnue.
+
+La mise à jour conditionnelle conserve les changements concurrents sur le même magasin et abandonne l’avis si la liaison change. Elle conserve les indicateurs de protection du menu. Les 100 essais ciblés utilisent des avis signés et des comptes fictifs. Ils couvrent les deux formats, les écritures concurrentes et les changements de cuisine, de marque ou de caisse. Le rapprochement de la liaison Skip, le format envoyé par le compte marchand et le parcours réel restent suivis dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-29
+
 ## 2026-11-28 — Liaison modifiée pendant un débranchement Uber
 
 Lorsque Uber accepte le débranchement, Food Hub vérifie la liaison et l’état Uber enregistré avant de mettre à jour le magasin. Une nouvelle liaison ou une confirmation plus récente reste intacte, même si le magasin n’était pas lié au départ. L’écran garde le gestionnaire inconnu jusqu’à une nouvelle vérification Uber. L’activation, la vérification et le débranchement se font une action à la fois. Le résultat d’un magasin reste affiché quand une autre liaison change. Les autres données enregistrées en parallèle restent présentes. Le groupe de magasins du compte Uber et l’interrupteur des écritures restent nécessaires. Un compte limité à des cuisines doit avoir une liaison autorisée avant toute demande. Les essais utilisent des sessions et commerces fictifs et ne contactent aucun fournisseur.

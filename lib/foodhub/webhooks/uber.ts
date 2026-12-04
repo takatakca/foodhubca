@@ -5,12 +5,14 @@
 // reports, store provisioning / status, menu refresh requests — a locked or "Do not touch" store is never published).
 import { handleUberEvent, type HandlerOutcome } from '../adapters/uber-events';
 
+import type { UberOrderRoute } from '../adapters/uber-order-route';
+
 export type { HandlerOutcome };
 
 export function uberEventKind(body: any): string {
   return String(body?.event_type || '');
 }
 
-export async function handleUberWebhook(body: any): Promise<HandlerOutcome> {
-  return handleUberEvent(body);
+export async function handleUberWebhook(body: any, route?: UberOrderRoute): Promise<HandlerOutcome> {
+  return handleUberEvent(body, route);
 }

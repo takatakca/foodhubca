@@ -86,8 +86,9 @@ export async function readDefaultCloverMerchant(): Promise<{ merchant: string | 
 }
 
 /** The merchant to use when a store has none: CLOVER_MERCHANT_ID, else the only merchant connected through the app. */
-export async function defaultCloverMerchant(): Promise<string | null> {
-  return readDefaultCloverMerchant().then((result) => result.merchant).catch(() => null);
+export async function defaultCloverMerchant(opts: { requireRead?: boolean } = {}): Promise<string | null> {
+  const merchant = readDefaultCloverMerchant().then((result) => result.merchant);
+  return opts.requireRead ? merchant : merchant.catch(() => null);
 }
 
 /**

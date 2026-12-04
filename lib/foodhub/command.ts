@@ -378,9 +378,10 @@ export async function buildCommandCenter(opts: { now?: number; locationCodes?: s
     const all = await listCases({ status: ['open', 'disputed'] }).catch(() => []);
     const cases = all.filter((c) => RECOVERABLE.includes(c.type));
     const unknown = all.filter((c) => c.type === 'unknown_order').length;
+    const unmatchedCases = `${unknown} unmatched statement ${unknown === 1 ? 'case' : 'cases'}`;
     const owed = Math.round(cases.reduce((a, c) => a + c.amount, 0) * 100) / 100;
-    if (cases.length) alerts.push({ id: 'recon-cases', severity: 'warning', title: `${owed.toFixed(2)} $ to recover from the platforms (${cases.length} case${cases.length > 1 ? 's' : ''})`, detail: `Short payouts, missing orders, error charges — see Disputes.${unknown ? ` Also ${unknown} paid order(s) Food Hub never received — check the store mapping.` : ''}`, href: '/money/disputes' });
-    else if (unknown) alerts.push({ id: 'recon-unknown', severity: 'warning', title: `${unknown} paid order(s) on the statements that Food Hub never received`, detail: 'A webhook was missed or a store is not mapped — see Disputes.', href: '/money/disputes' });
+    if (cases.length) alerts.push({ id: 'recon-cases', severity: 'warning', title: `${owed.toFixed(2)} $ to recover from the platforms (${cases.length} case${cases.length > 1 ? 's' : ''})`, detail: `Short payouts, missing orders, error charges — see Disputes.${unknown ? ` Check the store and order reference for ${unmatchedCases}.` : ''}`, href: '/money/disputes' });
+    else if (unknown) alerts.push({ id: 'recon-unknown', severity: 'warning', title: unmatchedCases, detail: 'Compare the store, date and full order reference in Disputes.', href: '/money/disputes' });
   }
 
   const sevRank = { critical: 0, warning: 1, info: 2 };

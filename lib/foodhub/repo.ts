@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { createServiceClient, hasSupabaseEnv } from '../supabase/server';
+import { uberNotificationIds } from './adapters/uber-notification';
 import { nowIso } from './config';
 import { isStoredCloverOperatorTest } from './pos/clover-test-markers';
 import type { ActivityEntry, ActivityKind, ChannelKey, ChannelStore, FoodHubJob, FoodHubUser, MasterMenu, NormalizedOrder, OrderEvent, OrderStatus, OrderTimeline, StoredOrder } from './types';
@@ -10,20 +11,25 @@ export interface ActivityFilter { limit?: number; since?: string; until?: string
 /** Generic document store (payout lines, statement imports, reconciliation cases, ledger approvals…). */
 export interface Doc<T = Record<string, unknown>> { id: string; key?: string | null; at?: string | null; data: T }
 export interface DocSnapshot<T> { doc: Doc<T>; version: string }
-export interface DocFilter { reference?: string; since?: string; until?: string; keys?: string[]; ids?: string[]; limit?: number }
+export interface DocFilter { reference?: string; since?: string; until?: string; keys?: string[]; ids?: string[]; kinds?: string[]; statuses?: string[]; limit?: number }
 
 type StoreSnapshot = Pick<ChannelStore, 'channel' | 'channelStoreId' | 'locationCode' | 'updatedAt' | 'meta' | 'cloverMerchantId'>
   & Partial<Pick<ChannelStore, 'brandName'>>;
 
 export interface StoreRemovalSnapshot { store: ChannelStore; version: string }
 type InitialOrderState = Pick<StoredOrder, 'status' | 'posOrderId' | 'timeline'>;
+type UserScopeSnapshot = Pick<FoodHubUser, 'id' | 'role' | 'locations'>;
+
+export class UserScopeChangedError extends Error {
+  constructor() { super('Team member scope changed.'); }
+}
 
 export interface FoodHubRepo {
   mode: 'supabase' | 'memory';
   insertOrderIfNew(order: NormalizedOrder & { locationCode?: string; createdAt?: string }, initialState?: InitialOrderState): Promise<{ order: StoredOrder; isNew: boolean }>;
   getOrder(id: string): Promise<StoredOrder | null>;
   findOrder(channel: ChannelKey, externalOrderId: string): Promise<StoredOrder | null>;
-  updateOrder(id: string, patch: Partial<StoredOrder>): Promise<StoredOrder | null>;
+  updateOrder(id: string, patch: Partial<StoredOrder>, onlyInStatuses?: OrderStatus[]): Promise<StoredOrder | null>;
   /**
    * Merges a timeline patch (plus optional top-level fields) into the order as stored NOW, so two writers
    * (courier webhook + operator click, auto-complete + cancel) do not overwrite each other's timeline fields.
@@ -76,12 +82,20 @@ export interface FoodHubRepo {
   listActivity(filter?: ActivityFilter): Promise<ActivityEntry[]>;
   listUsers(): Promise<FoodHubUser[]>;
   getUser(username: string): Promise<FoodHubUser | null>;
-  saveUser(user: Omit<FoodHubUser, 'id' | 'createdAt'> & { id?: string; createdAt?: string }): Promise<FoodHubUser>;
+  // Edits can require the scope read at authorization. A null snapshot creates a new account only.
+  saveUser(user: Omit<FoodHubUser, 'id' | 'createdAt'> & { id?: string; createdAt?: string }, expected?: UserScopeSnapshot | null): Promise<FoodHubUser>;
   putDocs<T>(collection: string, docs: Doc<T>[]): Promise<void>;
+  /** Atomically replace a document only if its stored data still matches the snapshot. */
+  replaceDocIfUnchanged<T>(collection: string, doc: Doc<T>, expected: T): Promise<boolean>;
   /** Insert atomically and return whether this caller created the document. */
+  /** A pending signed Uber notification received before order destinations were recorded. */
+  hasUnboundUberNotice(orderId: string): Promise<boolean>;
   insertDocIfNew<T>(collection: string, doc: Doc<T>): Promise<boolean>;
+  /** Insert missing documents in batches and return the IDs created by this call. */
+  insertMissingDocs<T>(collection: string, docs: Doc<T>[]): Promise<Set<string>>;
   /** Read a document and its database row version together for a conditional edit or removal. */
   getDocSnapshot<T>(collection: string, id: string): Promise<DocSnapshot<T> | null>;
+  /** Replaces an existing document only if the revision still matches. A false result requires a fresh read. */
   replaceDocIfVersion<T>(collection: string, doc: Doc<T>, version: string): Promise<boolean>;
   deleteDocIfVersion(collection: string, id: string, version: string): Promise<boolean>;
   /** Replace exactly the document revision previously read, without putting its body in the query. */
@@ -116,6 +130,7 @@ function memState(): MemState {
   return g.__foodhubMem;
 }
 
+// Every write replaces the stored object. Keep revisions outside the public document shape.
 const memoryDocVersions = new WeakMap<Doc<unknown>, string>();
 
 function findMemoryStore(channel: ChannelKey, channelStoreId: string) {
@@ -126,7 +141,6 @@ function findMemoryStore(channel: ChannelKey, channelStoreId: string) {
 }
 
 const memoryStoreVersions = new WeakMap<ChannelStore, string>();
-
 const memoryRepo: FoodHubRepo = {
   mode: 'memory',
   async insertOrderIfNew(order, initialState = { status: 'new' }) {
@@ -143,10 +157,10 @@ const memoryRepo: FoodHubRepo = {
     for (const o of memState().orders.values()) if (o.channel === channel && o.externalOrderId === externalOrderId) return o;
     return null;
   },
-  async updateOrder(id, patch) {
+  async updateOrder(id, patch, onlyInStatuses) {
     const s = memState();
     const cur = s.orders.get(id);
-    if (!cur) return null;
+    if (!cur || (onlyInStatuses && !onlyInStatuses.includes(cur.status))) return null;
     const next = { ...cur, ...patch, updatedAt: nowIso() };
     s.orders.set(id, next);
     return next;
@@ -297,6 +311,22 @@ const memoryRepo: FoodHubRepo = {
     for (const d of docs) col.set(d.id, JSON.parse(JSON.stringify(d)));
     st.docs.set(collection, col);
   },
+  async hasUnboundUberNotice(orderId) {
+    const open = ['received', 'processing', 'failed'];
+    for (const { key, data } of memState().docs?.get('webhook_inbox')?.values() ?? []) {
+      if (!key || !open.includes(key) || data.kind !== 'uber' || data.channel !== 'uber_eats' || data.uberOrderRoute) continue;
+      const ids = uberNotificationIds(data.body);
+      if (ids?.orderId === orderId) return true;
+    }
+    return false;
+  },
+  async replaceDocIfUnchanged(collection, doc, expected) {
+    const docs = memState().docs.get(collection);
+    const current = docs?.get(doc.id);
+    if (!docs || !current || !isDeepStrictEqual(current.data, expected)) return false;
+    docs.set(doc.id, JSON.parse(JSON.stringify(doc)));
+    return true;
+  },
   async insertDocIfNew(collection, doc) {
     const st = memState();
     if (!st.docs) st.docs = new Map();
@@ -305,6 +335,11 @@ const memoryRepo: FoodHubRepo = {
     col.set(doc.id, JSON.parse(JSON.stringify(doc)));
     st.docs.set(collection, col);
     return true;
+  },
+  async insertMissingDocs(collection, docs) {
+    const inserted = new Set<string>();
+    for (const doc of docs) if (await this.insertDocIfNew(collection, doc)) inserted.add(doc.id);
+    return inserted;
   },
   async getDocSnapshot<T>(collection: string, id: string) {
     const doc = memState().docs?.get(collection)?.get(id) as Doc<T> | undefined;
@@ -341,6 +376,8 @@ const memoryRepo: FoodHubRepo = {
     if (filter.until) list = list.filter((d) => (d.at ?? '') < filter.until!);
     if (filter.keys?.length) list = list.filter((d) => d.key && filter.keys!.includes(d.key));
     if (filter.ids) list = list.filter((d) => filter.ids!.includes(d.id));
+    if (filter.kinds?.length) list = list.filter((d) => filter.kinds!.includes((d.data as { kind: string }).kind));
+    if (filter.statuses?.length) list = list.filter((d) => filter.statuses!.includes((d.data as { status: string }).status));
     list.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
     return list.slice(0, filter.limit ?? 100_000);
   },
@@ -353,10 +390,14 @@ const memoryRepo: FoodHubRepo = {
     }
   },
   async getUser(username) { return memState().users.get(username.toLowerCase()) ?? null; },
-  async saveUser(user) {
+  async saveUser(user, expected) {
     const s = memState();
     const key = user.username.toLowerCase();
     const prev = s.users.get(key);
+    if (expected === null && prev) throw new UserScopeChangedError();
+    if (expected && (prev?.id !== expected.id || prev.role !== expected.role || !isDeepStrictEqual(prev.locations, expected.locations))) {
+      throw new UserScopeChangedError();
+    }
     const full: FoodHubUser = { ...prev, ...user, username: key, id: prev?.id ?? user.id ?? crypto.randomUUID(), createdAt: prev?.createdAt ?? user.createdAt ?? nowIso() } as FoodHubUser;
     s.users.set(key, full);
     return full;
@@ -493,7 +534,7 @@ function supabaseRepo(): FoodHubRepo {
       const data = must(res);
       return data ? rowToOrder(data) : null;
     },
-    async updateOrder(id, patch) {
+    async updateOrder(id, patch, onlyInStatuses) {
       const row: Row = { ...orderToRow(patch), updated_at: nowIso() };
       // Order details (lines, amounts…) live in the data column: merge them when they change.
       if (DATA_FIELDS.some((f) => f in patch)) {
@@ -504,7 +545,9 @@ function supabaseRepo(): FoodHubRepo {
           row.data = merged;
         }
       }
-      const res = await db.from('fh_orders').update(row).eq('id', id).select('*').maybeSingle();
+      let update = db.from('fh_orders').update(row).eq('id', id);
+      if (onlyInStatuses) update = update.in('status', onlyInStatuses);
+      const res = await update.select('*').maybeSingle();
       const data = must(res);
       return data ? rowToOrder(data) : null;
     },
@@ -714,6 +757,28 @@ function supabaseRepo(): FoodHubRepo {
         must(await db.from('fh_docs').upsert(rows, { onConflict: 'collection,id' }));
       }
     },
+    async hasUnboundUberNotice(orderId) {
+      // Select only the identifiers needed to recognize legacy pending notifications, including URL-only notices.
+      // New signed receipts already have uberOrderRoute; historical completed/refused entries never enter this scan.
+      for (let start = 0; ; start += 500) {
+        const rows = must(await db.from('fh_docs').select('event:data->body->>event_type,meta:data->body->meta,href:data->body->>resource_href')
+          .eq('collection', 'webhook_inbox').in('key', ['received', 'processing', 'failed'])
+          .eq('data->>channel', 'uber_eats').eq('data->>kind', 'uber').is('data->uberOrderRoute', null)
+          .in('data->body->>event_type', ['orders.notification', 'orders.scheduled.notification'])
+          .order('id').range(start, start + 499)) ?? [];
+        if (rows.some((row) => {
+          const ids = uberNotificationIds({ event_type: row.event, meta: row.meta, resource_href: row.href });
+          return ids?.orderId === orderId;
+        })) return true;
+        if (rows.length < 500) return false;
+      }
+    },
+    async replaceDocIfUnchanged(collection, doc, expected) {
+      const row = { key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso() };
+      const result = await db.from('fh_docs').update(row)
+        .eq('collection', collection).eq('id', doc.id).eq('data', JSON.stringify(expected)).select('id').maybeSingle();
+      return Boolean(must(result));
+    },
     async insertDocIfNew(collection, doc) {
       const res = await db.from('fh_docs').insert({
         collection, id: doc.id, key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso(),
@@ -721,6 +786,15 @@ function supabaseRepo(): FoodHubRepo {
       if (res.error?.code === '23505') return false;
       must(res);
       return true;
+    },
+    async insertMissingDocs(collection, docs) {
+      const inserted = new Set<string>();
+      for (let i = 0; i < docs.length; i += 500) {
+        const rows = docs.slice(i, i + 500).map(d => ({ collection, id: d.id, key: d.key ?? null, at: d.at ?? null, data: d.data, updated_at: nowIso() }));
+        const saved = must(await db.from('fh_docs').upsert(rows, { onConflict: 'collection,id', ignoreDuplicates: true }).select('id'));
+        for (const row of saved ?? []) inserted.add(row.id);
+      }
+      return inserted;
     },
     async getDocSnapshot<T>(collection: string, id: string) {
       const row = must(await db.from('fh_docs').select('id,key,at,data,xmin,updated_at')
@@ -767,6 +841,8 @@ function supabaseRepo(): FoodHubRepo {
         if (filter.until) q = q.lt('at', filter.until);
         if (keys) q = q.in('key', keys.slice(0, 500));
         if (filter.ids) q = q.in('id', filter.ids);
+        if (filter.kinds?.length) q = q.in('data->>kind', filter.kinds);
+        if (filter.statuses?.length) q = q.in('data->>status', filter.statuses);
         const rows = (must(await q) ?? []) as Row[];
         out.push(...rows.map((r) => ({ id: r.id, key: r.key, at: r.at, data: r.data as T })));
         if (rows.length < to - from + 1) break;
@@ -791,11 +867,21 @@ function supabaseRepo(): FoodHubRepo {
       const data = must(await db.from('fh_users').select('*').eq('username', username.toLowerCase()).maybeSingle());
       return data ? rowToUser(data) : null;
     },
-    async saveUser(u) {
+    async saveUser(u, expected) {
       const row = {
         username: u.username.toLowerCase(), name: u.name, role: u.role, locations: u.locations, email: u.email ? u.email.toLowerCase() : null, phone: u.phone || null,
         password_hash: u.passwordHash ?? null, pin_hash: u.pinHash ?? null, prefs: u.prefs ?? {}, active: u.active, last_login_at: u.lastLoginAt ?? null,
       };
+      if (expected !== undefined) {
+        const users = db.from('fh_users');
+        const write = expected === null
+          ? users.upsert(row, { onConflict: 'username', ignoreDuplicates: true })
+          : users.update(row).eq('id', expected.id).eq('username', row.username).eq('role', expected.role)
+            .eq('locations', `{${expected.locations.map(code => JSON.stringify(code)).join(',')}}`);
+        const data = must(await write.select('*').maybeSingle());
+        if (!data) throw new UserScopeChangedError();
+        return rowToUser(data);
+      }
       const data = must(await db.from('fh_users').upsert(row, { onConflict: 'username' }).select('*').single());
       return rowToUser(data);
     },

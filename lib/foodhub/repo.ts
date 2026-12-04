@@ -86,8 +86,11 @@ export interface FoodHubRepo {
   putDocs<T>(collection: string, docs: Doc<T>[]): Promise<void>;
   /** Insert atomically and return whether this caller created the document. */
   insertDocIfNew<T>(collection: string, doc: Doc<T>): Promise<boolean>;
+  /** Insert missing documents in batches and return the IDs created by this call. */
+  insertMissingDocs<T>(collection: string, docs: Doc<T>[]): Promise<Set<string>>;
   /** Read a document and its database row version together for a conditional edit or removal. */
   getDocSnapshot<T>(collection: string, id: string): Promise<DocSnapshot<T> | null>;
+  /** Replaces an existing document only if the revision still matches. A false result requires a fresh read. */
   replaceDocIfVersion<T>(collection: string, doc: Doc<T>, version: string): Promise<boolean>;
   deleteDocIfVersion(collection: string, id: string, version: string): Promise<boolean>;
   /** Replace exactly the document revision previously read, without putting its body in the query. */
@@ -122,6 +125,7 @@ function memState(): MemState {
   return g.__foodhubMem;
 }
 
+// Every write replaces the stored object. Keep revisions outside the public document shape.
 const memoryDocVersions = new WeakMap<Doc<unknown>, string>();
 
 function findMemoryStore(channel: ChannelKey, channelStoreId: string) {
@@ -132,7 +136,6 @@ function findMemoryStore(channel: ChannelKey, channelStoreId: string) {
 }
 
 const memoryStoreVersions = new WeakMap<ChannelStore, string>();
-
 const memoryRepo: FoodHubRepo = {
   mode: 'memory',
   async insertOrderIfNew(order, initialState = { status: 'new' }) {
@@ -311,6 +314,11 @@ const memoryRepo: FoodHubRepo = {
     col.set(doc.id, JSON.parse(JSON.stringify(doc)));
     st.docs.set(collection, col);
     return true;
+  },
+  async insertMissingDocs(collection, docs) {
+    const inserted = new Set<string>();
+    for (const doc of docs) if (await this.insertDocIfNew(collection, doc)) inserted.add(doc.id);
+    return inserted;
   },
   async getDocSnapshot<T>(collection: string, id: string) {
     const doc = memState().docs?.get(collection)?.get(id) as Doc<T> | undefined;
@@ -731,6 +739,15 @@ function supabaseRepo(): FoodHubRepo {
       if (res.error?.code === '23505') return false;
       must(res);
       return true;
+    },
+    async insertMissingDocs(collection, docs) {
+      const inserted = new Set<string>();
+      for (let i = 0; i < docs.length; i += 500) {
+        const rows = docs.slice(i, i + 500).map(d => ({ collection, id: d.id, key: d.key ?? null, at: d.at ?? null, data: d.data, updated_at: nowIso() }));
+        const saved = must(await db.from('fh_docs').upsert(rows, { onConflict: 'collection,id', ignoreDuplicates: true }).select('id'));
+        for (const row of saved ?? []) inserted.add(row.id);
+      }
+      return inserted;
     },
     async getDocSnapshot<T>(collection: string, id: string) {
       const row = must(await db.from('fh_docs').select('id,key,at,data,xmin,updated_at')

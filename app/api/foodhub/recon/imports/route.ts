@@ -3,6 +3,7 @@ import { isChannelKey } from '@/lib/foodhub/adapters';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
 import { refreshCases } from '@/lib/foodhub/recon/automation';
 import { deleteImport, importStatement, listImports } from '@/lib/foodhub/recon/engine';
+import { STATEMENT_UPLOAD_BYTES, STATEMENT_UPLOAD_MIB } from '@/lib/foodhub/recon/upload-limit';
 import { withFinance } from '@/lib/foodhub/recon/http';
 import { FIELD_LABELS, type ColumnMapping } from '@/lib/foodhub/recon/statements';
 import type { ChannelKey } from '@/lib/foodhub/types';
@@ -22,8 +23,7 @@ export const POST = withFinance('finance:edit', async (req, _ctx, actor) => {
   const b = await readJson(req);
   if (!b.fileName || !b.contentBase64) return fail('Choose a CSV or Excel file.');
   const bytes = new Uint8Array(Buffer.from(String(b.contentBase64), 'base64'));
-  // Vercel accepts 4.5 MB request bodies and base64 adds a third: 4 MB of file is the real ceiling.
-  if (bytes.length > 4 * 1024 * 1024) return fail('File too large (max 4 MB) — split the export by week or month.');
+  if (bytes.length > STATEMENT_UPLOAD_BYTES) return fail(`File too large (max ${STATEMENT_UPLOAD_MIB} MB) — split the export by week or month.`);
   const channel = b.channel && isChannelKey(String(b.channel)) ? (String(b.channel) as ChannelKey) : null;
   const mapping = b.mapping && typeof b.mapping === 'object' ? (b.mapping as ColumnMapping) : undefined;
   const out = await importStatement({ fileName: String(b.fileName), bytes, channel, mapping, actor });

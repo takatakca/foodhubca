@@ -370,8 +370,8 @@ export const HINTS: Record<string, HintEntry> = {
     body: ['Ce qui a été payé moins ce qui était attendu selon votre plan de commission. Négatif : vous avez reçu moins. Un écart étrange ? Vérifiez d’abord le plan de commission.', 'What was paid minus what your commission plan says you should get. Negative: you got less. Odd difference? Check the commission plan first.'],
   },
   'money.unknown': {
-    title: ['Payées mais inconnues', 'Paid but unknown'],
-    body: ['Des commandes payées par une plateforme que TAKATAK n’a jamais reçues : un magasin pas encore relié ou un message perdu. Reliez-le dans Magasins → Branchement des magasins.', 'Orders a platform paid for that TAKATAK never received: a store not linked yet, or a lost message. Link it under Stores → Store connections.'],
+    title: ['Lignes de relevé à vérifier', 'Unmatched statement entries'],
+    body: ['Chaque ligne attend une correspondance avec une commande. Comparez le magasin, la date et la référence complète sur le relevé de la plateforme.', 'Each entry needs a matching order. Check the store, date and full order reference on the platform statement.'],
   },
   'insights.period': {
     title: ['Période et filtres', 'Period and filters'],
@@ -534,7 +534,7 @@ export const PAGES: PageHelp[] = [
       { target: 'disputes.update', title: ['Noter ce que vous avez fait', 'Record what you did'], body: ['Statut, no de dossier de la plateforme, montant revenu. Si vous fermez par erreur, c’est gardé.', 'Status, platform case number, amount back. If you close by mistake, it is kept.'] },
       { target: 'disputes.how', title: ['Où contester', 'Where to dispute'], body: ['Les étapes pour chaque plateforme. Faites-le vite : le délai est limité.', 'The steps for each platform. Do it quickly: time is limited.'] },
     ],
-    tips: [['« Payées mais absentes de Food Hub » n’est pas de l’argent perdu : vérifiez Magasins → Jumelage.', '“Paid orders not in Food Hub” is not money lost: check Stores → Mapping.']],
+    tips: [['Pour rapprocher une ligne du relevé, comparez sa référence et son magasin à la commande.', 'To match a statement entry, compare its reference and store with the order.']],
   },
   {
     match: '/money/tgtg',
@@ -556,7 +556,7 @@ export const PAGES: PageHelp[] = [
       { target: 'money.recover', title: ['Argent à récupérer', 'Money to recover'], body: ['Le gros chiffre : ce que les plateformes vous doivent encore pour la période.', 'The big number: what the platforms still owe you for the period.'] },
       { target: 'money.period', title: ['La période', 'The period'], body: ['Changez la période ou la succursale ; tout l’écran suit.', 'Change the period or location; the whole screen follows.'] },
       { target: 'money.diff', title: ['L’écart', 'The difference'], body: ['Payé moins attendu. Négatif : vous avez reçu moins que prévu.', 'Paid minus expected. Negative: you got less than expected.'] },
-      { target: 'money.unknown', title: ['Payées mais inconnues', 'Paid but unknown'], body: ['Des commandes payées que TAKATAK n’a pas reçues : souvent un magasin pas encore relié.', 'Paid orders TAKATAK never received: often a store not linked yet.'] },
+      { target: 'money.unknown', title: ['Lignes de relevé à vérifier', 'Unmatched statement entries'], body: ['Vérifiez le magasin et la référence complète des lignes du relevé qui restent à rapprocher.', 'Check the store and the full order reference for outstanding statement entries.'] },
     ],
     tips: [['Sans relevé importé, rien ne peut être marqué absent ou payé en moins : « Importer un relevé » en haut.', 'Without an imported statement, nothing can be marked missing or paid less: “Import a statement” at the top.']],
   },

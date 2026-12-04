@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { matchBrandLocation } from '../lib/foodhub/brand-match';
-import { dedupe, disputeRows, finalize, heldFromData, matchBank, payoutRecords, type Params } from '../lib/foodhub/finance/analysis';
+import { dedupe, dedupeFinanceLines, disputeRows, finalize, heldFromData, matchBank, payoutRecords, type Params } from '../lib/foodhub/finance/analysis';
 import { DEFAULT_RULES, EXPORTS_CHECKLIST } from '../lib/foodhub/finance/defaults';
 import { detectFinanceFormat, maskDigits, parseFinanceFile, taxColumn } from '../lib/foodhub/finance/formats';
 import { parseStoreMap, StoreResolver } from '../lib/foodhub/finance/stores';
@@ -220,6 +220,103 @@ describe('finance — portal scans', () => {
 });
 
 describe('finance — Uber Manager download with two header rows', () => {
+  it('keeps same-label stores separate across files and grounds the workbook location in the Uber UUID', () => {
+    const a = '1234abcd-0000-4000-8000-000000000001';
+    const b = '1234abcd-0000-4000-8000-000000000002';
+    const map = parseStoreMap([
+      'platform,store_id,store_name,brand,location_code',
+      `uber_eats,${a},Counter,Demo,NDG_MAIN`,
+      `uber_eats,${b},Counter,Demo,SAINT_LEONARD`,
+      'uber_eats,north-merchant,North external,Demo,NDG_MAIN',
+      'uber_eats,east-merchant,East external,Demo,SAINT_LEONARD',
+    ].join('\n'));
+    const resolver = new StoreResolver(map, [], []);
+    function report(id: string, name = 'Counter', externalId = 'merchant-code', workflow = '') {
+      return parseFinanceFile('uber.csv', bytes([
+        'Store ID,Store Name,Store UUID,Order ID,Workflow ID,Order Date,Sales (excl. tax),Marketplace fee,Total payout',
+        `${externalId},${name},${id},A9,${workflow},2026-05-03,10,-2,8`,
+      ].join('\n'))).lines;
+    }
+    const first = report(a);
+    const second = report(b);
+    const old = report('');
+    for (const overlap of [[...old, ...first], [...first, ...old], [...first, ...second, ...old], [...old, ...second, ...first]]) {
+      expect(() => dedupeFinanceLines(overlap.map((line) => [line]))).toThrow(/Ambiguous Uber Payment Details overlap/);
+    }
+    const workflow = 'd79169a2-5f71-4e46-96ff-f843c8101f21';
+    const oldWorkflow = report('', 'Counter', 'merchant-code', workflow);
+    const newWorkflow = report(a, 'Renamed', 'current-code', workflow);
+    for (const overlap of [[...oldWorkflow, ...newWorkflow], [...newWorkflow, ...oldWorkflow]]) {
+      const merged = dedupeFinanceLines(overlap.map((line) => [line]));
+      expect(merged.duplicates).toBe(1);
+      expect(merged.kept[0]).toMatchObject({ key: oldWorkflow[0].key, storeUuid: a });
+    }
+    expect(() => dedupeFinanceLines([newWorkflow, report(b, 'Other', '', workflow), oldWorkflow])).toThrow(/Ambiguous/);
+    const mixedFile = [...oldWorkflow, ...newWorkflow];
+    const repeated = dedupeFinanceLines([mixedFile, mixedFile, newWorkflow]);
+    expect(repeated.kept).toHaveLength(2);
+    expect(repeated.duplicates).toBe(3);
+    const { kept, duplicates } = dedupeFinanceLines([first, second, report(a.toUpperCase(), 'Renamed counter')]);
+    expect(kept).toHaveLength(2);
+    expect(duplicates).toBe(1);
+    expect(new Set(kept.map((line) => line.key)).size).toBe(2);
+    resolver.apply(kept);
+    const lines = finalize(kept);
+    expect(lines.map((l) => [l.storeId, l.storeUuid, l.location, l.net, l.orderCount])).toEqual([
+      ['merchant-code', a, 'NDG_MAIN', 8, 1], ['merchant-code', b, 'SAINT_LEONARD', 8, 1],
+    ]);
+    // A short scan prefix or a name shared by two kitchens cannot establish which one was paid.
+    expect(resolver.resolve('uber_eats', '1234abcd', 'Counter').mappedBy).toBe('none');
+    expect(resolver.resolve('uber_eats', '', 'Counter').mappedBy).toBe('none');
+    for (const row of [...report('unlisted-uuid'), ...report('unlisted-uuid', 'Counter', a)]) {
+      resolver.apply([row]);
+      expect(row.location).toBe('(unknown)');
+    }
+    const [conflict] = report(a, 'Counter', 'east-merchant');
+    const [corroborated] = report(a, 'Counter', 'north-merchant');
+    resolver.apply([conflict, corroborated]);
+    expect([conflict.location, conflict.mappedBy, corroborated.location]).toEqual(['(unknown)', 'none', 'NDG_MAIN']);
+    const [legacy] = report('', 'Counter', b);
+    resolver.apply([legacy]);
+    expect(legacy.location).toBe('SAINT_LEONARD');
+  });
+
+  it('counts distinct full Uber workflows behind the same short ID and flags ambiguous short-only counts', () => {
+    const first = 'd79169a2-5f71-4e46-96ff-f843c8101f21';
+    const second = '337468d3-1839-4ab5-a09c-31ea1756f221';
+    const csv = [
+      'Store UUID,Order ID,Workflow ID,Order Status,Order Date,Sales (excl. tax),Marketplace fee,Total payout',
+      'store-a,A9,,Completed,2026-05-02,2,0,2',
+      `store-a,A9,${first},Completed,2026-05-03,10,-2,8`,
+      `store-a,A9,${second},Completed,2026-05-03,11,-2,9`,
+      `store-a,A9,${first.toUpperCase()},Completed,2026-05-04,1,0,1`,
+      `store-a,A9,${first},Refunded,2026-05-05,-2,0,-2`,
+      `store-a,A9,${first},Cancelled,2026-05-06,0,0,0`,
+      `store-a,A9,${second},Cancelled,2026-05-06,0,0,0`,
+      `store-a,A9,${second},Cancelled,2026-05-07,0,0,0`,
+    ];
+    const lines = finalize(parseFinanceFile('uber.csv', bytes(csv.join('\n'))).lines);
+    expect(lines.map(l => l.orderCount)).toEqual([0, 1, 1, 0, 0, 0, 0, 0]);
+    expect(lines.map(l => l.cancelledCount)).toEqual([0, 0, 0, 0, 0, 1, 1, 0]);
+    expect(lines[0].notes.join(' ')).toMatch(/ambiguous/i);
+    expect(lines.reduce((sum, l) => sum + l.net, 0)).toBe(18);
+    const unambiguous = finalize(parseFinanceFile('uber.csv', bytes(csv.slice(0, 3).join('\n'))).lines);
+    expect(unambiguous.map(l => l.orderCount)).toEqual([1, 0]);
+  });
+
+  it('uses the payout month for undated Uber adjustments and keeps rows with no actual date undated', () => {
+    const file = parseFinanceFile('uber.csv', bytes([
+      'Store UUID,Order ID,Workflow ID,Order Date,Marketplace fee,Total payout,Payout Date',
+      'uuid-a,A1,,2024-05-31,-1,-1,2024-06-04',
+      'uuid-a,A2,,0000-12-31,-2,-2,2024-06-04',
+      'uuid-a,A3,,0000-12-31,-3,-3,2024-07-02',
+      'uuid-a,A4,,0000-12-31,-4,-4,',
+    ].join('\n')));
+    expect(file.lines.map(l => [l.orderDate, l.month, l.net])).toEqual([
+      ['2024-05-31', '2024-05', -1], [null, '2024-06', -2], [null, '2024-07', -3], [null, '', -4],
+    ]);
+    expect(file.dateFrom).toBe('2024-05-31');
+  });
   it('uses the column-name row, not the description row', () => {
     const csv = [
       'Store name as per Uber Eats manager,Store UUID,Order ID as per Uber Eats manager,Unique ID to identify the order ,"Local date the order was placed, or refund date",Total item sales excl tax ,Tax on total item sales in the order,GST on item Sales,QST on item Sales,The fee Uber charges,Total Tax on Uber Service Fee,Total payout associated with this order,Date payout initiated by Uber,Payout status,The reference ID for the payout',
@@ -229,6 +326,7 @@ describe('finance — Uber Manager download with two header rows', () => {
     const f = parseFinanceFile('uber_2026-05.csv', bytes(csv));
     expect(f.format).toBe('uber_payment_details');
     expect(f.lines).toHaveLength(1);
+    expect(f.lines[0]).toMatchObject({ storeName: 'Pi pita (NDG)', storeUuid: 'u1', storeId: '' });
     expect(f.lines[0].itemSales).toBe(40);
     expect(f.lines[0].qst).toBeCloseTo(3.99);
     expect(f.lines[0].commission).toBe(-12);

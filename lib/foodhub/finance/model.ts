@@ -40,6 +40,12 @@ export interface FinanceLine {
   status: string;
   mode: Mode;
   storeId: string;
+  /** Uber's platform UUID is separate from its optional merchant-supplied Store ID. */
+  storeUuid?: string;
+  /** Stable identity across overlapping Uber exports, including a renamed store. */
+  storeScopedKey?: string;
+  /** Same financial transaction and occurrence, before a store is identified. */
+  storeOverlapKey?: string;
   storeName: string;
   brand: string;
   location: string;

@@ -20,6 +20,7 @@
 import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { logActivity, type Actor } from './activity';
+import { receiveUberOrderRoute, uberNotificationIds, UBER_ORDER_NOTIFICATION, UBER_ROUTE_HOLD, UberOrderRouteHold, type UberOrderRoute } from './adapters/uber-order-route';
 import { isViaClover } from './adapters/via-clover';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { classifyDoorDash } from './webhooks/doordash';
@@ -64,6 +65,8 @@ export interface InboxEntry {
   confirmedLegacyBody?: unknown;
   legacyConfirmation?: DoorDashReceiptConfirmation;
   legacyConfirmedBy?: string;
+  /** Server-captured when the Uber notification arrives: the original kitchen and Clover register. */
+  uberOrderRoute?: UberOrderRoute;
   body: unknown;
 }
 
@@ -79,7 +82,6 @@ function stuckMs(): number {
   return e2eHookMs('FOODHUB_E2E_INBOX_STUCK_MS', { min: 1000, max: STUCK_MS }) ?? STUCK_MS;
 }
 const KEEP_DONE_DAYS = 14;
-const UBER_ORDER_NOTIFICATION = /^orders(?:\.scheduled)?\.notification$/;
 const UBER_CLOVER_INTAKE_HOLD = 'Uber Eats is linked through Clover. Check the order in Clover before replaying this notification.';
 /** Tries before an entry that keeps being interrupted (the server stops each time) is handed to a person. */
 export const MAX_RECOVERY_ATTEMPTS = 5;
@@ -129,7 +131,7 @@ async function storeLocations(): Promise<Map<string, string>> {
   return new Map((await getRepo().listStores()).map((s) => [`${s.channel}:${s.channelStoreId}`, s.locationCode]));
 }
 
-type ReceiptSource = Pick<InboxEntry, 'channel' | 'kind' | 'body' | 'doorDashRoute' | 'resolvedDoorDashRoute' | 'sandbox'>;
+type ReceiptSource = Pick<InboxEntry, 'channel' | 'kind' | 'body' | 'doorDashRoute' | 'resolvedDoorDashRoute' | 'uberOrderRoute' | 'sandbox'>;
 const LEGACY_ROUTE_REVIEW = 'This older DoorDash receipt has no confirmed kitchen or Clover register. The owner must verify the order with the merchant before confirming its destination.';
 
 function unboundDoorDashOrder(e: ReceiptSource): NormalizedOrder | null {
@@ -183,6 +185,9 @@ export async function doorDashReceiptProposal(id: string) {
 /** A manager limited to some locations sees an entry when its store is mapped to one of them; unmapped stores only the unrestricted. */
 function visibleTo(e: ReceiptSource, locations: string[] | undefined, where: Map<string, string>): boolean {
   if (!locations?.length) return true;
+  if (e.uberOrderRoute) return Boolean(e.uberOrderRoute.target && locations.includes(e.uberOrderRoute.target.locationCode));
+  const ids = e.kind === 'uber' ? uberNotificationIds(e.body) : null;
+  if (ids?.orderId || ids?.channelStoreId) return false; // Older receipt: only unrestricted staff can review it.
   if (unboundDoorDashOrder(e)) return false;
   const loc = e.doorDashRoute ? (e.resolvedDoorDashRoute ?? e.doorDashRoute).target?.locationCode : where.get(`${e.channel}:${inboxStoreRef(e) ?? ''}`);
   return Boolean(loc && locations.includes(loc));
@@ -190,13 +195,18 @@ function visibleTo(e: ReceiptSource, locations: string[] | undefined, where: Map
 
 type Handler = (body: any) => Promise<{ result: string; orderId?: string | null }>;
 
-async function handlerFor(kind: InboxKind, sandbox?: string | null, route?: DoorDashOrderRoute): Promise<Handler> {
+async function handlerFor(entry: InboxEntry): Promise<Handler> {
+  const { kind, sandbox } = entry;
+  const route = entry.resolvedDoorDashRoute ?? entry.doorDashRoute;
   // Tagged as a DoorDash sandbox test when it arrived: the test list only, never processIncomingOrder.
   if (kind === 'doordash' && sandbox) {
     const { handleDoorDashSandboxWebhook } = await import('./webhooks/doordash-sandbox');
     return (body) => handleDoorDashSandboxWebhook(body, sandbox);
   }
-  if (kind === 'uber') return (await import('./webhooks/uber')).handleUberWebhook;
+  if (kind === 'uber') {
+    const { handleUberWebhook } = await import('./webhooks/uber');
+    return (body) => handleUberWebhook(body, entry.uberOrderRoute);
+  }
   if (kind === 'doordash') {
     const { handleDoorDashWebhook } = await import('./webhooks/doordash');
     return (body) => handleDoorDashWebhook(body, route);
@@ -319,7 +329,8 @@ export async function receiveDoorDashOrder(body: unknown, order: NormalizedOrder
 export async function receiveWebhook(input: { channel: ChannelKey; kind: InboxKind; body: unknown; reference?: string | null; id?: string; receivedAt?: string; sandbox?: string | null }): Promise<InboxEntry> {
   const at = input.receivedAt ?? nowIso();
   // `id`: the platform's own event id when it has one (Uber event_id — adapters/uber-inbox.ts), so a re-delivery is recognised.
-  const entry: InboxEntry = { id: input.id || crypto.randomUUID(), channel: input.channel, kind: input.kind, reference: input.reference ? String(input.reference).slice(0, 200) : null, status: 'received', receivedAt: at, updatedAt: at, attempts: 0, ...(input.kind === 'doordash' && input.sandbox ? { sandbox: input.sandbox } : {}), body: input.body };
+  const route = input.kind === 'uber' && input.channel === 'uber_eats' ? await receiveUberOrderRoute(input.body) : null;
+  const entry: InboxEntry = { ...(route ? { uberOrderRoute: route } : {}), id: input.id || crypto.randomUUID(), channel: input.channel, kind: input.kind, reference: input.reference ? String(input.reference).slice(0, 200) : null, status: 'received', receivedAt: at, updatedAt: at, attempts: 0, ...(input.kind === 'doordash' && input.sandbox ? { sandbox: input.sandbox } : {}), body: input.body };
   await save(entry);
   return entry;
 }
@@ -352,7 +363,7 @@ async function handToPerson(entry: InboxEntry, reason: string): Promise<InboxEnt
 
 /** Evaluate the current intake mode when processing, including entries saved before the switch or replayed by staff. */
 function uberOrderIntakeUsesClover(entry: InboxEntry): boolean {
-  if (entry.channel !== 'uber_eats' || !isViaClover('uber_eats')) return false;
+  if (entry.channel !== 'uber_eats' || (!entry.uberOrderRoute?.viaClover && !isViaClover('uber_eats'))) return false;
   const body = (entry.body ?? {}) as Record<string, unknown>;
   if (entry.kind === 'uber') return UBER_ORDER_NOTIFICATION.test(String(body.event_type ?? ''));
   return entry.kind === 'order' && body.viaPos !== 'clover' && body.viaHub !== 'screen';
@@ -380,7 +391,14 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
     if (terminal || alreadyHeld) return entry;
     return handToPerson(entry, UBER_CLOVER_INTAKE_HOLD);
   }
+  const ids = entry.kind === 'uber' ? uberNotificationIds(entry.body) : null;
+  if ((ids?.orderId || ids?.channelStoreId) && !entry.uberOrderRoute) {
+    // An older worker accepted this signed event without recording a destination. Today's mapping cannot establish it.
+    if (terminal || entry.lastError?.endsWith(UBER_ROUTE_HOLD)) return entry;
+    return handToPerson(entry, `This Uber notification has no saved original kitchen. ${UBER_ROUTE_HOLD}`);
+  }
   if (!opts.replayBy) {
+    if (entry.status === 'failed' && !entry.nextAt && entry.lastError?.endsWith(UBER_ROUTE_HOLD)) return entry;
     // Never a late kitchen ticket from an automatic run: past the answer window the platform has given up on the order.
     const cutoff = await inboxOrderCutoff(entry);
     if (cutoff && now > cutoff.at) {
@@ -408,7 +426,8 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
         Object.assign(started, resolved);
       }
     }
-    const out = await (await handlerFor(entry.kind, entry.sandbox, started.resolvedDoorDashRoute ?? original))(entry.confirmedLegacyBody ?? entry.body);
+    const handler = await handlerFor(started);
+    const out = await handler(entry.confirmedLegacyBody ?? entry.body);
     const done: InboxEntry = { ...started, status: 'done', nextAt: null, lastError: null, result: out.result, orderId: out.orderId ?? entry.orderId ?? null, updatedAt: nowIso() };
     if (!(await save(done, started))) return getInboxEntry(id);
     if (opts.replayBy) {
@@ -418,7 +437,7 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
     return done;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    const nextS = error instanceof DoorDashRouteHold ? undefined : retryDelaysS()[started.attempts - 1];
+    const nextS = error instanceof DoorDashRouteHold || error instanceof UberOrderRouteHold ? undefined : retryDelaysS()[started.attempts - 1];
     const failed: InboxEntry = { ...started, status: 'failed', lastError: reason.slice(0, 500), nextAt: nextS !== undefined && !opts.replayBy ? new Date(Date.now() + nextS * 1000).toISOString() : null, updatedAt: nowIso() };
     if (!(await save(failed, started).catch((e) => { console.error('[foodhub] could not save the failed inbox entry', e); return false; }))) return getInboxEntry(id);
     // Handled, not a crash: the webhook stays in the inbox (retried by itself, or Replay).
@@ -475,6 +494,8 @@ export function inboxView(entry: InboxEntry, withBody = false): InboxEntry {
   delete visible.confirmedLegacyBody;
   delete visible.legacyConfirmation;
   delete visible.legacyConfirmedBy;
+  // Internal Clover destination identifiers stay on the server.
+  delete visible.uberOrderRoute;
   return visible;
 }
 

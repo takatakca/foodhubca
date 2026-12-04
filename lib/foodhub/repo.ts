@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { createServiceClient, hasSupabaseEnv } from '../supabase/server';
+import { uberNotificationIds } from './adapters/uber-notification';
 import { nowIso } from './config';
 import { isStoredCloverOperatorTest } from './pos/clover-test-markers';
 import type { ActivityEntry, ActivityKind, ChannelKey, ChannelStore, FoodHubJob, FoodHubUser, MasterMenu, NormalizedOrder, OrderEvent, OrderStatus, OrderTimeline, StoredOrder } from './types';
@@ -28,7 +29,7 @@ export interface FoodHubRepo {
   insertOrderIfNew(order: NormalizedOrder & { locationCode?: string; createdAt?: string }, initialState?: InitialOrderState): Promise<{ order: StoredOrder; isNew: boolean }>;
   getOrder(id: string): Promise<StoredOrder | null>;
   findOrder(channel: ChannelKey, externalOrderId: string): Promise<StoredOrder | null>;
-  updateOrder(id: string, patch: Partial<StoredOrder>): Promise<StoredOrder | null>;
+  updateOrder(id: string, patch: Partial<StoredOrder>, onlyInStatuses?: OrderStatus[]): Promise<StoredOrder | null>;
   /**
    * Merges a timeline patch (plus optional top-level fields) into the order as stored NOW, so two writers
    * (courier webhook + operator click, auto-complete + cancel) do not overwrite each other's timeline fields.
@@ -85,6 +86,8 @@ export interface FoodHubRepo {
   saveUser(user: Omit<FoodHubUser, 'id' | 'createdAt'> & { id?: string; createdAt?: string }, expected?: UserScopeSnapshot | null): Promise<FoodHubUser>;
   putDocs<T>(collection: string, docs: Doc<T>[]): Promise<void>;
   /** Insert atomically and return whether this caller created the document. */
+  /** A pending signed Uber notification received before order destinations were recorded. */
+  hasUnboundUberNotice(orderId: string): Promise<boolean>;
   insertDocIfNew<T>(collection: string, doc: Doc<T>): Promise<boolean>;
   /** Insert missing documents in batches and return the IDs created by this call. */
   insertMissingDocs<T>(collection: string, docs: Doc<T>[]): Promise<Set<string>>;
@@ -152,10 +155,10 @@ const memoryRepo: FoodHubRepo = {
     for (const o of memState().orders.values()) if (o.channel === channel && o.externalOrderId === externalOrderId) return o;
     return null;
   },
-  async updateOrder(id, patch) {
+  async updateOrder(id, patch, onlyInStatuses) {
     const s = memState();
     const cur = s.orders.get(id);
-    if (!cur) return null;
+    if (!cur || (onlyInStatuses && !onlyInStatuses.includes(cur.status))) return null;
     const next = { ...cur, ...patch, updatedAt: nowIso() };
     s.orders.set(id, next);
     return next;
@@ -305,6 +308,15 @@ const memoryRepo: FoodHubRepo = {
     const col = st.docs.get(collection) ?? new Map();
     for (const d of docs) col.set(d.id, JSON.parse(JSON.stringify(d)));
     st.docs.set(collection, col);
+  },
+  async hasUnboundUberNotice(orderId) {
+    const open = ['received', 'processing', 'failed'];
+    for (const { key, data } of memState().docs?.get('webhook_inbox')?.values() ?? []) {
+      if (!key || !open.includes(key) || data.kind !== 'uber' || data.channel !== 'uber_eats' || data.uberOrderRoute) continue;
+      const ids = uberNotificationIds(data.body);
+      if (ids?.orderId === orderId) return true;
+    }
+    return false;
   },
   async insertDocIfNew(collection, doc) {
     const st = memState();
@@ -511,7 +523,7 @@ function supabaseRepo(): FoodHubRepo {
       const data = must(res);
       return data ? rowToOrder(data) : null;
     },
-    async updateOrder(id, patch) {
+    async updateOrder(id, patch, onlyInStatuses) {
       const row: Row = { ...orderToRow(patch), updated_at: nowIso() };
       // Order details (lines, amounts…) live in the data column: merge them when they change.
       if (DATA_FIELDS.some((f) => f in patch)) {
@@ -522,7 +534,9 @@ function supabaseRepo(): FoodHubRepo {
           row.data = merged;
         }
       }
-      const res = await db.from('fh_orders').update(row).eq('id', id).select('*').maybeSingle();
+      let update = db.from('fh_orders').update(row).eq('id', id);
+      if (onlyInStatuses) update = update.in('status', onlyInStatuses);
+      const res = await update.select('*').maybeSingle();
       const data = must(res);
       return data ? rowToOrder(data) : null;
     },
@@ -730,6 +744,22 @@ function supabaseRepo(): FoodHubRepo {
       for (let i = 0; i < docs.length; i += 500) {
         const rows = docs.slice(i, i + 500).map((d) => ({ collection, id: d.id, key: d.key ?? null, at: d.at ?? null, data: d.data, updated_at: nowIso() }));
         must(await db.from('fh_docs').upsert(rows, { onConflict: 'collection,id' }));
+      }
+    },
+    async hasUnboundUberNotice(orderId) {
+      // Select only the identifiers needed to recognize legacy pending notifications, including URL-only notices.
+      // New signed receipts already have uberOrderRoute; historical completed/refused entries never enter this scan.
+      for (let start = 0; ; start += 500) {
+        const rows = must(await db.from('fh_docs').select('event:data->body->>event_type,meta:data->body->meta,href:data->body->>resource_href')
+          .eq('collection', 'webhook_inbox').in('key', ['received', 'processing', 'failed'])
+          .eq('data->>channel', 'uber_eats').eq('data->>kind', 'uber').is('data->uberOrderRoute', null)
+          .in('data->body->>event_type', ['orders.notification', 'orders.scheduled.notification'])
+          .order('id').range(start, start + 499)) ?? [];
+        if (rows.some((row) => {
+          const ids = uberNotificationIds({ event_type: row.event, meta: row.meta, resource_href: row.href });
+          return ids?.orderId === orderId;
+        })) return true;
+        if (rows.length < 500) return false;
       }
     },
     async insertDocIfNew(collection, doc) {

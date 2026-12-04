@@ -91,6 +91,18 @@ function verifyDriveJwt(auth) {
   return payload.iss === 'drive-dev-e2e' && payload.kid === 'drive-key-e2e' && crypto.timingSafeEqual(expected, b64urlDecode(sig));
 }
 
+// A signed notification, its order details and created-orders refer to the same fixture storefront.
+const notifiedUberStores = new Map();
+function uberStoreForOrder(orderId) {
+  if (notifiedUberStores.has(orderId)) return notifiedUberStores.get(orderId);
+  for (const [storeId, orders] of uberCreated) {
+    if (orders.some((order) => order.id === orderId)) return storeId;
+  }
+  if (orderId.includes('stl')) return 'uber-store-stl';
+  if (orderId.includes('mev')) return 'uber-store-mev';
+  return 'uber-store-uuid-1';
+}
+
 const UBER_ORDER = (id, storeId, readyInMin = 15) => ({
   id, display_id: id.toUpperCase().slice(-5), store: { id: storeId, name: 'Po Poulet' }, eater: { first_name: 'Marie' },
   cart: {
@@ -154,7 +166,7 @@ export const mock = http.createServer(async (req, res) => {
     const order = p.match(/^\/uber\/v2\/eats\/order\/(.+)$/);
     // "uber-flaky-…" orders: Uber refuses the fetch while mockState.uberFetchFails > 0 (webhook inbox retry checks).
     if (order && order[1].startsWith('uber-flaky') && mockState.uberFetchFails > 0) { mockState.uberFetchFails -= 1; return send(503, { message: 'temporarily unavailable' }); }
-    if (order) return send(200, UBER_ORDER(order[1], order[1].includes('stl') ? 'uber-store-stl' : order[1].includes('mev') ? 'uber-store-mev' : 'uber-store-uuid-1', order[1].includes('sched') ? 60.4 : 15));
+    if (order) return send(200, UBER_ORDER(order[1], uberStoreForOrder(order[1]), order[1].includes('sched') ? 60.4 : 15));
     if (p === '/uber/v1/eats/report' && req.method === 'POST') return send(200, { workflow_id: 'wf-report-1' });
     if (p === '/uber/v1/eats/stores') return send(200, { stores: [{ store_id: 'uber-store-uuid-1', name: 'Po Poulet NDG' }] });
     const st = p.match(/^\/uber\/v1\/eats\/store\/([^/]+)\/status$/);
@@ -358,9 +370,9 @@ export const skipOrder = (id, posLocationId, tx) => ({
 export function uberSigned(raw) {
   return call('POST', '/api/foodhub/webhooks/uber-eats', { auth: false, raw, headers: { 'x-uber-signature': crypto.createHmac('sha256', UBER_SECRET).update(raw).digest('hex') } });
 }
-export async function uberWebhook(orderId) {
-  const raw = JSON.stringify({ event_type: 'orders.notification', event_id: `evt-${orderId}`, meta: { resource_id: orderId, status: 'pos', user_id: 'uber-store-uuid-1' }, resource_href: `${MOCK}/uber/v2/eats/order/${orderId}` });
-  return call('POST', '/api/foodhub/webhooks/uber-eats', { auth: false, raw, headers: { 'x-uber-signature': crypto.createHmac('sha256', UBER_SECRET).update(raw).digest('hex') } });
+export function uberWebhook(orderId, storeId = uberStoreForOrder(orderId)) {
+  if (!notifiedUberStores.has(orderId)) notifiedUberStores.set(orderId, storeId);
+  return uberSigned(JSON.stringify({ event_type: 'orders.notification', event_id: `evt-${orderId}`, meta: { resource_id: orderId, status: 'pos', user_id: storeId }, resource_href: `${MOCK}/uber/v2/eats/order/${orderId}` }));
 }
 // Food Hub Order Relay: the partner posts to ?token=<FOODHUB_RELAY_SECRET> (UrbanPiper-compatible "Order Relay" shapes).
 export const relayHook = (body, token = RELAY_SECRET) => call('POST', `/api/foodhub/webhooks/relay${token ? `?token=${encodeURIComponent(token)}` : ''}`, { auth: false, body });

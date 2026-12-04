@@ -66,8 +66,12 @@ export interface FoodHubRepo {
    * For "do this once" steps that must hold across processes (Clover metered charges).
    */
   claimKv(key: string, value: unknown): Promise<boolean>;
+  /** Atomically records this installation's confirmation and the first kitchen receipt. Only a new device receipt wins. */
+  confirmTabletPrint(deviceKey: string, deviceValue: object, kitchenKey: string, kitchenValue: object): Promise<boolean>;
   /** Gives a claimKv key back (the step it guarded definitely failed), so a later run can claim it again. */
   releaseKv(key: string): Promise<void>;
+  /** Gives a claim back only if its stored value still matches the caller's reservation. */
+  releaseKvIf(key: string, expected: object): Promise<void>;
   addActivity(entry: ActivityEntry): Promise<void>;
   listActivity(filter?: ActivityFilter): Promise<ActivityEntry[]>;
   listUsers(): Promise<FoodHubUser[]>;
@@ -262,7 +266,20 @@ const memoryRepo: FoodHubRepo = {
     kv.set(key, JSON.parse(JSON.stringify(value)));
     return true;
   },
+  async confirmTabletPrint(deviceKey, deviceValue, kitchenKey, kitchenValue) {
+    const kv = memState().kv;
+    const device = structuredClone(deviceValue);
+    const kitchen = structuredClone(kitchenValue);
+    const won = !kv.has(deviceKey);
+    if (won) kv.set(deviceKey, device);
+    if (!kv.has(kitchenKey)) kv.set(kitchenKey, kitchen);
+    return won;
+  },
   async releaseKv(key) { memState().kv.delete(key); },
+  async releaseKvIf(key, expected) {
+    const kv = memState().kv;
+    if (isDeepStrictEqual(kv.get(key), expected)) kv.delete(key);
+  },
   async addActivity(entry) { memState().activity.push({ ...entry, id: entry.id ?? crypto.randomUUID() }); },
   async listActivity(filter = {}) {
     let list = [...memState().activity];
@@ -652,8 +669,19 @@ function supabaseRepo(): FoodHubRepo {
       if ((res.error as { code?: string }).code === '23505') return false; // unique_violation: already claimed
       throw new Error(`Supabase: ${res.error.message}`);
     },
+    async confirmTabletPrint(deviceKey, deviceValue, kitchenKey, kitchenValue) {
+      const at = nowIso();
+      const inserted = must(await db.from('fh_kv').upsert([
+        { key: deviceKey, value: deviceValue, updated_at: at },
+        { key: kitchenKey, value: kitchenValue, updated_at: at },
+      ], { onConflict: 'key', ignoreDuplicates: true }).select('key'));
+      return (inserted ?? []).some((row) => row.key === deviceKey);
+    },
     async releaseKv(key) {
       must(await db.from('fh_kv').delete().eq('key', key));
+    },
+    async releaseKvIf(key, expected) {
+      must(await db.from('fh_kv').delete().eq('key', key).eq('value', JSON.stringify(expected)));
     },
     async addActivity(e) {
       must(await db.from('fh_activity').insert({

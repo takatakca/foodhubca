@@ -35,7 +35,10 @@ export type IncidentKind =
 export type Severity = 'critical' | 'warning' | 'info';
 export type IncidentStatus = 'open' | 'acknowledged' | 'snoozed' | 'resolved';
 
+export type TabletResolution = 'heartbeat-restored' | 'reassigned' | 'revoked' | 'inactive-kitchen' | 'disabled-rule';
+
 export interface IncidentStep {
+  deviceOfflineResolution?: TabletResolution;
   at: string;
   kind: 'opened' | 'screen' | 'sms' | 'call' | 'chat' | 'email' | 'owner' | 'ack' | 'snooze' | 'resolved' | 'reopened' | 'note' | 'customer_sms' | 'ai';
   to?: string;
@@ -78,6 +81,8 @@ export interface Incident {
   level: number;
   /** The first screen call is still due and has not been claimed for sending. */
   screenFirstCallPending?: true;
+  /** A kitchen call is still due after a failed phone lookup or reservation. */
+  kitchenFirstCallPending?: true;
   steps: IncidentStep[];
   /** Plain-language explanation and what to do (rule text, or Claude when ANTHROPIC_API_KEY is set). */
   explanation?: string | null;

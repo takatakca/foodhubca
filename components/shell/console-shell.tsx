@@ -430,6 +430,7 @@ function StatusBanners() {
     );
   }
   if (pulse?.devices.offline) bars.push(<Bar key="dev" tone="wait" href="/alerts">{t(pulse.devices.offline > 1 ? `${pulse.devices.offline} tablettes de cuisine hors ligne` : '1 tablette de cuisine hors ligne', pulse.devices.offline > 1 ? `${pulse.devices.offline} kitchen tablets offline` : '1 kitchen tablet offline')}</Bar>);
+  if (pulse?.devices.awaitingSignal) bars.push(<Bar key="dev-first-signal" tone="wait" href="/alerts">{t(pulse.devices.awaitingSignal > 1 ? `${pulse.devices.awaitingSignal} tablettes de cuisine sans premier signal` : '1 tablette de cuisine sans premier signal', pulse.devices.awaitingSignal > 1 ? `${pulse.devices.awaitingSignal} kitchen tablets awaiting a first signal` : '1 kitchen tablet awaiting a first signal')}</Bar>);
   if (pulse && !pulse.live && can('admin')) {
     bars.push(full
       ? <Bar key="live" tone="wait" href="/settings/channels">{t('Mode sécurité : rien n’est envoyé aux plateformes (LIVE_CONNECTORS_GLOBAL_ENABLED=false).', 'Safe mode: nothing is sent to the platforms (LIVE_CONNECTORS_GLOBAL_ENABLED=false).')}</Bar>

@@ -86,8 +86,8 @@ describe('availability board', () => {
     await store('Alpha', 'uber_eats', 'ue-1', {}, { state: 'online' });
     const now = OPEN;
     await getRepo().putDocs('devices', [
-      { id: 'd1', key: LOC, at: 'x', data: { id: 'd1', name: 'Tab 1', locationCode: LOC, enrolledBy: 'x', enrolledAt: new Date(now - 86400_000).toISOString(), lastSeenAt: new Date(now - 10_000).toISOString() } },
-      { id: 'd2', key: LOC, at: 'x', data: { id: 'd2', name: 'Tab 2', locationCode: LOC, enrolledBy: 'x', enrolledAt: new Date(now - 86400_000).toISOString(), lastSeenAt: new Date(now - 3600_000).toISOString() } },
+      { id: 'd1', key: LOC, at: 'x', data: { id: 'd1', name: 'Tab 1', locationCode: LOC, enrolledBy: 'x', enrolledAt: new Date(now - 86400_000).toISOString(), lastSeenAt: new Date(now - 10_000).toISOString(), soundOn: null, visible: true } },
+      { id: 'd2', key: LOC, at: 'x', data: { id: 'd2', name: 'Tab 2', locationCode: LOC, enrolledBy: 'x', enrolledAt: new Date(now - 86400_000).toISOString(), lastSeenAt: new Date(now - 3600_000).toISOString(), soundOn: null, visible: true } },
       { id: 'd3', key: LOC, at: 'x', data: { id: 'd3', name: 'Old', locationCode: LOC, enrolledBy: 'x', enrolledAt: new Date(now - 86400_000).toISOString(), revoked: true } },
     ]);
     const k = await rowsOf(now);

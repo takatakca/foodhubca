@@ -17,9 +17,18 @@ export function DeviceHeartbeat({ screen = 'console', onBeat }: { screen?: strin
     const wake = async () => {
       try { if (document.visibilityState === 'visible' && 'wakeLock' in navigator) lock = await (navigator as unknown as { wakeLock: { request: (t: string) => Promise<{ release: () => Promise<void> }> } }).wakeLock.request('screen'); } catch { /* not allowed */ }
     };
-    const beat = async () => {
-      let battery: Battery | null = null;
-      try { battery = await (navigator as unknown as { getBattery?: () => Promise<Battery> }).getBattery?.() ?? null; } catch { /* not supported */ }
+    let battery: Battery | null = null;
+    let readingBattery = false;
+    const readBattery = async () => {
+      const nav = navigator as Navigator & { getBattery?: () => Promise<Battery> };
+      if (battery || readingBattery || !nav.getBattery) return;
+      readingBattery = true;
+      try { battery = await nav.getBattery(); } catch { /* A later heartbeat can retry. */ }
+      finally { readingBattery = false; }
+    };
+    const beat = () => {
+      // The battery manager exposes live readings. Send screen presence even while the browser is obtaining it.
+      void readBattery();
       fetch('/api/foodhub/devices/heartbeat', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
         body: JSON.stringify({ soundOn: audioReady(), visible: document.visibilityState === 'visible', battery: battery?.level ?? null, charging: battery?.charging ?? null, screen }),

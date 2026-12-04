@@ -11,7 +11,7 @@ export interface ActivityFilter { limit?: number; since?: string; until?: string
 /** Generic document store (payout lines, statement imports, reconciliation cases, ledger approvals…). */
 export interface Doc<T = Record<string, unknown>> { id: string; key?: string | null; at?: string | null; data: T }
 export interface DocSnapshot<T> { doc: Doc<T>; version: string }
-export interface DocFilter { reference?: string; since?: string; until?: string; keys?: string[]; ids?: string[]; limit?: number }
+export interface DocFilter { reference?: string; since?: string; until?: string; keys?: string[]; ids?: string[]; kinds?: string[]; statuses?: string[]; limit?: number }
 
 type StoreSnapshot = Pick<ChannelStore, 'channel' | 'channelStoreId' | 'locationCode' | 'updatedAt' | 'meta' | 'cloverMerchantId'>
   & Partial<Pick<ChannelStore, 'brandName'>>;
@@ -85,6 +85,8 @@ export interface FoodHubRepo {
   // Edits can require the scope read at authorization. A null snapshot creates a new account only.
   saveUser(user: Omit<FoodHubUser, 'id' | 'createdAt'> & { id?: string; createdAt?: string }, expected?: UserScopeSnapshot | null): Promise<FoodHubUser>;
   putDocs<T>(collection: string, docs: Doc<T>[]): Promise<void>;
+  /** Atomically replace a document only if its stored data still matches the snapshot. */
+  replaceDocIfUnchanged<T>(collection: string, doc: Doc<T>, expected: T): Promise<boolean>;
   /** Insert atomically and return whether this caller created the document. */
   /** A pending signed Uber notification received before order destinations were recorded. */
   hasUnboundUberNotice(orderId: string): Promise<boolean>;
@@ -318,6 +320,13 @@ const memoryRepo: FoodHubRepo = {
     }
     return false;
   },
+  async replaceDocIfUnchanged(collection, doc, expected) {
+    const docs = memState().docs.get(collection);
+    const current = docs?.get(doc.id);
+    if (!docs || !current || !isDeepStrictEqual(current.data, expected)) return false;
+    docs.set(doc.id, JSON.parse(JSON.stringify(doc)));
+    return true;
+  },
   async insertDocIfNew(collection, doc) {
     const st = memState();
     if (!st.docs) st.docs = new Map();
@@ -367,6 +376,8 @@ const memoryRepo: FoodHubRepo = {
     if (filter.until) list = list.filter((d) => (d.at ?? '') < filter.until!);
     if (filter.keys?.length) list = list.filter((d) => d.key && filter.keys!.includes(d.key));
     if (filter.ids) list = list.filter((d) => filter.ids!.includes(d.id));
+    if (filter.kinds?.length) list = list.filter((d) => filter.kinds!.includes((d.data as { kind: string }).kind));
+    if (filter.statuses?.length) list = list.filter((d) => filter.statuses!.includes((d.data as { status: string }).status));
     list.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
     return list.slice(0, filter.limit ?? 100_000);
   },
@@ -762,6 +773,12 @@ function supabaseRepo(): FoodHubRepo {
         if (rows.length < 500) return false;
       }
     },
+    async replaceDocIfUnchanged(collection, doc, expected) {
+      const row = { key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso() };
+      const result = await db.from('fh_docs').update(row)
+        .eq('collection', collection).eq('id', doc.id).eq('data', JSON.stringify(expected)).select('id').maybeSingle();
+      return Boolean(must(result));
+    },
     async insertDocIfNew(collection, doc) {
       const res = await db.from('fh_docs').insert({
         collection, id: doc.id, key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso(),
@@ -824,6 +841,8 @@ function supabaseRepo(): FoodHubRepo {
         if (filter.until) q = q.lt('at', filter.until);
         if (keys) q = q.in('key', keys.slice(0, 500));
         if (filter.ids) q = q.in('id', filter.ids);
+        if (filter.kinds?.length) q = q.in('data->>kind', filter.kinds);
+        if (filter.statuses?.length) q = q.in('data->>status', filter.statuses);
         const rows = (must(await q) ?? []) as Row[];
         out.push(...rows.map((r) => ({ id: r.id, key: r.key, at: r.at, data: r.data as T })));
         if (rows.length < to - from + 1) break;

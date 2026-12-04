@@ -19,6 +19,13 @@ Sur la machine d’essai, un autre serveur occupant le port IPv4 fixe a reçu la
 ## 2 décembre 2026 — Relevé portable du relais Windows
 Le localisateur de #306 conserve la plateforme d’installation même dans un ancien relevé. La plateforme observée et son heure restent inconnues avec cet exporteur. Le ZIP restitue le relevé complet d’un exporteur capable d’identifier le portail ouvert, y compris après un changement de plateforme. La confirmation du compte marchand et du ticket de cuisine se fait sur le poste du restaurant. [Guide du poste Windows](EXISTING_PC_RELAY.md)
 — signé : Codex @ cloud · 2026-12-02
+## 2 décembre 2026 — Comparer la destination d’un appel de relève
+Dans Alertes, ouvrir la fiche puis « Voir les reçus d’appel ». Sur le reçu du premier appel d’une tablette hors ligne, d’un écran indisponible ou d’un écran en attente, un propriétaire ayant accès à toutes les cuisines peut choisir « Comparer le numéro appelé ». Le serveur lit l’appel existant dans Twilio et compare le numéro complet à la ligne commune actuelle ou, à défaut, à la ligne de la cuisine de l’incident. La réponse contient le résultat, l’origine du réglage et l’heure de lecture. La comparaison reste en mémoire pour cette consultation.
+Les essais locaux utilisent des reçus fictifs, dont deux numéros avec les mêmes quatre derniers chiffres. Une destination masquée, une réponse Twilio indisponible et un changement de réglage ou de cuisine pendant la lecture laissent la comparaison indéterminée. Si le serveur revient à la version précédente pendant que la fiche est ouverte, la comparaison affiche son indisponibilité. L’ancien serveur refuse la requête avant de lire Twilio ou de mémoriser un statut. Après revue et publication par le propriétaire, utiliser un appel existant pour la comparaison et recueillir séparément la confirmation de la personne ayant répondu. [Suivi marchand #46](https://github.com/takatakca/foodhubca/issues/46)
+## 2 décembre 2026 — Retrouver l’alerte d’un appel
+La branche #307 reprend le main `5d2ff67`. Dans Alertes → Messages envoyés, le propriétaire peut ouvrir l’incident qui a suscité un appel et retrouver son résultat vérifié après rechargement. Le résultat est lié au reçu, à la demande fournisseur et à l’incident. Un second appel vers le même numéro garde son propre état. Ouvrir une fiche ou consulter l’historique lit les données enregistrées. « Vérifier l’appel » consulte le fournisseur si une issue terminale n’a pas encore été enregistrée.
+Un gérant affecté à une cuisine et une tablette jumelée consultent l’historique de leurs cuisines autorisées. Cet écran indique que l’historique est indisponible s’il rencontre une ancienne version du serveur pendant un retour arrière. Une fiche reliée encore dans la période de 30 jours peut s’ouvrir même lorsque 500 alertes plus récentes la précèdent. Une fiche hors période ou hors périmètre affiche une indication dans la console.
+Les essais utilisent des incidents et des destinations fictifs. Le résultat de l’appel réel déjà émis, la réception sur la ligne commune et le premier signal de la tablette sont suivis dans le [dossier de mise en service](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7335483454).
 
 ## 2026-12-01 — Cuisine proposée dans la découverte et la connexion Uber (#309)
 
@@ -128,6 +135,18 @@ Le relais Android distingue désormais les notifications actives et une lecture 
 — Codex · 2026-11-30
 
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
+
+## 30 novembre 2026 — Retrouver le reçu d’un appel de cuisine
+
+Dans Alertes, le propriétaire peut ouvrir un incident, consulter ses reçus d’appel et vérifier le statut d’une demande déjà acceptée par le fournisseur. Le résultat final et l’heure de sa vérification restent associés au reçu exact. Une ligne occupée, un appel sans réponse et un appel terminé apparaissent distinctement. L’acquittement de l’incident par une personne reste une observation séparée. Après publication, consulter un reçu de la cuisine concernée et comparer le résultat avec l’observation de l’équipe selon [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+## 30 novembre 2026 — Premier appel par cuisine
+
+Dans Réglages → Alertes, le propriétaire peut simuler la relève de toutes les cuisines actives. La vue indique la ligne commune, le numéro de la cuisine ou l’absence de destination utilisable. Elle compte les numéros distincts après normalisation et présente séparément les trois règles de relève et l’état de configuration du service vocal. Une erreur de lecture apparaît comme inconnue. Le contrôle respecte les restrictions de compte et ne transmet aucun appel.
+
+Dans le même lot, une alerte de réception indique désormais l’heure de la dernière activité locale et le nombre de magasins dont l’ouverture est prévue. Un essai, une saisie sur écran ou un import Clover peuvent produire ce signal. Au passage suivant, Watchtower corrige le diagnostic actif en conservant son acquittement, son niveau et son historique. Les incidents archivés conservent leur texte d’origine.
+
+Après revue et publication par le propriétaire, ouvrir la simulation avec les réglages enregistrés. Pour la preuve de réception, suivre l’essai autorisé dans [#46](https://github.com/takatakca/foodhubca/issues/46).
 
 Réglages → Demandes de restaurants permet de relire la file sans quitter la page. La recherche, le filtre et les notes en cours de saisie restent disponibles. Un échec de lecture garde les derniers résultats. L’écran distingue une adresse de soutien manquante d’un service d’envoi non configuré. Dans les deux cas, le propriétaire peut consulter et traiter les dossiers enregistrés.
 

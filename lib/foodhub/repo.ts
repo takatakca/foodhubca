@@ -10,7 +10,7 @@ export interface ActivityFilter { limit?: number; since?: string; until?: string
 /** Generic document store (payout lines, statement imports, reconciliation cases, ledger approvals…). */
 export interface Doc<T = Record<string, unknown>> { id: string; key?: string | null; at?: string | null; data: T }
 export interface DocSnapshot<T> { doc: Doc<T>; version: string }
-export interface DocFilter { since?: string; until?: string; keys?: string[]; limit?: number }
+export interface DocFilter { since?: string; until?: string; keys?: string[]; ids?: string[]; limit?: number }
 
 type StoreSnapshot = Pick<ChannelStore, 'channel' | 'channelStoreId' | 'locationCode' | 'updatedAt' | 'meta' | 'cloverMerchantId'>
   & Partial<Pick<ChannelStore, 'brandName'>>;
@@ -255,6 +255,7 @@ const memoryRepo: FoodHubRepo = {
     if (filter.since) list = list.filter((d) => (d.at ?? '') >= filter.since!);
     if (filter.until) list = list.filter((d) => (d.at ?? '') < filter.until!);
     if (filter.keys?.length) list = list.filter((d) => d.key && filter.keys!.includes(d.key));
+    if (filter.ids) list = list.filter((d) => filter.ids!.includes(d.id));
     list.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
     return list.slice(0, filter.limit ?? 100_000);
   },
@@ -605,6 +606,7 @@ function supabaseRepo(): FoodHubRepo {
       return rows?.length === 1;
     },
     async listDocs<T>(collection: string, filter: DocFilter = {}) {
+      if (filter.ids?.length === 0) return [];
       const limit = filter.limit ?? 100_000;
       const out: Doc<T>[] = [];
       const keys = filter.keys?.length ? filter.keys : null;
@@ -614,6 +616,7 @@ function supabaseRepo(): FoodHubRepo {
         if (filter.since) q = q.gte('at', filter.since);
         if (filter.until) q = q.lt('at', filter.until);
         if (keys) q = q.in('key', keys.slice(0, 500));
+        if (filter.ids) q = q.in('id', filter.ids);
         const rows = (must(await q) ?? []) as Row[];
         out.push(...rows.map((r) => ({ id: r.id, key: r.key, at: r.at, data: r.data as T })));
         if (rows.length < to - from + 1) break;

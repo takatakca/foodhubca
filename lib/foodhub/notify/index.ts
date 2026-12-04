@@ -2,10 +2,11 @@
 // Google Chat incoming webhook). Every attempt is written to the "messages" outbox (recipient masked),
 // so the owner can see what was sent, to whom and whether it worked. Nothing here ever throws.
 import crypto from 'node:crypto';
-import { getRepo } from '../repo';
+import { getRepo, type Doc } from '../repo';
+import { chunk } from '../adapters/common';
 import { dryRun, recordDry } from '../dry-run';
 import { neverSent, timedFetch } from '../env-utils';
-import { isCallStatus, isTwilioCallSid, watchtowerCallSid, type CallStatus } from './call-status';
+import { canCompareWatchtowerDestination, isCallStatus, isTerminalCallStatus, isTwilioCallSid, watchtowerCallSid, type CallStatus, type WatchtowerCallOutcome, type WatchtowerDestinationCheck } from './call-status';
 import { emailConfigured, emailFrom, emailProvider, emailSetupMessage, sendMail } from './email';
 
 // The shared email helpers live in ./email; re-exported so existing imports from '../notify' keep working.
@@ -22,7 +23,10 @@ export interface OutboxEntry {
   message: string; ref?: string; incidentId?: string; orderId?: string; by?: string; preview?: string;
 }
 
+export type OutboxHistoryEntry = OutboxEntry & { outcome?: WatchtowerCallOutcome };
+
 export const OUTBOX = 'messages';
+const CALL_OUTCOMES = 'watchtower_call_outcomes';
 const strip = (u: string) => u.replace(/\/+$/, '');
 
 export function smsConfigured(): boolean { return Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && (process.env.TWILIO_FROM || process.env.TWILIO_MESSAGING_SERVICE_SID)); }
@@ -199,27 +203,151 @@ export async function postToChat(input: { title: string; text?: string; severity
   return r;
 }
 
-/** Read the status of a call already recorded by Watchtower. Only the provider status leaves this module. */
-export async function lookupWatchtowerCall(id: string): Promise<{ status: CallStatus } | { error: 'not_found' | 'not_configured' | 'unavailable' }> {
-  const entry = await getRepo().getDoc<OutboxEntry>(OUTBOX, id);
-  const sid = entry ? watchtowerCallSid(entry.data) : null;
-  if (!sid) return { error: 'not_found' };
-  if (!process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_AUTH_TOKEN) return { error: 'not_configured' };
+function watchtowerCallBinding(entry: Doc<OutboxEntry> | null) {
+  if (!entry?.data || entry.id !== entry.data.id) return null;
+  const { data } = entry;
+  const sid = watchtowerCallSid(data);
+  if (!sid) return null;
+  const id = crypto.createHash('sha256').update(JSON.stringify([
+    entry.id, entry.key ?? null, entry.at ?? null, data.id, data.at, data.incidentId, data.purpose, data.to, sid,
+  ])).digest('hex');
+  return { id, sid };
+}
+
+/** Only telephone numbers may be compared. Stripping letters or masking characters can manufacture a match. */
+function completePhone(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^\+?[\d(][\d ().-]*\d$/.test(value.trim())) return null;
+  const number = normalizePhone(value);
+  if (!number || !/^\+[1-9]\d{7,14}$/.test(number)) return null;
+  return number.startsWith('+1') && number.length !== 12 ? null : number;
+}
+
+async function firstCallDestination(id: string, incidentId: string) {
+  const { firstAlertCallTarget, getIncident, readStoredWatchSettings } = await import('../watch/engine');
+  const { getCatalog } = await import('../catalog');
+  const [receipt, incident] = await Promise.all([getRepo().getDoc<OutboxEntry>(OUTBOX, id), getIncident(incidentId)]);
+  const binding = watchtowerCallBinding(receipt);
+  if (!binding || receipt?.id !== id || receipt.key !== incidentId || receipt.data.incidentId !== incidentId || receipt.data.ok !== true
+    || incident?.id !== incidentId || !incident.locationCode || !canCompareWatchtowerDestination(incident.kind, receipt.data.purpose)) return null;
+
+  const [settings, catalog] = await Promise.all([readStoredWatchSettings(), getCatalog({ strict: true })]);
+  const kitchen = catalog.locations.find((location) => location.code === incident.locationCode && location.active);
+  const shared = settings?.screenAlertPhone;
+  const target = kitchen && (shared == null || typeof shared === 'string')
+    ? firstAlertCallTarget(incident.kind, shared?.trim() || null, kitchen.phone ?? undefined) : null;
+  const expected = completePhone(target?.to);
+  const source: WatchtowerDestinationCheck['source'] = expected ? (target?.purpose === 'alert_shared_screen' ? 'shared' : 'kitchen') : null;
+  // Keep the incident's identity and attribution stable even when two kitchens share the same phone.
+  const identity = JSON.stringify([binding.id, incident.key, incident.openedAt, incident.kind, incident.locationCode, incident.deviceId,
+    incident.storeId, incident.brandName, incident.channel]);
+  return { identity, sid: binding.sid, expected, source };
+}
+
+/** Compare a provider's complete dialled number with today's eligible destination. No number or comparison is persisted. */
+export async function compareWatchtowerCallDestination(id: string, incidentId: string): Promise<WatchtowerDestinationCheck | { error: 'not_found' | 'not_configured' | 'unavailable' }> {
+  try {
+    const before = await firstCallDestination(id, incidentId);
+    if (!before) return { error: 'not_found' };
+    if (!before.expected) return { result: 'unavailable', source: null, checkedAt: new Date().toISOString() };
+    const account = process.env.TWILIO_ACCOUNT_SID;
+    if (!account || !process.env.TWILIO_AUTH_TOKEN) return { error: 'not_configured' };
+    const response = await timedFetch(twilioUrl(`Calls/${before.sid}.json`), {
+      method: 'GET', headers: { Authorization: twilioAuth() }, redirect: 'error',
+    });
+    if (!response.ok) return { error: 'unavailable' };
+    const call = await response.json();
+    if (call?.sid !== before.sid || (call.account_sid !== undefined && call.account_sid !== account)
+      || (call.direction !== undefined && call.direction !== 'outbound-api')) return { error: 'unavailable' };
+
+    const current = await firstCallDestination(id, incidentId);
+    if (!current || current.identity !== before.identity || current.source !== before.source || current.expected !== before.expected) {
+      return { error: 'unavailable' };
+    }
+    const dialled = completePhone(call.to);
+    const result = dialled ? (dialled === current.expected ? 'matches' : 'differs') : 'unavailable';
+    return { result, source: current.source, checkedAt: new Date().toISOString() };
+  } catch {
+    return { error: 'unavailable' };
+  }
+}
+
+function visibleOutcome(data?: WatchtowerCallOutcome | null): WatchtowerCallOutcome | undefined {
+  return data && isTerminalCallStatus(data.status) && typeof data.verifiedAt === 'string' && Number.isFinite(Date.parse(data.verifiedAt))
+    ? { status: data.status, verifiedAt: data.verifiedAt } : undefined;
+}
+
+/** Read the saved outcomes for these accepted receipts without contacting Twilio. */
+export async function listWatchtowerCallOutcomes(entries: Doc<OutboxEntry>[]): Promise<Map<string, WatchtowerCallOutcome>> {
+  const lookup = new Map<string, string>();
+  for (const entry of entries) {
+    const binding = watchtowerCallBinding(entry);
+    if (binding) lookup.set(binding.id, entry.id);
+  }
+  const outcomes = new Map<string, WatchtowerCallOutcome>();
+  // Limit the size of each PostgREST URL, including its list of SHA-256 identifiers.
+  for (const ids of chunk([...lookup.keys()], 64)) {
+    const rows = await getRepo().listDocs<WatchtowerCallOutcome>(CALL_OUTCOMES, { ids, limit: ids.length });
+    for (const { id, data } of rows) {
+      const receiptId = lookup.get(id);
+      const outcome = visibleOutcome(data);
+      if (receiptId && outcome) outcomes.set(receiptId, outcome);
+    }
+  }
+  return outcomes;
+}
+
+/** On owner request, verify one recorded call. Retain only provider-confirmed terminal outcomes. */
+export async function lookupWatchtowerCall(id: string, incidentId?: string): Promise<{ status: CallStatus; outcome?: WatchtowerCallOutcome } | { error: 'not_found' | 'not_configured' | 'unavailable' }> {
+  const repo = getRepo();
+  const entry = await repo.getDoc<OutboxEntry>(OUTBOX, id);
+  if (incidentId && (entry?.key !== incidentId || entry.data.incidentId !== incidentId)) return { error: 'not_found' };
+  const binding = watchtowerCallBinding(entry);
+  if (!binding) return { error: 'not_found' };
+  const { id: proofId, sid } = binding;
 
   try {
+    const stored = async () => visibleOutcome((await repo.getDoc<WatchtowerCallOutcome>(CALL_OUTCOMES, proofId))?.data);
+    const saved = await stored().catch(() => undefined);
+    if (saved) return { status: saved.status, outcome: saved };
+    if (!process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_AUTH_TOKEN) return { error: 'not_configured' };
     const response = await timedFetch(twilioUrl(`Calls/${sid}.json`), {
       method: 'GET',
       headers: { Authorization: twilioAuth() },
       redirect: 'error',
     });
-    if (response.ok) {
-      const call = await response.json();
-      if (call?.sid === sid && isCallStatus(call.status)) return { status: call.status };
-    }
+    if (!response.ok) return { error: 'unavailable' };
+    const call = await response.json();
+    if (call?.sid !== sid || !isCallStatus(call.status)) return { error: 'unavailable' };
+    if (watchtowerCallBinding(await repo.getDoc<OutboxEntry>(OUTBOX, id))?.id !== proofId) return { error: 'unavailable' };
+    if (!isTerminalCallStatus(call.status)) return { status: call.status };
+
+    const verifiedAt = new Date().toISOString();
+    const proof = { id: proofId, at: verifiedAt, data: { status: call.status, verifiedAt } };
+    const inserted = await repo.insertDocIfNew(CALL_OUTCOMES, proof).catch(() => false);
+    // A concurrent check or a lost write response can leave the one authoritative proof already stored.
+    const outcome = inserted ? proof.data : await stored().catch(() => undefined);
+    // A read-only proof store must not hide the provider's answer or label it as durably saved.
+    return outcome ? { status: outcome.status, outcome } : { status: call.status };
   } catch { /* Timeout, network errors and malformed responses all have the same public result. */ }
   return { error: 'unavailable' };
 }
 
-export async function listOutbox(limit = 200): Promise<OutboxEntry[]> {
-  return (await getRepo().listDocs<OutboxEntry>(OUTBOX, { limit })).map((d) => d.data);
+/** Preserve the stored receipt for outcome matching; only the displayed copy has a masked destination. */
+export function maskedHistoryPhone(destination: string): string {
+  const phone = /^\+\d•{3,10}\d{4}$/.test(destination) ? destination : normalizePhone(destination);
+  return phone ? maskPhone(phone) : '?';
+}
+
+export async function listOutbox(limit = 200, { includeCallOutcomes = false } = {}): Promise<OutboxHistoryEntry[]> {
+  const entries = await getRepo().listDocs<OutboxHistoryEntry>(OUTBOX, { limit });
+  const outcomes = includeCallOutcomes ? await listWatchtowerCallOutcomes(entries) : null;
+  return entries.map(({ id, data }) => {
+    const row = { ...data };
+    // Only the independently stored, receipt-bound proof may supply a terminal result.
+    delete row.outcome;
+    if (row.channel === 'call' || row.channel === 'sms') row.to = maskedHistoryPhone(row.to);
+    const outcome = outcomes?.get(id);
+    if (outcome) row.outcome = outcome;
+    return row;
+  });
 }

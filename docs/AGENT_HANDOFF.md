@@ -1,3 +1,15 @@
+## 2026-12-02 — Réouverture des magasins après une panne de tablette (#293)
+
+Quand la tablette revient, que la garde est désactivée ou que la dernière tablette est révoquée, Food Hub suit chaque demande de réouverture. Un refus certain permet un nouvel essai pour le magasin concerné. Une réponse en attente, une réponse HTTP 202 ou la perte de la réponse demande de vérifier la fiche chez le fournisseur. Les modifications manuelles et les changements de cuisine ou de fiche gardent priorité. L’historique et le panneau Garde distinguent les opérations abouties, en attente et à vérifier.
+
+**Vérification en environnement isolé.** Avec PostgreSQL et PostgREST, deux magasins fictifs ont été mis en pause. Au retour de la tablette, l’un a rouvert et l’autre a refusé. Seul ce dernier a reçu une nouvelle demande après cinq minutes. Les essais Chromium FR/EN ont également suivi une deuxième panne pendant une reprise, les incertitudes affichées et les réglages en cours d’édition. La CI inclut le cas PostgreSQL.
+
+**Déploiement et retour arrière.** La branche utilise le schéma existant. Les réservations sont conservées dans le magasin clé-valeur. Sur la même base de test, après un accusé 202, le minuteur de la révision publique `5d2ff67f` a envoyé une deuxième demande à l’échéance. Cette révision peut aussi rouvrir des magasins pendant une panne de lecture des réglages. Avant de rétablir l’ancien moteur, le propriétaire doit arrêter les instances qui exécutent la garde et son minuteur, vérifier auprès des plateformes les demandes en attente et rapprocher le résultat avec les pauses conservées. Le redémarrage suppose un seul ordonnanceur et des demandes réconciliées. Désactiver la garde dans la console déclenche la reprise de ses pauses. Si le processus s’arrête entre un accusé incertain et la mise à jour du suivi de cuisine, un nouvel épisode peut masquer la bannière. Vérifier aussi le registre des demandes pour le magasin concerné.
+
+La revue et la mise en production appartiennent au propriétaire. Une pause créée par une ancienne version ne portait aucun jeton. Une intervention ancienne qui a réécrit exactement le même motif, la même échéance et la même affectation peut rester indiscernable de la pause initiale. Le suivi du véritable parcours commande, tablette et appel se poursuit dans la [checklist marchande](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7339793317).
+
+— signé Codex @ cloud · 2026-12-02
+
 ## 2026-12-01 — Cuisine proposée dans la découverte et la connexion Uber (#309)
 
 La découverte et la connexion conservent la rue, le complément, la ville, la province, le code postal et le pays fournis par Uber. La marque se rapproche du catalogue actif séparément de la cuisine. Une adresse doit correspondre à une seule cuisine active pour préremplir cette cuisine et sa caisse Clover. Une adresse absente, contradictoire ou non rapprochée laisse la destination vide. Les résultats limités à un gérant suivent la même règle de périmètre que les fiches historiques ; les caisses proposées restent dans ses cuisines.
@@ -25,6 +37,11 @@ Une liste complète peut ne contenir aucun magasin. Lorsque le format de répons
 Les 47 tests ciblés couvrent entre autres une reprise de connexion après une réponse incomplète et la conservation du magasin déjà lié. Le changement porte sur la lecture de l’inventaire et son affichage. Le retour à la version précédente utilise les mêmes données et le même schéma. Après revue et publication par le propriétaire, il restera à comparer les identifiants marchands autorisés aux cuisines, puis à suivre une commande jusqu’au reçu de cuisine.
 
 — signé : Codex @ cloud · 2026-12-01
+## 2026-11-30 — Garde des tablettes hors ligne
+
+Une lecture interrompue des réglages pouvait rouvrir un magasin pendant une panne de tablette. La garde conserve désormais les pauses et décisions manuelles pendant cette interruption. Si les horaires sont indisponibles, un signal de retour de la tablette ou une désactivation explicite permet toujours de reprendre. Si les réglages sont illisibles, le formulaire propose de réessayer avant toute édition. Quatre cas reproduisaient le défaut sur la version en production. Les essais utilisent des cuisines et des connecteurs simulés. Le contrôle de la tablette, de la cuisine et de la ligne téléphonique réelle reste suivi dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
 
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 

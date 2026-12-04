@@ -5,6 +5,7 @@ import { logActivity } from '../lib/foodhub/activity';
 import { hashPassword } from '../lib/foodhub/auth';
 import { hashPin } from '../lib/foodhub/identity/pin';
 import { getRepo } from '../lib/foodhub/repo';
+import { GUARD_KEY, GUARD_STATE_KEY } from '../lib/foodhub/store-availability/downtime-guard';
 import { HISTORY_READ_LIMIT, statusHistory, statusHistoryPage, toCsv } from '../lib/foodhub/store-availability/history';
 import { tickAvailability } from '../lib/foodhub/store-availability/tick';
 import type { FoodHubUser } from '../lib/foodhub/types';
@@ -96,10 +97,34 @@ describe('busy schedule API', () => {
 });
 
 describe('guard API', () => {
+  const put = (who: string, locationCode: string, config: unknown) => guardPut(req('/x', who, { method: 'PUT', json: { locationCode, config } }), {});
+
+  it('exposes reopen counts only for the viewer’s kitchen and keeps provider request identities private', async () => {
+    const now = Date.now();
+    const episode = {
+      storeIds: [], pausedAt: new Date(now).toISOString(), extendedAt: new Date(now).toISOString(), untilMs: now + 900_000,
+      unconfirmed: 2, guardPauses: { storeA: { identity: 'private-routing-fixture', version: 'pause-fixture' } },
+      resume: { retryIds: ['storeA'], heldIds: ['storeB', 'storeC'], attempts: 1, nextAt: now + 300_000 },
+    };
+    await getRepo().setKv(GUARD_STATE_KEY, { NDG_MAIN: episode, HOCHELAGA: episode });
+    const response = await guardGet(req('/x', OPERATOR), {});
+    expect(response.status).toBe(200);
+    const { state } = await response.json();
+    expect(Object.keys(state)).toEqual(['NDG_MAIN']);
+    expect(state.NDG_MAIN.resume).toEqual({ retryCount: 1, heldCount: 2, nextAt: episode.resume.nextAt });
+    expect(state.NDG_MAIN.unconfirmed).toBe(2);
+    expect(state.NDG_MAIN).not.toHaveProperty('guardPauses');
+    await getRepo().setKv(GUARD_STATE_KEY, {
+      NDG_MAIN: { ...episode, resume: undefined, holds: { storeB: { action: 'resume' }, storeC: { action: 'pause' } } },
+    });
+    const relapse = await (await guardGet(req('/x', OPERATOR), {})).json();
+    expect(relapse.state.NDG_MAIN.heldReopenCount).toBe(1);
+    expect(relapse.state.NDG_MAIN).not.toHaveProperty('holds');
+  });
+
   it('OFF by default; stores:map needed; scope; validation', async () => {
     const g = await (await guardGet(req('/x', OPERATOR), {})).json();
     expect(g.guard).toEqual({ NDG_MAIN: { enabled: false, graceMin: 5, pauseMin: 30, channels: ['uber_eats', 'doordash', 'skip', 'tgtg'] } });
-    const put = (who: string, locationCode: string, config: unknown) => guardPut(req('/x', who, { method: 'PUT', json: { locationCode, config } }), {});
     expect((await put(OPERATOR, 'NDG_MAIN', { enabled: true })).status).toBe(403);
     expect((await put(MANAGER, 'HOCHELAGA', { enabled: true })).status).toBe(403);
     const bad = await put(MANAGER, 'NDG_MAIN', { enabled: true, graceMin: 1 });
@@ -108,6 +133,54 @@ describe('guard API', () => {
     const ok = await put(MANAGER, 'NDG_MAIN', { enabled: true, graceMin: 10, pauseMin: 60, channels: ['uber_eats'] });
     expect(ok.status).toBe(200);
     expect((await ok.json()).guard).toEqual({ enabled: true, graceMin: 10, pauseMin: 60, channels: ['uber_eats'] });
+  });
+
+  it.each([GUARD_KEY, GUARD_STATE_KEY])('returns a bilingual unavailable response when %s cannot be read', async (failedKey) => {
+    const repo = getRepo();
+    const saved = { enabled: true, graceMin: 10, pauseMin: 60, channels: ['skip'] };
+    await repo.setKv(GUARD_KEY, { NDG_MAIN: saved });
+    const read = repo.getKv.bind(repo);
+    const rejected = vi.spyOn(repo, 'getKv').mockImplementation((key) => key === failedKey
+      ? Promise.reject(new Error('private storage diagnostics')) : read(key));
+    try {
+      const response = await guardGet(req('/x', OPERATOR), {});
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        ok: false, error: 'Could not load the tablet guard settings.', errorFr: 'Impossible de charger les réglages de la garde tablette.',
+      });
+    } finally {
+      rejected.mockRestore();
+    }
+    const recovered = await guardGet(req('/x', OPERATOR), {});
+    expect(recovered.status).toBe(200);
+    expect(await recovered.json()).toMatchObject({ guard: { NDG_MAIN: saved }, state: {} });
+  });
+
+  it('preserves every saved kitchen when a config read fails during PUT', async () => {
+    const repo = getRepo();
+    const saved = {
+      NDG_MAIN: { enabled: true, graceMin: 15, pauseMin: 90, channels: ['skip'] },
+      HOCHELAGA: { enabled: true, graceMin: 10, pauseMin: 60, channels: ['uber_eats'] },
+    };
+    await repo.setKv(GUARD_KEY, saved);
+    const read = repo.getKv.bind(repo);
+    const rejected = vi.spyOn(repo, 'getKv').mockImplementation((key) => key === GUARD_KEY
+      ? Promise.reject(new Error('private storage diagnostics')) : read(key));
+    const write = vi.spyOn(repo, 'setKv');
+    try {
+      const response = await put(MANAGER, 'NDG_MAIN', { enabled: false });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        ok: false,
+        error: 'Could not confirm that the tablet guard settings were saved. Try again.',
+        errorFr: 'Impossible de confirmer l’enregistrement des réglages de la garde tablette. Réessayez.',
+      });
+      expect(write.mock.calls.some(([key]) => key === GUARD_KEY)).toBe(false);
+    } finally {
+      rejected.mockRestore();
+      write.mockRestore();
+    }
+    expect(await repo.getKv(GUARD_KEY)).toEqual(saved);
   });
 });
 
@@ -178,6 +251,30 @@ describe('status history', () => {
     expect(cells('\r=1+1')).toContain("'\r=1+1");
     expect(cells('-5 min')).toContain("'-5 min");
     expect(cells('Kitchen too busy')).toContain(',Kitchen too busy,');
+  });
+  it('serves the same guard outcomes in scoped JSON and CSV, including historical queued receipts', async () => {
+    const base = { actor: 'Garde tablette', source: 'automation' as const, kind: 'store_status' as const, action: 'resume',
+      storeId: 'fixture-listing', locationCode: 'NDG_MAIN', channel: 'skip' as const };
+    const receipts = [
+      { summary: 'historical queued', status: 'queued', detail: { result: { status: 'queued' } }, expected: 'pending' },
+      { summary: 'accepted for processing', status: 'success', detail: { guardResume: 'held', result: { status: 'done', httpStatus: 202 } }, expected: 'pending' },
+      { summary: 'ambiguous response', status: 'failed', detail: { guardResume: 'held', result: { status: 'error' } }, expected: 'unconfirmed' },
+      { summary: 'rejected by provider', status: 'failed', detail: { guardResume: 'held', guardRefused: true, result: { status: 'error' } }, expected: 'failed' },
+      { summary: 'listing changed', status: 'success', detail: { guardResume: 'released', result: { status: 'done' } }, expected: 'superseded' },
+      { summary: 'operation skipped', status: 'info', detail: { result: { status: 'skipped' } }, expected: 'skipped' },
+      { summary: 'completed', status: 'success', detail: { guardResume: 'resumed', result: { status: 'done' } }, expected: 'ok' },
+    ] as const;
+    for (const { summary, status, detail } of receipts) await logActivity({ ...base, summary, status, detail });
+    await logActivity({ ...base, locationCode: 'HOCHELAGA', summary: 'other kitchen', status: 'queued' });
+    const path = '/api/foodhub/store-availability/history';
+    const json = await (await historyGet(req(path, OPERATOR), {})).json();
+    const csv = await (await historyGet(req(path + '?format=csv', OPERATOR), {})).text();
+    expect(json.rows).toHaveLength(receipts.length);
+    for (const { summary, expected } of receipts) {
+      expect(json.rows).toContainEqual(expect.objectContaining({ summary, result: expected }));
+      expect(csv.split('\r\n').some((line) => line.endsWith(`,${expected},${summary}`))).toBe(true);
+    }
+    expect(csv).not.toContain('other kitchen');
   });
   it('says when the period has more lines than one read (truncated)', async () => {
     await seed();

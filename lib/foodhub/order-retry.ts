@@ -72,12 +72,21 @@ export function armRetryTimer(ms: number) {
 
 const LAST_ORDER_KEY = 'orders:last_at';
 
-/** Remembers when each platform last sent an order (any order, from any path). */
-export async function noteLastOrder(channel: ChannelKey, at: string = nowIso()) {
+/** Preserve other channels and newer timestamps when multiple receipts arrive together. */
+export async function recordLastOrder(channel: ChannelKey, at: string) {
   const repo = getRepo();
-  const cur = (await repo.getKv<Partial<Record<ChannelKey, string>>>(LAST_ORDER_KEY).catch(() => null)) ?? {};
-  if (cur[channel] && cur[channel]! >= at) return;
-  await repo.setKv(LAST_ORDER_KEY, { ...cur, [channel]: at }).catch(() => undefined);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const current = await repo.getKv<Partial<Record<ChannelKey, string>>>(LAST_ORDER_KEY);
+    if (current?.[channel] && current[channel] >= at) return;
+    const next = { ...current, [channel]: at };
+    if (current ? await repo.replaceKv(LAST_ORDER_KEY, current, next) : await repo.claimKv(LAST_ORDER_KEY, next)) return;
+  }
+  throw new Error('Concurrent last-order updates require a retry');
+}
+
+/** Retain the best-effort notification used by the live order pipeline. */
+export async function noteLastOrder(channel: ChannelKey, at: string = nowIso()) {
+  await recordLastOrder(channel, at).catch(() => undefined);
 }
 
 export async function lastOrderTimes(): Promise<Partial<Record<ChannelKey, string>>> {

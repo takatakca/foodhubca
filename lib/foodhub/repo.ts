@@ -5,7 +5,7 @@ import { nowIso } from './config';
 import { isStoredCloverOperatorTest } from './pos/clover-test-markers';
 import type { ActivityEntry, ActivityKind, ChannelKey, ChannelStore, FoodHubJob, FoodHubUser, MasterMenu, NormalizedOrder, OrderEvent, OrderStatus, OrderTimeline, StoredOrder } from './types';
 
-export interface OrderFilter { limit?: number; statuses?: OrderStatus[]; since?: string; until?: string; locationCodes?: string[]; excludeCloverOperatorTests?: boolean }
+export interface OrderFilter { limit?: number; posOrderId?: string; pendingCloverReceiptFor?: string; statuses?: OrderStatus[]; since?: string; until?: string; locationCodes?: string[]; excludeCloverOperatorTests?: boolean }
 export interface ActivityFilter { limit?: number; since?: string; until?: string; kinds?: ActivityKind[]; locationCodes?: string[] }
 /** Generic document store (payout lines, statement imports, reconciliation cases, ledger approvals…). */
 export interface Doc<T = Record<string, unknown>> { id: string; key?: string | null; at?: string | null; data: T }
@@ -16,10 +16,11 @@ type StoreSnapshot = Pick<ChannelStore, 'channel' | 'channelStoreId' | 'location
   & Partial<Pick<ChannelStore, 'brandName'>>;
 
 export interface StoreRemovalSnapshot { store: ChannelStore; version: string }
+type InitialOrderState = Pick<StoredOrder, 'status' | 'posOrderId' | 'timeline'>;
 
 export interface FoodHubRepo {
   mode: 'supabase' | 'memory';
-  insertOrderIfNew(order: NormalizedOrder & { locationCode?: string; createdAt?: string }): Promise<{ order: StoredOrder; isNew: boolean }>;
+  insertOrderIfNew(order: NormalizedOrder & { locationCode?: string; createdAt?: string }, initialState?: InitialOrderState): Promise<{ order: StoredOrder; isNew: boolean }>;
   getOrder(id: string): Promise<StoredOrder | null>;
   findOrder(channel: ChannelKey, externalOrderId: string): Promise<StoredOrder | null>;
   updateOrder(id: string, patch: Partial<StoredOrder>): Promise<StoredOrder | null>;
@@ -30,8 +31,11 @@ export interface FoodHubRepo {
    */
   patchOrder(id: string, timeline: OrderTimeline, extra?: Partial<StoredOrder>): Promise<StoredOrder | null>;
   listOrders(filter?: OrderFilter): Promise<StoredOrder[]>;
-  addEvent(orderId: string, type: string, detail?: Record<string, unknown>): Promise<void>;
+  /** A stable event ID keeps the first write when a receipt is replayed. */
+  addEvent(orderId: string, type: string, detail?: Record<string, unknown>, receipt?: { id: string; at?: string }): Promise<void>;
   listEvents(orderId: string): Promise<OrderEvent[]>;
+  /** Clear a completed native receipt only if its timeline has not changed since the read. */
+  finishNativeReceipt(order: StoredOrder): Promise<void>;
   listStores(channel?: ChannelKey, channelStoreId?: string): Promise<ChannelStore[]>;
   findStore(channel: ChannelKey, channelStoreId: string): Promise<ChannelStore | null>;
   getStore(id: string): Promise<ChannelStore | null>;
@@ -51,6 +55,10 @@ export interface FoodHubRepo {
   listJobs(limit?: number): Promise<FoodHubJob[]>;
   /** Small key/value store (last sync report, Clover sales cache). */
   getKv<T = unknown>(key: string): Promise<T | null>;
+  /** Finish a scanned interval only if a concurrent worker has not already advanced it. */
+  advanceCursor(key: string, before: number | null, next: number): Promise<void>;
+  /** Replace an existing JSON value only if it still equals the snapshot. */
+  replaceKv(key: string, before: Record<string, string>, next: Record<string, string>): Promise<boolean>;
   setKv(key: string, value: unknown): Promise<void>;
   /**
    * Write `key` only if it does not exist yet, in one atomic step (Supabase: INSERT on the primary key; the database
@@ -117,12 +125,12 @@ const memoryStoreVersions = new WeakMap<ChannelStore, string>();
 
 const memoryRepo: FoodHubRepo = {
   mode: 'memory',
-  async insertOrderIfNew(order) {
+  async insertOrderIfNew(order, initialState = { status: 'new' }) {
     const s = memState();
     for (const o of s.orders.values()) {
       if (o.channel === order.channel && o.externalOrderId === order.externalOrderId) return { order: o, isNew: false };
     }
-    const stored: StoredOrder = { ...order, id: crypto.randomUUID(), status: 'new', createdAt: order.createdAt ?? nowIso(), updatedAt: nowIso() };
+    const stored: StoredOrder = { ...order, ...initialState, id: crypto.randomUUID(), createdAt: order.createdAt ?? nowIso(), updatedAt: nowIso() };
     s.orders.set(stored.id, stored);
     return { order: stored, isNew: true };
   },
@@ -149,12 +157,23 @@ const memoryRepo: FoodHubRepo = {
     if (filter.statuses?.length) list = list.filter((o) => filter.statuses!.includes(o.status));
     if (filter.since) list = list.filter((o) => o.createdAt >= filter.since!);
     if (filter.until) list = list.filter((o) => o.createdAt < filter.until!);
+    if (filter.pendingCloverReceiptFor) list = list.filter((o) => o.timeline?.cloverReceiptPendingFor === filter.pendingCloverReceiptFor);
+    if (filter.posOrderId) list = list.filter((o) => o.posOrderId === filter.posOrderId);
     if (filter.locationCodes?.length) list = list.filter((o) => o.locationCode && filter.locationCodes!.includes(o.locationCode));
     if (filter.excludeCloverOperatorTests) list = list.filter((order) => !isStoredCloverOperatorTest(order));
     return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, filter.limit ?? 200);
   },
-  async addEvent(orderId, type, detail = {}) {
-    memState().events.push({ id: crypto.randomUUID(), orderId, type, detail, at: nowIso() });
+  async addEvent(orderId, type, detail = {}, receipt) {
+    const events = memState().events;
+    if (receipt && events.some((event) => event.id === receipt.id)) return;
+    events.push({ id: receipt?.id ?? crypto.randomUUID(), orderId, type, detail, at: receipt?.at ?? nowIso() });
+  },
+  async finishNativeReceipt(order) {
+    const current = memState().orders.get(order.id);
+    if (!current || !order.timeline?.cloverReceiptPendingFor || current.timeline !== order.timeline) return;
+    const timeline = { ...current.timeline };
+    delete timeline.cloverReceiptPendingFor;
+    memState().orders.set(order.id, { ...current, timeline, updatedAt: nowIso() });
   },
   async listEvents(orderId) { return memState().events.filter((e) => e.orderId === orderId); },
   async listStores(channel, channelStoreId) {
@@ -226,6 +245,16 @@ const memoryRepo: FoodHubRepo = {
     return [...memState().jobs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
   },
   async getKv<T>(key: string) { return (memState().kv.get(key) as T) ?? null; },
+  async advanceCursor(key, before, next) {
+    const kv = memState().kv;
+    if ((kv.get(key) ?? null) === before) kv.set(key, next);
+  },
+  async replaceKv(key, before, next) {
+    const kv = memState().kv;
+    if (JSON.stringify(kv.get(key)) !== JSON.stringify(before)) return false;
+    kv.set(key, { ...next });
+    return true;
+  },
   async setKv(key, value) { memState().kv.set(key, JSON.parse(JSON.stringify(value))); },
   async claimKv(key, value) {
     const kv = memState().kv;
@@ -422,11 +451,11 @@ function supabaseRepo(): FoodHubRepo {
   const db = createServiceClient();
   const repo: FoodHubRepo = {
     mode: 'supabase',
-    async insertOrderIfNew(order) {
+    async insertOrderIfNew(order, initialState = { status: 'new' }) {
       const existing = await repo.findOrder(order.channel, order.externalOrderId);
       if (existing) return { order: existing, isNew: false };
       const { createdAt, ...rest } = order;
-      const row: Row = { ...orderToRow({ ...rest, status: 'new' }), data: rest };
+      const row: Row = { ...orderToRow({ ...rest, ...initialState }), data: rest };
       if (createdAt) row.created_at = createdAt;
       const res = await db.from('fh_orders').insert(row).select('*').single();
       if (res.error) {
@@ -485,6 +514,8 @@ function supabaseRepo(): FoodHubRepo {
         const to = from + pageSize - 1;
         let q = db.from('fh_orders').select('*').order('created_at', { ascending: false }).order('id').range(from, to);
         if (filter.statuses?.length) q = q.in('status', filter.statuses);
+        if (filter.pendingCloverReceiptFor) q = q.eq('timeline->>cloverReceiptPendingFor', filter.pendingCloverReceiptFor);
+        if (filter.posOrderId) q = q.eq('pos_order_id', filter.posOrderId);
         if (filter.since) q = q.gte('created_at', filter.since);
         if (filter.until) q = q.lt('created_at', filter.until);
         if (filter.locationCodes?.length) q = q.in('location_code', filter.locationCodes);
@@ -496,8 +527,20 @@ function supabaseRepo(): FoodHubRepo {
       }
       return out;
     },
-    async addEvent(orderId, type, detail = {}) {
-      must(await db.from('fh_order_events').insert({ order_id: orderId, type, detail }));
+    async addEvent(orderId, type, detail = {}, receipt) {
+      const events = db.from('fh_order_events');
+      const row = { order_id: orderId, type, detail };
+      must(await (receipt
+        ? events.upsert({ ...row, id: receipt.id, ...(receipt.at && { created_at: receipt.at }) }, { onConflict: 'id', ignoreDuplicates: true })
+        : events.insert(row)));
+    },
+    async finishNativeReceipt(order) {
+      if (!order.timeline?.cloverReceiptPendingFor) return;
+      const timeline = { ...order.timeline };
+      delete timeline.cloverReceiptPendingFor;
+      // If the kitchen changed the timeline, leave the marker for the next pass. Never overwrite its update.
+      must(await db.from('fh_orders').update({ timeline, updated_at: nowIso() })
+        .eq('id', order.id).eq('timeline', JSON.stringify(order.timeline)));
     },
     async listEvents(orderId) {
       const data = must(await db.from('fh_order_events').select('*').eq('order_id', orderId).order('created_at'));
@@ -590,6 +633,15 @@ function supabaseRepo(): FoodHubRepo {
     async getKv<T>(key: string) {
       const data = must(await db.from('fh_kv').select('value').eq('key', key).maybeSingle());
       return data ? (data.value as T) : null;
+    },
+    async advanceCursor(key, before, next) {
+      if (before === null) { await repo.claimKv(key, next); return; }
+      must(await db.from('fh_kv').update({ value: next, updated_at: nowIso() }).eq('key', key).eq('value', before));
+    },
+    async replaceKv(key, before, next) {
+      const rows = must(await db.from('fh_kv').update({ value: next, updated_at: nowIso() })
+        .eq('key', key).eq('value', JSON.stringify(before)).select('key'));
+      return rows?.length === 1;
     },
     async setKv(key, value) {
       must(await db.from('fh_kv').upsert({ key, value, updated_at: nowIso() }, { onConflict: 'key' }));

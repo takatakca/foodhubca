@@ -322,6 +322,8 @@ La procédure de la PR #286 décrit la restauration des données, des rôles et 
 ## 2026-11-30 — Livraison native Coolify et preuves de publication
 Le guide de publication distingue la CI du commit, l’image GHCR épinglée et le conteneur construit par Coolify. La procédure GitHub Actions de déploiement d’octobre reste historique. Le propriétaire conserve la fusion, la publication et le rollback par la ressource native existante. [Guide de publication](RELEASE_GHCR_COOLIFY.md)
 Le contrôle public a confirmé `42ab0a4e477c99bf4ae53a3cfa1dc496f97ca439`. Le rollback d’image a été répété sur PostgreSQL jetable. La preuve de la ressource native, de la sauvegarde restaurable et des opérations marchandes reste suivie dans #46. [Checklist marchande](https://github.com/takatakca/foodhubca/issues/46)
+## 2026-11-30 — Demandes d’impression Clover dans les commandes en cours
+Le message après saisie d’une commande depuis un écran et le détail d’une commande payée par lien indiquent que la demande d’impression a été envoyée à Clover. Les champs historiques et la déduplication de l’envoi sont conservés. Le libellé de l’historique des commandes est déjà proposé dans le correctif archivé `2b5cc8a`. La preuve du ticket à la cuisine est suivie dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé : Codex @ cloud · 2026-11-30
 

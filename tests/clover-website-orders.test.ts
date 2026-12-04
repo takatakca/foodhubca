@@ -421,6 +421,49 @@ describe('poller: Clover → Food Hub kitchen screen', () => {
     expect(posts()).toEqual([]);
   });
 
+  it('imports explicit-label orders that follow one waiting for the order type catalog in the same range', async () => {
+    const now = Date.now();
+    const initial = now - 10 * min;
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    const waiting = webOrder('TYPE-WAITS', now - 6 * min);
+    const inline = webOrder('INLINE-LATER', now - 4 * min, { orderType: { id: 'OT-OLP', label: 'Online Order Pick Up' } });
+    const repo = getRepo();
+    await repo.setKv(cursorKey, initial);
+    cloverOrders = [waiting, inline];
+    mockOrderRead = (url) => url.pathname.endsWith('/order_types') ? Response.json({ message: 'Unavailable catalog' }, { status: 403 }) : undefined;
+
+    expect(await importCloverWebsiteOrders(MID, { now })).toMatchObject({ imported: 1, error: expect.stringContaining('order_types') });
+    expect(await repo.getKv(cursorKey)).toBe(initial);
+    expect(await getDirectOrder(websiteOrderDocId(waiting.id))).toBeNull();
+    expect(await getDirectOrder(websiteOrderDocId(inline.id))).toMatchObject({ status: 'in_kitchen' });
+
+    mockOrderRead = undefined;
+    expect(await importCloverWebsiteOrders(MID, { now: now + 30_000 })).toMatchObject({ imported: 1 });
+    expect(await repo.getKv(cursorKey)).toBe(now - 130_000);
+    expect((await listDirectOrders()).map((stored) => stored.sourceRef).sort()).toEqual([inline.id, waiting.id].sort());
+    expect(posts()).toEqual([]);
+  });
+
+  it('treats a blank inline order type label as missing: catalog label when readable, deferred when not', async () => {
+    const now = Date.now();
+    const initial = now - 10 * min;
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    const blank = webOrder('BLANK-TYPE-LABEL', now - 4 * min, { orderType: { id: 'OT-OLP', label: '  ' } });
+    const repo = getRepo();
+    await repo.setKv(cursorKey, initial);
+    cloverOrders = [blank];
+    mockOrderRead = (url) => url.pathname.endsWith('/order_types') ? Response.json({ message: 'Unavailable catalog' }, { status: 403 }) : undefined;
+
+    expect(await importCloverWebsiteOrders(MID, { now })).toMatchObject({ imported: 0, error: expect.stringContaining('order_types') });
+    expect(await repo.getKv(cursorKey)).toBe(initial);
+    expect(await getDirectOrder(websiteOrderDocId(blank.id))).toBeNull();
+
+    mockOrderRead = undefined;
+    expect(await importCloverWebsiteOrders(MID, { now: now + 30_000 })).toMatchObject({ imported: 1 });
+    expect(await getDirectOrder(websiteOrderDocId(blank.id))).toMatchObject({ status: 'in_kitchen' });
+    expect(posts()).toEqual([]);
+  });
+
   it('refreshes a known order while the incomplete scan retains its cursor', async () => {
     const now = Date.now();
     const cursorKey = `clover_website_orders_since:${MID}`;

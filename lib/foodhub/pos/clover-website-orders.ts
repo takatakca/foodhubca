@@ -93,9 +93,14 @@ function pinnedTypes(): string[] {
   return String(process.env.FOODHUB_CLOVER_WEBSITE_ORDER_TYPES || '').split(/[,;\n]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
 }
 
+/** A label Clover sent with the reference; blank counts as missing, as in platform detection. */
+function inlineLabel(ref: { label?: unknown } | undefined): string | undefined {
+  return typeof ref?.label === 'string' && ref.label.trim() ? ref.label.trim() : undefined;
+}
+
 function orderTypeOf(co: any, orderTypes: Map<string, string>): { id: string; label: string } {
   const id = String(co?.orderType?.id ?? '');
-  return { id, label: String(co?.orderType?.label ?? orderTypes.get(id) ?? '') };
+  return { id, label: inlineLabel(co?.orderType) ?? orderTypes.get(id) ?? '' };
 }
 
 /** True when the order type is one of the merchant's online-ordering types (never a platform's). False while switched off. */
@@ -246,8 +251,8 @@ export async function labelMaps(mid: string, token: string, get = cloverGet) {
 /** An unreadable catalog matters only when an order still needs its labels to rule out a marketplace. */
 function unreadableClassificationCatalog(co: any, kind: CloverOrderKind, maps: Awaited<ReturnType<typeof labelMaps>>): 'order_types' | 'tenders' | null {
   if (kind === 'foodhub' || kind === 'platform') return null;
-  if (!maps.orderTypesReadable && co.orderType?.id && co.orderType.label == null) return 'order_types';
-  if (!maps.tendersReadable && (co.payments?.elements ?? []).some((payment: any) => payment?.tender?.id && payment.tender.label == null)) return 'tenders';
+  if (!maps.orderTypesReadable && co.orderType?.id && !inlineLabel(co.orderType)) return 'order_types';
+  if (!maps.tendersReadable && (co.payments?.elements ?? []).some((payment: any) => payment?.tender?.id && !inlineLabel(payment.tender))) return 'tenders';
   return null;
 }
 
@@ -490,15 +495,22 @@ async function scanWebsiteOrders(mid: string, token: string, now: number, out: C
         const midTime = from + Math.floor((end - from) / 2);
         remaining = [[from, midTime], [midTime, end], ...rest];
       } else {
+        // An order that needs an unreadable catalog keeps the range for the next run, after the rest of it is imported:
+        // one undecided order must not keep the others from the kitchen. A repeated import updates the same document.
+        let unavailable: string | null = null;
         for (const co of rows) {
           const kind = classifyCloverOrder(co, { ...maps, known });
-          const unavailable = unreadableClassificationCatalog(co, kind, maps);
-          if (unavailable) throw new Error(`Clover ${unavailable} could not be read. Import cursor retained.`);
+          const missing = unreadableClassificationCatalog(co, kind, maps);
+          if (missing) {
+            unavailable ??= missing;
+            continue;
+          }
           if (kind !== 'website') continue;
           const res = await upsertCloverOnlineOrder(mid, co, { now });
           if (res.created) out.imported++;
           else if (res.changed) out.updated++;
         }
+        if (unavailable) throw new Error(`Clover ${unavailable} could not be read. Import cursor retained.`);
       }
       const checkpoint = { ...scan, remaining };
       if (!(await repo.replaceKvIf(scanKey, scan, checkpoint))) {

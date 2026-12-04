@@ -324,6 +324,9 @@ Le guide de publication distingue la CI du commit, l’image GHCR épinglée et 
 Le contrôle public a confirmé `42ab0a4e477c99bf4ae53a3cfa1dc496f97ca439`. Le rollback d’image a été répété sur PostgreSQL jetable. La preuve de la ressource native, de la sauvegarde restaurable et des opérations marchandes reste suivie dans #46. [Checklist marchande](https://github.com/takatakca/foodhubca/issues/46)
 ## 2026-11-30 — Demandes d’impression Clover dans les commandes en cours
 Le message après saisie d’une commande depuis un écran et le détail d’une commande payée par lien indiquent que la demande d’impression a été envoyée à Clover. Les champs historiques et la déduplication de l’envoi sont conservés. Le libellé de l’historique des commandes est déjà proposé dans le correctif archivé `2b5cc8a`. La preuve du ticket à la cuisine est suivie dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+## 2026-11-30 — Sélection des reprises automatiques Clover
+Le balayage sélectionne au plus 500 reprises dues, de la plus ancienne échéance à la plus récente. Les commandes déjà reçues par Clover, sans échéance valide ou dont l’échéance est future ne prennent pas de place dans ce lot. La reprise relit la commande avant de travailler et conserve les contrôles de confirmation, de liaison et de date limite. Une reprise expirée conserve le signal de revue existant.
+Le test reproduit le problème sur le SHA de production `42ab0a4e` avec des fournisseurs fictifs. La configuration marchande, les données de production et le schéma restent inchangés. Si le travail archivé de #265 est repris, inclure sa propre échéance DoorDash protégée dans la sélection sans exposer cette échéance aux anciennes versions.
 
 — signé : Codex @ cloud · 2026-11-30
 

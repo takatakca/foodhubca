@@ -167,6 +167,48 @@ describe('automatic Clover retries (30 s, then 2 min) before waking a manager', 
     expect((await runCloverRetries({ now: Date.now() + 200_000 })).due).toBe(0);
   });
 
+  it('finds due Clover retries behind 500 newer orders and retires an expired retry without a provider call', async () => {
+    const repo = getRepo();
+    cloverMode = 'down';
+    const active = (await processIncomingOrder(await uberOrder('uber-retry-active-older'))).order;
+    await repo.updateOrder(active.id, { posOrderId: '' }); // Legacy rows may store an empty receipt ID.
+    const now = Date.now() + 31_000;
+    const time = (ms: number) => new Date(ms).toISOString();
+    const expired = (await repo.insertOrderIfNew({
+      ...await uberOrder('uber-retry-expired-older'), createdAt: time(now - 31 * 60_000),
+    })).order;
+    const due = { attempts: 0, nextAt: time(now - 1000) };
+    await repo.patchOrder(expired.id, { posRetry: due });
+
+    const decoys: Array<{ id: string; timeline: unknown }> = [];
+    for (let i = 0; i < 500; i++) {
+      const { order } = await repo.insertOrderIfNew({
+        ...await uberOrder(`uber-retry-decoy-${i}`), createdAt: time(now - 1000),
+      });
+      const patch = i % 4 === 0 ? { posOrderId: 'already-in-clover', timeline: { posRetry: due } }
+        : i % 4 === 1 ? { timeline: { posRetry: { ...due, nextAt: time(now + 60_000) } } }
+        : i % 4 === 2 ? { timeline: { posRetry: { ...due, nextAt: '2000-02-30T00:00:00.000Z' } } }
+        : {};
+      // Keep the newer open/accepted population at the full database limit.
+      await repo.updateOrder(order.id, { ...patch, status: i % 2 ? 'accepted' : 'new' });
+      decoys.push({ id: order.id, timeline: patch.timeline });
+    }
+    const mark = calls.length;
+    cloverMode = 'ok';
+    expect(await runCloverRetries({ now })).toMatchObject({ due: 1, recovered: 1, failed: 0, gaveUp: 1 });
+    expect(await repo.getOrder(active.id)).toMatchObject({ status: 'accepted', posOrderId: 'CLV1' });
+    expect((await repo.getOrder(expired.id))?.timeline?.posRetry).toMatchObject({ nextAt: null, gaveUpAt: time(now) });
+    expect((await repo.listEvents(expired.id)).filter((e) => e.type === 'pos_retry_gave_up')).toHaveLength(1);
+    expect(await runCloverRetries({ now: now + 1000 })).toEqual({ due: 0, recovered: 0, failed: 0, gaveUp: 0 });
+    for (const decoy of decoys) expect((await repo.getOrder(decoy.id))?.timeline).toEqual(decoy.timeline);
+    const after = calls.slice(mark);
+    expect(after.filter((c) => c.method === 'POST' && /\/atomic_order\/orders$/.test(c.path))).toHaveLength(1);
+    expect(after.filter((c) => c.method === 'POST' && /\/print_event$/.test(c.path))).toHaveLength(1);
+    expect(after.filter((c) => c.method === 'POST' && /\/accept_pos_order$/.test(c.path)).map((c) => c.path)).toEqual([
+      '/v1/eats/orders/uber-retry-active-older/accept_pos_order',
+    ]);
+  });
+
   it('the lost answer: Clover created it but the answer timed out → the retry links that order, no second ticket', async () => {
     cloverMode = 'timeout-created';
     const out = await processIncomingOrder(await uberOrder('uber-retry-2'));

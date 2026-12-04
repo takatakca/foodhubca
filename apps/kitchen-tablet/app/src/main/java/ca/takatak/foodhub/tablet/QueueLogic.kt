@@ -15,6 +15,7 @@ data class QueueItem(
     val ticket: String,
     /** Not printed by this tablet but already by another one of this kitchen (the previous install, after a reinstall). */
     val printedElsewhere: Boolean? = null,
+    val at: String? = null,
 )
 
 /** What the watch loop does with one ticket of the queue (QueueLogic.plan). */
@@ -40,6 +41,8 @@ data class Planned(val item: QueueItem, val step: Step)
 object QueueLogic {
     /** Seconds the next poll looks back before the last server time: claims make the overlap harmless. */
     const val OVERLAP_SECONDS = 120L
+    /** Maximum age for a ticket waiting for paper, including a cancellation whose acknowledgement was lost. */
+    const val PAPER_MAX_MS = 2 * 3600_000L
 
     /** "direct:42:cancel" → "direct:42:order": the order ticket a cancel ticket belongs to. */
     fun orderTicketId(id: String): String = id.substringBeforeLast(':') + ":order"
@@ -49,13 +52,15 @@ object QueueLogic {
      * [pendingIds]), oldest first (the server sorts them). [print] = a printer is chosen and auto-print is on.
      * [firstRun] = no poll was fully handled since this install (or since its data was wiped).
      */
-    fun plan(items: List<QueueItem>, seen: Set<String>, pendingIds: Set<String>, print: Boolean, firstRun: Boolean): List<Planned> =
+    fun plan(items: List<QueueItem>, seen: Set<String>, pendingIds: Set<String>, print: Boolean, firstRun: Boolean,
+        restoredCancels: Set<String> = emptySet()): List<Planned> =
         items.filter { it.id !in seen && it.id !in pendingIds }.map { item ->
             val step = when {
                 firstRun && item.printed != true && item.printedElsewhere == true -> Step.SILENT
+                item.kind == "cancel" && item.id in restoredCancels -> Step.CLAIM
                 !print -> Step.RING
                 item.kind == "cancel" && orderTicketId(item.id) in pendingIds -> Step.CANCEL_UNPRINTED
-                item.printed == true -> Step.RECOVER
+                item.kind == "order" && item.printed == true -> Step.RECOVER
                 else -> Step.CLAIM
             }
             Planned(item, step)
@@ -73,6 +78,14 @@ object QueueLogic {
 
     /** Auto-print only with a printer chosen; otherwise the tablet rings and the kitchen reads the screen. */
     fun shouldPrint(autoPrint: Boolean, printer: PrinterType): Boolean = autoPrint && printer != PrinterType.NONE
+
+    /** An order can leave this kitchen during a claim and return later. Refresh at the normal poll interval. */
+    fun shouldRetryClaimError(item: QueueItem, status: Int): Boolean =
+        status != 400 && (status != 404 || item.kind == "order")
+
+    /** A newer queue snapshot may offer the confirmed ticket for recovery or release a scheduled order to cook. */
+    fun shouldRefreshOrderClaim(item: QueueItem, reason: String?): Boolean =
+        item.kind == "order" && (reason == "already_printed" || reason == "conflict" || reason == "not_for_kitchen")
 
     /**
      * The next since cursor: the last server time minus the overlap, only once every ticket of that answer was handled

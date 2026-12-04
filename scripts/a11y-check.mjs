@@ -183,6 +183,39 @@ try {
     if (reduceMotion) await ctx.addInitScript(() => { try { localStorage.setItem('takatak.display.v1', JSON.stringify({ reduceMotion: true })); } catch { /* private mode */ } });
     return ctx;
   }
+  if (picked([{ name: 'Connection loss guidance' }]).length) {
+    for (const lang of ['fr', 'en']) {
+      const ctx = await newContext('owner', { locale: `${lang}-CA`, serviceWorkers: 'block' });
+      let resumePulse;
+      try {
+        await ctx.addCookies([{ name: 'fh_lang', value: lang, url: APP }]);
+        const page = await ctx.newPage();
+        await page.clock.install();
+        const firstPulse = page.waitForResponse((r) => r.url().includes('/api/foodhub/pulse') && r.ok());
+        await page.goto(APP);
+        await firstPulse;
+        const held = new Promise((resolve) => { resumePulse = resolve; });
+        await page.route('**/api/foodhub/pulse*', async (route) => { await held; await route.continue(); }, { times: 1 });
+        const stale = page.getByText(lang === 'fr' ? /Les données de Food Hub ne se mettent plus à jour/ : /Food Hub data has stopped refreshing/);
+        const offline = page.getByText(lang === 'fr' ? /Connexion à Food Hub interrompue/ : /Connection to Food Hub lost/);
+        const guidance = lang === 'fr' ? 'Vérifiez les commandes sur la tablette du partenaire ou dans Clover' : 'Check for orders on the partner tablet or in Clover';
+        await page.clock.fastForward(60_000);
+        await stale.filter({ hasText: guidance }).waitFor({ timeout: 5000 });
+        const recovered = page.waitForResponse((r) => r.url().includes('/api/foodhub/pulse') && r.ok());
+        resumePulse();
+        await recovered;
+        await stale.waitFor({ state: 'hidden' });
+        await ctx.setOffline(true);
+        await offline.filter({ hasText: guidance }).waitFor({ timeout: 5000 });
+        await ctx.setOffline(false);
+        await offline.waitFor({ state: 'hidden' });
+        console.log(`  PASS  Connection loss guidance · ${lang.toUpperCase()} (stale reads, offline and recovery)`);
+      } finally {
+        resumePulse?.();
+        await ctx.close();
+      }
+    }
+  }
   /** One context per kind of visitor, made on first use. */
   function contexts(opts, extra) {
     const made = {};

@@ -305,6 +305,38 @@ try {
       }
     }
   }
+  async function checkFullscreenScreenDialog() {
+    const wall = { name: 'Tablet wall fullscreen dialog', path: '/stores/screens', who: 'owner' };
+    if (!picked([wall]).length) return;
+    const ctx = await newContext('owner', { viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    try {
+      const viewUrl = 'https://wall-fixture.example.invalid/screen';
+      await ctx.route(viewUrl, (route) => route.fulfill({ contentType: 'text/html', body: '<title>Test relay</title>' }));
+      const screen = await call('POST', '/api/foodhub/screens', { body: {
+        name: 'Écran de démonstration', platform: 'doordash', locationCode: brand.locationCode, viewUrl,
+      } });
+      if (!screen.json?.screen?.id) throw new Error(`Test screen not created (HTTP ${screen.status})`);
+
+      const page = await open(ctx, wall);
+      await page.getByRole('button', { name: 'Plein écran', exact: true }).click();
+      await page.waitForFunction(() => document.fullscreenElement !== null);
+      const tile = page.getByRole('region', { name: 'DoorDash — Écran de démonstration' });
+      const edit = tile.getByRole('button', { name: 'Modifier', exact: true });
+      await edit.click();
+      const dialog = page.getByRole('dialog');
+      await dialog.waitFor();
+      if (!await dialog.evaluate(panel => document.fullscreenElement?.contains(panel))) {
+        throw new Error('The screen dialog is outside the active fullscreen wall');
+      }
+      await dialog.getByRole('button', { name: 'Fermer / Close', exact: true }).click({ timeout: 5000 });
+      await dialog.waitFor({ state: 'detached' });
+      if (!await edit.evaluate(button => button === document.activeElement)) throw new Error('Focus did not return to the screen action');
+      console.log('  PASS  Tablet wall: dialog reachable by pointer in fullscreen; focus restored on close');
+    } finally {
+      await ctx.close();
+    }
+  }
+
   // ---------------- reduced motion ----------------
   // Less motion can be asked for two ways: the system setting (prefers-reduced-motion: reduce) and the console's own
   // "Moins d'animations" switch (html[data-motion="reduce"], system motion left normal). Each one is checked at phone and
@@ -461,6 +493,7 @@ try {
   await scanAll(picked(PAGES));
   await motionPass(picked(PAGES), false);
   await checkPricingKeyboard();
+  await checkFullscreenScreenDialog();
 
   // ---------------- a new platform order: the alert pops up over the console ----------------
   // A made-up DoorDash store of the test brand (never a real store id), then one order on it. Clover is the local

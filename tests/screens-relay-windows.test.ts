@@ -4,11 +4,15 @@
 // When PowerShell is on PATH (Windows): the scripts parse with 0 errors, Install-Screens.ps1 -DryRun plans unique
 // ports and profile folders from the example list, skips the Android screen, writes nothing, and refuses a list that
 // carries a secret, like deploy/screens/generate.mjs does.
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+// @ts-expect-error plain ESM relay module without types
+import { PLATFORMS } from '../deploy/screens/generate-lib.mjs';
 
 const KIT = path.join(__dirname, '../deploy/screens/windows');
 const SCRIPTS = ['Screens-Common.ps1', 'Install-Screens.ps1', 'Start-Screens.ps1', 'Stop-Screens.ps1', 'Status-Screens.ps1'];
@@ -23,6 +27,7 @@ function findPowerShell(): string | null {
 }
 const ps = findPowerShell();
 const itPs = ps ? it : it.skip;
+const watchdogShell = ps ?? (spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0 ? 'pwsh' : null);
 
 function runScript(script: string, args: string[]) {
   const r = spawnSync(ps!, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(KIT, script), ...args], { encoding: 'utf8', timeout: 120_000 });
@@ -51,11 +56,9 @@ describe('windows kit: files and rules (always)', () => {
 
   it('refuses the same secret-looking keys as the generator and shares its platform table', () => {
     const common = read('Screens-Common.ps1');
-    const lib = readFileSync(path.join(__dirname, '../deploy/screens/generate-lib.mjs'), 'utf8');
     for (const key of ['pass(word|wd)?', 'pwd', 'secret', 'token', 'api[_-]?key', 'credential', 'otp', '2fa', 'sms[_-]?code', 'cookie', 'session']) expect(common).toContain(key);
-    for (const url of ['https://merchants.ubereats.com/manager/orders', 'https://order.doordash.com/', 'https://restaurants.skipthedishes.com/']) {
-      expect(lib).toContain(url);
-      expect(common).toContain(url);
+    for (const key of ['uber', 'doordash', 'skip']) {
+      expect(common).toContain(`startUrl = '${PLATFORMS[key].startUrl}'`);
     }
     expect(common).toMatch(/\$script:DefaultPortBase = 9222/);
     expect(common).toMatch(/LogRotateBytes = 5MB/);
@@ -237,6 +240,73 @@ describe('windows kit: PowerShell parse and dry runs (when powershell is on PATH
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  itPs('opens the current provider portal on installation and restart while preserving custom destinations and saved profiles', () => {
+    const folder = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'foodhub-portal-'));
+    const target = path.join(folder, 'installed');
+    const manifest = path.join(folder, 'screens.json');
+    const uber = 'https://merchants.ubereats.com/orders';
+    const doorDash = 'https://merchant-portal.doordash.com/';
+    const skip = 'https://restaurants.skipthedishes.com/';
+    const oldUber = 'https://merchants.ubereats.com/manager/orders';
+    const oldDoorDash = 'https://order.doordash.com';
+    const cases = [
+      { platform: 'uber', url: undefined, expected: uber },
+      { platform: 'doordash', url: undefined, expected: doorDash },
+      { platform: 'skip', url: undefined, expected: skip },
+      { platform: 'uber', url: oldUber, expected: uber },
+      { platform: 'uber', url: 'HTTPS://MERCHANTS.UBEREATS.COM/manager/orders/', expected: uber },
+      { platform: 'doordash', url: oldDoorDash + '/', expected: doorDash },
+      { platform: 'doordash', url: 'HTTPS://ORDER.DOORDASH.COM', expected: doorDash },
+      { platform: 'skip', url: oldDoorDash, expected: oldDoorDash },
+      ...['/restaurant', ':443/', '/?store=fixture', '/#orders'].map(suffix => ({
+        platform: 'doordash', url: oldDoorDash + suffix, expected: oldDoorDash + suffix,
+      })),
+      { platform: 'uber', url: oldUber.replace('/manager/', '/Manager/'), expected: oldUber.replace('/manager/', '/Manager/') },
+    ];
+    const screens = cases.map(({ platform, url }, i) => ({ id: `fixture${i}`, platform, name: `Screen ${i}`, startUrl: url }));
+    try {
+      writeFileSync(manifest, JSON.stringify({ screens }));
+      const install = runScript('Install-Screens.ps1', ['-NoTask', '-SkipNpm', '-ScreensFile', manifest, '-Root', target]);
+      expect(install.status, install.out).toBe(0);
+      const before = screens.map((screen, i) => {
+        const filename = path.join(target, screen.id, 'screen.json');
+        const config = JSON.parse(readFileSync(filename, 'utf8'));
+        expect(config.startUrl).toBe(cases[i].expected);
+        // Recreate an existing install whose stored URL still names the old portal.
+        if (screen.startUrl) config.startUrl = screen.startUrl;
+        const bytes = JSON.stringify(config);
+        writeFileSync(filename, bytes);
+        return { filename, bytes };
+      });
+      const profile = path.join(target, screens[3].id, 'profile', 'session-fixture.txt');
+      writeFileSync(profile, 'retained');
+      const start = runScript('Start-Screens.ps1', ['-DryRun', '-Root', target]);
+      expect(start.status, start.out).toBe(0);
+      const lines = start.out.split(/\r?\n/).filter(line => line.startsWith('WOULD START browser'));
+      expect(lines).toHaveLength(cases.length);
+      screens.forEach((screen, i) => {
+        const line = lines.find(value => value.includes(` ${screen.id}:`));
+        expect(line?.trimEnd().endsWith(` ${cases[i].expected}`), screen.id).toBe(true);
+        expect(readFileSync(before[i].filename, 'utf8')).toBe(before[i].bytes);
+      });
+      // Model the browser for one existing profile as still running. Updating the watchdog must leave its tab alone.
+      const command = [
+        'function Get-CimInstance {',
+        '[pscustomobject]@{ ProcessId = 4321; Name = "chrome.exe"; CommandLine = (\'chrome.exe "--user-data-dir=\' + $env:FOODHUB_TEST_PROFILE + \'"\') }',
+        '}',
+        "& (Join-Path $env:FOODHUB_TEST_KIT 'Start-Screens.ps1') -Root $env:FOODHUB_TEST_ROOT -DryRun",
+      ].join('\n');
+      const running = spawnSync(ps!, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], {
+        encoding: 'utf8', timeout: 30_000,
+        env: { ...process.env, FOODHUB_TEST_KIT: KIT, FOODHUB_TEST_ROOT: target, FOODHUB_TEST_PROFILE: path.dirname(profile) },
+      });
+      expect(running.status, running.stdout + running.stderr).toBe(0);
+      expect(running.stdout).not.toMatch(/WOULD START browser\s+fixture3:/);
+      expect(running.stdout).toMatch(/WOULD START browser\s+fixture5:.*https:\/\/merchant-portal\.doordash\.com\//);
+      expect(readFileSync(profile, 'utf8')).toBe('retained');
+    } finally { rmSync(folder, { recursive: true, force: true }); }
+  });
+
   itPs('a real install into a scratch root (-NoTask -SkipNpm) writes configs without any secret; Start/Stop/Status dry-run from them', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'foodhub-screens-'));
     const target = path.join(root, 'r');
@@ -257,7 +327,7 @@ describe('windows kit: PowerShell parse and dry runs (when powershell is on PATH
       const start = runScript('Start-Screens.ps1', ['-DryRun', '-Root', target]);
       expect(start.status, start.out).toBe(0);
       expect(start.out).toMatch(/WOULD START browser\s+SCREEN_ID_UBER_1:.*--user-data-dir=.*--remote-debugging-port=9222 /);
-      expect(start.out).toMatch(/WOULD START agent\s+SCREEN_ID_UBER_1:.*agent\.mjs --screen SCREEN_ID_UBER_1\s+\(env: CDP_URL, FOODHUB_SCREENS_AGENT_TOKEN, FOODHUB_URL, NODE_NO_WARNINGS, SCREEN_ID, SCREEN_START_URL\)/);
+      expect(start.out).toMatch(/WOULD START agent\s+SCREEN_ID_UBER_1:.*agent\.mjs --screen SCREEN_ID_UBER_1\s+\(env: CDP_URL, FOODHUB_SCREENS_AGENT_TOKEN, FOODHUB_URL, NODE_NO_WARNINGS, SCREEN_ID, SCREEN_PLATFORM, SCREEN_START_URL\)/);
       expect(start.out).not.toContain('unit-test-token-value'); // names only, never the value
       expect(start.out).toContain('Dry run: nothing was started.');
 
@@ -277,3 +347,137 @@ describe('windows kit: PowerShell parse and dry runs (when powershell is on PATH
   });
 });
 
+
+it.skipIf(!watchdogShell)('cold-starts only the assigned provider in the existing profile and leaves running browsers alone', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'foodhub-cold-start-'));
+  const custom = 'https://store.example.test/orders';
+  const token = 'fixture-relay-token';
+  const id = 'test-hub-slot';
+  const original = { ok: true, commands: [], unknown: [] };
+  const calls: Array<{ path?: string; auth?: string; body: string }> = [];
+  let reply: Record<string, unknown> = original;
+  let status = 200;
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    calls.push({ path: req.url, auth: req.headers.authorization, body });
+    res.writeHead(status, { 'content-type': 'application/json', ...(status === 302 ? { location: '/redirect-target' } : {}) });
+    res.end(JSON.stringify(reply));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = (server.address() as { port: number }).port;
+    const base = `http://127.0.0.1:${port}`;
+    const configPath = path.join(root, 'local-slot', 'screen.json');
+    const profile = path.join(root, 'local-slot', 'profile');
+    mkdirSync(profile, { recursive: true });
+    const marker = path.join(profile, 'test-marker');
+    writeFileSync(marker, 'existing profile');
+    const envFile = path.join(root, '.env');
+    const captured = path.join(root, 'browser.json');
+    const attached = path.join(root, 'agent.json');
+    const config = {
+      id: 'local-slot', name: 'Fixture', platform: 'doordash', envVar: 'SCREEN_ID_LOCAL_SLOT',
+      port: 0, profileDir: profile, startUrl: custom, window: { x: 0, y: 0, width: 700, height: 500 },
+      logPath: path.join(root, 'logs', 'local-slot.log'),
+    };
+    // Reserve an ephemeral port for choosing the slot, then release it before starting the fixture.
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+    config.port = (probe.address() as { port: number }).port;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    writeFileSync(configPath, JSON.stringify(config));
+    writeFileSync(path.join(root, 'kit.json'), JSON.stringify({ ids: [config.id], envFile, agentDir: path.resolve(KIT, '../agent') }));
+    writeFileSync(path.join(root, 'Start-Screens.ps1'), read('Start-Screens.ps1'));
+    // Exercise the normal watchdog entry point, with no merchant browser or agent process started on this machine.
+    writeFileSync(path.join(root, 'Screens-Common.ps1'), read('Screens-Common.ps1') + `
+function Get-RunningWatchdog { param($Root) return 0 }
+function Find-Browser { return 'fixture-browser' }
+function Find-NodeExe { return 'fixture-agent' }
+function Get-RelayProcesses {
+  $profile = $env:FOODHUB_TEST_PROFILE
+  $port = [int]$env:FOODHUB_TEST_PORT
+  switch ($env:FOODHUB_TEST_RUNNING) {
+    'no' { return }
+    'other-profile' { $profile += '-old' }
+    'other-port' { $port++ }
+    'other-profile-and-port' { $profile += '-old'; $port++ }
+  }
+  $line = 'chrome.exe --user-data-dir="' + $profile + '" --remote-debugging-port=' + $port + ' --homepage="https://example.test/?fixture=' + $env:FOODHUB_TEST_PROFILE + '"'
+  return [pscustomobject]@{Name='chrome.exe'; ProcessId=10; CommandLine=$line}
+}
+function Start-ChildProcess {
+  param($FilePath, $ArgumentList, $Environment, $WorkingDirectory, [switch]$CaptureOutput)
+  if ($FilePath -eq 'fixture-browser') { Write-JsonFile $env:FOODHUB_TEST_CAPTURE $ArgumentList }
+  if ($FilePath -eq 'fixture-agent') { Write-JsonFile $env:FOODHUB_TEST_ATTACH $Environment.CDP_URL }
+  return [pscustomobject]@{Id=15; StandardOutput=[IO.StringReader]::new(''); StandardError=[IO.StringReader]::new('')}
+}
+`);
+    async function launch({ hub = base, configured = true, running = 'no', dry = false } = {}) {
+      writeFileSync(envFile, `FOODHUB_URL=${hub}\nFOODHUB_SCREENS_AGENT_TOKEN=${configured ? token : ''}\nSCREEN_ID_LOCAL_SLOT=${id}\n`);
+      rmSync(captured, { force: true });
+      rmSync(attached, { force: true });
+      const result = await promisify(execFile)(watchdogShell!, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+        path.join(root, 'Start-Screens.ps1'), '-Once', '-Root', root, ...(dry ? ['-DryRun'] : [])], {
+        env: { ...process.env, FOODHUB_TEST_CAPTURE: captured, FOODHUB_TEST_ATTACH: attached,
+          FOODHUB_TEST_PROFILE: profile, FOODHUB_TEST_PORT: String(config.port), FOODHUB_TEST_RUNNING: running },
+        timeout: 20_000,
+      });
+      expect(result.stdout + result.stderr).not.toContain(token);
+      if (!existsSync(captured)) return null;
+      const args = JSON.parse(readFileSync(captured, 'utf8')) as string[];
+      expect(args).toContain('--user-data-dir=' + profile);
+      expect(args).toContain('--remote-debugging-port=' + config.port);
+      expect(args.join(' ')).not.toContain(token);
+      return args.at(-1);
+    }
+
+    reply = { ...original, assignment: { id, platform: 'ubereats', origin: 'https://merchants-beta.ubereats.com' } };
+    expect(await launch()).toBe('https://merchants.ubereats.com/orders');
+    expect(calls).toEqual([{ path: '/api/foodhub/screens/heartbeat', auth: 'Bearer ' + token, body: expect.any(String) }]);
+    expect(JSON.parse(calls[0].body)).toEqual({ assignmentFor: id, screens: [] });
+    reply = { ...original, assignment: { id, platform: 'doordash', origin: 'https://merchant-portal.doordash.com' } };
+    expect(await launch()).toBe(custom);
+    reply = original;
+    expect(await launch()).toBe(custom); // Older hub, before assignment discovery.
+    for (const assignment of [
+      null, { id, platform: 'other', origin: null }, { id: 'elsewhere', platform: 'ubereats', origin: null },
+      { id, platform: 'ubereats', origin: 'https://merchant-portal.doordash.com' },
+      { id, platform: 'ubereats', origin: 'https://merchants.ubereats.com/private' },
+    ]) {
+      reply = { ...original, assignment };
+      expect(await launch()).toBe('about:blank');
+    }
+    reply = { ok: true }; // A malformed response must not be mistaken for the old contract.
+    expect(await launch()).toBe('about:blank');
+    status = 302;
+    expect(await launch()).toBe('about:blank');
+    expect(calls.some((call) => call.path === '/redirect-target')).toBe(false);
+    expect(await launch({ hub: `http://127.0.0.1:${config.port}` })).toBe('about:blank');
+    status = 200;
+    reply = original;
+    // A similarly named profile on another port can coexist, even when a URL argument mentions our profile.
+    expect(await launch({ running: 'other-profile-and-port' })).toBe(custom);
+    const requests = calls.length;
+    expect(await launch({ running: 'yes' })).toBeNull();
+    expect(JSON.parse(readFileSync(attached, 'utf8'))).toBe(`http://127.0.0.1:${config.port}`);
+    for (const running of ['other-port', 'other-profile']) {
+      expect(await launch({ running })).toBeNull();
+      expect(existsSync(attached)).toBe(false);
+    }
+    expect(await launch({ dry: true })).toBeNull();
+    expect(await launch({ configured: false })).toBe(custom);
+    expect(await launch({ hub: 'http://foodhub.example.test' })).toBe('about:blank');
+    writeFileSync(configPath, JSON.stringify({ ...config, port }));
+    expect(await launch()).toBeNull(); // The port belongs to our fixture HTTP server, not the assigned browser.
+    expect(existsSync(attached)).toBe(false);
+    expect(JSON.parse(readFileSync(configPath, 'utf8'))).toEqual({ ...config, port });
+    writeFileSync(configPath, JSON.stringify(config));
+    expect(calls).toHaveLength(requests);
+    expect(JSON.parse(readFileSync(configPath, 'utf8'))).toEqual(config);
+    expect(readFileSync(marker, 'utf8')).toBe('existing profile');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 100_000);

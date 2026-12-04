@@ -1,20 +1,22 @@
 // Food Hub screen relay agent: watches ONE platform screen (a Chromium signed in to Uber Eats Orders, DoorDash Order
 // Manager…) through Chrome's debugging port, and every 20 s tells Food Hub whether it is up and still signed in.
-//   - Reads only the page address and title. Never clicks, never reads orders, never types anything.
+//   - Reads the page address and title, and Chromium's focus signal during sign-in. Never reads orders or types anything.
 //   - Reloads its tracked page when it goes blank or crashes, or when Food Hub asks ("Reload").
 //   - Never signs in: when the platform shows its sign-in page, it reports "login" and the owner signs in in the screen.
 // Settings (environment): see docs/PLATFORM_SCREENS.md.
 import { chromium } from 'playwright-core';
-import { allowedUrl, commandsFor, matchScreenPage } from './commands.mjs';
+import { allowedUrl, assignedOpenAllowed, assignmentTarget, commandsFor, matchScreenPage } from './commands.mjs';
+
+import { currentPortalEntry, isWebOrderView } from './portals.mjs';
 
 const env = (k, d = '') => (process.env[k] ?? d).trim();
 const FOODHUB_URL = env('FOODHUB_URL').replace(/\/+$/, '');
 const TOKEN = env('FOODHUB_SCREENS_AGENT_TOKEN');
 const SCREEN_ID = env('SCREEN_ID');
-const START_URL = env('SCREEN_START_URL');
+const START_URL = currentPortalEntry(null, env('SCREEN_START_URL'));
 const CDP_URL = env('CDP_URL', 'http://127.0.0.1:9222');
 const EVERY_MS = Math.max(10, Number(env('HEARTBEAT_SECONDS', '20')) || 20) * 1000;
-const VERSION = 'agent-1.0.1';
+const VERSION = 'agent-1.3.0';
 
 if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN or SCREEN_ID.');
@@ -23,9 +25,14 @@ if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
 
 let browser = null;
 let targetUrl = START_URL;
+let recoveryUrl = START_URL;
+let assignmentKey = null;
+let assignmentChecked = false;
 let trackedPage = null;
+const otherTabs = new WeakSet();
 let autoReloads = 0;
 let badChecks = 0;
+let ambiguousSignIn = false;
 
 async function connection() {
   if (!browser || !browser.isConnected()) browser = await chromium.connectOverCDP(CDP_URL, { timeout: 10_000 });
@@ -35,26 +42,79 @@ async function connection() {
 const isBlank = (url) => !url || url === 'about:blank';
 const isCrash = (url) => url.startsWith('chrome-error://');
 
+async function hasNativeFocus(tab) {
+  let session;
+  try {
+    session = await tab.context().newCDPSession(tab);
+    // Playwright emulates focus on every attached tab. Restore Chromium's own signal without activating any window.
+    await session.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+    const { result } = await session.send('Runtime.evaluate', {
+      expression: 'document.visibilityState === "visible" && document.hasFocus()', returnByValue: true, timeout: 1500,
+    });
+    return typeof result.value === 'boolean' ? result.value : null;
+  } catch { return null; }
+  finally { await session?.detach().catch(() => {}); }
+}
+
+async function selectPages(pages) {
+  const matches = pages.flatMap((tab) => {
+    const url = tab.url();
+    const match = matchScreenPage(targetUrl, url);
+    return match ? [{ ...match, tab, url }] : [];
+  });
+  const candidates = await Promise.all(matches.map(async (match) => ({ ...match, opener: await match.tab.opener() })));
+  // Keep the window assigned to this screen across redirects. A separate account can be on exactly the same URL.
+  const existing = pages.includes(trackedPage);
+  const roots = existing ? candidates.filter(candidate => candidate.tab === trackedPage)
+    : candidates.filter(candidate => !candidate.opener && !otherTabs.has(candidate.tab));
+  // A restarted process has no previous tab identity. Even two official windows can be different accounts.
+  if (roots.length > 1) return { ambiguousRoots: true };
+  const root = roots[0];
+  if (!root) return null;
+  const children = candidates.filter(candidate => candidate.opener === root.tab);
+  // If the merchant window closes, an already-unrelated tab must not become the new command target.
+  for (const tab of pages) {
+    if (tab !== root.tab) otherTabs.add(tab);
+  }
+  const signIns = children.filter(child => child.state === 'login');
+  if (!signIns.length) return { root, observed: root };
+  // A background or minimized login window alone does not justify a login alert. Commands still target the root.
+  const related = [root, ...signIns];
+  const focus = await Promise.all(related.map(candidate => hasNativeFocus(candidate.tab)));
+  const focused = related.filter((_, i) => focus[i] === true);
+  if (!focus.includes(null) && focused.length === 1) return { root, observed: focused[0] };
+  return { root, observed: root, ambiguous: true };
+}
+
 async function inspect() {
   let p = null;
   try {
     const active = await connection();
     const pages = active.contexts().flatMap((context) => context.pages());
-    const match = pages.flatMap((tab) => {
-      const page = matchScreenPage(targetUrl, tab.url());
-      return page ? [{ ...page, tab }] : [];
-    }).sort((a, b) => b.priority - a.priority || Number(b.tab === trackedPage) - Number(a.tab === trackedPage))[0];
+    const match = await selectPages(pages);
+    if (match?.ambiguousRoots) return { p: null, state: 'ok', url: null, title: null, foregroundUncertain: true };
+    if (match?.ambiguous && !ambiguousSignIn) {
+      console.log('Sign-in window open; foreground unconfirmed. Omitting the page title until focus is clear.');
+    }
+    ambiguousSignIn = Boolean(match?.ambiguous);
     if (!match) {
       const url = trackedPage && pages.includes(trackedPage) ? trackedPage.url() : null;
       p = url !== null && (isBlank(url) || isCrash(url)) ? trackedPage : null;
       return { p, state: url && isCrash(url) ? 'crashed' : 'blank', url: null, title: null };
     }
-    p = trackedPage = match.tab;
-    const url = p.url();
-    const title = await Promise.race([p.title(), new Promise((_, rej) => setTimeout(() => rej(new Error('page frozen')), 8000))]);
+    const { root, observed } = match;
+    trackedPage = root.tab;
+    // A closing or frozen sign-in popup must never trigger automatic recovery of its healthy opener.
+    p = observed === root ? root.tab : null;
+    const title = match.ambiguous ? null : await Promise.race([observed.tab.title(), new Promise((_, rej) => setTimeout(() => rej(new Error('page frozen')), 8000))]);
     // If it navigated while getting the title, recheck on the next heartbeat.
-    if (url !== p.url()) return { p: null, state: 'blank', url: null, title: null };
-    return { p, state: match.state, url, title };
+    if (observed.tab.isClosed() || observed.url !== observed.tab.url()) return { p: null, state: 'blank', url: null, title: null };
+    const address = new URL(observed.url);
+    // Older hubs read any bracketed title as a waiting-order count. Do not send that badge on an unverified view.
+    const orderCountUncertain = observed.state === 'ok' && !isWebOrderView(observed.url, title);
+    const reportedTitle = observed.state === 'login' || orderCountUncertain ? title?.replace(/^(?:\s*\(\d{1,3}\+?\)\s*)+/, '') ?? null : title;
+    return { p: root.tab, state: observed.state, url: address.origin + address.pathname, title: reportedTitle,
+      foregroundUncertain: match.ambiguous, orderCountUncertain: orderCountUncertain || undefined };
   } catch (e) {
     return { p, state: 'crashed', url: null, title: null, error: e instanceof Error ? e.message : String(e) };
   }
@@ -67,9 +127,9 @@ async function recover(p) {
     if (matchScreenPage(targetUrl, url)) {
       autoReloads++;
       await p.reload({ timeout: 30_000 });
-    } else if ((isBlank(url) || isCrash(url)) && allowedUrl(targetUrl)) {
+    } else if ((isBlank(url) || isCrash(url)) && allowedUrl(recoveryUrl)) {
       autoReloads++;
-      await p.goto(targetUrl, { timeout: 30_000 });
+      await p.goto(recoveryUrl, { timeout: 30_000 });
     }
   } catch (e) { console.error('reload failed:', e instanceof Error ? e.message : e); }
 }
@@ -81,24 +141,62 @@ async function tick() {
   try { await report(); } finally { running = false; }
 }
 
+async function heartbeat(screens) {
+  const res = await fetch(`${FOODHUB_URL}/api/foodhub/screens/heartbeat`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ version: VERSION, assignmentFor: SCREEN_ID, screens }),
+    redirect: 'error', signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error(`Food Hub answered ${res.status}`);
+  const body = await res.json();
+  if (!Array.isArray(body?.commands) || !Array.isArray(body?.unknown)) throw new Error('Unrecognized Food Hub heartbeat reply');
+  return body;
+}
+
+function readTarget(assignment) {
+  if (assignment === undefined) return undefined; // A legacy hub does not send assignments.
+  const target = assignment === null ? null : assignmentTarget(assignment, SCREEN_ID, START_URL, env('SCREEN_PLATFORM'));
+  if (target === undefined) throw new Error('Invalid assignment for this screen');
+  return target;
+}
+
+function applyAssignment(assignment, target, opened = false) {
+  if (target === undefined) return;
+  const key = JSON.stringify(assignment && [assignment.platform, assignment.origin]);
+  if (key === assignmentKey) return;
+  assignmentKey = key;
+  if (target === targetUrl || (opened && matchScreenPage(target, targetUrl))) return;
+  targetUrl = target;
+  recoveryUrl = target === START_URL ? START_URL : null;
+  trackedPage = null;
+  badChecks = 0;
+}
+
 async function report() {
-  const r = await inspect();
-  badChecks = r.state === 'crashed' || r.state === 'blank' ? badChecks + 1 : 0;
-  if (badChecks >= 2) { await recover(r.p); badChecks = 0; }
   try {
-    const res = await fetch(`${FOODHUB_URL}/api/foodhub/screens/heartbeat`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
-      body: JSON.stringify({ version: VERSION, screens: [{ id: SCREEN_ID, state: r.state, title: r.title, url: r.url, autoReloads }] }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) { console.error(`Food Hub answered ${res.status}: ${body.error ?? ''}`); return; }
+    if (!assignmentChecked) {
+      // Older hubs accept the empty report as a no-op and omit assignment. No observation or queued command is lost.
+      const startup = await heartbeat([]);
+      applyAssignment(startup.assignment, readTarget(startup.assignment));
+      assignmentChecked = true;
+    }
+    const r = await inspect();
+    badChecks = r.state === 'crashed' || r.state === 'blank' ? badChecks + 1 : 0;
+    if (badChecks >= 2) { await recover(r.p); badChecks = 0; }
+    const body = await heartbeat([{ id: SCREEN_ID, state: r.state, title: r.title, url: r.url, autoReloads,
+      foregroundUncertain: r.foregroundUncertain, orderCountUncertain: r.orderCountUncertain }]);
     if (body.unknown?.includes(SCREEN_ID)) console.error(`Food Hub does not know screen ${SCREEN_ID}: add it in Stores → Platform screens.`);
     // reload, or open a platform's page (its sign-in page): the only two things Food Hub can ask. Nothing is clicked.
+    const desiredTarget = readTarget(body.assignment);
     let commandPage = r.p;
+    let opened = false;
     for (const c of commandsFor(body, SCREEN_ID)) {
       if (c.kind === 'refused') { console.error(c.reason); continue; }
+      if (c.kind === 'open' && !assignedOpenAllowed(body.assignment, c.url)) {
+        console.error('Open refused: the portal does not match the assigned platform.');
+        continue;
+      }
       const current = commandPage && !commandPage.isClosed() && matchScreenPage(targetUrl, commandPage.url()) ? commandPage : null;
       if (c.kind === 'reload') {
         if (current) await current.reload({ timeout: 30_000 }).catch(() => {});
@@ -109,9 +207,12 @@ async function report() {
         if (!commandPage) continue;
         trackedPage = commandPage;
         targetUrl = c.url;
+        recoveryUrl = c.url;
+        opened = true;
         await commandPage.goto(c.url, { timeout: 30_000 }).catch((e) => console.error('open failed:', e instanceof Error ? e.message : e));
       }
     }
+    applyAssignment(body.assignment, desiredTarget, opened);
   } catch (e) {
     console.error('heartbeat failed:', e instanceof Error ? e.message : e);
   }

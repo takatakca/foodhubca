@@ -12,6 +12,13 @@ La revue et la mise en production appartiennent au propriétaire. Une pause cré
 ## 2026-12-02 — Signal d’impression des commandes web Clover
 À l’import et à la relecture, le miroir utilise les articles non remboursés du billet de cuisine. Le premier article que Clover marque comme imprimé ajoute un événement et son horodatage. Le journal d’activité distingue l’import du signal d’impression. Une nouvelle lecture du même signal conserve le premier événement.
 En simulation, deux caisses partageaient le même compte Clover. La commande est apparue dans la cuisine configurée. Une marque limitée à un article remboursé a laissé le billet sans signal. Après le marquage d’un article encore à préparer, la relecture a conservé un seul événement. L’observation du billet sur le matériel prévu reste à obtenir pendant l’essai autorisé. Les anciennes entrées restent des traces de la version qui les a écrites. [Checklist marchande](https://github.com/takatakca/foodhubca/issues/46)
+## 3 décembre 2026 — Initialisation du navigateur de test du relais
+Sur les compositions 868f9ba8 et 238d5cbc, la préparation de la suite web du relais a atteint sa limite de 40 secondes avant le premier scénario. Les journaux de ces deux exécutions ne désignent pas l’étape concernée. Le banc demande désormais à Chromium un port de débogage disponible et lit le port choisi dans le profil temporaire. Le premier scénario attend que le navigateur ait adopté l’adresse de son nouvel onglet interne. Les traces indiquent le temps écoulé au lancement de Chromium, à la lecture du port, à l’ouverture de l’onglet et au démarrage du relais.
+Sur la machine d’essai, un autre serveur occupant le port IPv4 fixe a reçu la demande du client et répondu HTTP 404. Avec les deux adresses de boucle locale déjà occupées, Chromium ne pouvait pas ouvrir ce port et son lancement a expiré. Dans les deux cas, le port attribué par Chromium a permis au client de joindre le bon profil. Dix lancements isolés ont pris de 283 à 523 ms. Pour le même onglet interne, cinq navigations ont atteint l’adresse en 20 à 33 ms et cinq navigations ont attendu le chargement complet en 214 à 248 ms. Ces mesures portent sur le banc avec services marchands simulés.
+— signé Codex @ cloud · 2026-12-03
+## 2 décembre 2026 — Relevé portable du relais Windows
+Le localisateur de #306 conserve la plateforme d’installation même dans un ancien relevé. La plateforme observée et son heure restent inconnues avec cet exporteur. Le ZIP restitue le relevé complet d’un exporteur capable d’identifier le portail ouvert, y compris après un changement de plateforme. La confirmation du compte marchand et du ticket de cuisine se fait sur le poste du restaurant. [Guide du poste Windows](EXISTING_PC_RELAY.md)
+— signé : Codex @ cloud · 2026-12-02
 
 ## 2026-12-01 — Cuisine proposée dans la découverte et la connexion Uber (#309)
 
@@ -61,6 +68,64 @@ L’enquête sur les anciennes commandes a identifié deux imports Uber provenan
 Les essais de régression utilisent une caisse et des commandes synthétiques. Le suivi de terrain conserve les preuves du test Clover et les conditions restantes pour une commande marchande jusqu’au ticket. [Enquête sur les trois commandes historiques](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7274659428)
 
 — signé : Codex @ cloud · 2026-11-30
+
+## Comptes restaurants sur le PC Windows
+
+## 1er décembre 2026 — Vérifier le restaurant après une réaffectation
+
+Si la cuisine, l’adresse de la fenêtre de tablette ou la liste effective des magasins change, Food Hub ferme la surveillance de l’ancienne affectation. Pendant cette vérification, seuls les responsables autorisés obtiennent l’adresse de la fenêtre et peuvent la piloter depuis Food Hub. Sur le mur, un responsable ouvre le portail officiel, vérifie le nom et l’adresse du restaurant, puis confirme le restaurant affiché. Food Hub accepte le premier signal reçu après la confirmation. Une observation déjà en transit peut avoir été lue sur le poste juste avant la confirmation. La réception d’une commande réelle se vérifie en cuisine. Une absence de signal après confirmation déclenche la règle hors ligne pendant les heures d’ouverture. Les changements de nom et le réordre de la même liste conservent le suivi. Changer uniquement de plateforme demande un nouveau signal du fournisseur. Un transfert déjà en attente conserve l’exigence de confirmation.
+
+[Procédure de publication et de repli du relais](PLATFORM_SCREENS.md#changing-the-restaurant-assigned-to-a-screen). Une ancienne version du serveur ignore le marqueur de confirmation. Le repli dépend donc de l’état des affectations. La voix, les transferts et les comptes exercés sur cette branche sont simulés. L’acceptation terrain comprend toujours la commande dans la bonne cuisine et la réception sur la ligne commune.
+
+— Codex · 2026-12-01
+
+
+## 1er décembre 2026 — Changer la cuisine pendant qu’un relais envoie son état
+
+Un écran déplacé vers une autre cuisine ou une autre plateforme conserve sa nouvelle affectation lorsqu’un rapport du relais était déjà en cours. Une instruction d’ouverture destinée au nouveau fournisseur attend le prochain rapport. Deux rapports simultanés se partagent une seule instruction de recharge. Si le gérant retire l’écran, un rapport déjà parti laisse la fiche supprimée. Le serveur peut attribuer une instruction même si sa réponse au relais se perd. Au redémarrage, le relais retrouve le portail ouvert grâce à l’affectation officielle. La recharge ponctuelle n’a pas d’accusé d’exécution du navigateur. Vérifier la fenêtre du relais avant de redemander cette recharge.
+
+Le test local a utilisé deux processus et PostgreSQL 17 avec des écrans fictifs. Il a reproduit ces quatre cas avant le correctif, puis les a rejoués avec succès. Le serveur lit aussi les anciennes fiches. Aucune migration de données n’est nécessaire. En cas de repli, suspendre les modifications d’affectation le temps de remplacer les instances du serveur. L’ancien serveur peut écraser une modification concurrente. Le suivi de la réception en cuisine et des appels sur la ligne commune reste dans [la fiche de mise en service](https://github.com/takatakca/foodhubca/issues/46).
+
+— Codex · 2026-12-01
+
+## 1er décembre 2026 — Retrouver le portail après une réaffectation
+
+Lorsqu’un écran passe de DoorDash à Uber Eats, le relais Web demande à Food Hub la plateforme affectée avant son premier signal. Après un redémarrage de l’agent, il retrouve le portail déjà ouvert dans le profil de cet écran. Si deux fenêtres marchandes de la même plateforme sont candidates, le mur demande une vérification sur le PC. Fermer la fenêtre étrangère permet de reprendre la lecture de l’autre. Si la fenêtre attendue est absente, utiliser **Page de connexion** depuis l’écran concerné, puis vérifier le restaurant et son adresse dans le portail.
+
+Publier le serveur avant le relais. Le ZIP de **FoodHub-Comptes.exe** fournit l’application et le repérage des écrans. Sur un poste qui héberge le relais, mettre aussi à jour les scripts du kit identifiés par `kit.json` et les modules de l’agent du même commit. Garder les profils, `.env` et les fichiers `screen.json`. Pour le repli, restaurer d’abord les scripts et l’agent précédents, puis le serveur. Les anciens relais continuent de recevoir les commandes habituelles. Après un repli vers un ancien serveur, le démarrage retrouve les paramètres locaux d’installation. [Guide du relais Windows](../deploy/screens/windows/README-WINDOWS.md)
+
+— Codex · 2026-12-01
+
+
+Sur le PC qui héberge le relais, extraire **FoodHub-Comptes-Windows.zip**, ouvrir **FoodHub-Comptes.exe** et choisir **Retrouver mes écrans du relais**. Sélectionner la plateforme et l’identifiant de la succursale, puis **Afficher la fenêtre**. La recherche utilise également le lanceur de démarrage du relais pour retrouver un dossier personnalisé. Si plusieurs installations apparaissent, l’opérateur choisit la sienne. Le programme réaffiche le navigateur déjà ouvert pour cet écran. L’opérateur vérifie ensuite l’adresse et la succursale dans le portail officiel. Sur un nouveau poste, **Mes profils locaux** sert à préparer des sessions indépendantes. [Guide du programme Windows](../deploy/screens/windows/accounts/DEMARRER.txt)
+
+Pour le service Web, Uber Eats Orders s’ouvre dans Chrome. DoorDash s’ouvre dans son portail marchand. Le portail partenaire Skip sert à la gestion du compte et Skip oriente la cuisine vers **Partner Live Orders** pour recevoir les commandes. Un compteur de notifications sur une page de gestion ne permet pas de dire si une commande attend. [Uber Eats Orders](https://merchants.ubereats.com/orders) · [DoorDash](https://merchant-portal.doordash.com/) · [Skip Partner](https://partners.skipthedishes.com/)
+
+Le workflow **Windows restaurant accounts** produit le ZIP testé. Le propriétaire peut le publier depuis le workflow existant. Pour le changement de surveillance, publier d’abord le serveur et le mur, puis mettre à jour le relais. Pour revenir en arrière, rétablir le relais avant le serveur. Pour la preuve marchande, rapprocher une commande autorisée du ticket ou de la tablette de la cuisine et vérifier le reçu d’appel et l’attribution sur la ligne commune.
+
+— signé : Codex @ cloud · 2026-12-01
+
+## 30 novembre 2026 — Reprendre la connexion depuis le mur des tablettes
+
+Pendant une coupure, le mur affiche l’heure de la dernière lecture, retire les compteurs et permet de réessayer, y compris en plein écran. Un panier Clover en cours peut reprendre après la coupure si la même cuisine et les mêmes magasins sont toujours affectés à l’écran. Le mur efface le brouillon si l’accès a été refusé ou si l’affectation a changé.
+
+Sur le poste Windows qui héberge les applications, extraire le kit dans un dossier local. `Find-Screens.cmd` affiche les installations reconnues. `Check-Screens.cmd` enregistre l’inventaire local des processus et des ports du relais. Si plusieurs installations existent, choisir le dossier correspondant au poste. Garder le relevé dans le dossier privé du projet. [Guide du poste Windows](EXISTING_PC_RELAY.md)
+
+Publier d’abord la console et Watchtower, puis mettre à jour l’agent sur le poste. Lorsqu’un portail ouvre sa fenêtre de connexion officielle, le relais suit la fenêtre au premier plan. Une fenêtre de connexion ouverte en arrière-plan peut rester ouverte après le retour au portail. Si le premier plan est indéterminé, le mur invite à vérifier la fenêtre sur le PC. Watchtower conserve alors l’incident de la cuisine et suspend les relances jusqu’à une nouvelle observation. Une perte du signal du relais déclenche toujours la surveillance hors ligne. Si un retour à la version précédente est nécessaire, rétablir d’abord l’agent du navigateur, puis Watchtower et la console. Le kit de diagnostic peut s’utiliser indépendamment de ces mises à jour. Pour accepter le parcours en restaurant, rapprocher une commande autorisée du ticket de la bonne cuisine et vérifier le reçu d’un appel sur la ligne commune.
+
+— signé : Codex @ cloud · 2026-11-30 23:52 UTC
+
+## 2026-11-30 — Retrouver le relais existant et préserver la connexion Android
+
+Point d’entrée en production : [Magasins → Tablettes virtuelles](https://foodhub.on2go.ca/stores/screens). Le propriétaire a signalé une installation existante. Les enregistrements disponibles situent un essai du kit sur son PC Windows. Le nom du poste actuellement actif et les comptes effectivement ouverts restent à constater sur ce poste. Le kit Windows conserve des profils Chrome. Le mode Android héberge les applications marchandes dans des appareils virtuels persistants sur Linux.
+
+Le repérage du kit Windows sur le poste existant est décrit dans [le guide du PC](EXISTING_PC_RELAY.md). Le relais Android laisse la connexion officielle se terminer lorsqu’il reconnaît le passage vers un onglet d’authentification Chrome. À la fin, le signal reprend l’état observé de l’application marchande. Confirmer ensuite, sur le relais autorisé, la succursale, le retour dans l’application et le reçu de commande de la cuisine prévue.
+
+Dans la première version du localisateur, la rubrique « Retrouver le relais Windows » permettait à un gestionnaire de télécharger trois fichiers. Le kit décrit ci-dessus y ajoute le relevé local. Le navigateur de test a obtenu l’archive en français et en anglais. Le serveur a retourné 403 au compte opérateur. Le [test Windows PowerShell 5.1](https://github.com/takatakca/foodhubca/actions/runs/46518810662) exerce le double-clic et le cas où Windows interdit l’exécution. L’installation du restaurant reste à observer sur son propre poste.
+
+Le relais Android distingue désormais les notifications actives et une lecture impossible. Un incident déjà ouvert reste en attente pendant l’interruption. Une lecture positive doit de nouveau satisfaire le délai avant une relance. Publier la console et le service d’alertes avant de mettre à jour l’agent du relais afin qu’ils interprètent le signal de lecture interrompue. Une lecture à zéro clôt l’incident.
+
+— Codex · 2026-11-30
 
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 

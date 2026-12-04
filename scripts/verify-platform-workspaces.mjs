@@ -182,6 +182,45 @@ try {
     if (shots) await page.screenshot({ path: path.join(shots, `workspace-${width}.png`), fullPage: true });
     passed(`workspace controls fit ${width}px and pass serious/critical WCAG checks`);
   }
+  const screen = list.screens.find((s) => s.platform === 'doordash');
+  const screenUrl = `${app}/api/foodhub/screens/${screen.id}`;
+  const assign = async (storeId) => {
+    const response = await context.request.patch(screenUrl, { data: { storeIds: [storeId] } });
+    assert.equal(response.status(), 200);
+    return (await response.json()).screen.bindingConfirmationId;
+  };
+  const firstBinding = await assign('demo-original');
+  assert(firstBinding);
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.goto(`${app}/stores/screens?channel=doordash`);
+  const review = page.getByRole('button', { name: /^(Vérifier le restaurant|Check restaurant)$/ });
+  const confirm = page.getByRole('button', { name: /^(Confirmer le restaurant affiché|Confirm the restaurant shown)$/ });
+  await review.click();
+  await expect(page.getByRole('dialog').getByText('demo-original', { exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('link')).toHaveAttribute('href', screen.viewUrl);
+  let secondBinding;
+  const decisions = [];
+  await page.route(screenUrl, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      decisions.push(route.request().postDataJSON());
+      if (decisions.length === 1) secondBinding = await assign('demo-updated');
+    }
+    await route.continue();
+  });
+  await confirm.click();
+  const changed = page.getByRole('dialog', { name: /Affectation de l’écran modifiée|Screen assignment changed/ });
+  await expect(changed).toBeVisible();
+  await changed.getByRole('button', { name: /^(Fermer|Close)$/ }).click();
+  await review.click();
+  await expect(page.getByRole('dialog').getByText('demo-updated', { exact: true })).toBeVisible();
+  assert.notEqual(firstBinding, secondBinding);
+  assert.deepEqual(decisions, [{ action: 'confirm_binding', bindingConfirmationId: firstBinding }]);
+  await confirm.click();
+  await expect(review).toHaveCount(0);
+  await expect(page.getByText(/Restaurant confirmé · en attente du signal|Restaurant confirmed · awaiting signal/)).toBeVisible();
+  assert.deepEqual(decisions[1], { action: 'confirm_binding', bindingConfirmationId: secondBinding });
+  passed('manager reviews the assigned tablet, rechecks a conflicting assignment and waits for a fresh reading');
+
   await context.close();
   console.log(`${checks} browser acceptance checks passed`);
 } catch (error) {

@@ -1,10 +1,10 @@
 // Food Hub screen relay agent, Android mode: watches ONE Android container (the platform's own Order Manager app,
-// installed from the Play Store and signed in by the owner) through adb, and every 20 s tells Food Hub whether the
-// app is in front, signed in, and how many of its notifications are waiting (a count, never their text).
+// installed from the Play Store and signed in by the owner) through adb. Every 20 s it reports the foreground
+// state and how many of the merchant app's notifications are waiting (a count, never their text).
 //   - Reads only: device state, the package in front, the number of the app's notifications.
 //   - Never taps, never types, never reads an order. "Reload" from Food Hub only brings the app back to the front;
 //     "open" (a platform's address, when the owner switches the screen's channel) launches that platform's order app.
-//   - Never signs in: when the app's sign-in screen is in front, it reports "login" and the owner signs in.
+//   - Never signs in: an app sign-in screen or a recent handoff to Chrome's auth/custom tab remains under the owner's control.
 // Settings (environment): FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN, SCREEN_ID, ANDROID_PACKAGE, ADB_HOST (127.0.0.1),
 // ADB_PORT (5555), HEARTBEAT_SECONDS (20). Contract: docs/ORDER_SCREENS_RESCUE.md (heartbeat v2).
 import { execFile } from 'node:child_process';
@@ -44,7 +44,8 @@ let PACKAGE = env('ANDROID_PACKAGE');
 const ADB_HOST = env('ADB_HOST', '127.0.0.1');
 const ADB_PORT = env('ADB_PORT', '5555');
 const EVERY_MS = Math.max(10, Number(env('HEARTBEAT_SECONDS', '20')) || 20) * 1000;
-const VERSION = 'agent-android-1.0.0';
+const HANDOFF_GAP_MS = Math.max(60_000, 3 * EVERY_MS);
+const VERSION = 'agent-android-1.1.0';
 
 if (!FOODHUB_URL || !TOKEN || !SCREEN_ID || !PACKAGE) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN, SCREEN_ID or ANDROID_PACKAGE.');
@@ -55,6 +56,7 @@ if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/i.test(PACKAGE)) { console.error('AN
 const target = `${ADB_HOST}:${ADB_PORT}`;
 let autoReloads = 0;
 let badChecks = 0;
+let recentMerchant = null;
 
 async function adb(args, timeout = 8000) {
   const [file, argv, opts] = adbInvocation(['-s', target, ...args]);
@@ -73,9 +75,9 @@ async function inspect() {
   let front = null, notifications = NaN;
   try { front = parseFrontActivity(await adb(ADB_COMMANDS.front)); }
   catch (e) { return { online: false, front: null, notifications: 0, error: e instanceof Error ? e.message : String(e) }; }
-  // A failed count alone never turns a fine device into "crashed": the report keeps front/online, waiting becomes 0.
+  // A failed count alone never turns a fine device into "crashed": the heartbeat keeps the foreground state and reports an unknown count.
   try { notifications = parseCount(await adb(ADB_COMMANDS.notificationCount(PACKAGE), 12_000)); }
-  catch (e) { console.error('notification count failed:', e instanceof Error ? e.message : e); }
+  catch { console.error('Could not read the Android notification count.'); }
   return { online: true, front, notifications };
 }
 
@@ -96,7 +98,13 @@ async function tick() {
 
 async function check() {
   const r = await inspect();
-  const report = decideReport({ id: SCREEN_ID, pkg: PACKAGE, online: r.online, front: r.front, notifications: r.notifications, autoReloads });
+  const now = Date.now();
+  const merchantHandoff = recentMerchant?.package === PACKAGE && now >= recentMerchant.at && now - recentMerchant.at <= HANDOFF_GAP_MS ? recentMerchant.handoff : null;
+  const report = decideReport({ id: SCREEN_ID, pkg: PACKAGE, online: r.online, front: r.front, notifications: r.notifications, autoReloads, merchantHandoff });
+  // An unrelated foreground activity, an unreadable device or a long observation gap ends the handoff.
+  recentMerchant = report.state === 'ok' || report.state === 'login'
+    ? { package: PACKAGE, at: now, handoff: report.state === 'login' ? 'sign-in' : 'merchant' }
+    : null;
   badChecks = report.state === 'blank' ? badChecks + 1 : 0;
   if (badChecks >= 2) { await toFront(); badChecks = 0; }
   try {
@@ -117,6 +125,8 @@ async function check() {
         if (pkg !== PACKAGE) console.log(`Channel switched: ${PACKAGE} → ${pkg}`);
         PACKAGE = pkg;
       }
+      recentMerchant = null;
+      badChecks = 0;
       await toFront();
     }
   } catch (e) {

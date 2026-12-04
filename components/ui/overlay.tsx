@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/ui/cn';
@@ -102,8 +102,13 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, active = true
 }
 
 function Portal({ children }: { children: ReactNode }) {
-  if (typeof document === 'undefined') return null;
-  return createPortal(children, document.body);
+  const [host] = useState(() => {
+    if (typeof document === 'undefined') return null;
+    // A fullscreen wall sits above document.body. Keep its dialog in that wall until it closes.
+    const full = document.fullscreenElement;
+    return full?.hasAttribute('data-dialog-host') ? full : document.body;
+  });
+  return host ? createPortal(children, host) : null;
 }
 
 export function Modal({ title, subtitle, onClose, children, footer, size = 'md', dismissable = true, className }: {

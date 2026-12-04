@@ -4,13 +4,17 @@
 //   - "order" at every refresh while orders wait on an online screen, like a platform tablet that rings until accepted;
 //   - nothing otherwise.
 
-export type RingScreen = { id: string; name: string; status: string; titleCount?: number | null };
+import type { T } from '../i18n';
+import { webScreenIssue, type WebScreenReading } from '../foodhub/screens-reading';
+
+export type RingScreen = WebScreenReading & { id: string; name: string; status: string; titleCount?: number | null };
 export type RingMemory = Record<string, string>;
 
 export interface RingDecision {
   tone: 'order' | 'alert' | null;
-  /** Orders waiting, summed over online screens. */
+  /** Web title counts and active Android notifications, summed across online screens for ringing. */
   waiting: number;
+  androidNotifications: number;
   waitingOn: string[];
   /** Screens that were online at the previous refresh and are not anymore. */
   newlyDown: string[];
@@ -23,10 +27,29 @@ export function ringDecision(screens: RingScreen[], prev: RingMemory): RingDecis
   const waitingOn: string[] = [];
   const newlyDown: string[] = [];
   let waiting = 0;
+  let androidNotifications = 0;
   for (const s of screens) {
     memory[s.id] = s.status;
-    if (s.status === 'online' && (s.titleCount ?? 0) > 0) { waiting += s.titleCount ?? 0; waitingOn.push(s.name); }
-    if (prev[s.id] === 'online' && s.status !== 'online') newlyDown.push(s.name);
+    const count = s.titleCount ?? 0;
+    if (s.status === 'online' && count > 0 && !webScreenIssue(s, s.status)) {
+      waiting += count;
+      if (s.mode === 'android') androidNotifications += count;
+      waitingOn.push(s.name);
+    }
+    if (prev[s.id] === 'online' && ['offline', 'login_required', 'error'].includes(s.status)) newlyDown.push(s.name);
   }
-  return { tone: newlyDown.length ? 'alert' : waiting > 0 ? 'order' : null, waiting, waitingOn, newlyDown, memory };
+  return { tone: newlyDown.length ? 'alert' : waiting > 0 ? 'order' : null, waiting, androidNotifications, waitingOn, newlyDown, memory };
+}
+
+export function screenCountLabel(count: number, mode: RingScreen['mode'], t: T): string {
+  if (mode === 'android') return count === 1 ? t('1 notification Android', '1 Android notification') : t(`${count} notifications Android`, `${count} Android notifications`);
+  return count === 1 ? t('1 commande en attente', '1 order waiting') : t(`${count} commandes en attente`, `${count} orders waiting`);
+}
+
+export function wallCountLabel({ waiting, androidNotifications }: RingDecision, t: T): string {
+  const orders = waiting - androidNotifications;
+  const parts: string[] = [];
+  if (orders > 0) parts.push(screenCountLabel(orders, 'web', t));
+  if (androidNotifications > 0) parts.push(screenCountLabel(androidNotifications, 'android', t));
+  return parts.join(' · ');
 }

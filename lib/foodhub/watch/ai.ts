@@ -95,10 +95,10 @@ export const PLAYBOOK: Record<IncidentKind, { fr: string; en: string; doFr: stri
     doEn: ['Open Stores → Platform screens', 'Tap “Reload”, or sign in again inside the screen (the owner types the password)', 'If it stays offline: check the relay host (internet, power)'],
   },
   screen_waiting: {
-    fr: 'Une ou plusieurs commandes attendent sur un écran de plateforme (Uber Eats, DoorDash…) et personne ne les a acceptées. Sans réponse, la plateforme les annule et met le magasin en pause.',
-    en: 'One or more orders are waiting on a platform screen (Uber Eats, DoorDash…) and nobody has accepted them. Without an answer, the platform cancels them and pauses the store.',
-    doFr: ['Ouvrir Magasins → Écrans des plateformes (ou le mur des écrans)', 'Accepter la commande dans l’écran de la plateforme', 'Si personne n’est en cuisine : mettre le magasin en pause sur la plateforme'],
-    doEn: ['Open Stores → Platform screens (or the screens wall)', 'Accept the order inside the platform screen', 'If nobody is in the kitchen: pause the store on the platform'],
+    fr: 'La page de la plateforme affiche des commandes en attente ou son application Android signale des notifications persistantes. Vérifiez les commandes dans l’écran indiqué.',
+    en: 'The platform page shows waiting orders or its Android app has persistent notifications. Check the indicated screen for orders.',
+    doFr: ['Ouvrir Magasins → Écrans des plateformes (ou le mur des écrans)', 'Si une commande attend, l’accepter dans la plateforme', 'Si personne n’est en cuisine : mettre le magasin en pause sur la plateforme'],
+    doEn: ['Open Stores → Platform screens (or the screens wall)', 'If an order is waiting, accept it in the platform', 'If nobody is in the kitchen: pause the store on the platform'],
   },
   cancel_spike: {
     fr: 'Plusieurs annulations dans la dernière heure. Les plateformes baissent le classement des magasins qui annulent souvent.',

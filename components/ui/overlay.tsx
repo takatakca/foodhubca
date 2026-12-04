@@ -8,7 +8,7 @@ import { dialogStack, tabWrapTarget } from '@/lib/ui/overlay-focus';
 
 // A single keyboard/scroll owner prevents nested portaled dialogs from both closing.
 let previousBodyOverflow: string | null = null;
-const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"]),[contenteditable="true"]';
+const FOCUSABLE = 'a[href],details > summary:first-of-type:not([tabindex="-1"]),button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"]),[contenteditable="true"]';
 
 function useDialogInteraction<TPanel extends HTMLElement>(onClose: () => void, dismissable = true) {
   const backdropRef = useRef<HTMLDivElement>(null);

@@ -73,6 +73,13 @@ La vitrine FR/EN présente le produit, ses intégrations et les tarifs Clover. L
 Les captures de la refonte proviennent d’une installation de démonstration avec un compte restreint et des commandes synthétiques. La revue de la branche `feat/merchant-service-experience` précède la fusion par le propriétaire et la publication Coolify. Après publication, comparer le SHA servi à la fusion approuvée. Les reçus des fournisseurs, les écrans physiques et la ligne commune relèvent toujours du [suivi marchand #46](https://github.com/takatakca/foodhubca/issues/46).
 Lors d’une coupure réseau ou d’un retard de lecture, le tableau de bord invite l’équipe à vérifier la commande sur la tablette de la plateforme et dans Clover. L’inscription utilise désormais sa propre adresse d’envoi avec un identifiant stable. Un formulaire resté ouvert durant un retour de version peut réessayer à la reprise. L’ancienne route de l’annuaire garde son contrat. Pour un repli vers 42ab0a4, prévoir que les pages publiques d’inscription de cette ancienne version répondent 404.
 — Codex · 2026-11-30
+## 3 décembre · Conservation de la cuisine des billets Android (#298)
+La tablette conserve la cuisine de chaque annulation confirmée pendant une mise à jour et un retour de version. Elle reprend les billets ordinaires et les annulations dans leur ordre de réception. Si un ancien billet d’annulation ne porte plus de cuisine, la tablette demande une vérification manuelle et conserve son identifiant parmi les billets traités. La notification générique respecte le périmètre d’affichage de chaque cuisine.
+Le banc local utilise les bibliothèques Kotlin des deux versions, deux cuisines fictives, des préférences sur disque et un récepteur TCP ESC/POS. Il vérifie la migration au démarrage, le passage par l’ancienne version et la reprise dans la cuisine d’origine. Les essais unitaires couvrent aussi l’ordre des billets en attente et la revue des éléments sans attribution. Les résultats d’intégration et l’APK du dernier commit sont suivis sur la PR #298. Le contrôle sur la tablette et l’imprimante physiques reste inscrit dans #46.
+— signé : Codex @ cloud · 2026-12-03 08:00 UTC
+## 2026-12-02 — Réception des billets Android sur la version courante
+La réconciliation de #298 avec main `5d2ff67f` concerne les deux journaux de projet. La branche conserve le serveur de réclamation des billets, la file locale Android et les contrôles d’identité de la tablette.
+En local, 18 tests ont exercé les routes serveur avec des sessions et des commandes fictives. Les 33 tests JVM ont vérifié notamment les réponses HTTP illisibles, la reprise sur la même installation et la file des billets ordinaires et d’annulation. Le banc HTTP Android utilise un serveur local. Le workflow Android peut construire un APK de vérification en laissant vide le champ de version. L’impression sur papier dans la cuisine et la mise en production demandent encore une observation autorisée.
 
 ## 2026-12-01 — Cuisine proposée dans la découverte et la connexion Uber (#309)
 
@@ -101,6 +108,15 @@ Une liste complète peut ne contenir aucun magasin. Lorsque le format de répons
 Les 47 tests ciblés couvrent entre autres une reprise de connexion après une réponse incomplète et la conservation du magasin déjà lié. Le changement porte sur la lecture de l’inventaire et son affichage. Le retour à la version précédente utilise les mêmes données et le même schéma. Après revue et publication par le propriétaire, il restera à comparer les identifiants marchands autorisés aux cuisines, puis à suivre une commande jusqu’au reçu de cuisine.
 
 — signé : Codex @ cloud · 2026-12-01
+## 2026-11-30 — Reprendre un accusé perdu pour un billet d’annulation Android
+
+Le nouveau client enregistre un identifiant aléatoire avant de réclamer un billet d’annulation. Le serveur confirme à nouveau le même identifiant pendant 24 heures, pour la même commande, la même source et la même installation. Le signataire de la demande doit toujours avoir accès à cette cuisine. Une demande enregistrée sous l’inscription d’une tablette ne se reprend que sous cette inscription encore active. Une session individuelle seule reprend uniquement sa propre demande. La commande doit toujours être annulée et la tablette doit avoir réclamé le billet initial. La file GET reste compatible avec les anciennes versions et continue d’omettre les annulations déjà réclamées.
+
+Android conserve la tentative avant l’envoi. Il rapproche ensuite cet accusé et le billet à imprimer dans une seule écriture persistante, y compris après redémarrage. Le délai local de deux heures reprend celui du bac d’impression. Une tentative périmée ou une réponse terminale sans confirmation va en revue de cuisine. Le numéro du billet reste visible à la reprise dans la cuisine autorisée. Les 33 tests JVM utilisent des commandes fictives.
+
+La réservation temporaire de #287 et les anciens reçus sans identifiant restent distincts de cette confirmation. Une reprise ne rejoue ni le marquage cuisine ni l’événement historique. Le texte des nouveaux événements indique que la tablette a réclamé le billet. La sortie physique exige toujours une observation séparée. Un ancien serveur conserve ses réponses de réclamation ordinaires et ne confirme pas de nouveau une annulation déjà réclamée. Aucun changement de schéma.
+
+— signé : Codex @ cloud · 2026-11-30
 
 ## 2026-11-30 — Garde des tablettes hors ligne
 

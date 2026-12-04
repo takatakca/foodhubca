@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * twice), prints it on the tablet's printer, and rings the loud alarm until someone taps the screen.
  * A won claim is written to the waiting list (Prefs.pending, on disk) BEFORE it goes to the printer and leaves it
  * only once printed: a printer error or the app being killed never loses a ticket; it is retried for 2 hours.
- * A claim whose answer was lost is printed at the next poll (QueueLogic.plan, step RECOVER).
+ * An order with a lost acknowledgement is recovered from the queue. A cancellation retries its saved attempt.
  */
 class OrderWatchService : Service() {
 
@@ -49,7 +49,7 @@ class OrderWatchService : Service() {
         private const val ID_ORDER = 2
         private const val ID_PRINTER = 3
         private const val POLL_SECONDS = 15L
-        private const val PENDING_MAX_MS = 2 * 3600_000L
+        private const val ID_CANCELLATION_REVIEW = 4
 
         /** Last poll result, shown in Settings. */
         @Volatile var status: String = ""
@@ -74,6 +74,8 @@ class OrderWatchService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private val main = Handler(Looper.getMainLooper())
     private val draining = AtomicBoolean(false)
+    private data class CancelContext(val scope: CancelClaimScope, val requestedKitchen: String)
+    @Volatile private var cancelContext: CancelContext? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -117,17 +119,22 @@ class OrderWatchService : Service() {
     // ------------------------------------------------------------------ polling
 
     private fun safePoll() {
+        prefs.expireCancelClaims(System.currentTimeMillis())
         try { poll() } catch (e: Throwable) { setStatus(getString(R.string.status_offline, e.message ?: e.javaClass.simpleName)) }
         // Waiting tickets go to the printer even when Food Hub cannot be reached.
         drainPending()
+        showCancelReview()
     }
 
     private fun poll() {
         val origin = prefs.origin() ?: return setStatus(getString(R.string.status_bad_url))
+        val requestedKitchen = prefs.location
+        val deviceId = prefs.deviceId
         val api = FoodHubApi(origin, { cookieFor(origin) }, "FoodHubTablet/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE})")
         val queue = try {
-            api.queue(prefs.since, prefs.location, prefs.deviceId, prefs.paper, prefs.ticketLang)
+            api.queue(prefs.since, requestedKitchen, deviceId, prefs.paper, prefs.ticketLang)
         } catch (e: FoodHubApi.ApiError) {
+            if (e.status == 401 || e.status == 403 || e.needLocation) cancelContext = null
             return setStatus(when {
                 e.status == 401 -> getString(R.string.status_signed_out)
                 e.needLocation -> getString(R.string.status_need_location)
@@ -135,9 +142,19 @@ class OrderWatchService : Service() {
                 else -> "HTTP ${e.status} : ${e.message}"
             })
         }
+        val context = queue.location?.takeIf { requestedKitchen.isBlank() || it == requestedKitchen }
+            ?.let { CancelContext(CancelClaimScope(origin, deviceId, it), requestedKitchen) }
+        cancelContext = context
+        val autoPrint = QueueLogic.shouldPrint(prefs.autoPrint, prefs.printerType)
+        val savedCancels = prefs.cancelAttempts.filter { it.scope == context?.scope }
+        val tickets = if (context != null && currentCancelContext(context.scope)) {
+            CancelClaimAttempt.restore(queue.items, savedCancels, context.scope, System.currentTimeMillis())
+        } else queue.items
         val pendingIds = prefs.pending.map { it.id }.toSet()
         val firstRun = prefs.firstRun
-        val plan = QueueLogic.plan(queue.items, prefs.seen.toSet(), pendingIds, QueueLogic.shouldPrint(prefs.autoPrint, prefs.printerType), firstRun)
+        val liveIds = queue.items.map { it.id }.toSet()
+        val restored = savedCancels.map { it.item.id }.filter { it !in liveIds }.toSet()
+        val plan = QueueLogic.plan(tickets, prefs.seen.toSet(), pendingIds, autoPrint, firstRun, restored)
         // A cancelled order whose ticket still waits for the printer (no paper, printer off): never print it now.
         val dropped = QueueLogic.cancelledPending(queue.items, pendingIds)
         if (dropped.isNotEmpty()) prefs.updatePending { list -> list.filter { it.id !in dropped } }
@@ -146,11 +163,27 @@ class OrderWatchService : Service() {
         for ((item, step) in plan) {
             when (step) {
                 Step.SILENT -> prefs.markSeen(item.id)
-                Step.RING, Step.CANCEL_UNPRINTED -> { prefs.markSeen(item.id); ring += item }
+                Step.RING, Step.CANCEL_UNPRINTED -> {
+                    val saved = savedCancels.firstOrNull { it.item.id == item.id }
+                    if (saved == null) prefs.markSeen(item.id)
+                    else if (prefs.finishCancelClaim(saved, print = false, review = false, now = System.currentTimeMillis()) == CancelClaimResolution.RETRY) {
+                        allHandled = false
+                        continue
+                    }
+                    ring += item
+                }
                 Step.RECOVER -> { toPrinter(item); ring += item }
                 Step.CLAIM -> {
+                    if (item.kind == "cancel") {
+                        when (claimCancellation(api, context, item)) {
+                            CancelClaimResolution.ANNOUNCE -> ring += item
+                            CancelClaimResolution.RETRY -> allHandled = false
+                            CancelClaimResolution.HANDLED -> Unit
+                        }
+                        continue
+                    }
                     val claim = try {
-                        api.claim(item, prefs.deviceId, prefs.location)
+                        api.claim(item, deviceId, requestedKitchen)
                     } catch (e: FoodHubApi.ApiError) {
                         if (QueueLogic.shouldRetryClaimError(item, e.status)) allHandled = false else prefs.markSeen(item.id)
                         continue
@@ -167,6 +200,32 @@ class OrderWatchService : Service() {
         if (firstRun && allHandled) prefs.firstRun = false
         if (ring.isNotEmpty()) announce(ring)
         setStatus(getString(R.string.status_ok, LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")), queue.location ?: "?", ring.size))
+    }
+
+    private fun currentCancelContext(scope: CancelClaimScope): Boolean {
+        val context = cancelContext ?: return false
+        return context.scope == scope && scope.origin == prefs.origin() && scope.deviceId == prefs.deviceId && context.requestedKitchen == prefs.location
+    }
+
+    private fun claimCancellation(api: FoodHubApi, context: CancelContext?, item: QueueItem): CancelClaimResolution {
+        val scope = context?.scope
+        if (scope == null || !currentCancelContext(scope)) return CancelClaimResolution.RETRY
+        if (!QueueLogic.shouldPrint(prefs.autoPrint, prefs.printerType) && prefs.cancelAttempts.none { it.scope == scope && it.item.id == item.id }) {
+            return CancelClaimResolution.RETRY
+        }
+        val attempt = prefs.stageCancelClaim(scope, item, System.currentTimeMillis()) ?: run {
+            prefs.requestCancelReview(CancelClaimReview(scope, item.id, item.number))
+            return CancelClaimResolution.RETRY
+        }
+        val result = try {
+            api.claim(attempt.item, scope.deviceId, scope.location, attempt.token)
+        } catch (error: FoodHubApi.ApiError) {
+            if (!currentCancelContext(scope) || error.status !in listOf(400, 403, 404)) return CancelClaimResolution.RETRY
+            return prefs.finishCancelClaim(attempt, print = false, review = true, now = System.currentTimeMillis())
+        }
+        if (!currentCancelContext(scope) || result.reason == "conflict") return CancelClaimResolution.RETRY
+        val print = result.claimed && QueueLogic.shouldPrint(prefs.autoPrint, prefs.printerType)
+        return prefs.finishCancelClaim(attempt, print, review = !print, now = System.currentTimeMillis())
     }
 
     /** The WebView's cookies for Food Hub (read on the main thread, where CookieManager lives). */
@@ -198,15 +257,20 @@ class OrderWatchService : Service() {
      * printed; the first failure stops the run (printer still down: next poll). One run at a time.
      */
     private fun drainPending() {
-        if (prefs.pending.isEmpty() || !draining.compareAndSet(false, true)) return
+        if (nextPending() == null || !draining.compareAndSet(false, true)) return
         EscPosPrinter.onPrinterThread(this) { app ->
             var failed = false
             try {
                 while (true) {
-                    val p = prefs.pending.firstOrNull() ?: break
-                    if (System.currentTimeMillis() - p.since > PENDING_MAX_MS) {
-                        prefs.updatePending { list -> list.filter { it.id != p.id } }
-                        notifyPrinter(getString(R.string.printer_gave_up, p.number))
+                    val p = nextPending() ?: break
+                    if (System.currentTimeMillis() - p.since > QueueLogic.PAPER_MAX_MS) {
+                        if (p.cancelScope == null) {
+                            prefs.updatePending { list -> list.filter { it.id != p.id } }
+                            notifyPrinter(getString(R.string.printer_gave_up, p.number))
+                        } else if (!prefs.expirePendingCancellation(p)) {
+                            failed = true
+                            break
+                        }
                         continue
                     }
                     val out = EscPosPrinter.printNow(app, p.ticket)
@@ -223,8 +287,14 @@ class OrderWatchService : Service() {
                 draining.set(false)
             }
             // A ticket added between the last check and the end of this run: print it now, not in 15 s.
-            if (!failed && prefs.pending.isNotEmpty()) drainPending()
+            if (!failed && nextPending() != null) drainPending()
         }
+    }
+
+    private fun nextPending(): PendingTicket? = prefs.pending.firstOrNull { ticket ->
+        val scope = ticket.cancelScope
+        !ticket.isCancellation || scope != null && (System.currentTimeMillis() - ticket.since > QueueLogic.PAPER_MAX_MS ||
+            currentCancelContext(scope) && QueueLogic.shouldPrint(prefs.autoPrint, prefs.printerType))
     }
 
     private fun printerProblem(message: String) {
@@ -269,6 +339,28 @@ class OrderWatchService : Service() {
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
             .build())
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun showCancelReview() {
+        val scope = cancelContext?.scope?.takeIf { currentCancelContext(it) }
+        val reviews = prefs.cancelReviews(scope)
+        if (!prefs.cancelReviewPending && reviews.none { !it.shown }) return
+        val text = getString(R.string.cancel_claim_review)
+        val manager = NotificationManagerCompat.from(this)
+        if (!manager.areNotificationsEnabled() || getSystemService(NotificationManager::class.java)?.getNotificationChannel(CH_PRINTER)?.importance == NotificationManager.IMPORTANCE_NONE) {
+            setStatus(text)
+            return
+        }
+        val open = PendingIntent.getActivity(this, 4, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val base = NotificationCompat.Builder(this, CH_PRINTER).setSmallIcon(R.drawable.ic_stat_bell)
+            .setContentTitle(getString(R.string.cancel_claim_review_title)).setContentText(text).setContentIntent(open).setOnlyAlertOnce(true).setAutoCancel(true)
+        val publicNotice = base.build()
+        val references = reviews.joinToString("\n") { "${it.number.take(60)} · ${it.scope.location.take(60)}" }
+        val privateNotice = base.setVisibility(NotificationCompat.VISIBILITY_SECRET).setPublicVersion(publicNotice)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(listOf(text, references).filter { it.isNotBlank() }.joinToString("\n"))).build()
+        if (runCatching { manager.notify(ID_CANCELLATION_REVIEW, privateNotice) }.isSuccess) prefs.markCancelReviewShown(reviews)
+        else setStatus(text)
     }
 
     private fun setStatus(text: String) {

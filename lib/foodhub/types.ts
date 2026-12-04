@@ -14,6 +14,8 @@ export type OrderStatus = 'new' | 'accepted' | 'ready' | 'dispatched' | 'complet
 
 /** When each step happened (Atlas "order status transitions"). ISO timestamps. */
 export interface OrderTimeline {
+  /** The native import and its source register survived a restart before receipt bookkeeping completed. */
+  cloverReceiptPendingFor?: string;
   acceptedAt?: string;
   /** 'auto' or the username who accepted. */
   acceptedBy?: string;

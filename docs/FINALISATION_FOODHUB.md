@@ -4,7 +4,121 @@ Audit seulement : aucun code modifié, aucune PR fusionnée, aucune migration ni
 Les PR nº 277 et nº 278 attendent la décision du propriétaire et n'ont pas été touchées.
 Données relevées le 2026-12-01 entre 22 h 45 et 23 h 00 UTC (17 h 45 à 18 h 00 à Montréal).
 
-## 0. État courant : revue des 35 PR du 2026-12-03 à 08 h 15 UTC. Elle remplace toutes les sections plus bas.
+## 0. État courant : revue des 30 PR du 2026-12-04, de 05 h 04 à 06 h 15 UTC. Elle remplace toutes les sections plus bas.
+
+Lecture seule, méthode `docs/taktak-skills/verification_deploiement.md`. Aucune fusion, migration ou action sur un
+secret ou sur la bascule. **#277 et #278 restent ouvertes et interdites à la fusion sans Matt.**
+
+### État vérifié
+- **Tête de `main`** : `83a0a747cbee13b7fac12188784d0422d9f94f33` (2026-12-04 à 04 h 19 UTC, fusion #319).
+- **Fusions depuis la revue du 2026-12-03**, toutes par le propriétaire :
+  - #315 (succursales du gérant), le 12-03 à 08 h 22 UTC ;
+  - #318 (lot marchand : #293, #295, #306, #307, #312 et #314), le 12-04 à 02 h 35 UTC ;
+  - #317 et #319 (commande Clover après paiement tardif), le 12-04 à 04 h 20 UTC.
+- **Révision servie** : `/api/release` a renvoyé `83a0a747…` trois fois, à 20 s d'intervalle (05 h 04 à 05 h 05 UTC).
+  `/api/health` est `ok` sur database, sync, watchtower, recovery, inbox, clover et console. Le site n'envoie pas
+  d'en-tête `X-Takatak-Release` : c'est `/api/release` qui fait foi.
+- **Actions sur `83a0a747`** : Food Hub CI réussie (deux fois) et Food Hub image réussie. Le déploiement Coolify a été
+  ignoré dans Actions, donc la publication est manuelle (propriétaire). La production sert exactement la tête de `main`.
+- **Contenu servi** (05 h 05 UTC) : les 13 URL du sitemap répondent 200 (50 à 118 ko), de même que
+  `/hub/inscription`, `/en/hub/signup` et `/login`. Les deux pages d'inscription sont toujours absentes du sitemap.
+- **La PR nº 160 est servie : oui.** `39871ee9` est un ancêtre de `83a0a747`, qui a 149 commits de plus.
+- **30 PR ouvertes** : nº 277 à 316. Les PR 279, 293, 295, 306, 307, 309, 312, 313, 314, 315, 317, 318 et 319 sont toutes
+  fusionnées (vérifié une par une). #316 est la seule nouvelle depuis le 12-03.
+
+### Ce que la revue a établi
+- **CI** : verte sur les 30 têtes. **Mais chaque tête a 81 à 89 commits de retard sur `main`.** Ce vert date donc
+  d'avant le lot #318. Après remise à niveau, il faut relancer la CI de chaque PR : on ne peut pas réutiliser ce vert.
+- **État GitHub** : 28 PR sont `dirty` et 2 sont `clean` (#285, qui est un brouillon, et #278, réservée au propriétaire).
+  Aucune PR que l'agent a le droit de fusionner n'est donc fusionnable telle quelle.
+- **Conflits avec `main`** :
+  - 19 PR ont des conflits de code ;
+  - 9 n'ont de conflits que dans les journaux `WORKLOG.md` et `docs/AGENT_HANDOFF.md` ;
+  - 2 n'ont aucun conflit.
+  Le lot #318 a fait passer en conflit de code #308, #304 et #303 (`repo.ts`, `engine.ts`, `ci.yml`), ainsi que la
+  pile 288 à 291 et plusieurs brouillons (`platform-mock.mjs`, `clover-website-orders.test.ts`, `a11y-check.mjs`).
+- **Conflits de code entre PR** : 29 paires, journaux exclus (63 le 12-03). #296 en concentre 11 (`a11y-check.mjs`)
+  et #310 en concentre 7.
+- **Aucune revue de code n'a eu lieu.** Les revues claude[bot] ont été ignorées faute de crédit sur 11 PR, dont la
+  nouvelle #316 (le 12-03 à 10 h 31 UTC). Il n'y a ni revue humaine, ni Copilot, ni fil de revue.
+- **Pile** : #288 ⊂ #289 ⊂ #290 ⊂ #291, inchangée.
+- **Aucune PR n'est déjà dans `main`** : `git cherry` ne trouve aucun commit déjà présent sur les 30 PR.
+- **Migrations** : seule #310 en ajoute une. Elle ajoute `public.fh_apply_skip_lifecycle` (173 lignes dans chacun des
+  deux fichiers SQL, voir B7). #316 ne touche à aucun SQL. Les deux scripts SQL de #286 sont en lecture seule.
+- **#316** (Uber : lier la commande à la cuisine et à la caisse Clover vérifiées à la réception) n'est pas un
+  brouillon. Sa CI est verte et elle compte 12 fichiers. Elle entre en conflit de code avec `main` dans `inbox.ts`,
+  `pipeline.ts`, `clover.ts` et la route inbox, et avec #284, #296, #303 et #310.
+- **Branche d'assemblage** `test/merchant-tablet-readiness-20261130` @ `8a679c9c` : elle n'est pas dans `main`. Le
+  propriétaire a fusionné par le lot #318 à la place.
+
+### Les 30 PR
+| PR | Titre | Avec `main` 83a0a747 | Retard sur `main` | Verdict | En conflit de code avec | Remarques |
+|---|---|---|---|---|---|---|
+| 316 | Bind Uber orders to the kitchen and Clover register verified at receipt | code (`route.ts`, `inbox.ts`, `pipeline.ts`, `clover.ts`) | 81 | À reconcilier (code) | 284, 296, 303, 310 |  |
+| 311 | Make the RC10 invalid-session fixture deterministic | journaux seulement | 89 | **Prête après remise à niveau (journaux)** | aucun |  |
+| 310 | Distinguer la relève Skip de la réception sur la tablette | code (`page.tsx`, `orders-view.tsx`, `order-card.tsx`, `order-drawer.tsx`, `inbox.ts`, `pipeline.ts`, `repo.ts`, `types.ts`, `webhook-utils.ts`, `foodhub-crash-e2e.mjs`) | 83 | **Bloquée (B7)** : fonction SQL ; conflit de code avec `main` | 282, 284, 296, 303, 304, 308, 316 | fichiers sensibles : `INSTALL_ALL.sql`, `foodhub.sql` (fonction SQL) |
+| 308 | Preserve kitchen assignments in team settings | code (`repo.ts`) | 89 | À reconcilier (code) | 310 |  |
+| 305 | Refonte du parcours marchand ON2GO Hub, de la vitrine au service | journaux seulement | 81 | **Prête après remise à niveau (journaux)** | 292, 296 |  |
+| 304 | Rapprocher les versements avec la commande du bon magasin | code (`ci.yml`, `engine.ts`, `repo.ts`) | 81 | À reconcilier (code) | 282, 296, 303, 310 | fichiers sensibles : `ci.yml` |
+| 303 | Attendre le premier signal des tablettes de cuisine | code (`hours.ts`, `repo.ts`, `downtime-guard.ts`, `engine.ts`, `downtime-guard.test.ts`) | 83 | À reconcilier (code) | 277, 292, 296, 299, 304, 310, 316 |  |
+| 302 | Reprendre la page de cuisine Android après une erreur HTTP temporaire | journaux seulement | 81 | Brouillon (journaux) | 296 |  |
+| 301 | Distinguer les demandes de pause et de réouverture Skip du statut observé | code (`availability-view.tsx`, `route.ts`, `ops.ts`, `repo.ts`, `downtime-guard.ts`, `history.ts`) | 89 | Brouillon, conflit de code avec `main` | 278, 292 |  |
+| 300 | Distinguer les résultats de publication des horaires | journaux seulement | 89 | Brouillon (journaux) | aucun |  |
+| 299 | Rendre lisible l’état du relais pour chaque écran | code (`page.tsx`, `a11y-check.mjs`) | 89 | Brouillon, conflit de code avec `main` | 297, 303 |  |
+| 298 | Reprendre un billet Android après un accusé illisible | journaux seulement | 83 | **Prête après remise à niveau (journaux)** | 287, 296 |  |
+| 297 | Ouvrir le billet de la bonne commande dans ON2GO Hub Desktop | code (`a11y-check.mjs`) | 89 | Brouillon, conflit de code avec `main` | 299 | fichiers sensibles : `desktop.yml` |
+| 296 | Annoncer les chiffres du code de connexion dans la langue choisie | code (`a11y-check.mjs`) | 89 | Brouillon, conflit de code avec `main` | 277, 286, 287, 292, 298, 302, 303, 304, 305, 310, 316 |  |
+| 294 | Rapprocher les écrans du PC relais avec les tablettes observées | code (`Status-Screens.ps1`, `screens-relay-windows.test.ts`) | 89 | Brouillon, conflit de code avec `main` | aucun | fichiers sensibles : `windows-relay.yml`, `deploy/screens/…` |
+| 292 | Distinguer les statuts marchands et tablettes non vérifiés | journaux seulement | 83 | Brouillon (journaux) | 296, 301, 303, 305 |  |
+| 291 | Borner le délai complet de lecture du miroir web Clover | code (`platform-mock.mjs`, `clover-website-orders.test.ts`) | 89 | Brouillon, conflit de code avec `main` | aucun | pile : contient 288, 289, 290 |
+| 290 | Reprendre les notifications Clover après une lecture de catalogue manquée | code (`platform-mock.mjs`, `clover-website-orders.test.ts`) | 89 | Brouillon, conflit de code avec `main` | aucun | pile : contenue dans 291 |
+| 289 | Reprendre la lecture des commandes web Clover après une page pleine | code (`platform-mock.mjs`, `clover-website-orders.test.ts`) | 89 | Brouillon, conflit de code avec `main` | aucun | pile : contenue dans 290, 291 |
+| 288 | Préserver les commandes web après une lecture Clover incomplète | code (`clover-website-orders.test.ts`) | 89 | Brouillon, conflit de code avec `main` | aucun | pile : contenue dans 289, 290, 291 |
+| 287 | Relire la commande avant de confirmer un ticket Android | journaux seulement | 81 | **Prête après remise à niveau (journaux)** | 296, 298 |  |
+| 286 | Documenter le parcours de publication Coolify natif | journaux seulement | 83 | Brouillon (journaux) | 296 | fichiers sensibles : `ci.yml`, 2 scripts SQL en lecture seule |
+| 285 | Distinguer la demande d’étiquettes Clover du ticket en cuisine | propre | 89 | Brouillon (propre) | aucun |  |
+| 284 | Protéger le résultat d’une reprise de webhook | code (`route.ts`, `inbox.ts`, `repo.ts`) | 89 | Brouillon, conflit de code avec `main` | 310, 316 |  |
+| 283 | Distinguer la demande Clover du ticket dans deux parcours | code (`screen-entry.ts`) | 89 | Brouillon, conflit de code avec `main` | aucun |  |
+| 282 | Sélectionner les relances Clover dues avant la limite | code (`repo.ts`) | 89 | Brouillon, conflit de code avec `main` | 304, 310 |  |
+| 281 | Stabiliser les scénarios Food Hub au changement de jour | code (`platform-mock.mjs`) | 89 | Brouillon, conflit de code avec `main` | aucun |  |
+| 280 | Make platform routing readable on narrow screens | code (`page.tsx`, `a11y-check.mjs`) | 89 | Brouillon, conflit de code avec `main` | aucun |  |
+| 278 | Accept JET store status notices and retain the latest state | propre | 89 | **Propriétaire : interdite sans Matt** | 301 |  |
+| 277 | Retry the first screen call after a lost database acknowledgement | journaux seulement | 83 | **Propriétaire : interdite sans Matt** | 296, 303 |  |
+
+Brouillons (19) : 280 à 302, sauf 287, 293, 295 et 298. Les PR ouvertes à la revue (11) sont 277, 278, 287, 298, 303,
+304, 305, 308, 310, 311 et 316.
+
+### Ce qui bloque
+- **B7, #310** : la PR ajoute `public.fh_apply_skip_lifecycle` à `supabase/INSTALL_ALL.sql` et `supabase/foodhub.sql`.
+  Le code l'appelle (`db.rpc`), et ce SQL doit être installé **avant** de publier. Comme la bascule de Supabase vers
+  PostgreSQL Coolify n'est pas terminée, le propriétaire doit choisir la base cible. La PR est aussi en conflit de code
+  avec `main` dans 10 fichiers.
+- **#277 et #278** : la décision revient à Matt. #278 est la seule PR ouverte à la revue qui soit `clean` ; elle entre
+  en conflit avec #301. #277 entre en conflit avec #296 et #303.
+- **Aucune revue de code** sur les 30 PR.
+- **CI périmée** : les verts ont été obtenus sur des têtes antérieures au lot #318. Il faut relancer chaque CI après
+  remise à niveau.
+- **19 brouillons**, dont 14 en conflit de code avec `main`.
+
+### Ordre de fusion proposé (une fois levés les blocages qui les concernent)
+1. **Prêtes après remise à niveau des journaux** : 311, 287, 298, 305. Fusionner 287 avant 298 : elles partagent un
+   conflit de code.
+2. **À reconcilier sur `main`, puis CI verte** : 308, 304, 316, 303. Elles touchent toutes `repo.ts` ou `inbox.ts`.
+   Après chaque fusion, reconcilier la suivante.
+3. **Brouillons, après revue** : pile 288 → 291, puis 280 à 286, 292, 294, 297, 299 à 302. Reconcilier 296 sur `main`
+   en dernier, puisque `a11y-check.mjs` est en conflit avec 11 PR.
+4. **#310** après installation de la fonction sur la base choisie par le propriétaire.
+5. **#277 et #278** seulement sur décision de Matt.
+
+### Gestes du propriétaire (liste courte)
+1. #310 : dire sur quelle base installer `fh_apply_skip_lifecycle` (Supabase ou PostgreSQL Coolify), et quand.
+2. #277 et #278 : fusionner, garder ou fermer.
+3. Revue : activer Copilot sur les 4 PR prêtes et les 4 PR à reconcilier, ou désigner un relecteur. Rétablir le crédit
+   de claude[bot] si ces revues sont voulues.
+4. Brouillons : dire lesquels des 19 restent vivants (14 sont en conflit de code avec `main`).
+5. Sitemap : décider s'il faut y ajouter `/hub/inscription` et `/en/hub/signup`.
+
+## Historique : revue des 35 PR du 2026-12-03 à 08 h 15 UTC (dépassée par la section 0)
 
 Lecture seule, méthode `docs/taktak-skills/verification_deploiement.md`. Aucune fusion, migration ou action sur un
 secret ou sur la bascule. **#277 et #278 sont ouvertes et interdites à la fusion sans Matt.**
@@ -315,3 +429,4 @@ commandes, webhooks, menus et Clover, ajouter `rm -rf .next && npx next build --
 — contrôle signé : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-02 04:22 UTC
 — mise à jour signée : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-03 08:00 UTC
 — revue signée : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-03 08:15 UTC
+— revue signée : Claude (vibrant-hypatia) @ Claude Code cloud · 2026-12-04 06:20 UTC

@@ -7,7 +7,7 @@
 .PARAMETER Root        Where Install-Screens.ps1 wrote the configs (default %LOCALAPPDATA%\FoodHubScreens).
 .PARAMETER ScreensFile Use this list instead of the installed configs (before an install).
 .PARAMETER AsJson      Print as JSON.
-.PARAMETER EvidenceJson Read only the installed kit and local process state; print a minimal JSON snapshot.
+.PARAMETER EvidenceJson Read the installed kit, local process state and merchant tab metadata; print a minimal JSON snapshot.
 .EXAMPLE
   .\Status-Screens.ps1
 #>
@@ -20,6 +20,81 @@ param(
 )
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+
+# Chromium's debugging port is per profile. Record only an exact loopback listener owned by the
+# matched browser. A second snapshot after the reads detects a closed or replaced listener.
+function Get-LoopbackListeners {
+  $listeners = @{}
+  try {
+    $rows = @(Get-NetTCPConnection -State Listen -LocalAddress '127.0.0.1' -ErrorAction Stop)
+    foreach ($row in $rows) {
+      $port = [int]$row.LocalPort
+      if ($listeners.ContainsKey($port)) { $listeners[$port] = $null }
+      else { $listeners[$port] = $row }
+    }
+  } catch { return @{} }
+  return $listeners
+}
+
+function Test-EvidenceBrowser {
+  param($Process, [string]$Profile, [int]$Port)
+  if ($Process.Name -notin @('chrome.exe', 'msedge.exe')) { return $false }
+  $line = [string]$Process.CommandLine
+  if ($line.IndexOf($Profile, [StringComparison]::OrdinalIgnoreCase) -lt 0 -or
+      $line.Contains('\"') -or ([regex]::Matches($line, '"').Count % 2) -ne 0) { return $false }
+  # As in the Windows relay launcher, accept a quoted switch or quoted value. Do not match part
+  # of a different argument or resolve conflicting switches on behalf of the browser.
+  $arguments = @([regex]::Matches($line, '(?:[^"\s]+|"[^"]*")+') | ForEach-Object { $_.Value.Replace('"', '') })
+  if ($arguments -like '--type=*') { return $false }
+  $profiles = @()
+  $ports = @()
+  for ($i = 0; $i -lt $arguments.Count; $i++) {
+    $arg = $arguments[$i]
+    if ($arg -like '--user-data-dir=*') { $profiles += $arg.Substring('--user-data-dir='.Length) }
+    elseif ($arg -eq '--user-data-dir' -and $i + 1 -lt $arguments.Count) { $profiles += $arguments[++$i] }
+    elseif ($arg -like '--remote-debugging-port=*') { $ports += $arg }
+  }
+  return $profiles.Count -eq 1 -and $profiles[0] -eq $Profile -and
+    $ports.Count -eq 1 -and $ports[0] -eq ('--remote-debugging-port=' + $Port)
+}
+
+function Get-ObservedMerchant {
+  param([int]$Port)
+  $client = $null
+  $response = $null
+  # Read Chromium's list without attaching to a page or following any URL it reports.
+  # The old install manifest, page titles and general-purpose provider sites cannot identify the current merchant tab.
+  try {
+    Add-Type -AssemblyName System.Net.Http
+    $handler = New-Object System.Net.Http.HttpClientHandler
+    $handler.UseProxy = $false
+    $handler.UseCookies = $false
+    $handler.AllowAutoRedirect = $false
+    $client = New-Object System.Net.Http.HttpClient($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds(2)
+    $client.MaxResponseContentBufferSize = 131072
+    $response = $client.GetAsync("http://127.0.0.1:$Port/json/list").GetAwaiter().GetResult()
+    if ([int]$response.StatusCode -ne 200 -or $response.Content.Headers.ContentType.MediaType -ne 'application/json') { return }
+    $raw = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+    if (-not $raw.TrimStart().StartsWith('[')) { return }
+    $pages = @(ConvertFrom-Json -InputObject $raw | ForEach-Object { $_ } | Where-Object { $_.type -ceq 'page' })
+    if ($pages.Count -ne 1 -or $pages[0].url -isnot [string]) { return }
+    $url = [Uri]$pages[0].url
+    if (-not $url.IsAbsoluteUri -or $url.Scheme -ne 'https' -or -not $url.IsDefaultPort -or $url.UserInfo -or
+        $url.AbsolutePath -match '/(auth|log-in|login|sign-in|signin)(/|$)') { return }
+    switch -Exact ($url.DnsSafeHost) {
+      'merchant-portal.doordash.com' { return 'doordash' }
+      'order.doordash.com'           { return 'doordash' }
+      'merchants.ubereats.com'       { return 'ubereats' }
+      'merchants-beta.ubereats.com'  { return 'ubereats' }
+      'restaurant-dashboard.uber.com' { return 'ubereats' }
+      'restaurants.skipthedishes.com' { return 'skip' }
+    }
+  } catch { return } finally {
+    if ($null -ne $response) { $response.Dispose() }
+    if ($null -ne $client) { $client.Dispose() }
+  }
+}
 
 function Get-InstalledScreenEvidence {
   param([string]$InstalledRoot)
@@ -104,25 +179,51 @@ function Get-InstalledScreenEvidence {
   }
 
   $agentPath = [regex]::Escape($agentScript)
+  $listeners = $null
+  $observations = @{}
   $rows = @(foreach ($screen in $configs) {
-    $profilePath = [regex]::Escape($screen.profile)
-    $profileRe = '(?:^|\s)(?:"--user-data-dir=' + $profilePath + '"|--user-data-dir="' + $profilePath + '"|--user-data-dir=' + $profilePath + ')(?:\s|$)'
-    $portRe = '(?:^|\s)"?--remote-debugging-port=' + $screen.port + '"?(?:\s|$)'
-    $browsers = @($workers | Where-Object {
-      $_.Name -in @('chrome.exe', 'msedge.exe') -and $_.CommandLine -notmatch '(?:^|\s)--type=' -and
-        $_.CommandLine -match $profileRe -and $_.CommandLine -match $portRe
-    })
+    $browsers = @($workers | Where-Object { Test-EvidenceBrowser $_ $screen.profile $screen.port })
     $agentRe = '^\s*(?:"[^"]+"|\S+)\s+(?:"' + $agentPath + '"|' + $agentPath + ')\s+--screen\s+' + [regex]::Escape($screen.id) + '\s*$'
     $agents = @($workers | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -match $agentRe })
     # The same script and screen ID can be used by another installation. Verify the actual parent for this root.
     $ours = @($agents | Where-Object { $null -ne $watchdog -and $_.ParentProcessId -eq $watchdog.ProcessId })
     if ($agents.Count -gt 1 -or $browsers.Count -gt 1 -or ($agents.Count -gt 0 -and $ours.Count -eq 0)) { throw 'Ambiguous screen process.' }
+    $observed = $null
+    $observedAt = $null
+    $portOpen = Test-LocalPort $screen.port
+    $listener = $null
+    if ($browsers.Count -eq 1 -and $portOpen) {
+      if ($null -eq $listeners) { $listeners = Get-LoopbackListeners }
+      $listener = $listeners[$screen.port]
+    }
+    if ($null -ne $listener -and $listener.OwningProcess -eq $browsers[0].ProcessId -and $null -ne (Get-Prop $listener 'CreationTime')) {
+      $observedAt = [DateTime]::UtcNow.ToString('o')
+      $observed = Get-ObservedMerchant $screen.port
+      if ($observed -is [string]) { $observations[$screen.id] = $listener }
+      else {
+        # Windows PowerShell 5.1 serializes an empty pipeline as {} inside an ordered dictionary.
+        $observed = $null
+        $observedAt = $null
+      }
+    }
     [ordered]@{
-      id = $screen.id; platform = $screen.platform
+      id = $screen.id; installedPlatform = $screen.platform; observedPlatform = $observed; observedAt = $observedAt
       browserRunning = ($browsers.Count -eq 1); agentRunning = ($ours.Count -eq 1)
-      portOpen = (Test-LocalPort $screen.port)
+      portOpen = $portOpen
     }
   })
+  if ($observations.Count) {
+    $after = Get-LoopbackListeners
+    foreach ($row in $rows) {
+      $before = $observations[$row.id]
+      if ($null -eq $before) { continue }
+      $current = $after[[int]$before.LocalPort]
+      if ($null -eq $current -or $current.OwningProcess -ne $before.OwningProcess -or (Get-Prop $current 'CreationTime') -ne $before.CreationTime) {
+        $row.observedPlatform = $null
+        $row.observedAt = $null
+      }
+    }
+  }
   return [ordered]@{ capturedAt = [DateTime]::UtcNow.ToString('o'); screens = $rows }
 }
 

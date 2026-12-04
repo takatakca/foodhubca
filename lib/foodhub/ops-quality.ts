@@ -9,7 +9,7 @@
 import { z } from 'zod';
 import { logActivity, type Actor } from './activity';
 import { isRelayStore } from './adapters/relay';
-import { intersectIntervals, seedState, type AnalyticsQuery } from './analytics';
+import { intersectIntervals, isRecordedStoreStatusChange, seedState, type AnalyticsQuery } from './analytics';
 import { UserError } from './auth';
 import { getCatalog } from './catalog';
 import { CHANNEL_LABELS } from './config';
@@ -153,10 +153,10 @@ function causeOf(e: ActivityEntry): DowntimeCause {
 
 /**
  * Offline segments of one store in [from, to) with the cause of the change that started each one. Same state rules
- * as analytics.offlineIntervals (failed entries ignored, 'closed' counts as offline): the segment total is equal.
+ * as analytics.offlineIntervals (failed and queued entries ignored, 'closed' counts as offline).
  */
 export function offlineSegments(entries: ActivityEntry[], store: Pick<ChannelStore, 'id'>, from: number, to: number, initial: 'online' | 'offline' | 'closed' = 'online'): OfflineSegment[] {
-  const changes = entries.filter((e) => e.storeId === store.id && e.kind === 'store_status' && STATE_OF[e.action] && e.status !== 'failed')
+  const changes = entries.filter((e) => isRecordedStoreStatusChange(e, store.id))
     .map((e) => ({ t: Date.parse(e.at), state: STATE_OF[e.action], cause: causeOf(e) })).sort((x, y) => x.t - y.t);
   let state: 'online' | 'offline' | 'closed' = initial;
   let cause: DowntimeCause = 'unknown';

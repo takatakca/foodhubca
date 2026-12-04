@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { logActivity } from '../lib/foodhub/activity';
 import { BUSY_ACTOR, BUSY_KEPT_ACTION, BUSY_SCHEDULE_ACTION, GUARD_ACTOR } from '../lib/foodhub/store-availability/common';
-import { statusHistory } from '../lib/foodhub/store-availability/history';
+import { statusHistory, toCsv } from '../lib/foodhub/store-availability/history';
 import { HOLIDAY_REASON } from '../lib/foodhub/ops';
 import type { ActivityEntry } from '../lib/foodhub/types';
 
@@ -52,6 +52,22 @@ describe('status history', () => {
     expect((await only('r1'))[0].result).toBe('ok');
     expect((await only('r2'))[0].result).toBe('blocked');
     expect((await only('r3'))[0].result).toBe('failed');
+  });
+
+  it('keeps old and new queued Skip requests in history and CSV without confirming the requested state', async () => {
+    await line({ action: 'pause', channel: 'skip', status: 'queued', summary: 'legacy Store paused until 15:00 (Closing early) — Fixture' });
+    await line({ action: 'resume', channel: 'skip', status: 'queued', summary: 'request Skip accepted the request', detail: { requestedOnline: true } });
+    await line({ action: 'platform_online', channel: 'skip', source: 'platform', summary: 'notice Skip reported online' });
+
+    const [pause] = await only('legacy');
+    const [resume] = await only('request');
+    const [notice] = await only('notice');
+    expect(pause).toMatchObject({ event: 'pause', result: 'queued', reason: 'Closing early' });
+    expect(resume).toMatchObject({ event: 'resume', result: 'queued' });
+    expect(notice).toMatchObject({ event: 'platform_online', result: 'ok' });
+    const csv = toCsv([pause, resume, notice]);
+    expect(csv.match(/,queued,/g)).toHaveLength(2);
+    expect(csv).toContain(',ok,notice Skip reported online');
   });
 
   it('scope: other kitchens left out; a line with no location is kept only for hours saved for every kitchen', async () => {

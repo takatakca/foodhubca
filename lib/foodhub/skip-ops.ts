@@ -15,6 +15,7 @@ import { effectiveHours, getHours } from './hours';
 import { isMenuLocked } from './menu/lock';
 import { mevOnOrderChange } from './mev/hooks';
 import { getRepo } from './repo';
+import { patchSkipStoreMeta } from './store-availability/skip-manual-action';
 import { foodhubTimeZone } from './time';
 import type { ChannelResult, ChannelStore, NormalizedOrder } from './types';
 
@@ -90,10 +91,13 @@ export async function handleSkipOrderTime(n: { restaurantId: string; serviceType
   const repo = getRepo();
   const store = await repo.findStore('skip', n.restaurantId);
   if (!store) return false;
-  const prev = (store.meta as { skipOrderTimes?: Record<string, Record<string, unknown>> }).skipOrderTimes ?? {};
   const service = n.serviceType.toLowerCase();
-  await repo.updateStore(store.id, { meta: { ...store.meta, skipOrderTimes: { ...prev, [service]: { ...(prev[service] ?? {}), [n.dayOfWeek.toLowerCase()]: { from: n.lowerBoundMinutes, to: n.upperBoundMinutes, at: nowIso() } } } } });
-  return true;
+  const day = n.dayOfWeek.toLowerCase();
+  const range = { from: n.lowerBoundMinutes, to: n.upperBoundMinutes, at: nowIso() };
+  return patchSkipStoreMeta(store, (current) => {
+    const prev = (current.meta as { skipOrderTimes?: Record<string, Record<string, unknown>> }).skipOrderTimes ?? {};
+    return { skipOrderTimes: { ...prev, [service]: { ...prev[service], [day]: range } } };
+  });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -26,6 +26,8 @@ import type { T } from '@/lib/i18n';
 import type { ChannelStore, PlatformStatus } from '@/lib/foodhub/types';
 import type { CommandCenter } from '@/lib/foodhub/command';
 import { brandRows, channelName, storesOfLocation } from '@/lib/foodhub/scope';
+import { pendingSkipStatus, skipStatusRequestText } from '@/lib/foodhub/store-availability/skip-status-request';
+import { storeStatusFeedback } from '@/lib/foodhub/store-availability/status-action-feedback';
 
 type PrepSetting = { normal: number; busy: number; isBusy: boolean };
 /** Body of POST /api/foodhub/prep: minutes and/or busy mode for one location. */
@@ -88,9 +90,8 @@ export function StoresView() {
     setBusy(ids.join(','));
     try {
       const r = await api<{ results: Result[] }>('/api/foodhub/stores/status', { method: 'POST', json: { storeIds: ids, online, minutes, reason } });
-      const bad = r.results.filter((x) => !x.result.ok);
-      if (bad.length) toast.error(t(`${countFr(bad.length, 'plateforme a', 'plateformes ont')} refusé`, `${countEn(bad.length, 'platform')} refused`), bad.map((b) => `${b.channel}: ${b.result.message}`).join('\n'));
-      else toast.success(online ? t('Rouvert sur les plateformes', 'Reopened on the platforms') : t('Mis en pause sur les plateformes', 'Paused on the platforms'), t(countFr(r.results.length, 'magasin'), countEn(r.results.length, 'store')));
+      const feedback = storeStatusFeedback(t, r.results, Math.max(0, ids.length - r.results.length), online);
+      toast[feedback.kind](feedback.title, feedback.detail);
       setPauseFor(null);
       await load(); refreshEverything();
     } catch (e) { if (!(e instanceof ApiError && e.status === 499)) toast.error(e instanceof Error ? e.message : String(e)); }
@@ -120,7 +121,7 @@ export function StoresView() {
 
   const pauseButtons = (list: ChannelStore[], label: string) => {
     if (!list.length || !can('stores:toggle')) return null;
-    const online = list.filter((s) => stateOf(s).state === 'online');
+    const online = list.filter((s) => pendingSkipStatus(s)?.online ?? (stateOf(s).state === 'online'));
     // Phone: the two buttons share one row under the title (never a 90 px title column beside two full-width buttons).
     return <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
       <Button variant="outline" className="w-full sm:w-auto" onClick={() => setPauseFor({ ids: online.map((s) => s.id), label, channel: site.channel })} icon={<Pause className="size-4" />} disabled={!online.length}><span className="sm:hidden">{t('Pause', 'Pause')}</span><span className="hidden sm:inline">{platform ? t(`Tout mettre en pause sur ${platform}`, `Pause all on ${platform}`) : t('Tout mettre en pause', 'Pause all')}</span></Button>
@@ -133,11 +134,14 @@ export function StoresView() {
   /** One platform store: its state and its Pause / Resume button. */
   const storeRow = (s: ChannelStore, showBrand: boolean) => {
     const st = stateOf(s);
+    const pending = skipStatusRequestText(t, s);
+    const canPause = pendingSkipStatus(s)?.online ?? (st.state === 'online');
     return (
       <div key={s.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
         <div className="w-48 min-w-0">{showBrand && <div className="truncate text-body font-bold">{s.brandName}</div>}<PlatformTag channel={s.channel} className={showBrand ? 'text-small font-medium text-ink-3' : 'text-body font-bold'} /></div>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <Badge tone={st.tone}>{stateText(t, st.state)}</Badge>
+          {pending && <Badge tone="wait">{pending}</Badge>}
           {st.ps?.source === 'dashboard' && st.state !== 'online' && <span className="text-small text-ink-3">{t(`par ${product.shortName}`, `from ${product.shortName}`)}</span>}
           {st.ps?.source && st.ps.source !== 'dashboard' && st.state !== 'online' && <span className="text-small font-semibold text-wait-2">{t('par la plateforme', 'by the platform')}</span>}
           {s.pausedUntil && !s.online && <span className="text-small text-ink-3">{t('jusqu’à', 'until')} {timeOf(s.pausedUntil, loc)}</span>}
@@ -145,7 +149,7 @@ export function StoresView() {
           {st.ps?.error && <Badge tone="stop" title={st.ps.error}>{t('lecture impossible', 'cannot read')}</Badge>}
           {!s.autoAccept && <Badge tone="neutral">{t('acceptation manuelle', 'manual accept')}</Badge>}
         </div>
-        {can('stores:toggle') && (st.state === 'online'
+        {can('stores:toggle') && (canPause
           ? <Button variant="outline" onClick={() => setPauseFor({ ids: [s.id], label: `${s.brandName} · ${channelName(s.channel)}`, channel: s.channel })} icon={<Pause className="size-4" />}>{t('Pause', 'Pause')}</Button>
           : st.state !== 'deactivated' && <Hint id="stores.resume"><Button variant="go" loading={busy === s.id} onClick={() => setOnline([s.id], true)} icon={<Play className="size-4" />}>{t('Rouvrir', 'Resume')}</Button></Hint>)}
       </div>

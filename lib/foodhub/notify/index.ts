@@ -338,8 +338,9 @@ export function maskedHistoryPhone(destination: string): string {
   return phone ? maskPhone(phone) : '?';
 }
 
-export async function listOutbox(limit = 200, { includeCallOutcomes = false } = {}): Promise<OutboxHistoryEntry[]> {
-  const entries = await getRepo().listDocs<OutboxHistoryEntry>(OUTBOX, { limit });
+// `until` (exclusive) reads an older page of the log: messages sent strictly before that time.
+export async function listOutbox(limit = 200, { includeCallOutcomes = false, until }: { includeCallOutcomes?: boolean; until?: string } = {}): Promise<OutboxHistoryEntry[]> {
+  const entries = await getRepo().listDocs<OutboxHistoryEntry>(OUTBOX, { limit, until });
   const outcomes = includeCallOutcomes ? await listWatchtowerCallOutcomes(entries) : null;
   return entries.map(({ id, data }) => {
     const row = { ...data };

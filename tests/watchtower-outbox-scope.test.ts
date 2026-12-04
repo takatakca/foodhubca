@@ -130,3 +130,39 @@ it('queries incident ownership in bounded batches and fails closed if a batch ca
   expect(unavailable.headers.get('Cache-Control')).toBe('private, no-store');
   expect(await unavailable.json()).not.toHaveProperty('messages');
 });
+
+it('keeps a quiet kitchen’s history visible behind 300 newer messages from another kitchen', async () => {
+  const a = await incident(A);
+  const b = await incident(B);
+  const at = (ms: number) => new Date(Date.parse(AT) + ms).toISOString();
+  const busy = Array.from({ length: 300 }, (_, index) => row(`b-${index}`, at(1000 + index), { incidentId: b }));
+  // Same millisecond as the oldest row of the first page: the next page must still include it.
+  const tie = row('a-same-ms', at(1000), { incidentId: a });
+  const older = row('a-older', at(10), { incidentId: a });
+  await saveRows([...busy, tie, older]);
+  await account('manager-a', [A]);
+  await account('manager-b', [B]);
+
+  const quiet = await read(basic('manager-a'));
+  expect(quiet.status).toBe(200);
+  expect((await quiet.json()).messages).toEqual([tie, older]);
+  const full = (await (await read(basic('manager-b'))).json()).messages as OutboxEntry[];
+  expect(full).toHaveLength(300);
+  expect(full[0]).toEqual(busy[299]);
+});
+
+it('stops after four pages when the signed-in kitchen has no message in them', async () => {
+  const a = await incident(A);
+  const b = await incident(B);
+  const at = (ms: number) => new Date(Date.parse(AT) + ms).toISOString();
+  await saveRows([
+    ...Array.from({ length: 1300 }, (_, index) => row(`b-${index}`, at(10_000 + index), { incidentId: b })),
+    row('a-beyond-the-bound', at(1), { incidentId: a }),
+  ]);
+  await account('manager-a', [A]);
+  const docs = vi.spyOn(getRepo(), 'listDocs');
+  const response = await read(basic('manager-a'));
+  expect(response.status).toBe(200);
+  expect((await response.json()).messages).toEqual([]);
+  expect(docs.mock.calls.filter(([collection]) => collection === OUTBOX)).toHaveLength(4);
+});

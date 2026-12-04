@@ -198,6 +198,9 @@ Le relais Android distingue désormais les notifications actives et une lecture 
 
 — Codex · 2026-11-30
 
+## 2026-11-30 — Enregistrer les cuisines d’un membre de l’équipe
+Dans Réglages → Équipe, modifier le profil conserve les cuisines existantes. Le formulaire indique les affectations devenues indisponibles. Une sélection invalide laisse la fiche intacte. Si une autre personne a changé les cuisines pendant l’enregistrement, actualiser la liste avant de reprendre. Un gérant limité peut modifier les membres dont toutes les cuisines relèvent de son équipe.
+Les vérifications locales utilisent des membres et des cuisines fictifs. Reprendre par la CI et la revue du propriétaire sur la branche `fix/validate-team-kitchens`.
 ## 2026-11-30 — Actualiser les demandes dans la file propriétaire
 
 ## 30 novembre 2026 — Retrouver le reçu d’un appel de cuisine

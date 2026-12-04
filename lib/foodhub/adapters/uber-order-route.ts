@@ -9,6 +9,7 @@ const UBER_FINISHED_ORDERS = 'uber_finished_orders';
 export const UBER_ORDER_DESTINATIONS = 'uber_order_destinations';
 export { uberNotificationIds, UBER_ORDER_NOTIFICATION } from './uber-notification';
 export const UBER_ROUTE_HOLD = 'Check the original Uber order, store mapping and Clover register before replaying.';
+export const UBER_PRINT_ROUTE_HOLD = 'Uber ticket held. Verify the original store, kitchen and Clover register before reprinting.';
 
 type Target = { storeId: string; locationCode: string; brandName: string; merchantId: string | null };
 

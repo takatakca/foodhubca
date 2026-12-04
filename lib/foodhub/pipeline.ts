@@ -4,7 +4,7 @@
 import crypto from 'node:crypto';
 import { logActivity, type Actor } from './activity';
 import { getAdapter } from './adapters';
-import { hasUberFinished, readUberOrderRoute, verifyUberOrderRoute, UBER_ROUTE_HOLD, UberOrderRouteHold, type UberOrderRoute } from './adapters/uber-order-route';
+import { hasUberFinished, readUberOrderRoute, verifyUberOrderRoute, UBER_PRINT_ROUTE_HOLD, UBER_ROUTE_HOLD, UberOrderRouteHold, type UberOrderRoute } from './adapters/uber-order-route';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { allCloverMerchants, cloverAutoPrintEnabled, cloverBaseUrl, cloverExpected, cloverInjectionEnabled, cloverToken, defaultCloverMerchant, injectOrder, type InjectResult } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, cloverOrderTypeForOrder, cloverTotalGap, describeMappingWarnings, findCloverOrderByTitle, mapOrderLines, platformFoodCents, printKitchenTicket } from './pos/clover-order';
@@ -58,12 +58,35 @@ async function autoPrint(order: StoredOrder, merchantId?: string | null): Promis
   if (!order.posOrderId || !cloverAutoPrintEnabled()) return order;
   // Scheduled orders print at their fire time (see scheduling.ts), not when they arrive.
   if (isWaitingScheduled(order) || await finishedOnUber(order)) return order;
-  const p = await storedDoorDashRouteMatches(order)
-    ? await printKitchenTicket(order.posOrderId, order.timeline?.posMerchantId ?? merchantId, order.locationCode)
-    : { ok: false, message: DOORDASH_PRINT_ROUTE_HOLD, printEventId: undefined };
+  const hold = await printRouteHold(order);
+  const p = hold
+    ? { ok: false, message: hold, printEventId: undefined }
+    : await printKitchenTicket(order.posOrderId, order.timeline?.posMerchantId ?? merchantId, order.locationCode);
   await getRepo().addEvent(order.id, p.ok ? 'printed' : 'print_failed', { message: p.message, printEventId: p.printEventId });
   // printError is what the board/alerts key on ("Ticket not printed" + Reprint); a successful print clears it.
   return patchTimeline(order, p.ok ? { printedAt: nowIso(), printError: undefined } : { printError: p.message });
+}
+
+/**
+ * A bound Uber order still has its original store, kitchen and Clover register: the mapping can change while Clover
+ * creates or prints the order. Returns the reason to hold, or null.
+ */
+async function uberRouteHold(order: StoredOrder): Promise<string | null> {
+  const route = await savedUberDestination(order);
+  if (!route) return null;
+  try {
+    await verifyUberOrderRoute(route, order.externalOrderId, order.channelStoreId, await getRepo().findStore(order.channel, order.channelStoreId), { allowFinished: true });
+    return null;
+  } catch (error) {
+    if (error instanceof UberOrderRouteHold) return error.message;
+    throw error;
+  }
+}
+
+/** A kitchen ticket prints only at the destination the DoorDash or Uber order was bound to on arrival. */
+async function printRouteHold(order: StoredOrder): Promise<string | null> {
+  if (!(await storedDoorDashRouteMatches(order))) return DOORDASH_PRINT_ROUTE_HOLD;
+  return (await uberRouteHold(order)) ? UBER_PRINT_ROUTE_HOLD : null;
 }
 
 /** Where an order's platform actions go: the platform's own API, or the relay callback for orders that came through it. */
@@ -381,6 +404,12 @@ export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: str
     return { order, accept: { channel: 'skip', status: 'blocked', ok: false, message: 'Skip requires a Clover order ID for automatic confirmation.' } };
   }
   if (await finishedOnUber(current)) return { order: (await repo.getOrder(order.id)) ?? current };
+  // Never accept for another destination: the order stays new, with its Clover receipt, for a person to review.
+  const routeHold = await uberRouteHold(current);
+  if (routeHold) {
+    await repo.addEvent(order.id, 'needs_attention', { reason: `Not accepted automatically: ${routeHold}` });
+    return { order: current, accept: { channel: current.channel, status: 'blocked', ok: false, message: routeHold } };
+  }
   const accept = await actionsFor(current).acceptOrder(current, posOrderId);
   if (await finishedOnUber(current)) return { order: (await repo.getOrder(order.id)) ?? current, accept };
   if (accept.ok && (await cancelledMeanwhile())) {
@@ -388,12 +417,25 @@ export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: str
     await repo.addEvent(order.id, 'needs_attention', { reason: 'Accepted on the platform, but the platform cancelled the order meanwhile — check the platform; the Clover copy is removed.' });
     current = (await settleInClover((await repo.getOrder(order.id)) ?? current)) ?? current;
   } else if (accept.ok) {
-    current = await patchTimeline(current, { acceptedAt: nowIso(), acceptedBy: 'auto' }, { status: 'accepted', channelError: undefined });
-    await repo.addEvent(order.id, 'accepted', { auto: true, response: summarize(accept) });
-    // Accepted = sold: the Revenu Québec invoice follows (Takatak MEV; nothing when MEV is off). An order entered by hand
-    // from a platform screen is also recorded as paid in Clover now (settleInClover runs the MEV hook itself).
-    if (current.viaHub === 'screen') current = (await settleInClover(current)) ?? current;
-    else await mevOnOrderChange(current);
+    // Only an order still new becomes accepted. A cancellation, an Uber FINISHED or a person's action that lands after
+    // the reads above keeps its status, and neither the accepted event nor the fiscal hook runs.
+    const flipped = await repo.updateOrder(order.id, { status: 'accepted', channelError: undefined }, ['new']);
+    if (flipped) {
+      current = await patchTimeline(flipped, { acceptedAt: nowIso(), acceptedBy: 'auto' });
+      await repo.addEvent(order.id, 'accepted', { auto: true, response: summarize(accept) });
+      // Accepted = sold: the Revenu Québec invoice follows (Takatak MEV; nothing when MEV is off). An order entered by hand
+      // from a platform screen is also recorded as paid in Clover now (settleInClover runs the MEV hook itself).
+      if (current.viaHub === 'screen') current = (await settleInClover(current)) ?? current;
+      else await mevOnOrderChange(current);
+    } else {
+      current = (await repo.getOrder(order.id)) ?? current;
+      if (current.status === 'cancelled') {
+        await repo.addEvent(order.id, 'needs_attention', { reason: 'Accepted on the platform, but the platform cancelled the order meanwhile — check the platform; the Clover copy is removed.' });
+        current = (await settleInClover(current)) ?? current;
+      } else {
+        await repo.addEvent(order.id, 'accept_skipped', { reason: `Accepted on the platform, but the order was already ${current.status} in Food Hub; that status is kept.` });
+      }
+    }
   } else {
     current = (await repo.updateOrder(order.id, { channelError: accept.message })) ?? current;
     await repo.addEvent(order.id, 'accept_failed', { auto: true, status: accept.status, message: accept.message });
@@ -718,8 +760,9 @@ export async function runOrderAction(orderId: string, action: OrderAction, opts:
   if (action === 'retry_pos' || action === 'print') {
     if (action === 'print') {
       const store = await repo.findStore(order.channel, order.channelStoreId);
-      const p = cloverKitchenChanged(order, store) || !(await storedDoorDashRouteMatches(order))
-        ? { ok: false, message: order.doorDashOrderRoute ? DOORDASH_PRINT_ROUTE_HOLD : CLOVER_REPRINT_KITCHEN_CHANGED }
+      const hold = await printRouteHold(order);
+      const p = hold || cloverKitchenChanged(order, store)
+        ? { ok: false, message: hold ?? (order.doorDashOrderRoute ? DOORDASH_PRINT_ROUTE_HOLD : CLOVER_REPRINT_KITCHEN_CHANGED) }
         : await printKitchenTicket(order.posOrderId!, order.timeline?.posMerchantId ?? store?.cloverMerchantId, order.locationCode);
       await repo.addEvent(order.id, p.ok ? 'printed' : 'print_failed', { message: p.message, manual: true, by: actor.name });
       const updated = await patchTimeline(order, p.ok ? { printedAt: nowIso(), printError: undefined } : { printError: p.message });

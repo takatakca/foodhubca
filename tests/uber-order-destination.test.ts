@@ -10,6 +10,7 @@ import { runCloverRetries } from '../lib/foodhub/recovery';
 import type { StoredOrder } from '../lib/foodhub/types';
 import { runOrderAction } from '../lib/foodhub/pipeline';
 import { getRepo } from '../lib/foodhub/repo';
+import { UBER_PRINT_ROUTE_HOLD, UBER_ROUTE_HOLD } from '../lib/foodhub/adapters/uber-order-route';
 
 const { deferred } = vi.hoisted(() => ({ deferred: [] as Array<() => Promise<void>> }));
 vi.mock('next/server', async (original) => ({
@@ -405,6 +406,54 @@ describe('destination of a signed Uber order', () => {
     expect(writes().filter((path) => path.endsWith('/atomic_order/orders'))).toEqual([createAtA]);
   });
 
+  it('holds the ticket and the accept when the destination changes while Clover creates the order', async () => {
+    const repo = getRepo();
+    const store = await mapStore();
+    expect((await post()).status).toBe(200);
+    onWrite = async (path) => {
+      if (path !== createAtA) return;
+      onWrite = undefined;
+      await repo.updateStore(store.id, B);
+    };
+    await runDeferred();
+    expect(writes()).toEqual([createAtA]);
+    const held = await repo.findOrder('uber_eats', ORDER);
+    expect(held).toMatchObject({
+      status: 'new', posOrderId: 'fixture-ticket', locationCode: A.locationCode,
+      timeline: { posMerchantId: A.cloverMerchantId, printError: UBER_PRINT_ROUTE_HOLD },
+    });
+    expect(held?.timeline?.acceptedAt).toBeUndefined();
+    expect(await repo.listEvents(held!.id)).toContainEqual(expect.objectContaining({
+      type: 'needs_attention', detail: { reason: expect.stringContaining(UBER_ROUTE_HOLD) },
+    }));
+    expect((await runOrderAction(held!.id, 'print', { actor: manager(A.locationCode) })).result).toMatchObject({ ok: false, message: UBER_PRINT_ROUTE_HOLD });
+    expect(writes()).toEqual([createAtA]);
+
+    await repo.updateStore(store.id, A);
+    expect((await runOrderAction(held!.id, 'print', { actor: manager(A.locationCode) })).result).toMatchObject({ ok: true });
+    expect((await runOrderAction(held!.id, 'accept', { actor: manager(A.locationCode) })).result).toMatchObject({ ok: true });
+    await expectServedAtA();
+  });
+
+  it('does not accept automatically when the destination changes while the ticket prints', async () => {
+    const repo = getRepo();
+    const store = await mapStore();
+    expect((await post()).status).toBe(200);
+    onWrite = async (path) => {
+      if (path !== printAtA) return;
+      onWrite = undefined;
+      await repo.updateStore(store.id, { cloverMerchantId: B.cloverMerchantId });
+    };
+    await runDeferred();
+    expect(writes()).toEqual([createAtA, printAtA]);
+    const held = await repo.findOrder('uber_eats', ORDER);
+    expect(held).toMatchObject({ status: 'new', posOrderId: 'fixture-ticket', timeline: { posMerchantId: A.cloverMerchantId } });
+    expect(held?.timeline?.acceptedAt).toBeUndefined();
+    expect(await repo.listEvents(held!.id)).toContainEqual(expect.objectContaining({
+      type: 'needs_attention', detail: { reason: expect.stringContaining(UBER_ROUTE_HOLD) },
+    }));
+  });
+
   it('uses the details store to fulfill a legacy notice without meta.user_id', async () => {
     await mapStore();
     expect((await post(EVENT, { omitStore: true })).status).toBe(200);
@@ -551,6 +600,47 @@ describe('orders already finished on Uber', () => {
     expect(order).toMatchObject({ status: 'completed', posOrderId: 'fixture-ticket', locationCode: A.locationCode });
     expect(order?.timeline?.completedAt).toBeUndefined();
     expect(writes()).toEqual(expected);
+  });
+
+  it('keeps a status set by another worker while the automatic accept call is in flight', async () => {
+    const repo = getRepo();
+    await mapStore();
+    expect((await post()).status).toBe(200);
+    onWrite = async (path) => {
+      if (path !== accept) return;
+      onWrite = undefined;
+      const order = await repo.findOrder('uber_eats', ORDER);
+      await repo.updateOrder(order!.id, { status: 'completed' });
+    };
+    await runDeferred();
+    const order = await repo.findOrder('uber_eats', ORDER);
+    expect(order).toMatchObject({ status: 'completed', posOrderId: 'fixture-ticket' });
+    expect(order?.timeline?.acceptedAt).toBeUndefined();
+    const types = (await repo.listEvents(order!.id)).map((event) => event.type);
+    expect(types).not.toContain('accepted');
+    expect(types).toContain('accept_skipped');
+    expect(writes()).toEqual([createAtA, printAtA, accept]);
+  });
+
+  it('keeps a cancellation that lands between the last read and the accepted write', async () => {
+    const repo = getRepo();
+    await mapStore();
+    expect((await post()).status).toBe(200);
+    const settle = vi.spyOn(cloverSettlement, 'settleInClover').mockImplementation(async (order) => order);
+    const update = repo.updateOrder.bind(repo);
+    vi.spyOn(repo, 'updateOrder').mockImplementation(async (id, patch, onlyInStatuses) => {
+      if (patch.status === 'accepted') await update(id, { status: 'cancelled' });
+      return update(id, patch, onlyInStatuses);
+    });
+    await runDeferred();
+    const order = await repo.findOrder('uber_eats', ORDER);
+    expect(order).toMatchObject({ status: 'cancelled', posOrderId: 'fixture-ticket' });
+    expect(order?.timeline?.acceptedAt).toBeUndefined();
+    const types = (await repo.listEvents(order!.id)).map((event) => event.type);
+    expect(types).not.toContain('accepted');
+    expect(types).toContain('needs_attention');
+    expect(settle).toHaveBeenCalledWith(expect.objectContaining({ id: order!.id, status: 'cancelled' }));
+    expect(writes()).toEqual([createAtA, printAtA, accept]);
   });
 
   it.each(['new', 'accepted', 'ready', 'dispatched'] as const)('closes a direct %s order without recording a Clover or fiscal settlement', async (status) => {

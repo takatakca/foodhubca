@@ -141,7 +141,9 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
     await newTab.goto('chrome://newtab/', { waitUntil: 'commit' });
     stage('Starting the web relay agent');
     startAgent(`http://127.0.0.1:${sitePort}/orders`);
-  }, 40_000);
+  // A cold Chromium launch on the hosted CI runner, beside the rest of the suite, took 15 to 18 s and once 47.5 s
+  // (PR #318). The budget leaves room for that load; a launch that hangs still fails here.
+  }, 120_000);
   afterAll(async () => { kill(agent); await browser?.close().catch(() => {}); hub.server.close(); site.server.close(); rmSync(profile, { force: true, recursive: true }); });
 
   it('reports an internal browser tab as unavailable without navigating it', async ({ skip }) => {

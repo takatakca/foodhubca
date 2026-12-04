@@ -24,12 +24,14 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import AxeBuilder from '@axe-core/playwright';
 import { checkTabletStatus } from './check-tablet-status.mjs';
+import { verifyScreensWallStatus } from './e2e/screens-wall-a11y.mjs';
 
 const MOCK_PORT = Number(process.env.FOODHUB_A11Y_MOCK_PORT || process.env.FOODHUB_E2E_MOCK_PORT) || 4797;
 const APP_PORT = Number(process.env.FOODHUB_A11Y_APP_PORT || process.env.FOODHUB_E2E_APP_PORT) || 4798;
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const MOCK = `http://127.0.0.1:${MOCK_PORT}`;
 const PASSWORD = 'a11y-dashboard-pass';
+const SCREENS_TOKEN = 'a11y-synthetic-relay-token';
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 /** Optional: also list axe's best-practice findings (landmarks, heading order…) as notes; they never fail the run. */
 const BEST_PRACTICE = process.env.FOODHUB_A11Y_BEST_PRACTICE === '1';
@@ -107,6 +109,8 @@ const env = {
   FOODHUB_TIMEZONE: 'America/Toronto',
   LIVE_CONNECTORS_GLOBAL_ENABLED: 'true',
   DASHBOARD_PASSWORD: PASSWORD,
+  FOODHUB_SCREENS_AGENT_TOKEN: SCREENS_TOKEN,
+  FOODHUB_SCREENS_VIEW_HOSTS: '', // the simulated relay uses HTTP loopback
   CRON_SECRET: 'cron-a11y',
   UBER_BASE_URL: `${MOCK}/uber`, UBER_AUTH_URL: `${MOCK}/uber/oauth/v2/token`, UBER_CLIENT_ID: 'uber-id', UBER_CLIENT_SECRET: 'uber-client-secret-a11y', UBER_WEBHOOK_SIGNING_KEY: 'uber-signing-key-a11y',
   DOORDASH_BASE_URL: `${MOCK}/dd`, DOORDASH_DEVELOPER_ID: 'dd-dev-a11y', DOORDASH_KEY_ID: 'dd-key-a11y', DOORDASH_SIGNING_SECRET: Buffer.from('doordash-signing-secret-a11y-32b!').toString('base64'), DOORDASH_PROVIDER_TYPE: 'takatak_a11y', DOORDASH_WEBHOOK_SECRET: 'dd-hook-a11y',
@@ -386,13 +390,15 @@ try {
     const wall = { name: 'Tablet wall fullscreen dialog', path: '/stores/screens', who: 'owner' };
     if (!picked([wall]).length) return;
     const ctx = await newContext('owner', { viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    let screenId;
     try {
       const viewUrl = 'https://wall-fixture.example.invalid/screen';
       await ctx.route(viewUrl, (route) => route.fulfill({ contentType: 'text/html', body: '<title>Test relay</title>' }));
       const screen = await call('POST', '/api/foodhub/screens', { body: {
         name: 'Écran de démonstration', platform: 'doordash', locationCode: brand.locationCode, viewUrl,
       } });
-      if (!screen.json?.screen?.id) throw new Error(`Test screen not created (HTTP ${screen.status})`);
+      screenId = screen.json?.screen?.id;
+      if (!screenId) throw new Error(`Test screen not created (HTTP ${screen.status})`);
 
       const page = await open(ctx, wall);
       await page.getByRole('button', { name: 'Plein écran', exact: true }).click();
@@ -411,6 +417,8 @@ try {
       console.log('  PASS  Tablet wall: dialog reachable by pointer in fullscreen; focus restored on close');
     } finally {
       await ctx.close();
+      // The screen wall check that follows counts exactly its own 16 screens.
+      if (screenId) await call('DELETE', `/api/foodhub/screens/${encodeURIComponent(screenId)}`);
     }
   }
 
@@ -583,6 +591,9 @@ try {
   await motionPass(picked(PAGES), false);
   await checkPricingKeyboard();
   await checkFullscreenScreenDialog();
+  if (picked([{ name: 'Platform screens wall' }]).length) {
+    await verifyScreensWallStatus({ call, newContext, appUrl: APP, relayUrl: MOCK, token: SCREENS_TOKEN });
+  }
 
   // ---------------- a new platform order: the alert pops up over the console ----------------
   // A made-up DoorDash store of the test brand (never a real store id), then one order on it. Clover is the local

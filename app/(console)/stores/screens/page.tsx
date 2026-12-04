@@ -356,7 +356,7 @@ export default function PlatformScreensPage() {
         </details>
       )}
       {current && !observation.data?.agentConfigured && manage && (
-        <Banner tone="warn" className="mb-3">{t('Le serveur relais n’est pas encore branché : réglez FOODHUB_SCREENS_AGENT_TOKEN (24 caractères ou plus) sur Food Hub et sur le serveur relais. Guide : docs/PLATFORM_SCREENS.md.', 'The relay host is not connected yet: set FOODHUB_SCREENS_AGENT_TOKEN (24+ characters) on Food Hub and on the relay host. Guide: docs/PLATFORM_SCREENS.md.')}</Banner>
+        <Banner tone="warn" className="mb-3 [overflow-wrap:anywhere]">{t('Le serveur relais n’est pas encore branché : réglez FOODHUB_SCREENS_AGENT_TOKEN (24 caractères ou plus) sur Food Hub et sur le serveur relais. Guide : docs/PLATFORM_SCREENS.md.', 'The relay host is not connected yet: set FOODHUB_SCREENS_AGENT_TOKEN (24+ characters) on Food Hub and on the relay host. Guide: docs/PLATFORM_SCREENS.md.')}</Banner>
       )}
       {waitingNow.waiting > 0 && (
         <Banner tone="warn" className={cn('mb-3 text-base', ring && 'animate-pulse')}>
@@ -477,19 +477,21 @@ function OrderPathsStrip({ paths, t, lang }: { paths: OrderPath[]; t: T; lang: '
     : p.mode === 'direct' ? (p.cloverReady ? t('commandes → Food Hub → Clover', 'orders → Food Hub → Clover') : t('commandes → Food Hub (Clover pas branché)', 'orders → Food Hub (Clover not connected)'))
     : t('écran seulement : le ticket sort de la tablette ou de l’imprimante', 'screen only: the ticket comes from the tablet or printer');
   return (
-    <div className="mb-3 flex gap-2 overflow-x-auto pb-1 text-xs sm:flex-wrap sm:overflow-visible">
+    <ul role="list" aria-label={t('Parcours des commandes par plateforme', 'Order routing by platform')} className="mb-3 flex flex-col gap-2 text-xs sm:flex-row sm:flex-wrap">
       {paths.map((p) => {
         const ok = p.mode === 'via_clover' || (p.mode === 'direct' && p.cloverReady);
         return (
-          <span key={p.platform} className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1', ok ? 'border-go/30 bg-go-soft text-go-2' : 'border-wait/30 bg-wait-soft text-wait-2')}
+          <li key={p.platform} className={cn('flex min-w-0 max-w-full items-start gap-1.5 rounded-md border px-2.5 py-1 sm:rounded-full', ok ? 'border-go/30 bg-go-soft text-go-2' : 'border-wait/30 bg-wait-soft text-wait-2')}
             title={p.lastOrderAt ? `${t('Dernière commande', 'Last order')} ${ago(p.lastOrderAt, lang)}` : undefined}>
-            <span className={cn('size-2 rounded-full', PLATFORM_DOT[p.platform])} />
-            <strong>{platformLabel(p.platform)}</strong> {text(p)}
-            {p.lastOrderAt && <span className="opacity-75">· {ago(p.lastOrderAt, lang)}</span>}
-          </span>
+            <span aria-hidden="true" className={cn('mt-1 size-2 shrink-0 rounded-full', PLATFORM_DOT[p.platform])} />
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              <strong>{platformLabel(p.platform)}</strong> {text(p)}
+              {p.lastOrderAt && <span className="opacity-75"> · {ago(p.lastOrderAt, lang)}</span>}
+            </span>
+          </li>
         );
       })}
-    </div>
+    </ul>
   );
 }
 

@@ -331,6 +331,8 @@ Le test reproduit le problème sur le SHA de production `42ab0a4e` avec des four
 When the simulated Clover report rolls into a new day, the mock excludes dated payments before the requested `createdTime` bound. The synthetic payment without a tender is dated from its injected order, so the same-day checks still verify exclusion by order ID. Both Too Good To Go bag dates come from the accepted webhook order's persisted timestamp, even when the date changes before later tests run.
 The first verification attempt for #278 returned the prior-day Clover fixture after midnight. The first image attempt for #275 showed the same Clover mismatch and a duplicate bag date. Both boundary checks failed against the original fixture and pass with the correction, including the spring daylight-saving case. The exact compiled verification result belongs in the review record. [#278 verification](https://github.com/takatakca/foodhubca/actions/runs/46356110168) · [#275 image](https://github.com/takatakca/foodhubca/actions/runs/46356239401)
 This branch changes the mock, test scenarios and continuity notes. Merchant data, connector behavior and the deployed application are outside this change.
+## 2026-11-30 — Parcours des commandes sur téléphone
+Dans Écrans des plateformes, les états DoorDash, Uber Eats et Skip sont regroupés dans une liste qui se replie sur les petits écrans. Le nom de variable dans l’avertissement du serveur relais peut aussi passer à la ligne à 320 px. La vérification Chromium couvre la page à cette largeur et aux tailles téléphone et ordinateur habituelles. Les données de vérification sont fictives.
 
 — signé : Codex @ cloud · 2026-11-30
 

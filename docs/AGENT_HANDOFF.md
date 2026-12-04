@@ -305,6 +305,9 @@ Les essais simulés couvrent les commandes de plateforme et les commandes direct
 ## 2026-11-30 — Lectures incomplètes dans le miroir Clover web
 Le miroir conserve une commande ouverte quand un détail Clover retourne un corps illisible ou une référence différente. La vérification de référence s’applique également après le repli d’expansion. Un HTTP 404, un événement DELETE et un remboursement de la commande correspondante continuent de mettre à jour le miroir. Une page de liste sans tableau de commandes produit une erreur et garde le curseur pour la prochaine lecture.
 Les essais simulés couvrent les deux chemins, interrogation périodique et notification, ainsi que les annulations et remboursements explicitement confirmés. Une cinquième page complète peut toujours laisser des commandes anciennes hors de la zone de recouvrement. La reprise paginée demande une validation du tri fournisseur et de la progression durable. La preuve marchande reste suivie dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46).
+## 2026-11-30 — Demande d’étiquettes Clover et couverture vérifiée
+Connexions conserve la réponse de la demande d’étiquettes et recharge la couverture du même marchand après la réponse de Clover, y compris après une erreur partielle. L’étiquette choisie reste sélectionnée tant qu’elle est disponible pour ce marchand. Si la lecture échoue, les anciennes données et le bouton d’attribution sont masqués jusqu’à une nouvelle lecture. Le journal d’activité consigne les demandes acceptées par Clover. La sortie du ticket reste à observer pendant un essai autorisé dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+Les scénarios simulent notamment une réponse HTTP 200 sans nouvelle couverture, un deuxième lot refusé après 100 articles et une relecture indisponible. Le parcours d’écriture et l’autorisation du propriétaire sont conservés.
 
 — signé : Codex @ cloud · 2026-11-30
 

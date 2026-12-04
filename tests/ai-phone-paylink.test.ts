@@ -146,7 +146,7 @@ describe('Clover payment link: held until paid, released exactly once', () => {
     expect(outbox).not.toContain(token);
   });
 
-  it('webhook APPROVED → in the kitchen, ticket printed once; a replay changes nothing; a second payment is flagged for a refund', async () => {
+  it('webhook APPROVED requests one print; a replay changes nothing and a second payment is flagged for refund', async () => {
     const o = await heldOrder();
     const r = await startPayLink(o, { lang: 'fr', expiryMin: 30, reminderMin: 10 });
     if (!r.ok) throw new Error(r.error);
@@ -160,6 +160,7 @@ describe('Clover payment link: held until paid, released exactly once', () => {
     expect(paid.payment).toBe('paid');
     expect(paid.posOrderId).toBe('CLV-PAY1');
     expect(paid.paylink!.releasedAt).toBeTruthy();
+    expect(paid.paylink!.printedAt).toBeTruthy();
     expect(paid.attention).toBeUndefined();
     expect(prints).toHaveLength(1);
     expect(sms.at(-1)!.body).toMatch(/paiement reçu, merci! Commande .+ prête pour emporter vers/);
@@ -167,6 +168,7 @@ describe('Clover payment link: held until paid, released exactly once', () => {
     // The same event again (Clover retries): nothing more.
     await hcoWebhook(webhook({ type: 'PAYMENT', status: 'APPROVED', id: 'PAY1', merchantId: MID, data: 'SESS1' }));
     expect(prints).toHaveLength(1);
+    expect((await getDirectOrder(o.id))?.paylink?.printedAt).toBe(paid.paylink!.printedAt);
     // A second payment for the same order: never printed, flagged for a person to refund.
     await hcoWebhook(webhook({ type: 'PAYMENT', status: 'APPROVED', id: 'PAY2', merchantId: MID, data: 'SESS1' }));
     const after = (await getDirectOrder(o.id))!;

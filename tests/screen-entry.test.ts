@@ -153,12 +153,15 @@ describe('building the order from what the screen shows', () => {
   });
 });
 
-describe('entered from the screen → Clover, paid, printed — the platform is never called', () => {
-  it('creates the Clover order, accepts it, records the DoorDash payment at once and prints one ticket', async () => {
+describe('entered from the screen → Clover, paid, print requested — the platform is never called', () => {
+  it('records payment and reports one Clover print request in French and English', async () => {
     await setup();
     const r = await enterScreenOrder(SCREEN, INPUT, STAFF);
     if (!r.ok) throw new Error(r.error);
     expect(r).toMatchObject({ inClover: true, paid: true, printed: true });
+    expect(r.message).toContain('Demande d’impression envoyée à Clover');
+    expect(r.message).toContain('Print request sent to Clover');
+    expect(r.message).not.toMatch(/billet imprimé|ticket printed/i);
     const order = (await getRepo().getOrder(r.order.id))!;
     expect(order).toMatchObject({ status: 'accepted', viaHub: 'screen', posOrderId: 'CLV1', brandName: 'OOeuf', locationCode: 'NDG_6284', total: 36.1 });
 

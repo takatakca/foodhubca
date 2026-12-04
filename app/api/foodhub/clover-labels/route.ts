@@ -11,7 +11,7 @@ async function merchants() {
   return allCloverMerchants(stores.map((s) => s.cloverMerchantId));
 }
 
-// Kitchen printing check: Clover items that no printer label covers (they never print in the kitchen).
+// Kitchen printing configuration: Clover items that no printer label covers.
 export const GET = withPerm('stores:map', async (req) => {
   const all = await merchants();
   const mid = new URL(req.url).searchParams.get('merchantId') || all[0];
@@ -32,7 +32,7 @@ export const POST = withPerm('admin', async (req, _ctx, actor) => {
   if (!tag) return fail('Choose a label that is linked to a kitchen printer in Clover.');
   const unprinted = new Set(report.unprinted.map((i) => i.id));
   const ids = body.all ? [...unprinted] : (body.itemIds ?? []).filter((id) => unprinted.has(id));
-  if (!ids.length) return fail('Every item already prints in the kitchen.');
+  if (!ids.length) return fail('No selected items are missing a label linked to a kitchen printer.');
   const r = await assignCloverLabel(mid, tag.id, ids, actor.name || actor.username);
   return r.ok ? ok({ added: r.added, label: tag.name }) : fail(r.error || 'Clover refused.', 502, { added: r.added });
 });

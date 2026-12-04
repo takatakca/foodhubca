@@ -16,6 +16,23 @@ const min = 60_000;
 const actor = { username: 'cook', name: 'Cook', source: 'dashboard' as const };
 let cloverOrders: any[] = [];
 let calls: Array<{ method: string; path: string }> = [];
+let mockOrderRead: ((url: URL, signal?: AbortSignal | null) => Response | undefined) | undefined;
+let orderLists: URL[] = [];
+
+function orderRange(url: URL): { start: number; end: number } {
+  const filters = url.searchParams.getAll('filter');
+  return {
+    start: Number(filters.find((filter) => filter.startsWith('createdTime>='))?.slice('createdTime>='.length) ?? 0),
+    end: Number(filters.find((filter) => filter.startsWith('createdTime<'))?.slice('createdTime<'.length) ?? Infinity),
+  };
+}
+
+function orderListQueries() {
+  return orderLists.splice(0).map((url) => ({
+    ...orderRange(url), limit: Number(url.searchParams.get('limit')),
+    offset: url.searchParams.get('offset'), orderBy: url.searchParams.get('orderBy'),
+  }));
+}
 
 const ORDER_TYPES = [{ id: 'OT-OLP', label: 'Online Order Pick Up' }, { id: 'OT-OLD', label: 'Online Order Delivery' }, { id: 'OT-DINE', label: 'Dine In' }, { id: 'OT-DD', label: 'DoorDash' }];
 
@@ -24,12 +41,17 @@ function mockClover() {
     const url = new URL(String(input));
     const method = String(init?.method || 'GET').toUpperCase();
     calls.push({ method, path: url.pathname });
+    if (method === 'GET' && url.pathname.endsWith('/orders')) orderLists.push(url);
+    const override = method === 'GET' ? mockOrderRead?.(url, init?.signal) : undefined;
+    if (override) return override;
     const json = (j: unknown, status = 200) => new Response(JSON.stringify(j), { status, headers: { 'Content-Type': 'application/json' } });
     if (url.pathname.endsWith('/order_types')) return json({ elements: ORDER_TYPES });
     if (url.pathname.endsWith('/tenders')) return json({ elements: [{ id: 'T-CARD', label: 'Credit Card' }, { id: 'T-DD', label: 'DoorDash' }] });
     if (url.pathname.endsWith('/orders')) {
-      const since = Number((url.searchParams.get('filter') || '').split('>=')[1] || 0);
-      return json({ elements: Number(url.searchParams.get('offset') || 0) ? [] : cloverOrders.filter((o) => o.createdTime >= since) });
+      const { start, end } = orderRange(url);
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const limit = Number(url.searchParams.get('limit') ?? 100);
+      return json({ elements: cloverOrders.filter((order) => order.createdTime >= start && order.createdTime < end).slice(offset, offset + limit) });
     }
     const one = url.pathname.match(/\/orders\/([^/]+)$/);
     if (one && method === 'GET') { const o = cloverOrders.find((x) => x.id === one[1]); return o ? json(o) : json({ message: 'Not Found' }, 404); }
@@ -52,6 +74,21 @@ function webOrder(id: string, createdTime: number, extra: Record<string, unknown
 
 const posts = () => calls.filter((c) => c.method !== 'GET');
 
+function deferredJson(signal: AbortSignal, fallback: unknown) {
+  let finish: () => void = () => undefined;
+  const response = new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+      finish = () => {
+        if (signal.aborted) return;
+        controller.enqueue(new TextEncoder().encode(JSON.stringify(fallback)));
+        controller.close();
+      };
+    },
+  }));
+  return { response, finish, signal };
+}
+
 beforeEach(async () => {
   process.env.FOODHUB_FORCE_MEMORY = 'true';
   (globalThis as any).__foodhubMem = undefined;
@@ -59,7 +96,7 @@ beforeEach(async () => {
   process.env.CLOVER_MERCHANT_ID = MID;
   process.env.CLOVER_ACCESS_TOKEN = 'ENV-TOKEN';
   for (const k of ['FOODHUB_CLOVER_WEBSITE_ORDERS', 'FOODHUB_CLOVER_WEBSITE_ORDER_TYPES', 'FOODHUB_CLOVER_WEBSITE_LOCATION', 'FOODHUB_CLOVER_WEBSITE_BRAND', 'FOODHUB_CLOVER_WEBSITE_CLOSE_MIN']) delete process.env[k];
-  cloverOrders = []; calls = [];
+  cloverOrders = []; calls = []; orderLists = []; mockOrderRead = undefined;
   mockClover();
   // One kitchen uses this Clover: website orders go there.
   await getRepo().upsertStore({ channel: 'doordash', channelStoreId: 'dd-ppp', brandName: 'PPP Pizzeria', locationCode: 'NDG_6284', cloverMerchantId: MID, autoAccept: true, online: true, meta: {} });
@@ -210,10 +247,356 @@ describe('poller: Clover → Food Hub kitchen screen', () => {
     expect(posts()).toEqual([]);
   });
 
+  it.each([
+    { label: 'invalid JSON', body: '{' },
+    { label: 'no elements array', body: '{"elements":null}' },
+  ])('retains the cursor after an HTTP 200 order list with $label', async ({ body }) => {
+    const now = Date.now();
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    const cursor = now - 10 * min;
+    const repo = getRepo();
+    await repo.setKv(cursorKey, cursor);
+    // This order is newer than the original cursor but older than the normal two-minute overlap.
+    cloverOrders = [webOrder('LIST-RETRY', now - 4 * min)];
+    mockOrderRead = (url) => url.pathname.endsWith('/orders') ? new Response(body, { status: 200 }) : undefined;
+
+    const incomplete = await importCloverWebsiteOrders(MID, { now });
+    expect(incomplete.imported).toBe(0);
+    expect(await repo.getKv(cursorKey)).toBe(cursor);
+    expect(incomplete.error).toBeTruthy();
+
+    mockOrderRead = undefined;
+    expect(await importCloverWebsiteOrders(MID, { now: now + 15_000 })).toMatchObject({ imported: 1 });
+    expect(await getDirectOrder(websiteOrderDocId('LIST-RETRY'))).toMatchObject({ status: 'in_kitchen' });
+    expect(await importCloverWebsiteOrders(MID, { now: now + 30_000 })).toMatchObject({ imported: 0 });
+    expect(posts()).toEqual([]);
+  });
+
+  it.each([
+    { mode: 'an existing watermark', saved: true },
+    { mode: 'a first-ever scan', saved: false },
+  ])('drains a bounded window behind 500 unrelated orders with $mode', async ({ saved }) => {
+    const now = Date.now();
+    const initial = saved ? now - 10 * min : null;
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    const ref = 'BEHIND-500';
+    if (initial !== null) await getRepo().setKv(cursorKey, initial);
+    cloverOrders = [
+      ...Array.from({ length: 500 }, (_, i) => ({ id: `DINE-${i}`, createdTime: now - min - i, orderType: { id: 'OT-DINE' } })),
+      webOrder(ref, now - 5 * min),
+    ];
+
+    let imported = 0;
+    let completed = false;
+    for (let run = 0; run < 30; run++) {
+      const result = await importCloverWebsiteOrders(MID, { now: now + run * 30_000 });
+      imported += result.imported;
+      const requests = orderListQueries();
+      expect(requests.length).toBeLessThanOrEqual(5);
+      expect(requests.length).toBeGreaterThan(0);
+      expect(requests.every(({ start, end, limit, offset, orderBy }) =>
+        start < end && Number.isFinite(end) && (limit === 100 || limit === 1000) && offset === null && orderBy === null)).toBe(true);
+      expect(result.error).toBeUndefined();
+      const cursor = await getRepo().getKv<number>(cursorKey);
+      if (run === 0) expect(cursor).toBe(initial);
+      if (cursor !== initial) {
+        expect(cursor).toBe(now - 130_000);
+        completed = true;
+        break;
+      }
+    }
+    expect(completed).toBe(true);
+    expect(imported).toBe(1);
+    expect(await getDirectOrder(websiteOrderDocId(ref))).toMatchObject({ status: 'in_kitchen' });
+    expect((await importCloverWebsiteOrders(MID, { now: now + 31 * 30_000 })).imported).toBe(0);
+    expect((await listDirectOrders()).map((order) => order.sourceRef)).toEqual([ref]);
+    expect(posts()).toEqual([]);
+  });
+
+  it('retains the failed right subrange and resumes it after a valid left subrange', async () => {
+    const now = Date.now();
+    const initial = now - 10 * min;
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    const leftAt = now - 8 * min;
+    const rightAt = now - 3 * min;
+    await getRepo().setKv(cursorKey, initial);
+    cloverOrders = [
+      ...Array.from({ length: 99 }, (_, i) => ({ id: `DINE-${i}`, createdTime: i < 50 ? leftAt : rightAt, orderType: { id: 'OT-DINE' } })),
+      webOrder('SPLIT-LEFT', leftAt),
+      webOrder('SPLIT-RIGHT', rightAt),
+    ];
+    let failedRange: ReturnType<typeof orderRange> | undefined;
+    mockOrderRead = (url) => {
+      if (!url.pathname.endsWith('/orders')) return undefined;
+      const range = orderRange(url);
+      if (range.start <= initial || rightAt < range.start || rightAt >= range.end) return undefined;
+      failedRange = range;
+      return new Response('{', { status: 200 });
+    };
+
+    const failed = await importCloverWebsiteOrders(MID, { now });
+    expect(failed).toMatchObject({ imported: 1, error: expect.any(String) });
+    expect(failedRange).toBeDefined();
+    expect(await getRepo().getKv(cursorKey)).toBe(initial);
+    expect(await getDirectOrder(websiteOrderDocId('SPLIT-LEFT'))).toMatchObject({ status: 'in_kitchen' });
+    expect(await getDirectOrder(websiteOrderDocId('SPLIT-RIGHT'))).toBeNull();
+
+    orderListQueries();
+    mockOrderRead = undefined;
+    const retry = await importCloverWebsiteOrders(MID, { now: now + 30_000 });
+    expect(retry).toMatchObject({ imported: 1 });
+    expect(retry.error).toBeUndefined();
+    const resumed = orderListQueries();
+    expect(resumed[0]).toMatchObject(failedRange!);
+    expect(resumed.every(({ start, end }) => leftAt < start || leftAt >= end)).toBe(true);
+    expect(await getRepo().getKv(cursorKey)).toBe(now - 130_000);
+    expect((await listDirectOrders()).map((order) => order.sourceRef).sort()).toEqual(['SPLIT-LEFT', 'SPLIT-RIGHT']);
+    expect(posts()).toEqual([]);
+  });
+
+  it('does not advance the cursor when another poll has checkpointed a still-incomplete scan', async () => {
+    const now = Date.now();
+    const initial = now - 10 * min;
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    const scanKey = `clover_website_orders_scan:${MID}`;
+    const leftAt = now - 8 * min;
+    const rightAt = now - 3 * min;
+    const left = webOrder('CAS-LEFT', leftAt);
+    const right = webOrder('CAS-RIGHT', rightAt);
+    const repo = getRepo();
+    await repo.setKv(cursorKey, initial);
+    cloverOrders = [left];
+
+    const replace = repo.replaceKvIf.bind(repo);
+    const interleaving = vi.spyOn(repo, 'replaceKvIf').mockImplementationOnce(async (key, expected, value) => {
+      expect(key).toBe(scanKey);
+      cloverOrders = [
+        left, right,
+        ...Array.from({ length: 99 }, (_, i) => ({ id: `CAS-DINE-${i}`, createdTime: i < 50 ? leftAt : rightAt, orderType: { id: 'OT-DINE' } })),
+      ];
+      mockOrderRead = (url) => {
+        if (!url.pathname.endsWith('/orders')) return undefined;
+        const range = orderRange(url);
+        return range.start > initial && rightAt >= range.start && rightAt < range.end ? new Response('{') : undefined;
+      };
+      const competing = await importCloverWebsiteOrders(MID, { now });
+      expect(competing).toMatchObject({ imported: 0, error: expect.any(String) });
+      return replace(key, expected, value);
+    });
+    try {
+      expect(await importCloverWebsiteOrders(MID, { now })).toMatchObject({ imported: 1, pending: true });
+    } finally {
+      interleaving.mockRestore();
+    }
+    expect(await repo.getKv(cursorKey)).toBe(initial);
+    expect(await getDirectOrder(websiteOrderDocId(right.id))).toBeNull();
+
+    mockOrderRead = undefined;
+    expect(await importCloverWebsiteOrders(MID, { now: now + 30_000 })).toMatchObject({ imported: 1 });
+    expect(await repo.getKv(cursorKey)).toBe(now - 130_000);
+    expect((await listDirectOrders()).map((order) => order.sourceRef).sort()).toEqual([left.id, right.id]);
+    expect(posts()).toEqual([]);
+  });
+
+  it('holds its cursor when the order type catalog fails and imports after a valid recatalogue', async () => {
+    const now = Date.now();
+    const initial = now - 10 * min;
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    const order = webOrder('TYPE-CATALOG-RETRY', now - 4 * min);
+    const readable = webOrder('INLINE-TYPE', now - 6 * min, { orderType: { id: 'OT-OLP', label: 'Online Order Pick Up' } });
+    const repo = getRepo();
+    await repo.setKv(cursorKey, initial);
+    cloverOrders = [readable, order];
+    mockOrderRead = (url) => url.pathname.endsWith('/order_types') ? Response.json({ message: 'Unavailable catalog' }, { status: 403 }) : undefined;
+
+    expect(await importCloverWebsiteOrders(MID, { now })).toMatchObject({ imported: 1, error: expect.stringContaining('order_types') });
+    expect(orderListQueries()).toHaveLength(1);
+    expect(await repo.getKv(cursorKey)).toBe(initial);
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toBeNull();
+
+    mockOrderRead = undefined;
+    expect(await importCloverWebsiteOrders(MID, { now: now + 30_000 })).toMatchObject({ imported: 1 });
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toMatchObject({ status: 'in_kitchen' });
+    expect((await listDirectOrders()).map((stored) => stored.sourceRef).sort()).toEqual([readable.id, order.id]);
+    expect(posts()).toEqual([]);
+  });
+
+  it('refreshes a known order while the incomplete scan retains its cursor', async () => {
+    const now = Date.now();
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    const initial = now - 10 * min;
+    const order = webOrder('OPEN-DURING-SCAN-FAILURE', now - 4 * min);
+    const repo = getRepo();
+    await repo.setKv(cursorKey, initial);
+    await upsertCloverOnlineOrder(MID, order, { now });
+    cloverOrders = [{ ...order, paymentState: 'REFUNDED' }];
+    mockOrderRead = (url) => url.pathname.endsWith('/orders') ? new Response('{', { status: 200 }) : undefined;
+
+    expect(await importCloverWebsiteOrders(MID, { now })).toMatchObject({ updated: 1, error: expect.stringContaining('elements') });
+    expect(await repo.getKv(cursorKey)).toBe(initial);
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toMatchObject({ status: 'cancelled' });
+    expect(posts()).toEqual([]);
+  });
+
+  it('bounds a deferred list body, refreshes an open order, and resumes the same range', async () => {
+    const now = Date.now();
+    const initial = now - 10 * min;
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    const open = webOrder('OPEN-WHILE-BODY-WAITS', now - 4 * min);
+    const fresh = webOrder('RECOVER-AFTER-BODY-TIMEOUT', now - 3 * min);
+    const repo = getRepo();
+    await repo.setKv(cursorKey, initial);
+    await upsertCloverOnlineOrder(MID, open, { now });
+    cloverOrders = [{ ...open, paymentState: 'REFUNDED' }, fresh];
+    let body: ReturnType<typeof deferredJson> | undefined;
+    mockOrderRead = (url, signal) => {
+      if (!url.pathname.endsWith('/orders') || !signal) return undefined;
+      body = deferredJson(signal, { elements: cloverOrders });
+      return body.response;
+    };
+
+    vi.stubEnv('CONNECTOR_NETWORK_TIMEOUT_MS', '25');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = importCloverWebsiteOrders(MID, { now });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(body?.response.bodyUsed).toBe(true);
+      await vi.advanceTimersByTimeAsync(25);
+      expect(body?.signal.aborted).toBe(true);
+      expect(await pending).toMatchObject({ imported: 0, updated: 1, error: expect.any(String) });
+    } finally {
+      body?.finish();
+      await pending;
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+    expect(await repo.getKv(cursorKey)).toBe(initial);
+    expect(await getDirectOrder(websiteOrderDocId(open.id))).toMatchObject({ status: 'cancelled' });
+    expect(await getDirectOrder(websiteOrderDocId(fresh.id))).toBeNull();
+
+    mockOrderRead = undefined;
+    expect(await importCloverWebsiteOrders(MID, { now: now + 30_000 })).toMatchObject({ imported: 1 });
+    expect(await importCloverWebsiteOrders(MID, { now: now + 60_000 })).toMatchObject({ imported: 0 });
+    expect(await getDirectOrder(websiteOrderDocId(fresh.id))).toMatchObject({ status: 'in_kitchen' });
+    expect(posts()).toEqual([]);
+  });
+
+  it('does not confirm a deletion from a token probe with successful headers and a deferred body', async () => {
+    const now = Date.now();
+    const order = webOrder('DELETE-REQUIRES-A-COMPLETE-PROBE', now - 4 * min);
+    await getRepo().setKv(`clover_website_orders_since:${MID}`, now);
+    await upsertCloverOnlineOrder(MID, order, { now });
+    let body: ReturnType<typeof deferredJson> | undefined;
+    mockOrderRead = (url, signal) => {
+      if (!url.pathname.endsWith('/order_types') || !signal) return undefined;
+      body = deferredJson(signal, { elements: [] });
+      return body.response;
+    };
+
+    vi.stubEnv('CONNECTOR_NETWORK_TIMEOUT_MS', '25');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = importCloverWebsiteOrders(MID, { now });
+    try {
+      await vi.advanceTimersByTimeAsync(25);
+      expect(body?.signal.aborted).toBe(true);
+      expect(await pending).toMatchObject({ updated: 0 });
+    } finally {
+      body?.finish();
+      await pending;
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toMatchObject({ status: 'in_kitchen' });
+
+    mockOrderRead = (url) => url.pathname.endsWith('/order_types') ? new Response('{', { status: 200 }) : undefined;
+    expect(await importCloverWebsiteOrders(MID, { now: now + 1_000 })).toMatchObject({ updated: 0 });
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toMatchObject({ status: 'in_kitchen' });
+
+    mockOrderRead = undefined;
+    expect(await importCloverWebsiteOrders(MID, { now: now + 2_000 })).toMatchObject({ updated: 1 });
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toMatchObject({ status: 'cancelled' });
+    expect(posts()).toEqual([]);
+  });
+
+  it('discards a rate-limited list body and retries using Clover’s response headers', async () => {
+    const now = Date.now();
+    const order = webOrder('RATE-LIMITED-LIST', now - 4 * min);
+    cloverOrders = [order];
+    const cancel = vi.fn();
+    let rateLimited = false;
+    mockOrderRead = (url) => {
+      if (!url.pathname.endsWith('/orders') || rateLimited) return undefined;
+      rateLimited = true;
+      return new Response(new ReadableStream<Uint8Array>({ cancel }), { status: 429, headers: { 'retry-after': '0' } });
+    };
+
+    expect(await importCloverWebsiteOrders(MID, { now })).toMatchObject({ imported: 1 });
+    expect(orderListQueries()).toHaveLength(2);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toMatchObject({ status: 'in_kitchen' });
+    expect(posts()).toEqual([]);
+  });
+
+  it.each([999, 1000])('uses the documented maximum for %i orders at one millisecond', async (count) => {
+    const now = Date.now();
+    const at = now - 10_001;
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    await getRepo().setKv(cursorKey, at);
+    const ref = 'ONE-MILLISECOND';
+    cloverOrders = [
+      ...Array.from({ length: count - 1 }, (_, i) => ({ id: `DENSE-${i}`, createdTime: at, orderType: { id: 'OT-DINE' } })),
+      webOrder(ref, at),
+    ];
+
+    const first = await importCloverWebsiteOrders(MID, { now });
+    expect(orderListQueries()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ start: at, end: at + 1, limit: 1000, offset: null, orderBy: null }),
+    ]));
+    if (count === 999) {
+      expect(first.error).toBeUndefined();
+      expect(first.imported).toBe(1);
+      expect(await getDirectOrder(websiteOrderDocId(ref))).toMatchObject({ status: 'in_kitchen' });
+    } else {
+      expect(first.error).toEqual(expect.any(String));
+      expect(first.imported).toBe(0);
+      expect(await getRepo().getKv(cursorKey)).toBe(at);
+      expect(await getDirectOrder(websiteOrderDocId(ref))).toBeNull();
+
+      cloverOrders.shift();
+      expect(await importCloverWebsiteOrders(MID, { now: now + 30_000 })).toMatchObject({ imported: 1 });
+      expect(await getDirectOrder(websiteOrderDocId(ref))).toMatchObject({ status: 'in_kitchen' });
+    }
+    expect(posts()).toEqual([]);
+  });
+
+  it.each([
+    { label: 'malformed row', bad: (valid: ReturnType<typeof webOrder>) => ({ ...valid, id: '' }) },
+    { label: 'duplicate order ID', bad: (valid: ReturnType<typeof webOrder>) => ({ ...valid }) },
+    { label: 'row outside the frozen range', bad: (valid: ReturnType<typeof webOrder>) => ({ ...valid, id: 'OUTSIDE', createdTime: valid.createdTime + 10 * min }) },
+  ])('does not advance or partially import a complete page with a $label', async ({ bad }) => {
+    const now = Date.now();
+    const initial = now - 10 * min;
+    const cursorKey = `clover_website_orders_since:${MID}`;
+    await getRepo().setKv(cursorKey, initial);
+    const valid = webOrder('VALID-BUT-INCOMPLETE-PAGE', now - 4 * min);
+    cloverOrders = [valid];
+    mockOrderRead = (url) => url.pathname.endsWith('/orders') ? Response.json({ elements: [valid, bad(valid)] }) : undefined;
+
+    const incomplete = await importCloverWebsiteOrders(MID, { now });
+    expect(incomplete).toMatchObject({ imported: 0, error: expect.any(String) });
+    expect(await getRepo().getKv(cursorKey)).toBe(initial);
+    expect(await getDirectOrder(websiteOrderDocId(valid.id))).toBeNull();
+
+    mockOrderRead = undefined;
+    expect(await importCloverWebsiteOrders(MID, { now: now + 30_000 })).toMatchObject({ imported: 1 });
+    expect(await getDirectOrder(websiteOrderDocId(valid.id))).toMatchObject({ status: 'in_kitchen' });
+    expect(posts()).toEqual([]);
+  });
+
   it('an order Clover dated a little before the last run (its clock differs from ours) is still read', async () => {
     const now = Date.now();
     await importCloverWebsiteOrders(MID, { now }); // nothing yet; the cursor moves on
-    cloverOrders = [webOrder('SKEW1', now - 30_000)];
+    cloverOrders = [webOrder('SKEW1', now - 110_000)];
     expect((await importCloverWebsiteOrders(MID, { now: now + 15_000 })).imported).toBe(1);
   });
 
@@ -275,6 +658,55 @@ describe('poller: Clover → Food Hub kitchen screen', () => {
 describe('webhook: Clover Orders events', () => {
   const hook = (...events: Array<[string, string]>) => ({ appId: 'APP', merchants: { [MID]: events.map(([id, type]) => ({ objectId: `O:${id}`, type, ts: Date.now() })) } });
 
+  it('reads a website order again after the order-type catalog recovers', async () => {
+    const now = Date.now();
+    const order = webOrder('WH-TYPE-RECOVERY', now - 5_000);
+    cloverOrders = [order];
+    mockOrderRead = (url) => url.pathname.endsWith('/order_types') ? Response.json({ message: 'Unavailable catalog' }, { status: 403 }) : undefined;
+
+    expect(await handleCloverOrderEvents(hook([order.id, 'CREATE']), now)).toMatchObject({ imported: 0 });
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toBeNull();
+
+    mockOrderRead = undefined;
+    expect(await handleCloverOrderEvents(hook([order.id, 'UPDATE']), now + 1_000)).toMatchObject({ imported: 1 });
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toMatchObject({ status: 'in_kitchen' });
+    expect(await handleCloverOrderEvents(hook([order.id, 'UPDATE']), now + 2_000)).toMatchObject({ imported: 0 });
+    expect(posts()).toEqual([]);
+  });
+
+  it('waits for an unreadable tender before classifying an online type as a website order', async () => {
+    const now = Date.now();
+    const order = webOrder('WH-TENDER-RECOVERY', now - 5_000, {
+      payments: { elements: [{ amount: 2299, tender: { id: 'T-DD' } }] },
+    });
+    cloverOrders = [order];
+    mockOrderRead = (url) => url.pathname.endsWith('/tenders') ? Response.json({ missing: 'elements' }) : undefined;
+
+    expect(await handleCloverOrderEvents(hook([order.id, 'CREATE']), now)).toMatchObject({ imported: 0 });
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toBeNull();
+
+    mockOrderRead = undefined;
+    expect(await handleCloverOrderEvents(hook([order.id, 'UPDATE']), now + 1_000)).toMatchObject({ imported: 0 });
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toBeNull();
+    expect(posts()).toEqual([]);
+  });
+
+  it('uses explicit labels even when both catalogs are temporarily unreadable', async () => {
+    const now = Date.now();
+    const order = webOrder('WH-INLINE-LABELS', now - 5_000, {
+      orderType: { id: 'OT-OLP', label: 'Online Order Pick Up' },
+      payments: { elements: [{ amount: 2299, tender: { id: 'T-CARD', label: 'Credit Card' } }] },
+    });
+    const ambiguous = webOrder('WH-NEEDS-LABELS', now - 5_000);
+    cloverOrders = [ambiguous, order];
+    mockOrderRead = (url) => /\/(order_types|tenders)$/.test(url.pathname) ? Response.json({}, { status: 403 }) : undefined;
+
+    expect(await handleCloverOrderEvents(hook([ambiguous.id, 'CREATE'], [order.id, 'CREATE']), now)).toMatchObject({ imported: 1 });
+    expect(await getDirectOrder(websiteOrderDocId(ambiguous.id))).toBeNull();
+    expect(await getDirectOrder(websiteOrderDocId(order.id))).toMatchObject({ status: 'in_kitchen' });
+    expect(posts()).toEqual([]);
+  });
+
   it('a new website order shows at once; updates and deletes follow; other orders cost one read only', async () => {
     const now = Date.now();
     cloverOrders = [webOrder('WH1', now - 5_000), webOrder('INSTORE2', now - 5_000, { orderType: { id: 'OT-DINE' } })];
@@ -309,6 +741,57 @@ describe('webhook: Clover Orders events', () => {
     expect((await handleCloverOrderEvents(hook(['BARE1', 'CREATE']), now)).imported).toBe(0);
     cloverOrders = [webOrder('BARE1', now)];
     expect((await handleCloverOrderEvents(hook(['BARE1', 'UPDATE']), now + 2000)).imported).toBe(1);
+  });
+});
+
+describe('unverified Clover order details', () => {
+  const details = [
+    { label: 'JSON null on the primary read', fallback: false, reply: () => Response.json(null) },
+    { label: 'invalid JSON after expansion fallback', fallback: true, reply: () => new Response('{', { status: 200 }) },
+    { label: 'another order carrying a refund', fallback: false, reply: (now: number) => Response.json(webOrder('DIFFERENT', now - min, { paymentState: 'REFUNDED' })) },
+  ];
+
+  describe.each(['poll', 'event'] as const)('%s path', (path) => {
+    it.each(details)('keeps the local order unchanged after $label', async ({ fallback, reply }) => {
+      const now = Date.now();
+      const ref = 'DETAIL-IN-COOKING';
+      await upsertCloverOnlineOrder(MID, webOrder(ref, now - min), { now });
+      const id = websiteOrderDocId(ref);
+      const before = await getDirectOrder(id);
+      expect(before).toMatchObject({ status: 'in_kitchen' });
+      mockOrderRead = (url) => {
+        if (!url.pathname.endsWith(`/orders/${ref}`)) return undefined;
+        if (fallback && url.searchParams.get('expand')?.includes('lineItems.modifications')) {
+          return Response.json({ message: 'Nested expansion unavailable' }, { status: 400 });
+        }
+        return reply(now);
+      };
+
+      const result = path === 'poll' ? await importCloverWebsiteOrders(MID, { now })
+        : await handleCloverOrderEvents({ merchants: { [MID]: [{ objectId: `O:${ref}`, type: 'UPDATE' }] } }, now);
+      expect(await getDirectOrder(id)).toStrictEqual(before);
+      expect(result.updated).toBe(0);
+      expect(calls.filter((call) => call.path.endsWith(`/orders/${ref}`))).toHaveLength(fallback ? 2 : 1);
+      expect(await getDirectOrder(websiteOrderDocId('DIFFERENT'))).toBeNull();
+      expect(posts()).toEqual([]);
+    });
+  });
+
+  it.each([200, 404])('still applies a verified %s detail after the fallback', async (status) => {
+    const now = Date.now();
+    const ref = 'VERIFIED-FALLBACK';
+    await upsertCloverOnlineOrder(MID, webOrder(ref, now - min), { now });
+    mockOrderRead = (url) => {
+      if (!url.pathname.endsWith(`/orders/${ref}`)) return undefined;
+      if (url.searchParams.get('expand')?.includes('lineItems.modifications')) return new Response(null, { status: 400 });
+      if (status === 404) return new Response(null, { status });
+      return Response.json(webOrder(ref, now - min, { paymentState: 'REFUNDED' }));
+    };
+
+    const r = await handleCloverOrderEvents({ merchants: { [MID]: [{ objectId: `O:${ref}`, type: 'UPDATE' }] } }, now);
+    expect(r.updated).toBe(1);
+    expect(await getDirectOrder(websiteOrderDocId(ref))).toMatchObject({ status: 'cancelled' });
+    expect(posts()).toEqual([]);
   });
 });
 

@@ -74,7 +74,7 @@ export interface SyncReport {
   /** Once a day: reconciliation cases opened / closed. */
   recon: { opened: number; closed: number } | null;
   stores: StoreSyncRow[];
-  clover: Array<CloverSales & { locationCodes: string[]; platformOrders?: number; platformOrdersError?: string; websiteOrders?: number; websiteOrdersError?: string }>;
+  clover: Array<CloverSales & { locationCodes: string[]; platformOrders?: number; platformOrdersError?: string; websiteOrders?: number; websiteOrdersPending?: true; websiteOrdersError?: string }>;
   cloverConfigured: boolean;
   /** Per-platform problems of this run (a platform that stopped answering, Clover sales failures…). Partial reports are still saved. */
   platformErrors?: Partial<Record<ChannelKey | 'clover', string>>;
@@ -324,11 +324,17 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
       const viaClover = await importCloverPlatformOrders(mid).catch((e) => ({ imported: 0, posOrderIds: [] as string[], error: String(e?.message ?? e) }));
       // Website orders taken by Clover Online Ordering: mirrored on the kitchen screen (Clover keeps control). They are
       // the restaurant's own Clover sales, so they stay in the in-store total.
-      const website = await importCloverWebsiteOrders(mid).catch((e) => ({ imported: 0, error: String(e?.message ?? e) }));
+      const website = await importCloverWebsiteOrders(mid).catch((e) => ({ imported: 0, pending: undefined, error: String(e?.message ?? e) }));
       const excluded = new Set([...injected, ...viaClover.posOrderIds]);
       const sales = await cloverSalesSince(mid, dayStart, excluded);
       const locationCodes = [...new Set(stores.filter((s) => (s.cloverMerchantId || process.env.CLOVER_MERCHANT_ID) === mid).map((s) => s.locationCode))];
-      return { ...sales, locationCodes, platformOrders: viaClover.imported, ...(viaClover.error ? { platformOrdersError: viaClover.error } : {}), websiteOrders: website.imported, ...(website.error ? { websiteOrdersError: website.error } : {}) };
+      return {
+        ...sales, locationCodes, platformOrders: viaClover.imported,
+        ...(viaClover.error ? { platformOrdersError: viaClover.error } : {}),
+        websiteOrders: website.imported,
+        ...(website.pending ? { websiteOrdersPending: website.pending } : {}),
+        ...(website.error ? { websiteOrdersError: website.error } : {}),
+      };
     });
     const settled = await Promise.allSettled([...groups.map(([, p]) => p), cloverRun]);
     const storeRows: StoreSyncRow[] = [];

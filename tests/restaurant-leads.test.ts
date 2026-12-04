@@ -270,6 +270,22 @@ describe('POST /api/public/restaurant-leads', () => {
     expect(rows[0].source).toBe(FOOD_HUB_SIGNUP_SOURCE);
   });
 
+  it('refuses a cross-site simple request on the Food Hub endpoint and accepts JSON with a charset', async () => {
+    const { POST: signup } = await import('../app/api/public/foodhub-signup/route');
+    const body = { ...valid(), requestId: '12345678-1234-4abc-8def-123456789abc' };
+    // No preflight for this type, so the browser would send it from any page: nothing stored, nothing sent.
+    const notify = vi.spyOn(leadApi, 'notifyLead');
+    try {
+      expect((await signup(post(body, { 'content-type': 'text/plain;application/json' }))).status).toBe(415);
+      expect(await listLeads()).toHaveLength(0);
+      expect(notify).not.toHaveBeenCalled();
+    } finally {
+      notify.mockRestore();
+    }
+    expect((await signup(post(body, { 'content-type': 'application/json; charset=utf-8' }))).status).toBe(202);
+    expect(await listLeads()).toHaveLength(1);
+  });
+
   it('keeps a failed keyed storage write retryable without notifying for that failure', async () => {
     const { POST } = await import('../app/api/public/restaurant-leads/route');
     const signup = { ...valid(), requestId: '12345678-1234-4abc-8def-123456789abc', source: FOOD_HUB_SIGNUP_SOURCE };
@@ -307,6 +323,8 @@ describe('POST /api/public/restaurant-leads', () => {
     expect(await bad.json()).toEqual({ ok: false, errors: { email: 'invalid' } });
 
     expect((await POST(post(valid(), { 'content-type': 'text/plain' }))).status).toBe(415);
+    // A browser sends this from another site without a CORS preflight: the substring alone must not pass.
+    expect((await POST(post(valid(), { 'content-type': 'text/plain;application/json' }))).status).toBe(415);
     expect((await POST(post('{not json'))).status).toBe(400);
     expect((await POST(post('x'.repeat(20_000)))).status).toBe(413);
     expect(await listLeads()).toHaveLength(0);

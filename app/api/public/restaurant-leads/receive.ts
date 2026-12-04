@@ -10,8 +10,10 @@ export async function receiveRestaurantLead(req: Request, channel: 'directory' |
   const cors = channel === 'directory' ? leadCorsHeaders(req.headers.get('origin')) : {};
   const reply = (status: number, body: Record<string, unknown>, extra: Record<string, string> = {}) =>
     NextResponse.json(body, { status, headers: { ...cors, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra } });
-  const type = req.headers.get('content-type') || '';
-  if (!/application\/json/i.test(type)) return reply(415, { ok: false, error: 'Send JSON (Content-Type: application/json).' });
+  // The exact media type, parameters aside. A page on another site can send "text/plain;application/json" without a
+  // CORS preflight; requiring application/json makes the browser ask first, and only the allowed origins get a yes.
+  const type = (req.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (type !== 'application/json') return reply(415, { ok: false, error: 'Send JSON (Content-Type: application/json).' });
   // Reading stops at the cap (it used to read the whole body, then check its size).
   let raw = '';
   try { raw = await readText(req, LEAD_MAX_BODY_BYTES); } catch (error) {

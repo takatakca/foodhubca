@@ -4,7 +4,7 @@ import { logActivity } from './activity';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { getRepo } from './repo';
 import { uberCourierState } from './courier';
-import { receiveWebhook, refuseInboxEntry, runInboxEntry, type InboxKind } from './inbox';
+import { receiveDoorDashOrder, receiveWebhook, refuseInboxEntry, runInboxEntry, type InboxKind } from './inbox';
 import type { ActivityKind, ChannelKey, CourierStatus, NormalizedOrder } from './types';
 
 /** What to keep when deferred webhook work fails: the platform already got its 2xx and will not retry. */
@@ -55,7 +55,17 @@ export function parseJson(raw: string): any | undefined {
  * Returns false when it could not be saved — the route then answers 503 so the platform sends it again (and a copy
  * that did land, with only the database's answer lost, is marked refused: the platform keeps that one).
  */
-export async function saveThenProcess(input: { channel: ChannelKey; kind: InboxKind; body: unknown; reference?: string | null; sandbox?: string | null }): Promise<boolean> {
+export async function saveThenProcess(input: { channel: ChannelKey; kind: InboxKind; body: unknown; reference?: string | null; sandbox?: string | null; doorDashOrder?: NormalizedOrder }): Promise<boolean> {
+  if (input.doorDashOrder && input.kind === 'doordash' && !input.sandbox) {
+    try {
+      const { entry, start } = await receiveDoorDashOrder(input.body, input.doorDashOrder);
+      if (start) after(async () => { await runInboxEntry(entry.id); });
+      return true;
+    } catch (error) {
+      console.error('[foodhub] could not bind the DoorDash order receipt:', error);
+      return false;
+    }
+  }
   const id = crypto.randomUUID();
   const receivedAt = nowIso();
   let entry: Awaited<ReturnType<typeof receiveWebhook>>;

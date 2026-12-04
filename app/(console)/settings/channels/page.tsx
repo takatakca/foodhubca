@@ -12,6 +12,7 @@ import { useViewer } from '@/components/shell/viewer';
 import { Section, SettingsHead } from '../settings-ui';
 import { TgtgEmailSection } from './tgtg-email';
 import { DoorDashSandboxTests } from './doordash-sandbox';
+import { DoorDashReceiptReview } from './doordash-receipt-review';
 import { api } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
 import { countEn, countFr } from '@/lib/ui/count-label';
@@ -122,7 +123,7 @@ function CloverPrinting() {
   );
 }
 
-type InboxEntry = { id: string; channel: string; kind: string; reference: string | null; status: 'received' | 'processing' | 'done' | 'failed'; receivedAt: string; updatedAt: string; attempts: number; nextAt?: string | null; lastError?: string | null; result?: string | null; orderId?: string | null };
+type InboxEntry = { requiresDoorDashRouteConfirmation?: boolean; id: string; channel: string; kind: string; reference: string | null; status: 'received' | 'processing' | 'done' | 'failed'; receivedAt: string; updatedAt: string; attempts: number; nextAt?: string | null; lastError?: string | null; result?: string | null; orderId?: string | null };
 type InboxData = { received: number; stuck: number; failed: number; waiting: number; lastAt: string | null; entries: InboxEntry[] };
 
 /**
@@ -131,6 +132,8 @@ type InboxData = { received: number; stuck: number; failed: number; waiting: num
  */
 function WebhookInbox({ unparsed, onChanged }: { unparsed: Job[]; onChanged: () => void }) {
   const { t, loc } = useI18n();
+  const { allLocations, viewer } = useViewer();
+  const canConfirmDoorDash = viewer.role === 'owner' && allLocations && !viewer.device;
   const [data, setData] = useState<InboxData | null>(null);
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState<{ tone: 'go' | 'stop'; text: string } | null>(null);
@@ -146,7 +149,9 @@ function WebhookInbox({ unparsed, onChanged }: { unparsed: Job[]; onChanged: () 
     } catch (e) { setMsg({ tone: 'stop', text: e instanceof Error ? e.message : String(e) }); } finally { setBusy(''); }
   };
   const when = (iso: string) => new Date(iso).toLocaleString(loc, { dateStyle: 'short', timeStyle: 'short' });
-  const status = (e: InboxEntry): [Tone, string] => e.status === 'failed'
+  const status = (e: InboxEntry): [Tone, string] => e.requiresDoorDashRouteConfirmation
+    ? ['wait', t('Destination à confirmer', 'Destination needs confirmation')]
+    : e.status === 'failed'
     ? (e.nextAt ? ['wait', t('Nouvel essai auto', 'Auto retry')] : ['stop', t('À rejouer', 'Needs replay')])
     : e.status === 'done' ? ['go', t('Traité', 'Processed')] : ['info', t('En cours', 'In progress')];
   const open = data?.entries ?? [];
@@ -173,7 +178,14 @@ function WebhookInbox({ unparsed, onChanged }: { unparsed: Job[]; onChanged: () 
                   <Td className="max-w-40 truncate font-mono text-xs" title={e.reference ?? ''}>{e.reference ?? '—'}</Td>
                   <Td><Badge tone={tone}>{label}</Badge><div className="mt-0.5 text-[11px] text-ink-3">{t(`${e.attempts} essai(s)`, `${e.attempts} attempt(s)`)}{e.nextAt ? ` · ${t('prochain', 'next')} ${new Date(e.nextAt).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : ''}</div></Td>
                   <Td className="max-w-md text-xs text-ink-2">{e.lastError ?? e.result ?? ''}</Td>
-                  <Td align="right"><Button size="sm" variant="outline" loading={busy === e.id} onClick={() => replay({ id: e.id })} icon={<RefreshCw className="size-4" />}>{t('Rejouer', 'Replay')}</Button></Td>
+                  <Td align="right">{e.requiresDoorDashRouteConfirmation === true
+                    ? canConfirmDoorDash
+                      ? <DoorDashReceiptReview id={e.id} reference={e.reference} onProcessed={(done, detail) => {
+                        setMsg({ tone: done ? 'go' : 'stop', text: done ? t('Commande traitée.', 'Order processed.') : detail || t('Commande en attente de vérification.', 'Order awaiting review.') });
+                        void load(); onChanged();
+                      }} />
+                      : <span className="text-small text-ink-2">{t('Vérification du propriétaire requise', 'Owner verification required')}</span>
+                    : <Button size="sm" variant="outline" loading={busy === e.id} onClick={() => replay({ id: e.id })} icon={<RefreshCw className="size-4" />}>{t('Rejouer', 'Replay')}</Button>}</Td>
                 </Tr>
               );
             })}</tbody>

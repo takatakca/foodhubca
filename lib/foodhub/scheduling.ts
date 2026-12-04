@@ -5,6 +5,7 @@ import { logActivity } from './activity';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { cloverAutoPrintEnabled } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, printKitchenTicket } from './pos/clover-order';
+import { DOORDASH_PRINT_ROUTE_HOLD, storedDoorDashRouteMatches } from './doordash/order-receipt';
 import { getRepo } from './repo';
 import { localTimeLabel } from './time';
 import type { NormalizedOrder, StoredOrder } from './types';
@@ -45,10 +46,10 @@ export async function fireDueScheduled(now = Date.now()): Promise<number> {
     let printedAt: string | undefined;
     let printError: string | undefined;
     const autoPrint = cloverAutoPrintEnabled();
-    const mappingChanged = Boolean(o.posOrderId) && autoPrint && cloverKitchenChanged(o, store);
+    const mappingChanged = Boolean(o.posOrderId) && autoPrint && (cloverKitchenChanged(o, store) || !(await storedDoorDashRouteMatches(o)));
     const attempts = (o.timeline?.printAttempts ?? 0) + 1;
     if (mappingChanged) {
-      printError = CLOVER_REPRINT_KITCHEN_CHANGED;
+      printError = o.doorDashOrderRoute ? DOORDASH_PRINT_ROUTE_HOLD : CLOVER_REPRINT_KITCHEN_CHANGED;
       await repo.addEvent(o.id, 'print_failed', { message: printError });
     } else if (o.posOrderId && autoPrint) {
       const p = await printKitchenTicket(o.posOrderId, o.timeline?.posMerchantId ?? store?.cloverMerchantId, o.locationCode);

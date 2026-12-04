@@ -208,6 +208,8 @@ export function orderSourceLabel(source?: string | null): string | null {
 }
 
 export interface StoredOrder extends NormalizedOrder {
+  /** Original routing evidence for an authenticated direct DoorDash receipt. */
+  doorDashOrderRoute?: import('./doordash/order-receipt').DoorDashOrderRoute;
   id: string;
   status: OrderStatus;
   /** Order-list projection determined by the server before removing raw Clover provenance. */

@@ -78,11 +78,16 @@ export function cloverExpected(): boolean {
   return cloverInjectionEnabled() && (knownCloverMerchants().length > 0 || cloverAppConfigured());
 }
 
+/** Resolve the configured default. An unreadable connection list is different from a list with no usable register. */
+export async function readDefaultCloverMerchant(): Promise<{ merchant: string | null; ambiguous: boolean }> {
+  if (process.env.CLOVER_MERCHANT_ID) return { merchant: process.env.CLOVER_MERCHANT_ID, ambiguous: false };
+  const connected = await connectedCloverMerchantIds();
+  return { merchant: connected.length === 1 ? connected[0] : null, ambiguous: connected.length > 1 };
+}
+
 /** The merchant to use when a store has none: CLOVER_MERCHANT_ID, else the only merchant connected through the app. */
 export async function defaultCloverMerchant(): Promise<string | null> {
-  if (process.env.CLOVER_MERCHANT_ID) return process.env.CLOVER_MERCHANT_ID;
-  const connected = await connectedCloverMerchantIds().catch(() => [] as string[]);
-  return connected.length === 1 ? connected[0] : null;
+  return readDefaultCloverMerchant().then((result) => result.merchant).catch(() => null);
 }
 
 /**

@@ -10,7 +10,7 @@ export interface ActivityFilter { limit?: number; since?: string; until?: string
 /** Generic document store (payout lines, statement imports, reconciliation cases, ledger approvals…). */
 export interface Doc<T = Record<string, unknown>> { id: string; key?: string | null; at?: string | null; data: T }
 export interface DocSnapshot<T> { doc: Doc<T>; version: string }
-export interface DocFilter { since?: string; until?: string; keys?: string[]; ids?: string[]; limit?: number }
+export interface DocFilter { reference?: string; since?: string; until?: string; keys?: string[]; ids?: string[]; limit?: number }
 
 type StoreSnapshot = Pick<ChannelStore, 'channel' | 'channelStoreId' | 'locationCode' | 'updatedAt' | 'meta' | 'cloverMerchantId'>
   & Partial<Pick<ChannelStore, 'brandName'>>;
@@ -32,7 +32,7 @@ export interface FoodHubRepo {
   listOrders(filter?: OrderFilter): Promise<StoredOrder[]>;
   addEvent(orderId: string, type: string, detail?: Record<string, unknown>): Promise<void>;
   listEvents(orderId: string): Promise<OrderEvent[]>;
-  listStores(channel?: ChannelKey): Promise<ChannelStore[]>;
+  listStores(channel?: ChannelKey, channelStoreId?: string): Promise<ChannelStore[]>;
   findStore(channel: ChannelKey, channelStoreId: string): Promise<ChannelStore | null>;
   getStore(id: string): Promise<ChannelStore | null>;
   upsertStore(store: Omit<ChannelStore, 'id'> & { id?: string }): Promise<ChannelStore>;
@@ -72,9 +72,11 @@ export interface FoodHubRepo {
   getDocSnapshot<T>(collection: string, id: string): Promise<DocSnapshot<T> | null>;
   replaceDocIfVersion<T>(collection: string, doc: Doc<T>, version: string): Promise<boolean>;
   deleteDocIfVersion(collection: string, id: string, version: string): Promise<boolean>;
+  /** Replace exactly the document revision previously read, without putting its body in the query. */
+  replaceDocRevision<T extends { revision: string }>(collection: string, doc: Doc<T>, expectedRevision: string | null, expectedKey: string): Promise<boolean>;
   listDocs<T>(collection: string, filter?: DocFilter): Promise<Doc<T>[]>;
   getDoc<T>(collection: string, id: string): Promise<Doc<T> | null>;
-  deleteDocs(collection: string, ids: string[]): Promise<void>;
+  deleteDocs(collection: string, ids: string[], onlyIf?: { keys: string[]; until: string }): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
@@ -103,6 +105,7 @@ function memState(): MemState {
 }
 
 const memoryDocVersions = new WeakMap<Doc<unknown>, string>();
+
 function findMemoryStore(channel: ChannelKey, channelStoreId: string) {
   for (const store of memState().stores.values()) {
     if (store.channel === channel && store.channelStoreId === channelStoreId) return store;
@@ -154,9 +157,9 @@ const memoryRepo: FoodHubRepo = {
     memState().events.push({ id: crypto.randomUUID(), orderId, type, detail, at: nowIso() });
   },
   async listEvents(orderId) { return memState().events.filter((e) => e.orderId === orderId); },
-  async listStores(channel) {
+  async listStores(channel, channelStoreId) {
     const list = [...memState().stores.values()];
-    return (channel ? list.filter((s) => s.channel === channel) : list).sort((a, b) => (a.brandName + a.locationCode).localeCompare(b.brandName + b.locationCode));
+    return list.filter((s) => (!channel || s.channel === channel) && (channelStoreId === undefined || s.channelStoreId === channelStoreId)).sort((a, b) => (a.brandName + a.locationCode).localeCompare(b.brandName + b.locationCode));
   },
   async findStore(channel, channelStoreId) {
     return findMemoryStore(channel, channelStoreId);
@@ -277,9 +280,17 @@ const memoryRepo: FoodHubRepo = {
     if (!col || !current || !version || memoryDocVersions.get(current) !== version) return false;
     return col.delete(id);
   },
+  async replaceDocRevision(collection, doc, expectedRevision, expectedKey) {
+    const col = memState().docs.get(collection);
+    const previous = col?.get(doc.id);
+    if (!col || previous?.key !== expectedKey || (previous.data?.revision ?? null) !== expectedRevision) return false;
+    col.set(doc.id, JSON.parse(JSON.stringify(doc)));
+    return true;
+  },
   async listDocs<T>(collection: string, filter: DocFilter = {}) {
     const col = memState().docs?.get(collection);
     let list = col ? [...col.values()] as Doc<T>[] : [];
+    if (filter.reference !== undefined) list = list.filter((d) => (d.data as { reference?: string })?.reference === filter.reference);
     if (filter.since) list = list.filter((d) => (d.at ?? '') >= filter.since!);
     if (filter.until) list = list.filter((d) => (d.at ?? '') < filter.until!);
     if (filter.keys?.length) list = list.filter((d) => d.key && filter.keys!.includes(d.key));
@@ -288,7 +299,13 @@ const memoryRepo: FoodHubRepo = {
     return list.slice(0, filter.limit ?? 100_000);
   },
   async getDoc<T>(collection: string, id: string) { return (memState().docs?.get(collection)?.get(id) as Doc<T> | undefined) ?? null; },
-  async deleteDocs(collection, ids) { const col = memState().docs?.get(collection); for (const id of ids) col?.delete(id); },
+  async deleteDocs(collection, ids, onlyIf) {
+    const col = memState().docs?.get(collection);
+    for (const id of ids) {
+      const doc = col?.get(id);
+      if (doc && (!onlyIf || (doc.key && onlyIf.keys.includes(doc.key) && doc.at && doc.at <= onlyIf.until))) col!.delete(id);
+    }
+  },
   async getUser(username) { return memState().users.get(username.toLowerCase()) ?? null; },
   async saveUser(user) {
     const s = memState();
@@ -486,9 +503,10 @@ function supabaseRepo(): FoodHubRepo {
       const data = must(await db.from('fh_order_events').select('*').eq('order_id', orderId).order('created_at'));
       return (data ?? []).map((r: Row) => ({ id: r.id, orderId: r.order_id, type: r.type, detail: r.detail, at: r.created_at }));
     },
-    async listStores(channel) {
+    async listStores(channel, channelStoreId) {
       let q = db.from('fh_channel_stores').select('*').order('brand_name').order('location_code');
       if (channel) q = q.eq('channel', channel);
+      if (channelStoreId !== undefined) q = q.eq('channel_store_id', channelStoreId);
       return (must(await q) ?? []).map(rowToStore);
     },
     async findStore(channel, channelStoreId) {
@@ -650,6 +668,12 @@ function supabaseRepo(): FoodHubRepo {
         .eq('collection', collection).eq('id', id).eq('xmin', transactionId).eq('updated_at', updatedAt).select('id'));
       return rows?.length === 1;
     },
+    async replaceDocRevision(collection, doc, expectedRevision, expectedKey) {
+      const row = { key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso() };
+      const update = db.from('fh_docs').update(row).eq('collection', collection).eq('id', doc.id).eq('key', expectedKey);
+      const matching = expectedRevision === null ? update.is('data->>revision', null) : update.eq('data->>revision', expectedRevision);
+      return Boolean(must(await matching.select('id').maybeSingle()));
+    },
     async listDocs<T>(collection: string, filter: DocFilter = {}) {
       if (filter.ids?.length === 0) return [];
       const limit = filter.limit ?? 100_000;
@@ -658,6 +682,7 @@ function supabaseRepo(): FoodHubRepo {
       for (let from = 0; from < limit; from += 1000) {
         const to = Math.min(limit, from + 1000) - 1;
         let q = db.from('fh_docs').select('id,key,at,data').eq('collection', collection).order('at', { ascending: false, nullsFirst: false }).order('id').range(from, to);
+        if (filter.reference !== undefined) q = q.eq('data->>reference', filter.reference);
         if (filter.since) q = q.gte('at', filter.since);
         if (filter.until) q = q.lt('at', filter.until);
         if (keys) q = q.in('key', keys.slice(0, 500));
@@ -672,8 +697,12 @@ function supabaseRepo(): FoodHubRepo {
       const r = must(await db.from('fh_docs').select('id,key,at,data').eq('collection', collection).eq('id', id).maybeSingle());
       return r ? { id: r.id, key: r.key, at: r.at, data: r.data as T } : null;
     },
-    async deleteDocs(collection, ids) {
-      for (let i = 0; i < ids.length; i += 500) must(await db.from('fh_docs').delete().eq('collection', collection).in('id', ids.slice(i, i + 500)));
+    async deleteDocs(collection, ids, onlyIf) {
+      for (let i = 0; i < ids.length; i += 500) {
+        let query = db.from('fh_docs').delete().eq('collection', collection).in('id', ids.slice(i, i + 500));
+        if (onlyIf) query = query.in('key', onlyIf.keys).lte('at', onlyIf.until);
+        must(await query);
+      }
     },
     async listUsers() {
       return ((must(await db.from('fh_users').select('*').order('username')) ?? []) as Row[]).map(rowToUser);

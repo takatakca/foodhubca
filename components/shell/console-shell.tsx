@@ -5,6 +5,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { BellRing, ChevronsLeft, ChevronsRight, CircleHelp, Globe, Lock, LogOut, Menu as MenuIcon, Search, SlidersHorizontal, Sparkles, UserRound, Volume2, VolumeX, WifiOff, X } from 'lucide-react';
 import { ConfirmProvider } from '@/components/ui/confirm';
+import { TakatakMark } from '@/components/brand/takatak-mark';
+import shell from './console-shell.module.css';
 import { CoachMark, Hint } from '@/components/help/hint';
 import { HelpDrawer } from '@/components/help/help-drawer';
 import { HelpProvider, useHelp } from '@/components/help/help-provider';
@@ -70,16 +72,17 @@ const SHEET_TILE = 'text-small flex min-h-20 flex-col items-center justify-cente
  */
 function Logo({ compact }: { compact?: boolean }) {
   const product = useProduct();
-  const letter = product.isDefault ? 'T' : (product.name.trim()[0] ?? 'F').toUpperCase();
   return (
-    <span className="flex items-center gap-2.5">
-      <span aria-hidden className="text-body flex size-9 shrink-0 items-center justify-center rounded-full bg-electric font-black text-white shadow-[0_0_18px_rgb(31_139_255/0.55)]">{letter}</span>
+    <span className="flex min-w-0 items-center gap-3">
+      {product.isDefault ? <TakatakMark size="sm" /> : (
+        <span aria-hidden className={shell.customMark}>{product.name.charAt(0).toUpperCase()}</span>
+      )}
       {!compact && (product.isDefault ? (
-        <span className="leading-none">
-          <span className="text-body block font-extrabold tracking-[0.16em] text-[#f5f8fc]">TAKATAK</span>
-          <span className="text-micro mt-1 block font-bold tracking-[0.28em] text-cyan">FOOD HUB</span>
+        <span className={shell.wordmark}>
+          <strong>TAKATAK</strong>
+          <span>FOOD HUB</span>
         </span>
-      ) : <span className="text-body truncate font-extrabold tracking-[0.04em] text-[#f5f8fc]">{product.name}</span>)}
+      ) : <strong className="truncate text-body font-extrabold">{product.name}</strong>)}
     </span>
   );
 }
@@ -120,9 +123,10 @@ function Frame({ children }: { children: ReactNode }) {
 
   return (
     <div className={cn('min-h-dvh', kitchen && 'theme-kitchen bg-canvas text-ink')}>
-      <aside className={cn('fixed inset-y-0 left-0 z-40 hidden flex-col bg-rail text-white transition-[width] duration-200 lg:flex', collapsed ? 'w-[76px]' : 'w-64')}>
+      <a href="#console-content" className={shell.skip}>{t('Aller au contenu', 'Skip to content')}</a>
+      <aside className={cn(shell.rail, 'fixed inset-y-0 left-0 z-40 hidden flex-col bg-rail text-white transition-[width] duration-200 lg:flex', collapsed ? 'w-[76px]' : 'w-64')}>
         {/* Expanded, the link reads its visible words (WCAG 2.5.3 label in name); collapsed, only the letter shows: then the label. */}
-        <Link href={href('/')} className={cn('flex h-16 items-center px-5', collapsed && 'justify-center px-0')} aria-label={collapsed ? product.fullName : undefined}><Logo compact={collapsed} /></Link>
+        <Link href={href('/')} className={cn(shell.masthead, 'flex h-16 items-center px-5', collapsed && 'justify-center px-0')} aria-label={collapsed ? product.fullName : undefined}><Logo compact={collapsed} /></Link>
         <nav className="scrollbar-thin flex-1 space-y-1 overflow-y-auto px-3 py-3" aria-label={t('Menu principal', 'Main menu')}>
           {items.map((n) => <NavGroup key={n.href} item={n} collapsed={collapsed} visible={visible} />)}
         </nav>
@@ -146,7 +150,7 @@ function Frame({ children }: { children: ReactNode }) {
       <div className={cn('flex min-h-dvh flex-col transition-[padding] duration-200', collapsed ? 'lg:pl-[76px]' : 'lg:pl-64')}>
         <Topbar />
         <StatusBanners />
-        <main className={cn('mx-auto w-full flex-1 px-4 pt-6 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-6 lg:px-8 lg:pb-10', kitchen ? 'max-w-none' : 'max-w-[1320px]')}>
+        <main id="console-content" tabIndex={-1} className={cn('mx-auto w-full flex-1 px-4 pt-6 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-6 lg:px-8 lg:pb-10', kitchen ? 'max-w-none' : 'max-w-[1320px]')}>
           <ErrorBoundary resetKey={pathname} name={pathname}>{children}</ErrorBoundary>
         </main>
       </div>
@@ -219,7 +223,7 @@ function NavGroup({ item, collapsed, visible }: { item: NavItem; collapsed: bool
   return (
     <div>
       <Link href={href(item.href)} title={collapsed ? item.label(t) : undefined} aria-current={on && path === item.href ? 'page' : undefined}
-        className={cn('text-body relative flex h-11 items-center gap-3 rounded-lg px-3 font-semibold transition-colors duration-(--duration-fast)', on ? 'bg-white/[0.09] text-white' : 'text-white/65 hover:bg-white/[0.06] hover:text-white', collapsed && 'justify-center px-0')}>
+        className={cn(on && shell.activeNav, 'text-body relative flex h-11 items-center gap-3 rounded-lg px-3 font-semibold transition-colors duration-(--duration-fast)', on ? 'bg-white/[0.09] text-white' : 'text-white/65 hover:bg-white/[0.06] hover:text-white', collapsed && 'justify-center px-0')}>
         {on && <span className="absolute top-2 bottom-2 left-0 w-[3px] rounded-r-full bg-electric" aria-hidden />}
         <item.icon className={cn('size-5 shrink-0', on ? 'text-electric' : 'text-white/55')} aria-hidden />
         {!collapsed && <span className="flex-1 truncate">{item.label(t)}</span>}
@@ -278,18 +282,20 @@ function Topbar() {
   const href = useScopeHref();
   const help = useHelp();
   const [sound, setSound] = useState(false);
+  const [searchKey, setSearchKey] = useState('Ctrl');
+  useEffect(() => { if (/Mac|iPhone|iPad/.test(navigator.platform)) setSearchKey('⌘'); }, []);
   useEffect(() => { const i = setInterval(() => setSound(audioReady()), 1000); return () => clearInterval(i); }, []);
   // The full view and kitchen tablets keep today's bar (text size button on it); the simple view moves it to the avatar menu.
   const textSizeInBar = full || Boolean(viewer.device);
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-canvas/90 backdrop-blur-md">
+    <header className={cn(shell.topbar, "sticky top-0 z-30 border-b border-line bg-canvas/90 backdrop-blur-md")}>
       <div className="flex h-16 items-center gap-2 px-3 sm:px-6 lg:px-8">
-        <Link href={href('/')} className="mr-0.5 hidden sm:block lg:hidden" aria-label={product.fullName}><span className="text-body flex size-9 items-center justify-center rounded-full bg-rail font-black text-white"><span className="flex size-7 items-center justify-center rounded-full bg-electric">{product.isDefault ? 'T' : (product.name.trim()[0] ?? 'F').toUpperCase()}</span></span></Link>
+        <Link href={href('/')} className={cn(shell.mobileBrand, 'mr-0.5 hidden sm:flex lg:hidden')} aria-label={product.fullName}><Logo compact /></Link>
         <Hint id="shell.scope"><ScopeSwitcher /></Hint>
         <Hint id="shell.search">
           <button type="button" onClick={() => window.dispatchEvent(new Event('takatak:palette'))}
             className="text-small ml-2 hidden h-10 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-ink-3 hover:border-line-2 md:flex md:max-w-xs">
-            <Search className="size-4" aria-hidden /><span className="truncate">{t('Chercher une commande, une page…', 'Search an order, a page…')}</span><span className="ml-auto flex gap-1"><Kbd>⌘</Kbd><Kbd>K</Kbd></span>
+            <Search className="size-4" aria-hidden /><span className="truncate">{t('Chercher une commande, une page…', 'Search an order, a page…')}</span><span aria-hidden className="ml-auto flex gap-1"><Kbd>{searchKey}</Kbd><Kbd>K</Kbd></span>
           </button>
         </Hint>
         <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
@@ -414,8 +420,15 @@ function StatusBanners() {
   const [netOk, setNetOk] = useState(true);
   useEffect(() => { const u = () => setNetOk(navigator.onLine); u(); window.addEventListener('online', u); window.addEventListener('offline', u); return () => { window.removeEventListener('online', u); window.removeEventListener('offline', u); }; }, []);
   const bars: ReactNode[] = [];
-  if (netOk && online && healthNow === 'stale') bars.push(<Bar key="stale" tone="wait" icon={<WifiOff className="size-4" aria-hidden />}>{t('Les données ne se rafraîchissent plus — reconnexion… Les commandes continuent sur les tablettes des plateformes et dans Clover.', 'Data is not refreshing — reconnecting… Orders keep arriving on the platform tablets and in Clover.')}</Bar>);
-  if (!netOk || !online) bars.push(<Bar key="off" tone="stop" icon={<WifiOff className="size-4" aria-hidden />}>{t('Pas de connexion — les commandes continuent sur les tablettes des plateformes et dans Clover. Reconnexion automatique…', 'No connection — orders keep coming on the platform tablets and in Clover. Reconnecting…')}</Bar>);
+  const offline = !netOk || !online;
+  if (offline || healthNow === 'stale') {
+    bars.push(
+      <Bar key="connection" tone={offline ? 'stop' : 'wait'} icon={<WifiOff className="size-4" aria-hidden />}>
+        {offline ? t('Connexion à Food Hub interrompue.', 'Connection to Food Hub lost.') : t('Les données de Food Hub ne se mettent plus à jour.', 'Food Hub data has stopped refreshing.')}
+        {' '}{t('Vérifiez les commandes sur la tablette du partenaire ou dans Clover, selon votre installation. Food Hub réessaie automatiquement.', 'Check for orders on the partner tablet or in Clover, depending on your setup. Food Hub retries automatically.')}
+      </Bar>,
+    );
+  }
   if (pulse?.devices.offline) bars.push(<Bar key="dev" tone="wait" href="/alerts">{t(pulse.devices.offline > 1 ? `${pulse.devices.offline} tablettes de cuisine hors ligne` : '1 tablette de cuisine hors ligne', pulse.devices.offline > 1 ? `${pulse.devices.offline} kitchen tablets offline` : '1 kitchen tablet offline')}</Bar>);
   if (pulse && !pulse.live && can('admin')) {
     bars.push(full

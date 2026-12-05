@@ -1,16 +1,19 @@
 import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { createServiceClient, hasSupabaseEnv } from '../supabase/server';
+import { uberNotificationIds } from './adapters/uber-notification';
 import { nowIso } from './config';
 import type { PendingPlatformEvents } from './courier';
 import { skipHandoffEvent } from './skip-handoff';
+import { isStoredCloverOperatorTest } from './pos/clover-test-markers';
 import type { ActivityEntry, ActivityKind, ChannelKey, ChannelStore, FoodHubJob, FoodHubUser, MasterMenu, NormalizedOrder, OrderEvent, OrderStatus, OrderTimeline, StoredOrder } from './types';
 
-export interface OrderFilter { limit?: number; statuses?: OrderStatus[]; since?: string; until?: string; locationCodes?: string[] }
+export interface OrderFilter { limit?: number; posOrderId?: string; pendingCloverReceiptFor?: string; statuses?: OrderStatus[]; since?: string; until?: string; locationCodes?: string[]; excludeCloverOperatorTests?: boolean }
 export interface ActivityFilter { limit?: number; since?: string; until?: string; kinds?: ActivityKind[]; locationCodes?: string[] }
 /** Generic document store (payout lines, statement imports, reconciliation cases, ledger approvals…). */
 export interface Doc<T = Record<string, unknown>> { id: string; key?: string | null; at?: string | null; data: T }
-export interface DocFilter { reference?: string; since?: string; until?: string; keys?: string[]; limit?: number }
+export interface DocSnapshot<T> { doc: Doc<T>; version: string }
+export interface DocFilter { reference?: string; since?: string; until?: string; keys?: string[]; ids?: string[]; kinds?: string[]; statuses?: string[]; limit?: number }
 
 type StoreSnapshot = Pick<ChannelStore, 'channel' | 'channelStoreId' | 'locationCode' | 'updatedAt' | 'meta' | 'cloverMerchantId'>
   & Partial<Pick<ChannelStore, 'brandName'>>;
@@ -27,13 +30,21 @@ export interface SkipLifecycleResult {
   transitioned?: true;
 }
 
+export interface StoreRemovalSnapshot { store: ChannelStore; version: string }
+type InitialOrderState = Pick<StoredOrder, 'status' | 'posOrderId' | 'timeline'>;
+type UserScopeSnapshot = Pick<FoodHubUser, 'id' | 'role' | 'locations'>;
+
+export class UserScopeChangedError extends Error {
+  constructor() { super('Team member scope changed.'); }
+}
+
 export interface FoodHubRepo {
   mode: 'supabase' | 'memory';
   applySkipLifecycle(input: SkipLifecycleInput): Promise<SkipLifecycleResult>;
-  insertOrderIfNew(order: NormalizedOrder & { locationCode?: string; createdAt?: string }): Promise<{ order: StoredOrder; isNew: boolean }>;
+  insertOrderIfNew(order: NormalizedOrder & { locationCode?: string; createdAt?: string }, initialState?: InitialOrderState): Promise<{ order: StoredOrder; isNew: boolean }>;
   getOrder(id: string): Promise<StoredOrder | null>;
   findOrder(channel: ChannelKey, externalOrderId: string): Promise<StoredOrder | null>;
-  updateOrder(id: string, patch: Partial<StoredOrder>): Promise<StoredOrder | null>;
+  updateOrder(id: string, patch: Partial<StoredOrder>, onlyInStatuses?: OrderStatus[]): Promise<StoredOrder | null>;
   /**
    * Merges a timeline patch (plus optional top-level fields) into the order as stored NOW, so two writers
    * (courier webhook + operator click, auto-complete + cancel) do not overwrite each other's timeline fields.
@@ -41,18 +52,25 @@ export interface FoodHubRepo {
    */
   patchOrder(id: string, timeline: OrderTimeline, extra?: Partial<StoredOrder>, guard?: (order: StoredOrder) => boolean): Promise<StoredOrder | null>;
   listOrders(filter?: OrderFilter): Promise<StoredOrder[]>;
-  /** A stable eventId records the first receipt once across retries and processes. */
-  addEvent(orderId: string, type: string, detail?: Record<string, unknown>, eventId?: string): Promise<void>;
+  listDueCloverRetries(now: number, limit: number): Promise<StoredOrder[]>;
+  /** A stable event id records the first receipt once across retries and processes: callers pass either the id
+   * alone (Skip lifecycle) or a receipt { id, at } (native Clover receipts); both dedupe on the same id. */
+  addEvent(orderId: string, type: string, detail?: Record<string, unknown>, eventId?: string | { id: string; at?: string }): Promise<void>;
   listEvents(orderId: string): Promise<OrderEvent[]>;
   /** First signed (or legacy signed) Skip fallback receipt from this order's history. */
   findReportedSkipBackup(order: StoredOrder): Promise<OrderEvent | null>;
-  listStores(channel?: ChannelKey): Promise<ChannelStore[]>;
+  /** Clear a completed native receipt only if its timeline has not changed since the read. */
+  finishNativeReceipt(order: StoredOrder): Promise<void>;
+  listStores(channel?: ChannelKey, channelStoreId?: string): Promise<ChannelStore[]>;
   findStore(channel: ChannelKey, channelStoreId: string): Promise<ChannelStore | null>;
   getStore(id: string): Promise<ChannelStore | null>;
   upsertStore(store: Omit<ChannelStore, 'id'> & { id?: string }): Promise<ChannelStore>;
+  insertStoreIfAbsent(store: Omit<ChannelStore, 'id'>): Promise<ChannelStore | null>;
   /** With a snapshot, update only if the stored identity, location and metadata still match. */
   updateStore(id: string, patch: Partial<ChannelStore>, expected?: StoreSnapshot): Promise<ChannelStore | null>;
   deleteStore(id: string): Promise<void>;
+  getStoreRemovalSnapshot(id: string): Promise<StoreRemovalSnapshot | null>;
+  deleteStoreIfUnchanged(expected: StoreRemovalSnapshot): Promise<boolean>;
   getMenu(brandName: string): Promise<MasterMenu | null>;
   saveMenu(menu: MasterMenu): Promise<MasterMenu>;
   listMenus(): Promise<MasterMenu[]>;
@@ -62,29 +80,50 @@ export interface FoodHubRepo {
   listJobs(limit?: number): Promise<FoodHubJob[]>;
   /** Small key/value store (last sync report, Clover sales cache). */
   getKv<T = unknown>(key: string): Promise<T | null>;
+  /** Finish a scanned interval only if a concurrent worker has not already advanced it. */
+  advanceCursor(key: string, before: number | null, next: number): Promise<void>;
+  /** Replace an existing JSON value only if it still equals the snapshot. */
+  replaceKv(key: string, before: Record<string, string>, next: Record<string, string>): Promise<boolean>;
   setKv(key: string, value: unknown): Promise<void>;
+  /** Atomically replace an existing value that still matches the caller's snapshot. */
+  replaceKvIf(key: string, expected: unknown, value: unknown): Promise<boolean>;
   /**
    * Write `key` only if it does not exist yet, in one atomic step (Supabase: INSERT on the primary key; the database
    * refuses a duplicate). True = this caller claimed it; false = it was already there (another run or container).
    * For "do this once" steps that must hold across processes (Clover metered charges).
    */
   claimKv(key: string, value: unknown): Promise<boolean>;
+  /** Atomically records this installation's confirmation and the first kitchen receipt. Only a new device receipt wins. */
+  confirmTabletPrint(deviceKey: string, deviceValue: object, kitchenKey: string, kitchenValue: object): Promise<boolean>;
   /** Gives a claimKv key back (the step it guarded definitely failed), so a later run can claim it again. */
   releaseKv(key: string): Promise<void>;
+  /** Gives a claim back only if its stored value still matches the caller's reservation. */
+  releaseKvIf(key: string, expected: object): Promise<void>;
   addActivity(entry: ActivityEntry): Promise<void>;
   listActivity(filter?: ActivityFilter): Promise<ActivityEntry[]>;
   listUsers(): Promise<FoodHubUser[]>;
   getUser(username: string): Promise<FoodHubUser | null>;
-  saveUser(user: Omit<FoodHubUser, 'id' | 'createdAt'> & { id?: string; createdAt?: string }): Promise<FoodHubUser>;
+  // Edits can require the scope read at authorization. A null snapshot creates a new account only.
+  saveUser(user: Omit<FoodHubUser, 'id' | 'createdAt'> & { id?: string; createdAt?: string }, expected?: UserScopeSnapshot | null): Promise<FoodHubUser>;
   putDocs<T>(collection: string, docs: Doc<T>[]): Promise<void>;
-  /** Replace only the document version read by this worker. */
+  /** Atomically replace a document only if its stored data still matches the snapshot. */
   replaceDocIfUnchanged<T>(collection: string, doc: Doc<T>, expected: T): Promise<boolean>;
   /** Insert atomically and return whether this caller created the document. */
+  /** A pending signed Uber notification received before order destinations were recorded. */
+  hasUnboundUberNotice(orderId: string): Promise<boolean>;
   insertDocIfNew<T>(collection: string, doc: Doc<T>): Promise<boolean>;
+  /** Insert missing documents in batches and return the IDs created by this call. */
+  insertMissingDocs<T>(collection: string, docs: Doc<T>[]): Promise<Set<string>>;
+  /** Read a document and its database row version together for a conditional edit or removal. */
+  getDocSnapshot<T>(collection: string, id: string): Promise<DocSnapshot<T> | null>;
+  /** Replaces an existing document only if the revision still matches. A false result requires a fresh read. */
+  replaceDocIfVersion<T>(collection: string, doc: Doc<T>, version: string): Promise<boolean>;
+  deleteDocIfVersion(collection: string, id: string, version: string): Promise<boolean>;
+  /** Replace exactly the document revision previously read, without putting its body in the query. */
   replaceDocRevision<T extends { revision: string }>(collection: string, doc: Doc<T>, expectedRevision: string | null, expectedKey: string): Promise<boolean>;
   listDocs<T>(collection: string, filter?: DocFilter): Promise<Doc<T>[]>;
   getDoc<T>(collection: string, id: string): Promise<Doc<T> | null>;
-  deleteDocs(collection: string, ids: string[]): Promise<void>;
+  deleteDocs(collection: string, ids: string[], onlyIf?: { keys: string[]; until: string }): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
@@ -197,15 +236,37 @@ function applySkipLifecycleInMemory(input: SkipLifecycleInput): SkipLifecycleRes
     ...(cancel || setFailed ? { transitioned: true } : {}) };
 }
 
+// Every write replaces the stored object. Keep revisions outside the public document shape.
+const memoryDocVersions = new WeakMap<Doc<unknown>, string>();
+
+function findMemoryStore(channel: ChannelKey, channelStoreId: string) {
+  for (const store of memState().stores.values()) {
+    if (store.channel === channel && store.channelStoreId === channelStoreId) return store;
+  }
+  return null;
+}
+
+const memoryStoreVersions = new WeakMap<ChannelStore, string>();
+
+const CLOVER_RETRY_STATUSES: OrderStatus[] = ['new', 'accepted'];
+const CLOVER_RETRY_DATE = 'timeline->posRetry->>nextAt';
+const CLOVER_RETRY_DATE_PATTERN = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$';
+
+export function cloverRetryDate(date: unknown): string | null {
+  if (typeof date !== 'string') return null;
+  const ms = Date.parse(date);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === date ? date : null;
+}
+
 const memoryRepo: FoodHubRepo = {
   mode: 'memory',
   async applySkipLifecycle(input) { return applySkipLifecycleInMemory(input); },
-  async insertOrderIfNew(order) {
+  async insertOrderIfNew(order, initialState = { status: 'new' }) {
     const s = memState();
     for (const o of s.orders.values()) {
       if (o.channel === order.channel && o.externalOrderId === order.externalOrderId) return { order: o, isNew: false };
     }
-    const stored: StoredOrder = { ...order, id: crypto.randomUUID(), status: 'new', createdAt: order.createdAt ?? nowIso(), updatedAt: nowIso() };
+    const stored: StoredOrder = { ...order, ...initialState, id: crypto.randomUUID(), createdAt: order.createdAt ?? nowIso(), updatedAt: nowIso() };
     s.orders.set(stored.id, stored);
     return { order: stored, isNew: true };
   },
@@ -214,10 +275,10 @@ const memoryRepo: FoodHubRepo = {
     for (const o of memState().orders.values()) if (o.channel === channel && o.externalOrderId === externalOrderId) return o;
     return null;
   },
-  async updateOrder(id, patch) {
+  async updateOrder(id, patch, onlyInStatuses) {
     const s = memState();
     const cur = s.orders.get(id);
-    if (!cur) return null;
+    if (!cur || (onlyInStatuses && !onlyInStatuses.includes(cur.status))) return null;
     const next = { ...cur, ...patch, updatedAt: nowIso() };
     s.orders.set(id, next);
     return next;
@@ -232,33 +293,58 @@ const memoryRepo: FoodHubRepo = {
     if (filter.statuses?.length) list = list.filter((o) => filter.statuses!.includes(o.status));
     if (filter.since) list = list.filter((o) => o.createdAt >= filter.since!);
     if (filter.until) list = list.filter((o) => o.createdAt < filter.until!);
+    if (filter.pendingCloverReceiptFor) list = list.filter((o) => o.timeline?.cloverReceiptPendingFor === filter.pendingCloverReceiptFor);
+    if (filter.posOrderId) list = list.filter((o) => o.posOrderId === filter.posOrderId);
     if (filter.locationCodes?.length) list = list.filter((o) => o.locationCode && filter.locationCodes!.includes(o.locationCode));
+    if (filter.excludeCloverOperatorTests) list = list.filter((order) => !isStoredCloverOperatorTest(order));
     return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, filter.limit ?? 200);
   },
+  async listDueCloverRetries(now, limit) {
+    if (limit <= 0) return [];
+    const cutoff = new Date(now).toISOString();
+    const due = [...memState().orders.values()].flatMap((order) => {
+      if (order.posOrderId || !CLOVER_RETRY_STATUSES.includes(order.status)) return [];
+      const date = cloverRetryDate(order.timeline?.posRetry?.nextAt);
+      return date && date <= cutoff ? [{ order, date }] : [];
+    });
+    return due.sort((a, b) => a.date.localeCompare(b.date) || a.order.createdAt.localeCompare(b.order.createdAt) || a.order.id.localeCompare(b.order.id))
+      .slice(0, limit).map(({ order }) => order);
+  },
   async addEvent(orderId, type, detail = {}, eventId) {
+    const receipt = typeof eventId === 'string' ? { id: eventId } : eventId;
     const events = memState().events;
-    if (eventId && events.some((event) => event.id === eventId)) return;
-    events.push({ id: eventId ?? crypto.randomUUID(), orderId, type, detail, at: nowIso() });
+    if (receipt && events.some((event) => event.id === receipt.id)) return;
+    events.push({ id: receipt?.id ?? crypto.randomUUID(), orderId, type, detail, at: receipt?.at ?? nowIso() });
+  },
+  async finishNativeReceipt(order) {
+    const current = memState().orders.get(order.id);
+    if (!current || !order.timeline?.cloverReceiptPendingFor || current.timeline !== order.timeline) return;
+    const timeline = { ...current.timeline };
+    delete timeline.cloverReceiptPendingFor;
+    memState().orders.set(order.id, { ...current, timeline, updatedAt: nowIso() });
   },
   async listEvents(orderId) { return memState().events.filter((e) => e.orderId === orderId); },
   async findReportedSkipBackup(order) {
     return memState().events.find((e) => e.orderId === order.id && skipHandoffEvent(order, e) === 'reported') ?? null;
   },
-  async listStores(channel) {
+  async listStores(channel, channelStoreId) {
     const list = [...memState().stores.values()];
-    return (channel ? list.filter((s) => s.channel === channel) : list).sort((a, b) => (a.brandName + a.locationCode).localeCompare(b.brandName + b.locationCode));
+    return list.filter((s) => (!channel || s.channel === channel) && (channelStoreId === undefined || s.channelStoreId === channelStoreId)).sort((a, b) => (a.brandName + a.locationCode).localeCompare(b.brandName + b.locationCode));
   },
   async findStore(channel, channelStoreId) {
-    for (const s of memState().stores.values()) if (s.channel === channel && s.channelStoreId === channelStoreId) return s;
-    return null;
+    return findMemoryStore(channel, channelStoreId);
   },
   async getStore(id) { return memState().stores.get(id) ?? null; },
   async upsertStore(store) {
     const s = memState();
-    const existing = store.id ? s.stores.get(store.id) : await memoryRepo.findStore(store.channel, store.channelStoreId);
+    const existing = store.id ? s.stores.get(store.id) : findMemoryStore(store.channel, store.channelStoreId);
     const next: ChannelStore = { ...(existing ?? {}), ...store, id: existing?.id ?? store.id ?? crypto.randomUUID(), updatedAt: nowIso(), createdAt: existing?.createdAt ?? nowIso() } as ChannelStore;
     s.stores.set(next.id, next);
     return next;
+  },
+  async insertStoreIfAbsent(store) {
+    if (findMemoryStore(store.channel, store.channelStoreId)) return null;
+    return memoryRepo.upsertStore(store);
   },
   async updateStore(id, patch, expected) {
     const s = memState();
@@ -273,6 +359,18 @@ const memoryRepo: FoodHubRepo = {
     return next;
   },
   async deleteStore(id) { memState().stores.delete(id); },
+  async getStoreRemovalSnapshot(id) {
+    const store = memState().stores.get(id);
+    if (!store) return null;
+    const version = memoryStoreVersions.get(store) ?? crypto.randomUUID();
+    memoryStoreVersions.set(store, version);
+    return { store: structuredClone(store), version };
+  },
+  async deleteStoreIfUnchanged({ store, version }) {
+    const rows = memState().stores;
+    const current = rows.get(store.id);
+    return !!current && memoryStoreVersions.get(current) === version && rows.delete(store.id);
+  },
   async getMenu(brandName) { return memState().menus.get(brandName) ?? null; },
   async saveMenu(menu) {
     const next = { ...menu, updatedAt: nowIso() };
@@ -298,14 +396,43 @@ const memoryRepo: FoodHubRepo = {
     return [...memState().jobs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
   },
   async getKv<T>(key: string) { return (memState().kv.get(key) as T) ?? null; },
+  async advanceCursor(key, before, next) {
+    const kv = memState().kv;
+    if ((kv.get(key) ?? null) === before) kv.set(key, next);
+  },
+  async replaceKv(key, before, next) {
+    const kv = memState().kv;
+    if (JSON.stringify(kv.get(key)) !== JSON.stringify(before)) return false;
+    kv.set(key, { ...next });
+    return true;
+  },
   async setKv(key, value) { memState().kv.set(key, JSON.parse(JSON.stringify(value))); },
+  async replaceKvIf(key, expected, value) {
+    const kv = memState().kv;
+    if (!isDeepStrictEqual(kv.get(key), expected)) return false;
+    kv.set(key, JSON.parse(JSON.stringify(value)));
+    return true;
+  },
   async claimKv(key, value) {
     const kv = memState().kv;
     if (kv.has(key)) return false;
     kv.set(key, JSON.parse(JSON.stringify(value)));
     return true;
   },
+  async confirmTabletPrint(deviceKey, deviceValue, kitchenKey, kitchenValue) {
+    const kv = memState().kv;
+    const device = structuredClone(deviceValue);
+    const kitchen = structuredClone(kitchenValue);
+    const won = !kv.has(deviceKey);
+    if (won) kv.set(deviceKey, device);
+    if (!kv.has(kitchenKey)) kv.set(kitchenKey, kitchen);
+    return won;
+  },
   async releaseKv(key) { memState().kv.delete(key); },
+  async releaseKvIf(key, expected) {
+    const kv = memState().kv;
+    if (isDeepStrictEqual(kv.get(key), expected)) kv.delete(key);
+  },
   async addActivity(entry) { memState().activity.push({ ...entry, id: entry.id ?? crypto.randomUUID() }); },
   async listActivity(filter = {}) {
     let list = [...memState().activity];
@@ -323,6 +450,15 @@ const memoryRepo: FoodHubRepo = {
     for (const d of docs) col.set(d.id, JSON.parse(JSON.stringify(d)));
     st.docs.set(collection, col);
   },
+  async hasUnboundUberNotice(orderId) {
+    const open = ['received', 'processing', 'failed'];
+    for (const { key, data } of memState().docs?.get('webhook_inbox')?.values() ?? []) {
+      if (!key || !open.includes(key) || data.kind !== 'uber' || data.channel !== 'uber_eats' || data.uberOrderRoute) continue;
+      const ids = uberNotificationIds(data.body);
+      if (ids?.orderId === orderId) return true;
+    }
+    return false;
+  },
   async replaceDocIfUnchanged(collection, doc, expected) {
     const docs = memState().docs.get(collection);
     const current = docs?.get(doc.id);
@@ -339,6 +475,31 @@ const memoryRepo: FoodHubRepo = {
     st.docs.set(collection, col);
     return true;
   },
+  async insertMissingDocs(collection, docs) {
+    const inserted = new Set<string>();
+    for (const doc of docs) if (await this.insertDocIfNew(collection, doc)) inserted.add(doc.id);
+    return inserted;
+  },
+  async getDocSnapshot<T>(collection: string, id: string) {
+    const doc = memState().docs?.get(collection)?.get(id) as Doc<T> | undefined;
+    if (!doc) return null;
+    const version = memoryDocVersions.get(doc) ?? crypto.randomUUID();
+    memoryDocVersions.set(doc, version);
+    return { doc: structuredClone(doc), version };
+  },
+  async replaceDocIfVersion(collection, doc, version) {
+    const col = memState().docs?.get(collection);
+    const current = col?.get(doc.id);
+    if (!col || !current || !version || memoryDocVersions.get(current) !== version) return false;
+    col.set(doc.id, JSON.parse(JSON.stringify(doc)));
+    return true;
+  },
+  async deleteDocIfVersion(collection, id, version) {
+    const col = memState().docs?.get(collection);
+    const current = col?.get(id);
+    if (!col || !current || !version || memoryDocVersions.get(current) !== version) return false;
+    return col.delete(id);
+  },
   async replaceDocRevision(collection, doc, expectedRevision, expectedKey) {
     const col = memState().docs.get(collection);
     const previous = col?.get(doc.id);
@@ -349,20 +510,34 @@ const memoryRepo: FoodHubRepo = {
   async listDocs<T>(collection: string, filter: DocFilter = {}) {
     const col = memState().docs?.get(collection);
     let list = col ? [...col.values()] as Doc<T>[] : [];
+    if (filter.reference !== undefined) list = list.filter((d) => (d.data as { reference?: string })?.reference === filter.reference);
     if (filter.since) list = list.filter((d) => (d.at ?? '') >= filter.since!);
     if (filter.until) list = list.filter((d) => (d.at ?? '') < filter.until!);
     if (filter.reference !== undefined) list = list.filter((d) => (d.data as { reference?: string })?.reference === filter.reference);
     if (filter.keys?.length) list = list.filter((d) => d.key && filter.keys!.includes(d.key));
+    if (filter.ids) list = list.filter((d) => filter.ids!.includes(d.id));
+    if (filter.kinds?.length) list = list.filter((d) => filter.kinds!.includes((d.data as { kind: string }).kind));
+    if (filter.statuses?.length) list = list.filter((d) => filter.statuses!.includes((d.data as { status: string }).status));
     list.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
     return list.slice(0, filter.limit ?? 100_000);
   },
   async getDoc<T>(collection: string, id: string) { return (memState().docs?.get(collection)?.get(id) as Doc<T> | undefined) ?? null; },
-  async deleteDocs(collection, ids) { const col = memState().docs?.get(collection); for (const id of ids) col?.delete(id); },
+  async deleteDocs(collection, ids, onlyIf) {
+    const col = memState().docs?.get(collection);
+    for (const id of ids) {
+      const doc = col?.get(id);
+      if (doc && (!onlyIf || (doc.key && onlyIf.keys.includes(doc.key) && doc.at && doc.at <= onlyIf.until))) col!.delete(id);
+    }
+  },
   async getUser(username) { return memState().users.get(username.toLowerCase()) ?? null; },
-  async saveUser(user) {
+  async saveUser(user, expected) {
     const s = memState();
     const key = user.username.toLowerCase();
     const prev = s.users.get(key);
+    if (expected === null && prev) throw new UserScopeChangedError();
+    if (expected && (prev?.id !== expected.id || prev.role !== expected.role || !isDeepStrictEqual(prev.locations, expected.locations))) {
+      throw new UserScopeChangedError();
+    }
     const full: FoodHubUser = { ...prev, ...user, username: key, id: prev?.id ?? user.id ?? crypto.randomUUID(), createdAt: prev?.createdAt ?? user.createdAt ?? nowIso() } as FoodHubUser;
     s.users.set(key, full);
     return full;
@@ -483,11 +658,11 @@ function supabaseRepo(): FoodHubRepo {
       })) as Omit<SkipLifecycleResult, 'order'> & { order: Row | null };
       return { ...result, order: result.order ? rowToOrder(result.order) : null };
     },
-    async insertOrderIfNew(order) {
+    async insertOrderIfNew(order, initialState = { status: 'new' }) {
       const existing = await repo.findOrder(order.channel, order.externalOrderId);
       if (existing) return { order: existing, isNew: false };
       const { createdAt, ...rest } = order;
-      const row: Row = { ...orderToRow({ ...rest, status: 'new' }), data: rest };
+      const row: Row = { ...orderToRow({ ...rest, ...initialState }), data: rest };
       if (createdAt) row.created_at = createdAt;
       const res = await db.from('fh_orders').insert(row).select('*').single();
       if (res.error) {
@@ -508,7 +683,7 @@ function supabaseRepo(): FoodHubRepo {
       const data = must(res);
       return data ? rowToOrder(data) : null;
     },
-    async updateOrder(id, patch) {
+    async updateOrder(id, patch, onlyInStatuses) {
       const row: Row = { ...orderToRow(patch), updated_at: nowIso() };
       // Order details (lines, amounts…) live in the data column: merge them when they change.
       if (DATA_FIELDS.some((f) => f in patch)) {
@@ -519,7 +694,9 @@ function supabaseRepo(): FoodHubRepo {
           row.data = merged;
         }
       }
-      const res = await db.from('fh_orders').update(row).eq('id', id).select('*').maybeSingle();
+      let update = db.from('fh_orders').update(row).eq('id', id);
+      if (onlyInStatuses) update = update.in('status', onlyInStatuses);
+      const res = await update.select('*').maybeSingle();
       const data = must(res);
       return data ? rowToOrder(data) : null;
     },
@@ -545,24 +722,55 @@ function supabaseRepo(): FoodHubRepo {
       // PostgREST returns at most 1000 rows per request on Supabase: page through.
       const limit = filter.limit ?? 200;
       const out: StoredOrder[] = [];
-      for (let from = 0; from < limit; from += 1000) {
-        const to = Math.min(limit, from + 1000) - 1;
+      for (let from = 0; out.length < limit;) {
+        const pageSize = Math.min(1000, limit - out.length);
+        const to = from + pageSize - 1;
         let q = db.from('fh_orders').select('*').order('created_at', { ascending: false }).order('id').range(from, to);
         if (filter.statuses?.length) q = q.in('status', filter.statuses);
+        if (filter.pendingCloverReceiptFor) q = q.eq('timeline->>cloverReceiptPendingFor', filter.pendingCloverReceiptFor);
+        if (filter.posOrderId) q = q.eq('pos_order_id', filter.posOrderId);
         if (filter.since) q = q.gte('created_at', filter.since);
         if (filter.until) q = q.lt('created_at', filter.until);
         if (filter.locationCodes?.length) q = q.in('location_code', filter.locationCodes);
         const rows = (must(await q) ?? []) as Row[];
-        out.push(...rows.map(rowToOrder));
-        if (rows.length < to - from + 1) break;
+        const orders = rows.map(rowToOrder);
+        out.push(...(filter.excludeCloverOperatorTests ? orders.filter((order) => !isStoredCloverOperatorTest(order)) : orders));
+        if (rows.length < pageSize) break;
+        from += rows.length;
       }
       return out;
     },
+    async listDueCloverRetries(now, limit) {
+      if (limit <= 0) return [];
+      const cutoff = new Date(now).toISOString();
+      const pageSize = Math.min(limit, 1000);
+      const due: StoredOrder[] = [];
+      for (let from = 0; due.length < limit; from += pageSize) {
+        const rows = (must(await db.from('fh_orders').select('*')
+          .in('status', CLOVER_RETRY_STATUSES).or('pos_order_id.is.null,pos_order_id.eq.')
+          .filter(CLOVER_RETRY_DATE, 'match', CLOVER_RETRY_DATE_PATTERN).lte(CLOVER_RETRY_DATE, cutoff)
+          .order(CLOVER_RETRY_DATE).order('created_at').order('id').range(from, from + pageSize - 1)) ?? []) as Row[];
+        // A calendar-invalid value can fit the SQL shape. Skip it without displacing a due order.
+        due.push(...rows.map(rowToOrder).filter((row) => cloverRetryDate(row.timeline?.posRetry?.nextAt) !== null));
+        if (rows.length < pageSize) break;
+      }
+      return due.slice(0, limit);
+    },
     async addEvent(orderId, type, detail = {}, eventId) {
+      const receipt = typeof eventId === 'string' ? { id: eventId } : eventId;
       const events = db.from('fh_order_events');
-      const data = { order_id: orderId, type, detail };
-      if (eventId) must(await events.upsert({ ...data, id: eventId }, { onConflict: 'id', ignoreDuplicates: true }));
-      else must(await events.insert(data));
+      const row = { order_id: orderId, type, detail };
+      must(await (receipt
+        ? events.upsert({ ...row, id: receipt.id, ...(receipt.at && { created_at: receipt.at }) }, { onConflict: 'id', ignoreDuplicates: true })
+        : events.insert(row)));
+    },
+    async finishNativeReceipt(order) {
+      if (!order.timeline?.cloverReceiptPendingFor) return;
+      const timeline = { ...order.timeline };
+      delete timeline.cloverReceiptPendingFor;
+      // If the kitchen changed the timeline, leave the marker for the next pass. Never overwrite its update.
+      must(await db.from('fh_orders').update({ timeline, updated_at: nowIso() })
+        .eq('id', order.id).eq('timeline', JSON.stringify(order.timeline)));
     },
     async listEvents(orderId) {
       const data = must(await db.from('fh_order_events').select('*').eq('order_id', orderId).order('created_at'));
@@ -577,9 +785,10 @@ function supabaseRepo(): FoodHubRepo {
         .order('created_at').order('id').limit(1).maybeSingle());
       return row ? { id: row.id, orderId: row.order_id, type: row.type, detail: row.detail, at: row.created_at } : null;
     },
-    async listStores(channel) {
+    async listStores(channel, channelStoreId) {
       let q = db.from('fh_channel_stores').select('*').order('brand_name').order('location_code');
       if (channel) q = q.eq('channel', channel);
+      if (channelStoreId !== undefined) q = q.eq('channel_store_id', channelStoreId);
       return (must(await q) ?? []).map(rowToStore);
     },
     async findStore(channel, channelStoreId) {
@@ -597,6 +806,12 @@ function supabaseRepo(): FoodHubRepo {
         : await db.from('fh_channel_stores').upsert(row, { onConflict: 'channel,channel_store_id' }).select('*').single();
       return rowToStore(must(res));
     },
+    async insertStoreIfAbsent(store) {
+      const data = must(await db.from('fh_channel_stores').upsert({ ...storeToRow(store), updated_at: nowIso() }, {
+        onConflict: 'channel,channel_store_id', ignoreDuplicates: true,
+      }).select('*').maybeSingle());
+      return data ? rowToStore(data) : null;
+    },
     async updateStore(id, patch, expected) {
       let query = db.from('fh_channel_stores').update({ ...storeToRow(patch), updated_at: nowIso() }).eq('id', id);
       if (expected) {
@@ -611,6 +826,17 @@ function supabaseRepo(): FoodHubRepo {
       return data ? rowToStore(data) : null;
     },
     async deleteStore(id) { must(await db.from('fh_channel_stores').delete().eq('id', id)); },
+    async getStoreRemovalSnapshot(id) {
+      const row = must(await db.from('fh_channel_stores').select('*,xmin').eq('id', id).maybeSingle());
+      return row ? { store: rowToStore(row), version: String(row.xmin) } : null;
+    },
+    async deleteStoreIfUnchanged({ store, version }) {
+      // xmin distinguishes same-millisecond updates; updated_at bounds transaction ID reuse.
+      if (!/^\d+$/.test(version) || !store.updatedAt) return false;
+      const rows = must(await db.from('fh_channel_stores').delete().eq('id', store.id)
+        .eq('xmin', version).eq('updated_at', store.updatedAt).select('id'));
+      return rows?.length === 1;
+    },
     async getMenu(brandName) {
       const data = must(await db.from('fh_menus').select('*').eq('brand_name', brandName).maybeSingle());
       return data ? (data.menu as MasterMenu) : null;
@@ -647,8 +873,22 @@ function supabaseRepo(): FoodHubRepo {
       const data = must(await db.from('fh_kv').select('value').eq('key', key).maybeSingle());
       return data ? (data.value as T) : null;
     },
+    async advanceCursor(key, before, next) {
+      if (before === null) { await repo.claimKv(key, next); return; }
+      must(await db.from('fh_kv').update({ value: next, updated_at: nowIso() }).eq('key', key).eq('value', before));
+    },
+    async replaceKv(key, before, next) {
+      const rows = must(await db.from('fh_kv').update({ value: next, updated_at: nowIso() })
+        .eq('key', key).eq('value', JSON.stringify(before)).select('key'));
+      return rows?.length === 1;
+    },
     async setKv(key, value) {
       must(await db.from('fh_kv').upsert({ key, value, updated_at: nowIso() }, { onConflict: 'key' }));
+    },
+    async replaceKvIf(key, expected, value) {
+      const updated = must(await db.from('fh_kv').update({ value, updated_at: nowIso() }).eq('key', key)
+        .eq('value', JSON.stringify(expected)).select('key').maybeSingle());
+      return updated !== null;
     },
     async claimKv(key, value) {
       const res = await db.from('fh_kv').insert({ key, value, updated_at: nowIso() });
@@ -656,8 +896,19 @@ function supabaseRepo(): FoodHubRepo {
       if ((res.error as { code?: string }).code === '23505') return false; // unique_violation: already claimed
       throw new Error(`Supabase: ${res.error.message}`);
     },
+    async confirmTabletPrint(deviceKey, deviceValue, kitchenKey, kitchenValue) {
+      const at = nowIso();
+      const inserted = must(await db.from('fh_kv').upsert([
+        { key: deviceKey, value: deviceValue, updated_at: at },
+        { key: kitchenKey, value: kitchenValue, updated_at: at },
+      ], { onConflict: 'key', ignoreDuplicates: true }).select('key'));
+      return (inserted ?? []).some((row) => row.key === deviceKey);
+    },
     async releaseKv(key) {
       must(await db.from('fh_kv').delete().eq('key', key));
+    },
+    async releaseKvIf(key, expected) {
+      must(await db.from('fh_kv').delete().eq('key', key).eq('value', JSON.stringify(expected)));
     },
     async addActivity(e) {
       must(await db.from('fh_activity').insert({
@@ -690,6 +941,22 @@ function supabaseRepo(): FoodHubRepo {
         must(await db.from('fh_docs').upsert(rows, { onConflict: 'collection,id' }));
       }
     },
+    async hasUnboundUberNotice(orderId) {
+      // Select only the identifiers needed to recognize legacy pending notifications, including URL-only notices.
+      // New signed receipts already have uberOrderRoute; historical completed/refused entries never enter this scan.
+      for (let start = 0; ; start += 500) {
+        const rows = must(await db.from('fh_docs').select('event:data->body->>event_type,meta:data->body->meta,href:data->body->>resource_href')
+          .eq('collection', 'webhook_inbox').in('key', ['received', 'processing', 'failed'])
+          .eq('data->>channel', 'uber_eats').eq('data->>kind', 'uber').is('data->uberOrderRoute', null)
+          .in('data->body->>event_type', ['orders.notification', 'orders.scheduled.notification'])
+          .order('id').range(start, start + 499)) ?? [];
+        if (rows.some((row) => {
+          const ids = uberNotificationIds({ event_type: row.event, meta: row.meta, resource_href: row.href });
+          return ids?.orderId === orderId;
+        })) return true;
+        if (rows.length < 500) return false;
+      }
+    },
     async replaceDocIfUnchanged(collection, doc, expected) {
       const row = { key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso() };
       const result = await db.from('fh_docs').update(row)
@@ -704,6 +971,41 @@ function supabaseRepo(): FoodHubRepo {
       must(res);
       return true;
     },
+    async insertMissingDocs(collection, docs) {
+      const inserted = new Set<string>();
+      for (let i = 0; i < docs.length; i += 500) {
+        const rows = docs.slice(i, i + 500).map(d => ({ collection, id: d.id, key: d.key ?? null, at: d.at ?? null, data: d.data, updated_at: nowIso() }));
+        const saved = must(await db.from('fh_docs').upsert(rows, { onConflict: 'collection,id', ignoreDuplicates: true }).select('id'));
+        for (const row of saved ?? []) inserted.add(row.id);
+      }
+      return inserted;
+    },
+    async getDocSnapshot<T>(collection: string, id: string) {
+      const row = must(await db.from('fh_docs').select('id,key,at,data,xmin,updated_at')
+        .eq('collection', collection).eq('id', id).maybeSingle());
+      if (!row) return null;
+      return {
+        doc: { id: row.id, key: row.key, at: row.at, data: row.data as T },
+        version: `${row.xmin}|${row.updated_at}`,
+      };
+    },
+    async replaceDocIfVersion(collection, doc, version) {
+      // PostgreSQL changes xmin on every write, even when a legacy upsert reuses the same timestamp.
+      // Pair it with updated_at because transaction IDs eventually wrap.
+      const [transactionId, updatedAt] = version.split('|');
+      if (!/^\d+$/.test(transactionId) || !updatedAt) return false;
+      const rows = must(await db.from('fh_docs').update({
+        key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso(),
+      }).eq('collection', collection).eq('id', doc.id).eq('xmin', transactionId).eq('updated_at', updatedAt).select('id'));
+      return rows?.length === 1;
+    },
+    async deleteDocIfVersion(collection, id, version) {
+      const [transactionId, updatedAt] = version.split('|');
+      if (!/^\d+$/.test(transactionId) || !updatedAt) return false;
+      const rows = must(await db.from('fh_docs').delete()
+        .eq('collection', collection).eq('id', id).eq('xmin', transactionId).eq('updated_at', updatedAt).select('id'));
+      return rows?.length === 1;
+    },
     async replaceDocRevision(collection, doc, expectedRevision, expectedKey) {
       const row = { key: doc.key ?? null, at: doc.at ?? null, data: doc.data, updated_at: nowIso() };
       const update = db.from('fh_docs').update(row).eq('collection', collection).eq('id', doc.id).eq('key', expectedKey);
@@ -711,16 +1013,21 @@ function supabaseRepo(): FoodHubRepo {
       return Boolean(must(await matching.select('id').maybeSingle()));
     },
     async listDocs<T>(collection: string, filter: DocFilter = {}) {
+      if (filter.ids?.length === 0) return [];
       const limit = filter.limit ?? 100_000;
       const out: Doc<T>[] = [];
       const keys = filter.keys?.length ? filter.keys : null;
       for (let from = 0; from < limit; from += 1000) {
         const to = Math.min(limit, from + 1000) - 1;
         let q = db.from('fh_docs').select('id,key,at,data').eq('collection', collection).order('at', { ascending: false, nullsFirst: false }).order('id').range(from, to);
+        if (filter.reference !== undefined) q = q.eq('data->>reference', filter.reference);
         if (filter.since) q = q.gte('at', filter.since);
         if (filter.until) q = q.lt('at', filter.until);
         if (keys) q = q.in('key', keys.slice(0, 500));
         if (filter.reference !== undefined) q = q.eq('data->>reference', filter.reference);
+        if (filter.ids) q = q.in('id', filter.ids);
+        if (filter.kinds?.length) q = q.in('data->>kind', filter.kinds);
+        if (filter.statuses?.length) q = q.in('data->>status', filter.statuses);
         const rows = (must(await q) ?? []) as Row[];
         out.push(...rows.map((r) => ({ id: r.id, key: r.key, at: r.at, data: r.data as T })));
         if (rows.length < to - from + 1) break;
@@ -731,8 +1038,12 @@ function supabaseRepo(): FoodHubRepo {
       const r = must(await db.from('fh_docs').select('id,key,at,data').eq('collection', collection).eq('id', id).maybeSingle());
       return r ? { id: r.id, key: r.key, at: r.at, data: r.data as T } : null;
     },
-    async deleteDocs(collection, ids) {
-      for (let i = 0; i < ids.length; i += 500) must(await db.from('fh_docs').delete().eq('collection', collection).in('id', ids.slice(i, i + 500)));
+    async deleteDocs(collection, ids, onlyIf) {
+      for (let i = 0; i < ids.length; i += 500) {
+        let query = db.from('fh_docs').delete().eq('collection', collection).in('id', ids.slice(i, i + 500));
+        if (onlyIf) query = query.in('key', onlyIf.keys).lte('at', onlyIf.until);
+        must(await query);
+      }
     },
     async listUsers() {
       return ((must(await db.from('fh_users').select('*').order('username')) ?? []) as Row[]).map(rowToUser);
@@ -741,11 +1052,21 @@ function supabaseRepo(): FoodHubRepo {
       const data = must(await db.from('fh_users').select('*').eq('username', username.toLowerCase()).maybeSingle());
       return data ? rowToUser(data) : null;
     },
-    async saveUser(u) {
+    async saveUser(u, expected) {
       const row = {
         username: u.username.toLowerCase(), name: u.name, role: u.role, locations: u.locations, email: u.email ? u.email.toLowerCase() : null, phone: u.phone || null,
         password_hash: u.passwordHash ?? null, pin_hash: u.pinHash ?? null, prefs: u.prefs ?? {}, active: u.active, last_login_at: u.lastLoginAt ?? null,
       };
+      if (expected !== undefined) {
+        const users = db.from('fh_users');
+        const write = expected === null
+          ? users.upsert(row, { onConflict: 'username', ignoreDuplicates: true })
+          : users.update(row).eq('id', expected.id).eq('username', row.username).eq('role', expected.role)
+            .eq('locations', `{${expected.locations.map(code => JSON.stringify(code)).join(',')}}`);
+        const data = must(await write.select('*').maybeSingle());
+        if (!data) throw new UserScopeChangedError();
+        return rowToUser(data);
+      }
       const data = must(await db.from('fh_users').upsert(row, { onConflict: 'username' }).select('*').single());
       return rowToUser(data);
     },

@@ -3,6 +3,13 @@
 //   on screen (beep) → SMS to the manager on duty → phone call → the owner.
 // It never accepts, cancels, refunds or changes anything by itself (AI = supervisor only).
 
+export const WATCH_BACKGROUND_COMPLETION_KEY = 'watch:last-background-completion';
+
+export interface WatchBackgroundCompletion {
+  at: string;
+  trigger: 'timer' | 'cron';
+}
+
 export type IncidentKind =
   | 'order_unaccepted'   // a new order is waiting and the platform deadline is coming
   | 'order_unseen'       // auto-accepted, but nobody looked at the kitchen screen
@@ -14,22 +21,29 @@ export type IncidentKind =
   | 'store_deactivated'  // deactivated by the platform
   | 'device_offline'     // kitchen tablet off / no Wi-Fi during opening hours
   | 'device_muted'       // kitchen tablet sound off or screen hidden
+  | 'screen_down'        // a platform order screen (relay host) is offline or asks to sign in again
+  | 'screen_waiting'     // orders wait on a platform order screen and nobody has answered them
   | 'cancel_spike'       // several cancellations in the last hour at one location
   | 'sync_stale'         // store statuses not refreshed
   | 'webhook_unreadable' // a platform sent something Food Hub could not read
   | 'menu_failed'        // a menu / 86 / pause did not reach a platform
   | 'payout_gap'         // money to recover from the platforms
   | 'customer_issue'     // cancelled by the customer, missing item reported…
-  | 'platform_silent';   // no order from a platform for hours while its stores are open (webhook broken?)
+  | 'platform_silent'    // no newer local order activity during scheduled hours
+  | 'mev_pending';       // a sale Takatak MEV has not recorded (no invoice yet: due right after payment) or a copy waiting
 
 export type Severity = 'critical' | 'warning' | 'info';
 export type IncidentStatus = 'open' | 'acknowledged' | 'snoozed' | 'resolved';
 
+export type TabletResolution = 'heartbeat-restored' | 'reassigned' | 'revoked' | 'inactive-kitchen' | 'disabled-rule';
+
 export interface IncidentStep {
+  deviceOfflineResolution?: TabletResolution;
   at: string;
   kind: 'opened' | 'screen' | 'sms' | 'call' | 'chat' | 'email' | 'owner' | 'ack' | 'snooze' | 'resolved' | 'reopened' | 'note' | 'customer_sms' | 'ai';
   to?: string;
   ok?: boolean;
+  uncertain?: boolean;
   by?: string;
   message?: string;
 }
@@ -52,6 +66,8 @@ export interface Incident {
   orderId?: string | null;
   storeId?: string | null;
   deviceId?: string | null;
+  /** Manager-verified restaurant assignment of this relay screen when the incident opened. */
+  bindingRevision?: string | null;
   openedAt: string;
   updatedAt: string;
   /** Last time the rule saw the problem still there. */
@@ -63,6 +79,10 @@ export interface Incident {
   snoozedUntil?: string | null;
   /** Escalation level reached: 0 screen, 1 SMS, 2 call, 3 owner. */
   level: number;
+  /** The first screen call is still due and has not been claimed for sending. */
+  screenFirstCallPending?: true;
+  /** A kitchen call is still due after a failed phone lookup or reservation. */
+  kitchenFirstCallPending?: true;
   steps: IncidentStep[];
   /** Plain-language explanation and what to do (rule text, or Claude when ANTHROPIC_API_KEY is set). */
   explanation?: string | null;
@@ -79,6 +99,34 @@ export interface RuleSetting {
   escalate: boolean;
 }
 
+export interface SharedScreenCallPreviewCheck {
+  kind: 'screen_down' | 'screen_waiting';
+  state: 'watch-off' | 'rule-off' | 'missing-number' | 'simulated';
+  destination: string | null;
+}
+
+export type FirstCallRuleKind = 'device_offline' | SharedScreenCallPreviewCheck['kind'];
+
+export interface FirstCallKitchen {
+  code: string;
+  name: string;
+  route: 'shared' | 'kitchen' | 'missing' | 'invalid' | 'unknown';
+}
+
+/** Effective configuration for active kitchens. Null denotes an unavailable source. */
+export interface FirstCallCoverage {
+  watchEnabled: boolean | null;
+  rules: Record<FirstCallRuleKind, boolean> | null;
+  kitchens: FirstCallKitchen[] | null;
+  distinctDestinations: number | null;
+}
+
+export interface SharedScreenCallPreview {
+  callConfigured: boolean;
+  checks: SharedScreenCallPreviewCheck[];
+  coverage?: FirstCallCoverage;
+}
+
 export interface WatchSettings {
   enabled: boolean;
   /** Minutes after opening before each escalation step (an acknowledged incident stops escalating). */
@@ -90,7 +138,7 @@ export interface WatchSettings {
   unseenAfterSec: number;
   lateAfterMin: number;
   courierWaitMin: number;
-  /** Silence alarm: no order from a platform for this many minutes while its stores are open. */
+  /** Minutes of scheduled opening time since the latest local order activity. */
   silenceAfterMin: number;
   /** Quiet hours: only critical incidents escalate (screens still beep). */
   quietFrom: string;
@@ -103,6 +151,8 @@ export interface WatchSettings {
   autoTextLateCustomers: boolean;
   /** Extra numbers that get every critical alert (support line / live agent), E.164. */
   supportPhones: string[];
+  /** Optional shared destination for tablet and platform screen incidents, E.164. */
+  screenAlertPhone: string | null;
   rules: Record<IncidentKind, RuleSetting>;
   updatedAt?: string;
   updatedBy?: string;
@@ -110,7 +160,7 @@ export interface WatchSettings {
 
 export const INCIDENT_KINDS: IncidentKind[] = [
   'order_unaccepted', 'order_unseen', 'order_late', 'courier_waiting', 'pos_failed', 'store_unmapped', 'store_offline', 'store_deactivated',
-  'device_offline', 'device_muted', 'cancel_spike', 'sync_stale', 'webhook_unreadable', 'menu_failed', 'payout_gap', 'customer_issue', 'platform_silent',
+  'device_offline', 'device_muted', 'screen_down', 'screen_waiting', 'cancel_spike', 'sync_stale', 'webhook_unreadable', 'menu_failed', 'payout_gap', 'customer_issue', 'platform_silent', 'mev_pending',
 ];
 
 export const KIND_LABEL: Record<IncidentKind, { fr: string; en: string }> = {
@@ -124,21 +174,24 @@ export const KIND_LABEL: Record<IncidentKind, { fr: string; en: string }> = {
   store_deactivated: { fr: 'Magasin désactivé', en: 'Store deactivated' },
   device_offline: { fr: 'Tablette éteinte', en: 'Tablet off' },
   device_muted: { fr: 'Tablette sans son', en: 'Tablet muted' },
+  screen_down: { fr: 'Écran de plateforme déconnecté', en: 'Platform screen down' },
+  screen_waiting: { fr: 'Commande ou notification sur un écran de plateforme', en: 'Order or notification on a platform screen' },
   cancel_spike: { fr: 'Annulations en hausse', en: 'Cancellation spike' },
   sync_stale: { fr: 'Statuts pas à jour', en: 'Statuses not refreshed' },
   webhook_unreadable: { fr: 'Message illisible d’une plateforme', en: 'Unreadable platform message' },
   menu_failed: { fr: 'Action non reçue par une plateforme', en: 'Action not received by a platform' },
   payout_gap: { fr: 'Argent à récupérer', en: 'Money to recover' },
   customer_issue: { fr: 'Problème client', en: 'Customer issue' },
-  platform_silent: { fr: 'Plateforme silencieuse', en: 'Platform gone quiet' },
+  platform_silent: { fr: 'Réception des commandes à vérifier', en: 'Order intake needs a check' },
+  mev_pending: { fr: 'Facture Revenu Québec en attente', en: 'Revenu Québec invoice waiting' },
 };
 
 const on = (escalate = true): RuleSetting => ({ enabled: true, escalate });
 
 export const DEFAULT_RULES: Record<IncidentKind, RuleSetting> = {
   order_unaccepted: on(), order_unseen: on(), order_late: on(), courier_waiting: on(), pos_failed: on(), store_unmapped: on(),
-  store_offline: on(), store_deactivated: on(), device_offline: on(), device_muted: on(),
-  cancel_spike: on(false), sync_stale: on(), webhook_unreadable: on(false), menu_failed: on(), payout_gap: on(false), customer_issue: on(false), platform_silent: on(),
+  store_offline: on(), store_deactivated: on(), device_offline: on(), device_muted: on(), screen_down: on(), screen_waiting: on(),
+  cancel_spike: on(false), sync_stale: on(), webhook_unreadable: on(false), menu_failed: on(), payout_gap: on(false), customer_issue: on(false), platform_silent: on(), mev_pending: on(),
 };
 
 export const DEFAULT_WATCH: WatchSettings = {
@@ -157,5 +210,6 @@ export const DEFAULT_WATCH: WatchSettings = {
   aiExplain: true,
   autoTextLateCustomers: false,
   supportPhones: [],
+  screenAlertPhone: null,
   rules: DEFAULT_RULES,
 };

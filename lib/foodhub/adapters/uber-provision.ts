@@ -13,17 +13,21 @@
 import crypto from 'node:crypto';
 import rawBrands from '../../../data/actual/brands.json';
 import rawLocations from '../../../data/actual/locations.json';
+import { kitchenAtAddress, matchBrandLocation, type LocationRef } from '../brand-match';
+import { getCatalog, type Catalog } from '../catalog';
 import { callApi, publicBaseUrl, result, timedFetch } from '../config';
 import { getRepo } from '../repo';
 import type { ChannelResult } from '../types';
-import { enableUberIntegration, fetchUberPosData, listUberStorePages, uberApiBase, uberAuthorizeUrl, uberOrderManager, uberTokenUrl, type UberOrderManager, type UberPosState } from './uber-eats';
+import { enableUberIntegration, fetchUberPosData, listUberStorePages, uberApiBase, uberAuthorizeUrl, uberOrderManager, uberStoreAddress, uberTokenUrl, type UberOrderManager, type UberPosState } from './uber-eats';
 
 export const UBER_CONNECT_CALLBACK = '/api/foodhub/uber-connect/callback';
 const SESSION_TTL_MS = 15 * 60_000;
 
-type Session = { createdAt: number; token?: string | null; stores?: UberMerchantStore[]; error?: string | null };
+type Session = { createdAt: number; token?: string | null; stores?: UberMerchantStore[]; error?: string | null; addressEvidenceVersion?: number };
 export type UberMerchantStore = {
   id: string; name: string; address?: string; suggestedBrand?: string; suggestedLocation?: string;
+  /** Every address component supplied by Uber matches a single active kitchen in the current catalog. */
+  confirmedByPlatform?: boolean;
   /** Who takes this store's orders today, from Uber's pos_data in the store list ('unknown' when Uber does not say). */
   orderManager?: UberOrderManager;
 };
@@ -82,49 +86,22 @@ async function getSession(id: string): Promise<Session | null> {
   return s;
 }
 
-const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
-
-/** Other names the platforms use for your brands (Uber Eats store names differ from DoorDash ones). */
-export const BRAND_ALIASES: Record<string, string[]> = {
-  'Gateau Montreal': ['Gateaux Montreal', 'Gateaux Montréal', 'Gâteau Montréal'],
-  'Nutrition Shake': ['Nutri Shake', 'Nutrishake'],
-  'Cafe Bolon': ['Bolon Cafe', 'Bolon Café', 'Café Bolon'],
-  OOeuf: ["O'Oeufs", 'O Oeufs', 'OOeufs', 'Ooeuf'],
-  'Bin molle & Bin Dure': ['Bin Molle Bin Dure', 'Binmolle Bindure'],
-  'Dejeuner & Dinner': ['Dejeuner et Dinner', 'Déjeuner & Dîner'],
-};
-
-/**
- * Other civic numbers the platforms use for a location's building: Uber lists the Saint-Léonard kitchen at
- * 5839 Rue Jean-Talon E, Food Hub's record says 5837.
- */
-export const LOCATION_NUMBER_ALIASES: Record<string, string[]> = { SAINT_LEONARD: ['5839'] };
-
-/** "6280 Av Somerled" → "somerled": the street name without the number or the street type, for a fallback match. */
-const streetOf = (line: string) => norm(line.replace(/^\s*\d+[a-z]?\s+/i, '').replace(/\b(av|ave|avenue|rue|boul|boulevard|ch|chemin|e|o|est|ouest)\b\.?/gi, ' '));
+// The alias tables live in lib/foodhub/brand-match.ts (one source for Uber provisioning and the finance report).
+export { BRAND_ALIASES, LOCATION_NUMBER_ALIASES } from '../brand-match';
 
 /**
  * Suggests the brand (longest brand name or alias found in the store name) and location (civic number in the address,
  * then a street that only one location is on, then the neighbourhood name). The owner always confirms.
  */
 export function suggestMapping(name: string, address = ''): { suggestedBrand?: string; suggestedLocation?: string } {
-  const n = norm(name);
-  const names = (rawBrands as string[]).filter((b) => b !== 'Too Good To Go').flatMap((b) => [b, ...(BRAND_ALIASES[b] ?? [])].map((alias) => ({ brand: b, alias: norm(alias) })));
-  // "Crèmerie Bin Molle Bin Dure" must win over "Bin molle & Bin Dure" when both match: longest match first.
-  const brand = names.filter((x) => x.alias && n.includes(x.alias)).sort((a, b) => b.alias.length - a.alias.length)[0]?.brand;
-  const text = `${address} ${name}`;
-  const locations = rawLocations as Array<{ code: string; address_line_1: string }>;
-  const numbers = (l: { code: string; address_line_1: string }) => [l.address_line_1.split(' ')[0], ...(LOCATION_NUMBER_ALIASES[l.code] ?? [])];
-  let suggestedLocation = locations.find((l) => numbers(l).some((num) => new RegExp(`\\b${num}\\b`).test(text)))?.code;
-  if (!suggestedLocation && address) {
-    // Same street, unknown number: only when a single location is on that street (two kitchens share Somerled).
-    const a = norm(address);
-    const onStreet = locations.filter((l) => streetOf(l.address_line_1) && a.includes(streetOf(l.address_line_1)));
-    if (onStreet.length === 1) suggestedLocation = onStreet[0].code;
-  }
-  if (!suggestedLocation && /hochelaga/i.test(text)) suggestedLocation = 'HOCHELAGA';
-  if (!suggestedLocation && /l[eé]onard/i.test(text)) suggestedLocation = 'SAINT_LEONARD';
-  return { suggestedBrand: brand, suggestedLocation };
+  return matchBrandLocation(name, address, rawBrands as string[], rawLocations as LocationRef[]);
+}
+
+/** Brand recognition is independent of the current provider address; a name alone never chooses an Uber kitchen. */
+export function suggestUberMapping(name: string, address: string | undefined, catalog: Catalog) {
+  const { suggestedBrand } = matchBrandLocation(name, '', catalog.brands.filter((brand) => brand.active).map((brand) => brand.name), []);
+  const suggestedLocation = kitchenAtAddress(address, catalog.locations.filter((place) => place.active));
+  return { suggestedBrand, suggestedLocation, confirmedByPlatform: Boolean(suggestedLocation) };
 }
 
 /** Callback: validates state, exchanges the code, lists the owner's stores. Returns the session id to show in the UI. */
@@ -143,11 +120,11 @@ export async function finishUberConnect(state: string, code: string): Promise<{ 
     const token = String(json.access_token);
     const rows = await listUberStorePages((url) => timedFetch(url, { headers: { Authorization: `Bearer ${token}` } }));
     const stores: UberMerchantStore[] = rows.map((s) => {
-      const address = [s.location?.address, s.location?.address_2, s.location?.city].filter(Boolean).join(', ') || undefined;
+      const address = uberStoreAddress(s.location);
       const name = String(s.name ?? s.store_name ?? s.store_id);
-      return { id: String(s.store_id ?? s.id), name, address, ...suggestMapping(name, address), orderManager: uberOrderManager(s.pos_data) };
+      return { id: String(s.store_id ?? s.id), name, address, orderManager: uberOrderManager(s.pos_data) };
     });
-    await save({ ...session, token, stores, error: null });
+    await save({ ...session, token, stores, error: null, addressEvidenceVersion: 1 });
     return { ok: true, id: state };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -156,17 +133,24 @@ export async function finishUberConnect(state: string, code: string): Promise<{ 
   }
 }
 
-export async function uberConnectSession(id: string): Promise<{ stores: Array<UberMerchantStore & { suggestedClover?: string }>; error: string | null; active: boolean } | null> {
+export async function uberConnectSession(id: string): Promise<{ stores: Array<UberMerchantStore & { suggestedClover?: string }>; error: string | null; active: boolean; evidenceVersion: 1 } | null> {
   const s = await getSession(id);
   if (!s) return null;
   // Clover merchant suggestion: the register the other stores at that location already use (most common one).
-  const mapped = await getRepo().listStores().catch(() => []);
+  const [mapped, catalog] = await Promise.all([getRepo().listStores(), getCatalog({ strict: true })]);
   const cloverAt = (loc?: string) => {
     const counts = new Map<string, number>();
     for (const m of mapped) if (loc && m.locationCode === loc && m.cloverMerchantId) counts.set(m.cloverMerchantId, (counts.get(m.cloverMerchantId) ?? 0) + 1);
     return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
   };
-  return { stores: (s.stores ?? []).map((x) => ({ ...x, suggestedClover: cloverAt(x.suggestedLocation) })), error: s.error ?? null, active: Boolean(s.token) };
+  return {
+    stores: (s.stores ?? []).map((x) => {
+      // Older sessions discarded province/postal/country, so their saved suggestions cannot prove a kitchen.
+      const suggestion = suggestUberMapping(x.name, s.addressEvidenceVersion === 1 ? x.address : undefined, catalog);
+      return { ...x, ...suggestion, suggestedClover: cloverAt(suggestion.suggestedLocation) };
+    }),
+    error: s.error ?? null, active: Boolean(s.token), evidenceVersion: 1,
+  };
 }
 
 export interface UberActivation {

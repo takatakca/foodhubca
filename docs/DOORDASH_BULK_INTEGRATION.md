@@ -1,5 +1,11 @@
 # DoorDash: connecting every brand's store at once (2026-10-10)
 
+> **Snapshot of 2026-10-10, kept for history (note of 2026-12-05).** The store list below is out of date: Food Hub's
+> DoorDash store list now lives in the code (PR #144, the businesses and stores read from the DoorDash portal), and the
+> DoorDash ↔ Clover work went on in later branches (see `docs/REGISTRE_TAKATAK.md` and the agent board). The two
+> owner's rules stay: several stores per brand are intentional (day and night), and Po Poulet NDG (27982486) is never
+> touched. Check the current code and the board before acting on anything here.
+
 The owner's question: one store has already been moved off the tablet, so do the same for every brand in one go and
 give DoorDash the store IDs when they ask. How does DoorDash do this in bulk?
 

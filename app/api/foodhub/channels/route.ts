@@ -1,17 +1,34 @@
 import { CHANNEL_KEYS, getAdapter } from '@/lib/foodhub/adapters';
 import { liveConnectorsGloballyEnabled, publicBaseUrl } from '@/lib/foodhub/config';
-import { withPerm } from '@/lib/foodhub/auth';
+import { inScope, withPerm, type AuthUser } from '@/lib/foodhub/auth';
 import { ok } from '@/lib/foodhub/http';
 import { can } from '@/lib/foodhub/session';
 import { VERIFY_KEY, cloverInventorySyncEnabled } from '@/lib/foodhub/clover-sync';
 import { cloverReadiness, cloverTokenFor, knownCloverMerchants } from '@/lib/foodhub/pos/clover';
 import { cloverAppReadiness, listCloverConnections } from '@/lib/foodhub/pos/clover-oauth';
+import { cloverAppsOverview } from '@/lib/foodhub/pos/clover-apps-status';
 import { cloverOrderTypesEnabled, cloverRecordPaymentEnabled } from '@/lib/foodhub/pos/clover-books';
+import { lastCloverTestOrder } from '@/lib/foodhub/pos/clover-test-order';
 import { getRepo } from '@/lib/foodhub/repo';
 import { relayReadiness } from '@/lib/foodhub/adapters/relay';
 import { goLiveFacts } from '@/lib/foodhub/go-live';
+import type { FoodHubJob } from '@/lib/foodhub/types';
 
 export const dynamic = 'force-dynamic';
+
+// A manager limited to some locations sees only the jobs of their own stores. A kept payload that Food Hub could not
+// read is tied to no store and can carry another location's customer, so only an account-wide user sees it (the
+// webhook inbox follows the same rule: lib/foodhub/inbox.ts).
+async function scopedJobs(jobs: FoodHubJob[], actor: AuthUser): Promise<FoodHubJob[]> {
+  if (!actor.locations.length) return jobs;
+  const where = new Map((await getRepo().listStores()).map((s) => [`${s.channel}:${s.channelStoreId}`, s.locationCode]));
+  return jobs.filter((j) => {
+    if (j.kind === 'webhook_unparsed') return false;
+    const id = (j.request as { channelStoreId?: unknown } | null)?.channelStoreId;
+    const loc = typeof id === 'string' ? where.get(`${j.channel}:${id}`) : undefined;
+    return Boolean(loc) && inScope(actor, loc);
+  });
+}
 
 // Behind sign-in. Only the owner (admin) can use `?reveal=1`, which returns the webhook secrets that
 // npm run setup generated, so the owner can hand them to each platform from this screen.
@@ -32,7 +49,7 @@ export const GET = withPerm('stores:map', async (req, _ctx, actor) => {
       handoff: (r.handoff ?? []).map((h) => ({ label: h.label, envKey: h.envKey, set: Boolean(process.env[h.envKey]), value: reveal ? process.env[h.envKey] || '' : undefined })),
     };
   });
-  const jobs = await repo.listJobs(40);
+  const jobs = await scopedJobs(await repo.listJobs(40), actor);
   return ok({
     mode: repo.mode,
     publicUrl: base,
@@ -42,6 +59,8 @@ export const GET = withPerm('stores:map', async (req, _ctx, actor) => {
       ...cloverReadiness(),
       // Merchants with an API token in the environment (CLOVER_ACCESS_TOKEN / CLOVER_MERCHANT_TOKENS): orders reach them too.
       tokenMerchants: knownCloverMerchants().filter((m) => cloverTokenFor(m)).length,
+      // Their IDs (not secrets): Settings → Clover app offers them for the owner's test order.
+      tokenMerchantIds: can(actor.role, 'admin') ? knownCloverMerchants().filter((m) => cloverTokenFor(m)) : [],
       webhookUrl: `${base}/api/foodhub/webhooks/clover`,
       webhookAuthSet: Boolean(process.env.CLOVER_WEBHOOK_AUTH),
       // The verification code is not a secret (Clover shows it to you too); only shown to owners.
@@ -50,7 +69,14 @@ export const GET = withPerm('stores:map', async (req, _ctx, actor) => {
       orderTypes: cloverOrderTypesEnabled(),
       inventorySync: cloverInventorySyncEnabled(),
       // Clover App Market app: Site URL + launch path to enter in the Clover developer dashboard, connected merchants.
-      app: { ...cloverAppReadiness(), connectUrl: `${base}/api/foodhub/clover-connect/start`, merchants: await listCloverConnections().catch(() => []) },
+      app: {
+        ...cloverAppReadiness(), connectUrl: `${base}/api/foodhub/clover-connect/start`, merchants: await listCloverConnections().catch(() => []),
+        // Last test order that went through every step (created, printed, paid) on any register: "tested end to end".
+        testOrder: await lastCloverTestOrder(),
+      },
+      // Every Clover app this server serves (Food Hub + the AI phone app once its env is set): keys set, addresses,
+      // webhook, installs per merchant. Never tokens or secrets.
+      apps: await cloverAppsOverview({ showVerification: can(actor.role, 'admin') }).catch(() => []),
     },
     channels,
     // Food Hub Order Relay: partners that push orders (TGTG feed, website…) post to this address.
@@ -61,7 +87,7 @@ export const GET = withPerm('stores:map', async (req, _ctx, actor) => {
     },
     jobs: jobs.filter((j) => j.kind !== 'webhook_unparsed'),
     unparsed: jobs.filter((j) => j.kind === 'webhook_unparsed'),
-    // Settings → Go-live: stores that cannot reach their Clover register, SESSION_SECRET set / long / stable (no secret values).
-    goLive: await goLiveFacts(),
+    // Settings → Go-live: local Clover routing, saved Uber activation evidence and session-secret status.
+    goLive: await goLiveFacts(actor),
   });
 });

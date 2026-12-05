@@ -2,7 +2,7 @@ import { approvalGate, inScope, withPerm } from '@/lib/foodhub/auth';
 import { normalizePostal } from '@/lib/foodhub/delivery/address';
 import { activeDelivery, cancelCourier, dispatchOrder, dispatchProblems, refreshDelivery } from '@/lib/foodhub/delivery/dispatch';
 import { runDirectAction, updateDirectOrder, type DirectAction } from '@/lib/foodhub/delivery/orders';
-import { deliveriesForOrder, getDirectOrder } from '@/lib/foodhub/delivery/store';
+import { deliveriesForOrder, getDirectOrder, publicDirectOrder } from '@/lib/foodhub/delivery/store';
 import type { FleetKey } from '@/lib/foodhub/delivery/types';
 import { updateUberDirectDelivery, uberDirectProofOfDelivery } from '@/lib/foodhub/delivery/uber-direct';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
@@ -20,7 +20,8 @@ async function detail(id: string) {
   const deliveries = (await deliveriesForOrder(id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const delivery = order.fulfillment === 'delivery';
   return {
-    order, deliveries, running: await activeDelivery(order),
+    // GET and every POST action answer through here: the Interac security answer never leaves the server.
+    order: publicDirectOrder(order), deliveries, running: await activeDelivery(order),
     problems: delivery ? await dispatchProblems(order) : [], problemsFr: delivery ? await dispatchProblems(order, undefined, undefined, 'fr') : [],
   };
 }
@@ -31,7 +32,7 @@ export const GET = withPerm<Ctx>('view', async (_req, ctx, actor) => {
   return ok(d);
 });
 
-const DIRECT: DirectAction[] = ['ready', 'picked_up', 'complete', 'cancel', 'mark_paid', 'retry_clover', 'clear_attention'];
+const DIRECT: DirectAction[] = ['seen', 'ready', 'picked_up', 'complete', 'cancel', 'mark_paid', 'retry_clover', 'clear_attention', 'resend_paylink', 'pay_at_counter', 'interac_received', 'interac_resend', 'interac_release_late', 'interac_refunded'];
 
 export const POST = withPerm<Ctx>('orders:act', async (req, ctx, actor) => {
   const id = (await ctx.params).id;
@@ -46,7 +47,7 @@ export const POST = withPerm<Ctx>('orders:act', async (req, ctx, actor) => {
   if (action === 'dispatch') {
     const gate = await approvalGate(req, actor, 'delivery.dispatch', order.locationCode, `courier for ${order.number}`);
     if (gate) return gate;
-    const fleet = b.fleet === 'uber_direct' || b.fleet === 'doordash_drive' ? (b.fleet as FleetKey) : undefined;
+    const fleet = b.fleet === 'uber_direct' || b.fleet === 'doordash_drive' || b.fleet === 'skip_daas' || b.fleet === 'own_fleet' ? (b.fleet as FleetKey) : undefined;
     const r = await dispatchOrder(id, actor, { fleet });
     if (!r.ok) return fail(r.message, 409, { problems: r.problems ?? [], problemsFr: r.problems ? await dispatchProblems(r.order, undefined, undefined, 'fr') : [], quotes: r.quotes ?? [] });
     message = r.message;
@@ -54,7 +55,7 @@ export const POST = withPerm<Ctx>('orders:act', async (req, ctx, actor) => {
     const gate = await approvalGate(req, actor, 'delivery.cancel', order.locationCode, `courier of ${order.number}`);
     if (gate) return gate;
     const r = await cancelCourier(id, actor, String(b.reason ?? '').slice(0, 200));
-    if (!r.ok) return fail(r.message, 409);
+    if (!r.ok) return fail(r.message, 409, { problems: [r.message], problemsFr: [r.messageFr ?? r.message] });
     message = r.message;
   } else if (action === 'refresh') {
     if (order.deliveryId) await refreshDelivery(order.deliveryId);
@@ -82,7 +83,10 @@ export const POST = withPerm<Ctx>('orders:act', async (req, ctx, actor) => {
       // A booked courier is cancelled first: never leave a courier driving to a cancelled order.
       if (await activeDelivery(order)) {
         const r = await cancelCourier(id, actor, `Order cancelled${b.reason ? ` — ${b.reason}` : ''}`);
-        if (!r.ok) return fail(`The courier could not be cancelled (${r.message}) — the order stays open.`, 409);
+        if (!r.ok) {
+          const en = `The courier could not be cancelled (${r.message}) — the order stays open.`;
+          return fail(en, 409, { problems: [en], problemsFr: [`Le livreur n’a pas pu être annulé (${r.messageFr ?? r.message}) — la commande reste ouverte.`] });
+        }
       }
     }
     await runDirectAction(id, action as DirectAction, actor, { reason: b.reason ? String(b.reason).slice(0, 200) : undefined });

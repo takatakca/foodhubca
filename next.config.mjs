@@ -1,8 +1,13 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  outputFileTracingIncludes: {
+    '/api/foodhub/screens/windows-locator': ['./deploy/screens/windows/{Check-Screens,Find-Screens,Screens-Common,Status-Screens}.{cmd,ps1}'],
+  },
   experimental: {
     serverActions: { bodySizeLimit: '10mb' },
   },
+  // Mail readers for Too Good To Go order e-mails (lib/foodhub/tgtg-email): loaded from node_modules at run time.
+  serverExternalPackages: ['imapflow', 'mailparser'],
   // Old bookmarks from RC2–RC9 keep working.
   async redirects() {
     const map = [
@@ -18,6 +23,20 @@ const nextConfig = {
       ['/documents', '/money/statements'], ['/qa', '/settings/go-live'],
     ];
     return map.map(([source, destination]) => ({ source, destination, permanent: false }));
+  },
+  // The public landing's console stills (public/hub-media/, scripts/hub-media.mjs): a day in the browser, a week stale
+  // while it revalidates. A new still gets a new file name when its picture changes a lot.
+  async headers() {
+    const publicHubHeaders = [
+      { key: 'Content-Security-Policy', value: "base-uri 'self'; object-src 'none'; frame-ancestors 'none'" },
+      { key: 'X-Content-Type-Options', value: 'nosniff' },
+      { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+    ];
+    return [
+      { source: '/hub/:slug*', headers: publicHubHeaders },
+      { source: '/en/hub/:slug*', headers: publicHubHeaders },
+      { source: '/hub-media/:file*', headers: [{ key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' }] },
+    ];
   },
 };
 export default nextConfig;

@@ -1,0 +1,43 @@
+Food Hub — Comptes restaurants pour Windows
+
+Sur le PC qui sert au restaurant, choisissez « Extraire tout » sur le ZIP.
+Ouvrez FoodHub-Comptes.exe dans le dossier extrait. Utilisez votre compte
+Windows habituel pour retrouver les fenêtres et les sessions de ce poste.
+
+Retrouver une tablette déjà reliée à Food Hub
+
+1. Cliquez sur « Retrouver mes écrans du relais ». Le programme recherche
+   l’installation de ce PC, y compris dans le lanceur du démarrage Windows.
+   Si plusieurs installations sont proposées, cliquez sur le chemin du dossier
+   de votre restaurant pour afficher ses écrans. « Choisir un dossier… » permet
+   aussi d’indiquer le dossier qui contient kit.json.
+2. Sur le mur des tablettes de Food Hub, repérez l’identifiant de l’écran
+   de votre succursale. Sélectionnez cet identifiant dans la liste, puis
+   cliquez sur « Afficher la fenêtre ». Le nom et la plateforme dans
+   la liste datent de l’installation et peuvent avoir changé dans Food Hub.
+3. Vérifiez la plateforme dans la fenêtre ouverte. Si elle demande une
+   connexion, utilisez le compte du restaurant prévu. Vérifiez le nom du
+   restaurant et son adresse avant d’ouvrir sa file de commandes.
+4. Si la fenêtre est fermée, utilisez le lanceur habituel du relais sur
+   ce poste. S’il y a plusieurs fenêtres possibles, identifiez celle du
+   restaurant sur le PC avant de saisir vos identifiants.
+
+Préparer un compte sur un PC sans relais
+
+Dans « Mes profils locaux », donnez un nom au restaurant ou à la succursale,
+choisissez DoorDash, Uber Eats ou Skip et cliquez sur « Ajouter et ouvrir ».
+Saisissez vos identifiants et terminez la vérification sur le site officiel.
+Pour rouvrir ce profil, sélectionnez-le, puis cliquez sur « Ouvrir le portail ».
+Répétez pour chaque compte. Chaque profil conserve sa propre session locale.
+Le rattachement d’un profil à la cuisine dans Food Hub est une étape distincte.
+
+Utilisez Google Chrome pour Uber Eats Orders. DoorDash et Skip peuvent aussi
+s’ouvrir dans Microsoft Edge. Pour Skip, le portail partenaire sert au compte.
+La cuisine reçoit les commandes dans l’application Skip Partner Live Orders.
+
+Pour confirmer le service en cuisine
+
+Vérifiez l’écran et sa cuisine sur le mur des tablettes de Food Hub. Lors
+d’un essai autorisé, suivez la même commande depuis la plateforme jusqu’à
+la tablette ou au ticket de la bonne cuisine. Pour la relève téléphonique,
+vérifiez la réception sur la ligne commune et la succursale annoncée.

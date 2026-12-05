@@ -1,9 +1,16 @@
 // Delivery orders created in Clover by Clover's own platform integrations (Clover ↔ DoorDash…) — read-only in Food Hub.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GET as ordersList } from '../app/api/foodhub/orders/route';
 import { detectPlatform, importCloverPlatformOrders, platformFromLabel } from '../lib/foodhub/pos/clover-platform-orders';
+import { buildCloverOrderCart } from '../lib/foodhub/pos/clover-order';
+import { CLOVER_OPERATOR_TEST_NOTE, CLOVER_OPERATOR_TEST_PAYMENT_PREFIX, isStoredCloverOperatorTest } from '../lib/foodhub/pos/clover-test-markers';
+import { testOrder } from '../lib/foodhub/pos/clover-test-order';
+import * as mev from '../lib/foodhub/mev/hooks';
+import { lastOrderTimes } from '../lib/foodhub/order-retry';
 import { allowedActions } from '../lib/foodhub/pipeline';
 import { settleInClover } from '../lib/foodhub/clover-settle';
 import { getRepo } from '../lib/foodhub/repo';
+import { ownerSessionVersion, SESSION_COOKIE, signSession } from '../lib/foodhub/session';
 
 const MID = 'TESTMERCH0002'; // made-up merchant ID (public repository)
 const realFetch = globalThis.fetch;
@@ -17,9 +24,14 @@ function mockClover() {
     const json = (j: unknown) => new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } });
     if (url.pathname.endsWith('/order_types')) return json({ elements: [{ id: 'OT-DD', label: 'DoorDash' }, { id: 'OT-HERE', label: 'Sur place' }] });
     if (url.pathname.endsWith('/tenders')) return json({ elements: [{ id: 'T-CASH', label: 'Cash' }, { id: 'T-UBER', label: 'Uber Eats' }] });
+    if (url.pathname.endsWith('/payments')) return json({ elements: [] });
     if (url.pathname.endsWith('/orders')) {
-      const since = Number((url.searchParams.get('filter') || '').split('>=')[1] || 0);
-      return json({ elements: Number(url.searchParams.get('offset') || 0) ? [] : cloverOrders.filter((o) => o.createdTime >= since) });
+      const filters = url.searchParams.getAll('filter');
+      const since = Number(filters.find(v => v.startsWith('createdTime>='))?.slice(13));
+      const until = Number(filters.find(v => v.startsWith('createdTime<'))?.slice(12));
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const rows = cloverOrders.filter(o => o.createdTime >= since && o.createdTime < until).sort((a, b) => a.createdTime - b.createdTime);
+      return json({ elements: rows.slice(offset, offset + Number(url.searchParams.get('limit'))) });
     }
     return new Response('{}', { status: 404 });
   }) as any;
@@ -49,6 +61,106 @@ beforeEach(() => {
 afterEach(() => { globalThis.fetch = realFetch; });
 
 describe('platform orders received through Clover', () => {
+  it('leaves paid and unpaid Food Hub operator tests out of order intake', async () => {
+    const now = Date.now();
+    const at = now - 10 * min;
+    const test = testOrder(new Date(at));
+    const cart = buildCloverOrderCart(test).body.orderCart;
+    const bookkeeping = vi.spyOn(mev, 'mevOnOrderChange').mockResolvedValue(undefined);
+    cloverOrders = [
+      cloverOrder('CLOVER-UNPAID-TEST', at, { title: cart.title, note: cart.note, payments: { elements: [] }, orderType: { label: 'Uber Eats' } }),
+      cloverOrder('CLOVER-PAID-TEST', at, { title: cart.title, payments: { elements: [
+        { amount: 2499, tender: { id: 'T-UBER' }, externalPaymentId: `${CLOVER_OPERATOR_TEST_PAYMENT_PREFIX}${test.displayId}` },
+      ] } }),
+      cloverOrder('CLOVER-TEST-TITLE-STRIPPED', at, { title: null, note: cart.note, payments: { elements: [
+        { amount: 2499, tender: { id: 'T-UBER' }, externalPaymentId: `${CLOVER_OPERATOR_TEST_PAYMENT_PREFIX}${test.displayId}` },
+      ] } }),
+    ];
+    try {
+      expect(await importCloverPlatformOrders(MID, { now })).toMatchObject({ imported: 0, posOrderIds: [] });
+      expect(await getRepo().listOrders()).toEqual([]);
+      expect(await lastOrderTimes()).toEqual({});
+      expect(bookkeeping).not.toHaveBeenCalled();
+    } finally {
+      bookkeeping.mockRestore();
+    }
+  });
+
+  it('keeps an ordinary Uber receipt with the same test-shaped title and a different note', async () => {
+    const now = Date.now();
+    const at = now - 10 * min;
+    const cart = buildCloverOrderCart(testOrder(new Date(at))).body.orderCart;
+    cloverOrders = [
+      cloverOrder('CLOVER-OPERATOR-TEST', at, { title: cart.title, note: cart.note }),
+      cloverOrder('CLOVER-UBER-RECEIPT', at, { title: cart.title, note: 'Leave the order at the door.', payments: { elements: [
+        { amount: 2499, tender: { id: 'T-UBER' }, externalPaymentId: 'foodhub-test-customer-checkout' },
+      ] } }),
+    ];
+    expect(await importCloverPlatformOrders(MID, { now })).toMatchObject({ imported: 1, posOrderIds: ['CLOVER-UBER-RECEIPT'] });
+    expect(await getRepo().findOrder('uber_eats', 'clover-CLOVER-UBER-RECEIPT')).toMatchObject({ viaPos: 'clover' });
+    expect(await getRepo().findOrder('uber_eats', 'clover-CLOVER-OPERATOR-TEST')).toBeNull();
+    expect(await lastOrderTimes()).toEqual({ uber_eats: new Date(at).toISOString() });
+  });
+
+  it('keeps Uber receipts that contradict their reserved-looking payment references', async () => {
+    const now = Date.now();
+    const at = now - 10 * min;
+    const markedPayment = { elements: [{ amount: 2499, tender: { id: 'T-UBER' }, externalPaymentId: 'foodhub-test-TEST-ABCD' }] };
+    cloverOrders = [
+      cloverOrder('CLOVER-DIFFERENT-REF', at, { title: 'Uber Eats #TEST-ABC0', note: CLOVER_OPERATOR_TEST_NOTE, payments: markedPayment }),
+      cloverOrder('CLOVER-WRONG-TITLE', at, { title: 'Uber Eats #REAL-123', note: CLOVER_OPERATOR_TEST_NOTE, payments: markedPayment }),
+      cloverOrder('CLOVER-UNCORROBORATED', at, { title: null, payments: markedPayment }),
+    ];
+    expect(await importCloverPlatformOrders(MID, { now })).toMatchObject({
+      imported: 3, posOrderIds: ['CLOVER-DIFFERENT-REF', 'CLOVER-WRONG-TITLE', 'CLOVER-UNCORROBORATED'],
+    });
+    const stored = await getRepo().findOrder('uber_eats', 'clover-CLOVER-DIFFERENT-REF');
+    expect(stored).toMatchObject({ raw: { cloverOperatorTest: false } });
+    expect(stored && isStoredCloverOperatorTest(stored)).toBe(false);
+
+    vi.stubEnv('DASHBOARD_PASSWORD', 'clover-order-list-fixture-only');
+    try {
+      const cookie = await signSession({
+        u: 'owner', n: 'Owner', r: 'owner', l: [], exp: Math.floor(now / 1000) + 60, b: true, v: ownerSessionVersion(),
+      });
+      const response = await ordersList(new Request('https://hub.example.test/api/foodhub/orders', {
+        headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
+      }), undefined);
+      expect(response.status).toBe(200);
+      const { orders } = await response.json();
+      expect(orders).toHaveLength(3);
+      const projected = orders.find((order: { id: string }) => order.id === stored?.id);
+      expect(projected).not.toHaveProperty('raw');
+      expect(projected).toMatchObject({ cloverOperatorTest: false });
+      expect(isStoredCloverOperatorTest(projected)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('identifies only corroborated historic tests in both complete and sanitized order data', () => {
+    const sanitized = {
+      viaPos: 'clover', channel: 'uber_eats', marketplace: 'uber_eats',
+      externalOrderId: 'clover-CLOVER-OPERATOR-TEST', displayId: 'TEST-ABCD',
+      notes: `LIVRAISON / DELIVERY | ${CLOVER_OPERATOR_TEST_NOTE} | Free-text line`,
+    } as const;
+    expect(isStoredCloverOperatorTest(sanitized)).toBe(true);
+    expect(isStoredCloverOperatorTest({ ...sanitized, viaPos: undefined, cloverOperatorTest: true })).toBe(false);
+    expect(isStoredCloverOperatorTest({ ...sanitized, cloverOperatorTest: false })).toBe(false);
+    expect(isStoredCloverOperatorTest({ ...sanitized, externalOrderId: 'direct-TEST-ABCD' })).toBe(false);
+    expect(isStoredCloverOperatorTest({ ...sanitized, notes: `Quoted request: ${CLOVER_OPERATOR_TEST_NOTE}` })).toBe(false);
+    expect(isStoredCloverOperatorTest({ ...sanitized, raw: { title: 'Uber Eats #TEST-ABC0' } })).toBe(false);
+    expect(isStoredCloverOperatorTest({ ...sanitized, notes: undefined, raw: {
+      title: 'Uber Eats #TEST-ABCD', payments: { elements: [{ externalPaymentId: 'foodhub-test-TEST-ABCD' }] },
+    } })).toBe(true);
+    expect(isStoredCloverOperatorTest({ ...sanitized, notes: undefined, raw: {
+      title: 'Uber Eats #TEST-ABCD', payments: { elements: [{ externalPaymentId: 'foodhub-test-TEST-ABC0' }] },
+    } })).toBe(false);
+    expect(isStoredCloverOperatorTest({ ...sanitized, raw: {
+      title: 'Uber Eats #TEST-ABCD', payments: { elements: [{ externalPaymentId: 'foodhub-test-TEST-ABC0' }] },
+    } })).toBe(false);
+  });
+
   it('recognises the platform from an order type, a tender, a title or a note', () => {
     expect(platformFromLabel('DoorDash')).toBe('doordash');
     expect(platformFromLabel('UBER EATS')).toBe('uber_eats');

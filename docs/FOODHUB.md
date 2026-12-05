@@ -166,7 +166,12 @@ Clover too, and the day log is not counted twice.
    translation), DoorDash / Skip English or French.
 6. **Payouts & Money → Commission Plans** → check your plan per app (Uber Eats and DoorDash
    rate cards are pre-filled; Skip and TGTG from your contract) and tick *Matches my contract*.
-7. **Settings → Go-live** (`/settings/go-live`) shows what is left, computed from your real configuration.
+7. **Settings → Go-live** (`/settings/go-live`) shows what is left, computed from your real configuration: a progress ring
+   (the share of the steps « À faire » that are done; « À vérifier » and « Optionnel » never hold it back) and one stage per
+   group. At 100 % it celebrates once per device (confetti, none under reduced motion), and the banner goes away if a
+   Re-check finds a step left; so do the first menu publish, the first time the Clover welcome page shows the register
+   connected, and its « Tout est prêt » (the message stays on later visits, the confetti does not). A browser that blocks
+   site data gets no celebration at all rather than one on every visit.
 8. Last step: `LIVE_CONNECTORS_GLOBAL_ENABLED=true`. Before that, orders are received and shown,
    but nothing is sent back to the platforms. `SESSION_SECRET` (or `DASHBOARD_PASSWORD`) is required in production.
 
@@ -195,11 +200,66 @@ Store statuses sync every 2 minutes while any screen is open. For sync even when
 
 Finance covers every location's money, so it is only for logins that see all locations.
 
+## Public pages (ON2GO.ca hub, indexable)
+
+| Address | What | Sign-in |
+| --- | --- | --- |
+| `/hub`, `/en/hub` | TAKATAK Food Hub landing (French first, English twin), built around real console stills | none |
+| `/hub/tarifs`, `/en/hub/pricing` | Pricing: 14-day free trial, then CAD $50/month per app; TAKATAK Food Hub extra brand CAD $15 per platform per month; TAKATAK Phone AI + CAD $0.25 per AI minute; plus taxes, billed by Clover (`lib/foodhub/pricing.ts`, numbers from `pos/clover-pricing.ts`) | none |
+| `/hub/integrations/{uber-eats,doordash,skipthedishes}-clover` (+ `/en/…`) | One page per platform integration; noindex and out of the sitemap / llms.txt until the platform is in `FOODHUB_PUBLIC_LIVE_PLATFORMS` | none |
+| `/hub/ecran-de-cuisine-clover`, `/en/hub/clover-kitchen-display` | Kitchen display | none |
+| `/hub/telephone-ia-restaurant`, `/en/hub/ai-phone-for-restaurants` | TAKATAK Phone AI, the separate Clover app (automated assistant, press 0, its own price) | none |
+| `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/og/*`, `/favicon.ico` | Crawlers, AI assistants, share images | none |
+| `/hub-media/*` | The landing's console stills (WebP, `scripts/hub-shots.mjs` → `scripts/hub-media.mjs`): indexable, cached a day | none |
+| `/legal/*` | Privacy, terms, support: `noindex, follow` while drafts; indexable, in the sitemap and llms.txt once `FOODHUB_LEGAL_APPROVED=true` | none |
+| `/icons/*` | App icons; the Organization logo (`icon-512.png`) must be indexable | none |
+| `/media/*` | Menu photos (also shown on on2go.ca through the directory feed): indexable, so they can appear in image search | none |
+| `/commander/<slug>`, `/commander/sitemap.xml` | Storefront ordering pages (docs/STOREFRONT.md): indexable, listed in robots.txt with their own sitemap; `/commander/<slug>/suivi/…` stays noindex | none |
+
+- Name: the public site says **TAKATAK Food Hub**, its Clover App Market name (owner's positioning of 2026-11-09,
+  `docs/POSITIONNEMENT_ON2GO_FOODHUB.md`, which replaces the "ON2GO.ca" name of 2026-10-17): On2GO is only the local
+  restaurant directory Food Hub connects to. The phone app stays "TAKATAK Phone AI". Words: `lib/foodhub/public-hub-content.ts`
+  and the landing tour `lib/foodhub/public-hub-tour.ts` (every sentence matches its still or the listing); product facts reused from the Clover App Market listing
+  (`lib/foodhub/clover-listing.ts`). Only shipped features; no hours claims, no aggregator names (`tests/public-hub.test.ts`).
+  Prices are built from `lib/foodhub/pricing.ts`, the legal name from `FOODHUB_LEGAL_COMPANY`. Too Good To Go is only
+  named with its condition ("when your account offers an order feed"), never in the tagline. Each shared FAQ question
+  lives on one page (price on `/hub/tarifs`, approval and card payments on `/hub`).
+- robots.txt blocks only `/api/`: private pages stay crawlable so their `X-Robots-Tag: noindex` is seen.
+- Search Console, Software App report: "Either offers, review or aggregateRating should be specified" is **expected** on
+  every page until `FOODHUB_APP_MARKET_URL` is set (then the Offer is published). Even with the Offer, the item stays
+  flagged as missing a rating or review until genuine reviews exist on the Clover App Market: that warning is permanent
+  until then. Never add `aggregateRating` or `review` by hand to clear it.
+- Status wording, never ahead of the facts: both apps were submitted to the Clover App Market on 2026-10-17, so the
+  default is "Les deux applications sont soumises au Clover App Market et en révision chez Clover";
+  `FOODHUB_APP_MARKET_STATUS=soon` brings back "bientôt" (only if a listing is withdrawn). Prices are never "planned".
+  `FOODHUB_PUBLIC_LIVE_PLATFORMS` (default `uber`) lists the platforms that approved the integration; the others show
+  "Intégration en cours de certification avec …" and their page is not promoted.
+- Public links always point at `https://foodhub.on2go.ca/hub` (its own canonical), never at the bare domain: `/`
+  answers a temporary redirect (307, query string kept), because a permanent one would be cached by browsers and hide
+  the console's `/` from a signed-in owner.
+- In production, a `FOODHUB_PUBLIC_URL` that is not https (unset → localhost, or a typo) is replaced by
+  `https://foodhub.on2go.ca` for canonicals, hreflang, the sitemap, robots.txt and the JSON-LD, with a warning in the
+  log. `npm run verify:foodhub` checks that the `/hub` canonical starts with `FOODHUB_PUBLIC_URL`.
+- The hub pages are sent with `Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400`
+  (`proxy.ts`): the same HTML for everyone, no cookie or session read.
+- An anonymous visitor on `/` lands on `/hub` (`FOODHUB_PUBLIC_HOME=off` restores `/login`); kitchen tablets keep their
+  PIN screen; signed-in users keep the console.
+- Every other response carries `X-Robots-Tag: noindex` (console, `/login`, API): the console never reaches a search engine.
+- `FOODHUB_APP_MARKET_URL` empty and `foodhub` not in `NEXT_PUBLIC_CLOVER_APPS_LIVE`: "Soumise au Clover App Market :
+  en révision", no Offer in the structured data. Once Clover approves, adding `foodhub` (and `phone`) to
+  `NEXT_PUBLIC_CLOVER_APPS_LIVE` turns on the badges (#78) on the hub pages too and links the TAKATAK Food Hub
+  listing (Offer published); `FOODHUB_APP_MARKET_URL` overrides that link.
+- `FOODHUB_PUBLIC_SAME_AS`: LinkedIn / YouTube links for the Organization's `sameAs`. The support email shown is
+  `FOODHUB_SUPPORT_EMAIL`.
+- No page-specific client component and no trackers on these pages (no consent banner needed); the root layout still
+  ships its small boot script and the Next.js runtime. Owner after deploy: Search Console URL-prefix property
+  `https://foodhub.on2go.ca/`, then submit `https://foodhub.on2go.ca/sitemap.xml`.
+
 ## Daily use
 
 | Screen | Use it for |
 |---|---|
-| **Overview** `/` | What needs you now, sales today (delivery + in-store), platforms, kitchens and tablets, store health (brand × location), sales by hour, top brands. |
+| **Overview** `/` | What needs you now, sales today (delivery + in-store), platforms, kitchens and tablets, store health (brand × location), sales by hour, top brands. *More numbers → Connections & sync* (full view): platforms, Clover, database, sync, Watchtower, then e-mail, SMS & calls, AI and, once set up, the screens relay and the Too Good To Go mailbox, each with a live dot (the owner also sees which setting names are missing, never their values; these rows never change `/api/health`). |
 | **Kitchen** `/kitchen` | Big cards for the line: Seen, Ready, +5 min, busy mode, full screen. |
 | **Alerts** `/alerts` | Watchtower incidents with their escalation steps, explanation, *I'm on it* / *Fixed* / *Snooze*, text the customer; message log. |
 | Orders `/orders` | Live board New → Preparing → Ready → Out (+ Scheduled), and History. Reject / cancel with a reason. |

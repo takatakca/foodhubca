@@ -21,7 +21,10 @@ describe('signed sessions and device cookies', () => {
     const exp = Math.floor(Date.now() / 1000) + 60; // epoch seconds
     const s = await signSession({ u: 'sara', n: 'Sara', r: 'manager', l: ['NDG_MAIN'], exp });
     expect((await verifySession(s))?.u).toBe('sara');
-    expect(await verifySession(`${s.slice(0, -2)}xx`)).toBeNull();
+    const [payload, encodedSignature] = s.split('.');
+    const signature = Buffer.from(encodedSignature, 'base64url');
+    signature[0] ^= 1;
+    expect(await verifySession(`${payload}.${signature.toString('base64url')}`)).toBeNull();
     expect(await verifySession(await signSession({ u: 'sara', n: 'Sara', r: 'manager', l: [], exp: Math.floor(Date.now() / 1000) - 1 }))).toBeNull();
     const d = await signDevice({ d: 'dev-1', l: 'NDG_MAIN', exp });
     expect((await verifyDevice(d))?.d).toBe('dev-1');

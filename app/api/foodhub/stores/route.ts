@@ -1,103 +1,21 @@
-import { isChannelKey } from '@/lib/foodhub/adapters';
-import { logActivity } from '@/lib/foodhub/activity';
-import { inScope, withPerm, type AuthUser } from '@/lib/foodhub/auth';
-import { getCatalog } from '@/lib/foodhub/catalog';
-import { fail, ok, readJson } from '@/lib/foodhub/http';
+import { inScope, withPerm } from '@/lib/foodhub/auth';
+import { ok } from '@/lib/foodhub/http';
 import { menuLockOf } from '@/lib/foodhub/menu/lock';
 import { getRepo } from '@/lib/foodhub/repo';
-
-/** A manager limited to some locations may only map stores at those locations. */
-function scopeError(actor: AuthUser, locationCode: string): string | null {
-  return inScope(actor, locationCode) ? null : `You can only map stores at your locations (${actor.locations.join(', ')}).`;
-}
-
-/** brand + location must exist in Brands & Locations, so a typo cannot create an orphan mapping. */
-async function catalogError(brandName: string, locationCode: string): Promise<string | null> {
-  const catalog = await getCatalog();
-  if (!catalog.brands.some((b) => b.name === brandName)) return `Unknown brand "${brandName}". Add it in Brands & Locations first.`;
-  if (!catalog.locations.some((l) => l.code === locationCode)) return `Unknown location "${locationCode}". Add it in Brands & Locations first.`;
-  return null;
-}
+import { removeMapping, removalVersion } from './remove-mapping';
+import { saveMapping } from './save-mapping';
 
 export const dynamic = 'force-dynamic';
 
 export const GET = withPerm('view', async (_req, _ctx, actor) => {
   const repo = getRepo();
   // menuLock: whether Food Hub may change this store's menu, and why not (built in / environment / set here).
-  const stores = (await repo.listStores()).filter((s) => inScope(actor, s.locationCode)).map((s) => ({ ...s, menuLock: menuLockOf(s) }));
+  const stores = (await repo.listStores()).filter((s) => inScope(actor, s.locationCode)).map((s) => ({ ...s, menuLock: menuLockOf(s), removalVersion: removalVersion(s) }));
   return ok({ mode: repo.mode, stores });
 });
 
-// Create or update a store mapping (channel store id → brand + location + Clover merchant).
-export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
-  const b = await readJson(req);
-  const channel = String(b.channel);
-  if (!isChannelKey(channel)) return fail('channel must be one of uber_eats, doordash, skip, tgtg');
-  if (!b.channelStoreId || !b.brandName || !b.locationCode) return fail('channelStoreId, brandName and locationCode are required');
-  const brandName = String(b.brandName).trim();
-  const locationCode = String(b.locationCode).trim();
-  const scoped = scopeError(actor, locationCode);
-  if (scoped) return fail(scoped, 403);
-  const unknown = await catalogError(brandName, locationCode);
-  if (unknown) return fail(unknown);
-  const repo = getRepo();
-  const existing = b.id ? await repo.getStore(String(b.id)) : await repo.findStore(channel, String(b.channelStoreId).trim());
-  // Re-mapping a store that belongs to another location is out of scope too.
-  if (existing && !inScope(actor, existing.locationCode)) return fail(scopeError(actor, existing.locationCode)!, 403);
-  // "Never change this store's menu" + the platform's own store number (DoorDash store number ≠ merchant_supplied_id).
-  const meta: Record<string, unknown> = { ...(existing?.meta ?? {}) };
-  if (b.platformStoreId !== undefined) {
-    const n = String(b.platformStoreId ?? '').trim().slice(0, 80);
-    if (n) meta.platformStoreId = n; else delete meta.platformStoreId;
-  }
-  if (b.menuLocked !== undefined) {
-    const want = Boolean(b.menuLocked);
-    const before = menuLockOf({ channel, channelStoreId: String(b.channelStoreId).trim(), meta });
-    // A store locked by the owner's standing instruction (built in) or by the hosting setup cannot be unlocked here.
-    if (!want && before.locked && before.source !== 'store') return fail(`This store's menu stays locked: ${before.reason}`, 409);
-    if (want) {
-      const why = String(b.menuLockedReason ?? '').trim().slice(0, 200);
-      meta.menuLocked = true; meta.menuLockedBy = actor.name; meta.menuLockedAt = new Date().toISOString();
-      if (why) meta.menuLockedReason = why; else delete meta.menuLockedReason;
-    } else { delete meta.menuLocked; delete meta.menuLockedReason; delete meta.menuLockedAt; delete meta.menuLockedBy; }
-  }
-  // "Do not touch": Food Hub never sends this store a menu or an 86 (lib/foodhub/ops.ts isDoNotTouch).
-  if (typeof b.doNotTouch === 'boolean') meta.doNotTouch = b.doNotTouch;
-  // The owner's standing lock (built in) or the hosting setup's cannot be dodged from here either: no edit — clearing or
-  // changing the platform store number, moving the mapping to another id or platform — may leave the store without it.
-  const standing = existing ? menuLockOf(existing) : null;
-  if (standing?.locked && standing.source !== 'store') {
-    const next = menuLockOf({ channel, channelStoreId: String(b.channelStoreId).trim(), meta });
-    if (!next.locked || next.source === 'store') return fail(`This store's menu stays locked: ${standing.reason}`, 409);
-  }
-  const store = await repo.upsertStore({
-    id: existing?.id,
-    channel,
-    channelStoreId: String(b.channelStoreId).trim(),
-    brandName,
-    locationCode,
-    cloverMerchantId: b.cloverMerchantId ? String(b.cloverMerchantId).trim() : existing?.cloverMerchantId ?? null,
-    autoAccept: b.autoAccept === undefined ? existing?.autoAccept ?? true : Boolean(b.autoAccept),
-    online: existing?.online ?? true,
-    pausedUntil: existing?.pausedUntil ?? null,
-    lastStatusSource: existing?.lastStatusSource ?? null,
-    meta,
-  });
-  const touchChanged = typeof b.doNotTouch === 'boolean' && b.doNotTouch !== (existing?.meta?.doNotTouch === true);
-  await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: existing ? 'store_mapping_updated' : 'store_mapped', status: 'success', channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, storeId: store.id,
-    summary: `${existing ? 'Updated' : 'Mapped'} ${store.channel} store ${store.channelStoreId} → ${store.brandName} · ${store.locationCode}${menuLockOf(store).locked ? ' (menu locked — never changed by Food Hub)' : ''}${touchChanged ? (b.doNotTouch ? ' — marked “Do not touch” (no menu or 86 sent)' : ' — “Do not touch” removed') : ''}` });
-  return ok({ store: { ...store, menuLock: menuLockOf(store) } });
-});
+// The existing endpoint also supports partial updates by platform store ID.
+export const POST = withPerm('stores:map', (req, _ctx, actor) => saveMapping(req, actor, 'upsert'));
 
-export const DELETE = withPerm('stores:map', async (req, _ctx, actor) => {
-  const id = new URL(req.url).searchParams.get('id');
-  if (!id) return fail('id is required');
-  const store = await getRepo().getStore(id);
-  if (store && !inScope(actor, store.locationCode)) return fail(scopeError(actor, store.locationCode)!, 403);
-  // Removing the mapping and adding it again without its store number would lift the owner's standing lock.
-  const lock = store ? menuLockOf(store) : null;
-  if (lock?.locked && lock.source !== 'store') return fail(`This store's menu stays locked, so its mapping cannot be removed here: ${lock.reason}`, 409);
-  await getRepo().deleteStore(id);
-  if (store) await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: 'store_unmapped', status: 'success', channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, summary: `Removed ${store.channel} store ${store.channelStoreId} (${store.brandName} · ${store.locationCode})` });
-  return ok();
-});
+// Older clients do not send a version. The server still checks the state it authorized before deleting.
+export const DELETE = withPerm('stores:map', (req, _ctx, actor) => removeMapping(req, actor, false));

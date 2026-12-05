@@ -4,17 +4,19 @@
 //  - once the order is in Clover it is recorded as PAID with a custom tender per platform, so it does
 //    not sit open on the register and Clover's sales reports match the platforms.
 // Clover endpoints (docs.clover.com):
-//   GET/POST /v3/merchants/{mId}/tenders               { label, enabled, visible, opensCashDrawer }
+//   GET/POST /v3/merchants/{mId}/tenders               { label, enabled, visible, opensCashDrawer } (labelKey: see tenderBodies)
 //   GET/POST /v3/merchants/{mId}/order_types           { label, taxable }
 //   POST     /v3/merchants/{mId}/orders/{orderId}/payments
 //            { amount, taxAmount, tipAmount, tender: { id }, externalPaymentId, result: "SUCCESS" }
 //            ("references external tenders and logs them for bookkeeping purposes")
+import { createHash } from 'node:crypto';
 import { CHANNEL_LABELS, toCents } from '../config';
 import { cloverFetch } from './clover-http';
 import { getRepo } from '../repo';
+import { screenEntryStoreRef } from '../screen-entry-id';
 import type { ChannelKey, StoredOrder } from '../types';
-import { cloverBaseUrl, cloverToken } from './clover';
-import { cloverTipCents } from './clover-order';
+import { cloverBaseUrl, cloverToken, defaultCloverMerchant } from './clover';
+import { cloverOrderTitle, cloverTipCents } from './clover-order';
 
 const KV = 'clover_refs';
 type Refs = Record<string, { tenders?: Record<string, string>; orderTypes?: Record<string, string> }>;
@@ -56,33 +58,58 @@ async function saveRef(mid: string, kind: 'tenders' | 'orderTypes', label: strin
   await getRepo().setKv(KV, refs);
 }
 
+/** A Clover object found or created by label; error = what Clover really answered when it could not be. */
+export interface LabeledRef { id: string | null; error?: string }
+
+/** Clover's answer in one line, its own words kept: "HTTP 400 {"message":"…"}". */
+function cloverAnswer(r: { status: number; json: any }) {
+  return r.status ? `HTTP ${r.status} ${JSON.stringify(r.json).slice(0, 200)}` : String(r.json?.message ?? 'no answer');
+}
+
+/**
+ * Bodies tried in order to create a platform tender. Clover keeps labelKey for its own tenders and an app's namespace:
+ * tenders made by hand in the Clover dashboard have none, and the live register (API token) refused ours on 2026-10-16.
+ * So when Clover refuses the first body, the same tender is created without labelKey, like a hand-made one.
+ */
+function tenderBodies(label: string) {
+  const tender = { label, enabled: true, visible: true, opensCashDrawer: false };
+  return [{ ...tender, labelKey: `com.takatak.foodhub.${label.toLowerCase().replace(/[^a-z0-9]+/g, '_')}` }, tender];
+}
+
 /** Finds (or creates once) a Clover object by label — tenders and order types work the same way. */
-async function ensureLabeled(mid: string, kind: 'tenders' | 'orderTypes', label: string): Promise<string | null> {
+async function ensureLabeled(mid: string, kind: 'tenders' | 'orderTypes', label: string): Promise<LabeledRef> {
   const refs = await readRefs();
   const known = refs[mid]?.[kind]?.[label];
-  if (known) return known;
+  if (known) return { id: known };
   const path = kind === 'tenders' ? '/tenders' : '/order_types';
   const list = await cloverJson(mid, `${path}?limit=1000`);
   if (list.ok) {
     const hit = (list.json?.elements ?? []).find((e: any) => String(e.label || '').trim().toLowerCase() === label.toLowerCase());
-    if (hit?.id) { await saveRef(mid, kind, label, String(hit.id)); return String(hit.id); }
+    if (hit?.id) { await saveRef(mid, kind, label, String(hit.id)); return { id: String(hit.id) }; }
   }
-  const body = kind === 'tenders'
-    ? { label, labelKey: `com.takatak.foodhub.${label.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`, enabled: true, visible: true, opensCashDrawer: false }
-    : { label, taxable: true };
-  const created = await cloverJson(mid, path, { method: 'POST', body: JSON.stringify(body) });
-  if (created.ok && created.json?.id) { await saveRef(mid, kind, label, String(created.json.id)); return String(created.json.id); }
-  return null;
+  const bodies: object[] = kind === 'tenders' ? tenderBodies(label) : [{ label, taxable: true }];
+  const answers: string[] = [];
+  for (const body of bodies) {
+    const created = await cloverJson(mid, path, { method: 'POST', body: JSON.stringify(body) });
+    if (created.ok && created.json?.id) { await saveRef(mid, kind, label, String(created.json.id)); return { id: String(created.json.id) }; }
+    answers.push(cloverAnswer(created));
+    // Only a refusal is tried again: a 2xx without an id may have made it (the next lookup by label finds it — never
+    // post a twin), and no token (status 0) is not about the body.
+    if (created.ok || !created.status) break;
+  }
+  return { id: null, error: answers.length > 1 ? `${answers[0]} (with labelKey), then ${answers[1]} (without labelKey)` : answers[0] };
 }
 
 export async function cloverOrderTypeFor(mid: string | null | undefined, channel: ChannelKey): Promise<string | null> {
   if (!mid || !cloverOrderTypesEnabled()) return null;
-  try { return await ensureLabeled(mid, 'orderTypes', platformLabel(channel)); } catch { return null; }
+  try { return (await ensureLabeled(mid, 'orderTypes', platformLabel(channel))).id; } catch { return null; }
 }
 
-/** The platform's tender in this merchant's Clover (found by label, or created once). */
-export async function cloverTenderFor(mid: string, channel: ChannelKey): Promise<string | null> {
-  try { return await ensureLabeled(mid, 'tenders', platformLabel(channel)); } catch { return null; }
+/** The platform's tender in this merchant's Clover (found by label, or created once), or Clover's answer when it could not be. */
+export async function cloverTenderFor(mid: string, channel: ChannelKey): Promise<LabeledRef> {
+  try { return await ensureLabeled(mid, 'tenders', platformLabel(channel)); } catch (error) {
+    return { id: null, error: `Clover error: ${error instanceof Error ? error.message : String(error)}` };
+  }
 }
 
 /** Clover's own total for an order, in cents (null when Clover does not say). */
@@ -115,8 +142,9 @@ export async function recordCloverPayment(order: StoredOrder, mid: string | null
   const merchant = mid || process.env.CLOVER_MERCHANT_ID;
   if (!merchant || !order.posOrderId) return { ok: false, skipped: true, error: 'Order is not in Clover.' };
   try {
-    const tenderId = await ensureLabeled(merchant, 'tenders', platformLabel(order.channel));
-    if (!tenderId) return { ok: false, error: `Could not find or create the "${platformLabel(order.channel)}" tender in Clover (needs the Payments write permission).` };
+    const tender = await ensureLabeled(merchant, 'tenders', platformLabel(order.channel));
+    if (!tender.id) return { ok: false, error: `Could not find or create the "${platformLabel(order.channel)}" tender in Clover: ${tender.error}` };
+    const tenderId = tender.id;
     const amounts = cloverPaymentAmounts(order);
     const taxAmount = amounts.taxAmount;
     let amount = amounts.amount;
@@ -158,16 +186,44 @@ const SHORT: Record<ChannelKey, string> = { uber_eats: 'ue', doordash: 'dd', ski
  * why Food Hub records the payment only when the order leaves the kitchen). If Clover refuses the delete,
  * the order is renamed "CANCELLED" so nobody makes it or charges it.
  */
-export async function closeCancelledCloverOrder(order: StoredOrder, mid: string | null | undefined): Promise<{ ok: boolean; skipped?: boolean; message: string }> {
-  if (!cloverDeleteCancelledEnabled()) return { ok: false, skipped: true, message: 'Removing cancelled orders from Clover is off (FOODHUB_CLOVER_DELETE_CANCELLED=off).' };
-  const merchant = mid || process.env.CLOVER_MERCHANT_ID;
-  if (!merchant || !order.posOrderId) return { ok: false, skipped: true, message: 'Order is not in Clover.' };
+export async function closeCancelledCloverOrder(order: StoredOrder, mid: string | null | undefined, opts: { flagOnly?: boolean } = {}): Promise<{ ok: boolean; skipped?: boolean; message: string }> {
+  // The owner's switch for touching Clover on cancellations covers the flag too (FOODHUB_CLOVER_DELETE_CANCELLED=off).
+  if (!cloverDeleteCancelledEnabled()) return { ok: false, skipped: true, message: opts.flagOnly ? 'Flagging cancelled orders in Clover is off (FOODHUB_CLOVER_DELETE_CANCELLED=off).' : 'Removing cancelled orders from Clover is off (FOODHUB_CLOVER_DELETE_CANCELLED=off).' };
+  if (!order.posOrderId) return { ok: false, skipped: true, message: 'Order is not in Clover.' };
+  const configuredMerchant = mid || process.env.CLOVER_MERCHANT_ID;
+  const merchant = order.timeline?.posMerchantId || configuredMerchant || (await defaultCloverMerchant());
+  if (!merchant) return { ok: false, skipped: true, message: 'Order is not in Clover.' };
   try {
     const path = `/orders/${encodeURIComponent(order.posOrderId)}`;
+    const tag = `CANCELLED — ${platformLabel(order.channel)} #${order.displayId || order.externalOrderId.slice(0, 8)}`.slice(0, 127);
+    // Check the order before changing a Clover register different from the current explicit or configured register.
+    const verified = merchant === configuredMerchant ? null : await cloverJson(merchant, path);
+    if (verified) {
+      const title = String(verified.json?.title ?? '').trim().toLowerCase();
+      const activeTitle = cloverOrderTitle(order, title.startsWith('⏰') ? '⏰ ' : '').trim().toLowerCase();
+      const alreadyFlagged = title === tag.trim().toLowerCase();
+      if (!verified.ok || String(verified.json?.id ?? '') !== order.posOrderId || (title !== activeTitle && !alreadyFlagged)) {
+        return { ok: false, message: 'Could not confirm this order on the selected Clover register. Check its register before closing it.' };
+      }
+      if (alreadyFlagged) return { ok: true, message: 'Order already flagged “CANCELLED” in Clover.' };
+    }
+    if (opts.flagOnly) {
+      // Kept in Clover for the record (Too Good To Go e-mail orders): renamed "CANCELLED", never deleted, never charged.
+      // The CANCELLED words go in front of the note Clover already has (TGTG code, customer, bags, pickup window), which
+      // is kept as far as Clover's 255 characters allow. The order stays open and unpaid in Clover (no void without a
+      // delete): it shows in Clover's open orders under its CANCELLED title.
+      const cancelNote = 'ANNULÉE / CANCELLED by the customer on Too Good To Go — do not make, do not hand over, do not charge.';
+      const current = verified ?? await cloverJson(merchant, path);
+      const prev = current.ok && typeof current.json?.note === 'string' ? String(current.json.note).trim() : '';
+      const note = (prev && !prev.startsWith('ANNULÉE / CANCELLED') ? `${cancelNote} | ${prev}` : cancelNote).slice(0, 255);
+      const upd = await cloverJson(merchant, path, { method: 'POST', body: JSON.stringify({ title: tag, note }) });
+      return upd.ok
+        ? { ok: true, message: 'Flagged “CANCELLED” in Clover (kept for the record, not deleted; it stays open and unpaid).' }
+        : { ok: false, message: `Clover HTTP ${upd.status}: mark it cancelled in the Clover Orders app.` };
+    }
     const del = await cloverJson(merchant, path, { method: 'DELETE' });
     if (del.ok) return { ok: true, message: 'Cancelled order removed from the Clover register.' };
-    const tag = `CANCELLED — ${platformLabel(order.channel)} #${order.displayId || order.externalOrderId.slice(0, 8)}`;
-    const upd = await cloverJson(merchant, path, { method: 'POST', body: JSON.stringify({ title: tag.slice(0, 127), note: 'Cancelled on the delivery platform — do not make, do not charge.' }) });
+    const upd = await cloverJson(merchant, path, { method: 'POST', body: JSON.stringify({ title: tag, note: 'Cancelled on the delivery platform — do not make, do not charge.' }) });
     return upd.ok
       ? { ok: true, message: `Clover refused the delete (HTTP ${del.status}) — the order was renamed “CANCELLED”.` }
       : { ok: false, message: `Clover HTTP ${del.status} / ${upd.status}: delete it from the Clover Orders app.` };
@@ -176,9 +232,16 @@ export async function closeCancelledCloverOrder(order: StoredOrder, mid: string 
   }
 }
 
-/** Short, unique reference stored on the Clover payment (platform + order id), max 32 chars. */
-export function externalPaymentId(order: Pick<StoredOrder, 'channel' | 'externalOrderId'>) {
-  return `${SHORT[order.channel]}:${order.externalOrderId.slice(-28)}`;
+/** Short reference stored on the Clover payment (platform + order id), max 32 chars. */
+export function externalPaymentId(order: Pick<StoredOrder, 'channel' | 'externalOrderId' | 'viaHub'>) {
+  const channel = SHORT[order.channel];
+  const id = order.externalOrderId;
+  if (order.viaHub === 'screen' && screenEntryStoreRef(id)) {
+    // Keep the store and the whole order code in the hash. The suffix on the channel keeps references separate from older entries.
+    const reference = createHash('sha256').update(id).digest('hex').slice(0, 28);
+    return `${channel}s:${reference}`;
+  }
+  return `${channel}:${id.slice(-28)}`;
 }
 
 /** Labels used for platform tenders — payments with these tenders are delivery sales, never in-store. */

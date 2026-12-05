@@ -1,19 +1,32 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, BellRing, ChefHat, Globe, KeyRound, Mail, ShieldCheck, Smartphone } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { ArrowLeft, ArrowRight, Globe, KeyRound, Mail, Smartphone, Tablet, UserPlus } from 'lucide-react';
+import { TakatakMark } from '@/components/brand/takatak-mark';
+import { CloverAppBadges } from '@/components/clover-app-badges';
+import { Button, buttonClass } from '@/components/ui/button';
 import { Banner } from '@/components/ui/card';
 import { Field, Input } from '@/components/ui/form';
-import { api } from '@/lib/ui/api';
-import { useI18n } from '@/lib/i18n/client';
+import type { CloverAppListing } from '@/lib/foodhub/clover-apps';
+import { PUBLIC_MERCHANT_SIGNUP_PATHS } from '@/lib/foodhub/public-merchant-signup';
+import { HUB_HOME } from '@/lib/foodhub/public-site';
+import { api, ApiError } from '@/lib/ui/api';
+import { useI18n, useProduct } from '@/lib/i18n/client';
 import { cn } from '@/lib/ui/cn';
+import styles from './login.module.css';
+import { forgetChallenge, readChallenge, rememberChallenge, type PendingChallenge } from './pending-challenge';
 
 type Step = 'start' | 'code' | 'recovery' | 'setup';
-type Sent = { challengeId: string; channel: 'email' | 'sms'; sentTo: string; devCode?: string };
+type Sent = PendingChallenge & { sentTo?: string; devCode?: string };
+/** Why the Google round trip came back to /login (app/api/auth/google/callback). */
+export type GoogleNotice = 'not_on_team' | 'unverified' | 'off' | 'state' | 'google' | 'locked' | 'disabled';
 
-export function LoginView({ next, error, firstRun, recovery, needsKey }: { next: string; error: string | null; firstRun: boolean; recovery: boolean; needsKey: boolean }) {
+export function LoginView({ next, error, firstRun, recovery, needsKey, legalLinks, googleEnabled = false, google = null, cloverApps = [] }: {
+  next: string; error: string | null; firstRun: boolean; recovery: boolean; needsKey: boolean; googleEnabled?: boolean; google?: GoogleNotice | null; cloverApps?: readonly CloverAppListing[];
+  legalLinks?: { support: string; privacy: string };
+}) {
   const { t, lang, setLang } = useI18n();
+  const product = useProduct();
   const [step, setStep] = useState<Step>(firstRun ? 'setup' : 'start');
   const [contact, setContact] = useState('');
   const [sent, setSent] = useState<Sent | null>(null);
@@ -25,11 +38,50 @@ export function LoginView({ next, error, firstRun, recovery, needsKey }: { next:
 
   useEffect(() => { if (resendIn <= 0) return; const i = setTimeout(() => setResendIn((s) => s - 1), 1000); return () => clearTimeout(i); }, [resendIn]);
 
+  useEffect(() => {
+    const navigation = performance.getEntriesByType?.('navigation')?.[0] as PerformanceNavigationTiming | undefined;
+    if (firstRun || google || error || (navigation?.type !== 'reload' && navigation?.type !== 'back_forward')
+      || navigation.name.split('#')[0] !== window.location.href.split('#')[0]) {
+      forgetChallenge();
+      return;
+    }
+    const pending = readChallenge();
+    if (pending) { setSent(pending); setStep('code'); }
+  }, [firstRun, google, error]);
+
+  useEffect(() => {
+    // A page restored from the back/forward cache retains its original React state.
+    const returning = (event: PageTransitionEvent) => {
+      if (event.persisted && sent && readChallenge()?.challengeId !== sent.challengeId) {
+        setSent(null); setContact(''); setErr(null); setStep('start');
+      }
+    };
+    window.addEventListener('pageshow', returning);
+    return () => window.removeEventListener('pageshow', returning);
+  }, [sent]);
+
+  function requestNewCode(message: string | null = null) {
+    forgetChallenge();
+    setSent(null); setStep('start'); setErr(message); setResendIn(0);
+  }
+
+  useEffect(() => {
+    if (!sent?.expiresAt) return;
+    const expires = Date.parse(sent.expiresAt);
+    if (!Number.isFinite(expires)) return;
+    const expire = () => {
+      if (Date.now() >= expires) requestNewCode('Ce code a expiré. Demandez-en un nouveau. / This code expired. Request a new one.');
+    };
+    const timer = setTimeout(expire, Math.max(0, expires - Date.now()));
+    window.addEventListener('focus', expire);
+    return () => { clearTimeout(timer); window.removeEventListener('focus', expire); };
+  }, [sent]);
+
   const start = useCallback(async (c = contact) => {
     setBusy(true); setErr(null);
     try {
       const r = await api<Sent>('/api/foodhub/auth/start', { method: 'POST', json: { contact: c, next, lang } });
-      setSent(r); setStep('code'); setResendIn(30);
+      rememberChallenge(r); setSent(r); setStep('code'); setResendIn(30);
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }, [contact, next, lang]);
 
@@ -38,16 +90,22 @@ export function LoginView({ next, error, firstRun, recovery, needsKey }: { next:
     setBusy(true); setErr(null);
     try {
       const r = await api<{ next: string }>('/api/foodhub/auth/verify', { method: 'POST', json: { challengeId: sent.challengeId, code } });
+      forgetChallenge();
       window.location.href = r.next || next;
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); setBusy(false); }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (e instanceof ApiError && (e.status === 410 || e.status === 429)) requestNewCode(message);
+      else setErr(message);
+      setBusy(false);
+    }
   }, [sent, next]);
 
   async function createOwner() {
     setBusy(true); setErr(null);
     const isEmail = setup.contact.includes('@');
     try {
-      const r = await api<Sent>('/api/foodhub/auth/setup', { method: 'POST', json: { name: setup.name, email: isEmail ? setup.contact : undefined, phone: isEmail ? undefined : setup.contact, setupKey: setup.setupKey, lang } });
-      setSent(r); setContact(setup.contact); setStep('code'); setResendIn(30);
+      const r = await api<Sent>('/api/foodhub/auth/setup', { method: 'POST', json: { name: setup.name, email: isEmail ? setup.contact : undefined, phone: isEmail ? undefined : setup.contact, setupKey: setup.setupKey, next, lang } });
+      rememberChallenge(r); setSent(r); setContact(setup.contact); setSetup({ name: '', contact: '', setupKey: '' }); setStep('code'); setResendIn(30);
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }
 
@@ -58,100 +116,171 @@ export function LoginView({ next, error, firstRun, recovery, needsKey }: { next:
   }
 
   const isPhone = /^[\d\s()+.-]{7,}$/.test(contact.trim());
+  const errorParts = err?.split(' / ') ?? [];
+  const errorText = errorParts.length === 2 ? t(errorParts[0], errorParts[1]) : err;
+  const googleHref = `/api/auth/google/start?next=${encodeURIComponent(next)}&lang=${lang}`;
+  const publicHome = lang === 'fr' ? HUB_HOME : `/en${HUB_HOME}`;
+  const back = (to: Step) => (
+    <button type="button" disabled={busy} onClick={() => { forgetChallenge(); setSent(null); setStep(to); setErr(null); }} className={styles.back}>
+      <ArrowLeft size={17} aria-hidden />{t('Retour', 'Back')}
+    </button>
+  );
 
   return (
-    <div className="grid grid-cols-1 min-h-dvh lg:grid-cols-[1.05fr_1fr]">
-      <aside className="relative hidden overflow-hidden bg-rail p-12 text-white lg:flex lg:flex-col">
-        <div className="flex items-center gap-2.5"><span className="flex size-10 items-center justify-center rounded-lg bg-brand text-lg font-black">T</span><span className="text-lg font-extrabold tracking-[0.16em]">TAKATAK</span></div>
-        <div className="mt-auto max-w-md">
-          <h1 className="text-[44px] leading-[1.05] font-extrabold tracking-tight">{t('Toutes vos plateformes.', 'Every platform.')}<br /><span className="text-brand">{t('Un seul écran.', 'One screen.')}</span></h1>
-          <p className="mt-4 text-white/60">{t('Uber Eats, DoorDash, SkipTheDishes, Too Good To Go et Clover — en direct, sans agrégateur.', 'Uber Eats, DoorDash, SkipTheDishes, Too Good To Go and Clover — live, no aggregator.')}</p>
-          <ul className="mt-8 space-y-3 text-sm text-white/80">
-            <li className="flex items-center gap-3"><ChefHat className="size-5 text-brand" />{t('Une commande sonne, un geste pour accepter.', 'An order rings, one tap to accept.')}</li>
-            <li className="flex items-center gap-3"><ShieldCheck className="size-5 text-brand" />{t('NIP gérant pour tout ce qui touche l’argent.', 'Manager PIN for anything that touches money.')}</li>
-            <li className="flex items-center gap-3"><BellRing className="size-5 text-brand" />{t('Une tablette s’éteint ? Vous êtes prévenu.', 'A tablet goes off? You get alerted.')}</li>
-          </ul>
-        </div>
-        <div className="pointer-events-none absolute -top-40 -right-40 size-[520px] rounded-full bg-brand/20 blur-3xl" />
-      </aside>
+    <div className={styles.shell}>
+      <header className={styles.header}>
+        <a href={publicHome} className={styles.brand}>
+          <TakatakMark size="sm" />
+          <span>{product.fullName}</span>
+        </a>
+        <button type="button" onClick={() => setLang(lang === 'fr' ? 'en' : 'fr')} className={styles.language} lang={lang === 'fr' ? 'en-CA' : 'fr-CA'}>
+          <Globe size={17} aria-hidden />{lang === 'fr' ? 'English' : 'Français'}
+        </button>
+      </header>
 
-      <main className="flex flex-col px-5 py-6 sm:px-10">
-        <div className="flex items-center justify-between">
-          <span className="flex items-center gap-2 lg:invisible"><span className="flex size-8 items-center justify-center rounded-md bg-brand text-sm font-black text-white">T</span><span className="font-extrabold tracking-[0.14em]">TAKATAK</span></span>
-          <button type="button" onClick={() => setLang(lang === 'fr' ? 'en' : 'fr')} className="flex h-9 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-bold text-ink-3 hover:bg-sunken"><Globe className="size-4" />{lang === 'fr' ? 'English' : 'Français'}</button>
-        </div>
+      <div className={styles.layout}>
+        <div className={styles.photo} aria-hidden />
+        <div className={styles.panel}>
+          <main className={styles.main}>
+            {step === 'start' && (
+              <div>
+                <h1 className={styles.title}>{t('Connexion', 'Sign in')}</h1>
+                <p className={styles.intro}>{t('Utilisez le courriel ou le cellulaire associé à votre compte pour accéder à la console de votre restaurant.', 'Use the email or cell number on your account to access your restaurant dashboard.')}</p>
 
-        <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-10">
-          {step === 'start' && (
-            <form onSubmit={(e) => { e.preventDefault(); start(); }} className="animate-rise">
-              <h2 className="text-3xl font-extrabold tracking-tight">{t('Connexion', 'Sign in')}</h2>
-              <p className="mt-2 text-ink-3">{t('Pas de mot de passe. On vous envoie un code.', 'No password. We send you a code.')}</p>
-              <Field label={t('Courriel ou cellulaire', 'Email or cell number')} className="mt-8">
-                <div className="relative">
-                  <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3">{isPhone ? <Smartphone className="size-5" /> : <Mail className="size-5" />}</span>
-                  <Input inputSize="lg" className="pl-11" autoFocus autoComplete="username" inputMode={isPhone ? 'tel' : 'email'} placeholder="vous@takatak.ca · 514 555-0123" value={contact} onChange={(e) => setContact(e.target.value)} required />
+                {google === 'not_on_team' && (
+                  <div className="mt-6 rounded-lg border border-line-2 bg-surface p-4" role="status">
+                    <div className="flex items-start gap-3">
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-brand-soft text-brand"><UserPlus className="size-5" /></span>
+                      <div>
+                        <div className="font-bold">{t('Ce compte Google n’est pas encore dans une équipe Food Hub.', 'This Google account is not on a Food Hub team yet.')}</div>
+                        <p className="mt-1 text-[13px] text-ink-3">{t('Demandez à votre gérant de vous inviter avec cette adresse (Réglages → Équipe), puis réessayez. Vous pouvez aussi entrer avec le courriel ou le cellulaire déjà inscrit.', 'Ask your manager to invite you with this address (Settings → Team), then try again. You can also sign in with the email or cell number already on file.')}</p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {google && google !== 'not_on_team' && !err && (
+                  <Banner tone={google === 'locked' ? 'stop' : 'info'} className="mt-6">
+                    {google === 'off' || google === 'disabled' ? t('La connexion Google n’est pas activée ici. Entrez avec votre courriel ou votre cellulaire.', 'Google sign-in is not enabled here. Sign in with your email or cell number.')
+                      : google === 'unverified' ? t('Ce compte Google n’a pas de courriel vérifié. Entrez avec votre courriel ou votre cellulaire.', 'This Google account has no verified email. Sign in with your email or cell number.')
+                      : google === 'locked' ? t('Trop d’essais. Attendez une minute, puis réessayez.', 'Too many tries. Wait a minute, then try again.')
+                      : t('La connexion Google n’a pas abouti. Réessayez ou entrez avec votre courriel.', 'The Google sign-in did not go through. Try again or sign in with your email.')}
+                  </Banner>
+                )}
+                {errorText && <Banner tone="stop" className="mt-6">{errorText}</Banner>}
+
+                {googleEnabled && (
+                  <>
+                    <a href={googleHref} className={buttonClass('outline', 'lg', styles.google)} data-testid="google-signin">
+                      <GoogleMark />{t('Continuer avec Google', 'Continue with Google')}
+                    </a>
+                    <div className="my-6 flex items-center gap-3 text-xs font-semibold tracking-wide text-ink-3 uppercase" aria-hidden><span className="h-px flex-1 bg-line" />{t('ou par code', 'or with a code')}<span className="h-px flex-1 bg-line" /></div>
+                  </>
+                )}
+
+                <form onSubmit={(e) => { e.preventDefault(); start(); }} className={googleEnabled ? '' : styles.form}>
+                  <Field label={t('Courriel ou cellulaire', 'Email or cell number')} hint={t('On vous envoie un code à 6 chiffres.', 'We send you a 6-digit code.')}>
+                    <div className="relative">
+                      <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" aria-hidden>{isPhone ? <Smartphone size={19} /> : <Mail size={19} />}</span>
+                      <Input inputSize="lg" className={cn(styles.input, 'pl-11')} autoFocus={!googleEnabled} autoComplete="username" inputMode={isPhone ? 'tel' : 'email'} value={contact} onChange={(e) => setContact(e.target.value)} required />
+                    </div>
+                  </Field>
+                  <Button type="submit" variant="brand" size="lg" className={styles.submit} loading={busy} disabled={contact.trim().length < 5}>{t('Recevoir mon code', 'Send me a code')}<ArrowRight size={17} aria-hidden /></Button>
+                </form>
+                {recovery && <button type="button" onClick={() => { setErr(null); setStep('recovery'); }} className={styles.recovery}><KeyRound size={16} aria-hidden />{t('Connexion de secours du propriétaire', 'Owner recovery sign-in')}</button>}
+                <div className={styles.enrol}>
+                  <a href={PUBLIC_MERCHANT_SIGNUP_PATHS[lang]}>{t('Inscrire un restaurant', 'Register a restaurant')}<ArrowRight size={17} aria-hidden /></a>
                 </div>
-              </Field>
-              {err && <Banner tone="stop" className="mt-3">{err}</Banner>}
-              <Button type="submit" variant="primary" size="lg" className="mt-4 w-full" loading={busy} disabled={contact.trim().length < 5}>{t('Recevoir mon code', 'Send me a code')}<ArrowRight className="size-4" /></Button>
-              {recovery && <button type="button" onClick={() => { setErr(null); setStep('recovery'); }} className="mt-6 flex w-full items-center justify-center gap-1.5 text-[13px] font-semibold text-ink-3 hover:text-ink"><KeyRound className="size-4" />{t('Connexion de secours du propriétaire', 'Owner recovery sign-in')}</button>}
-            </form>
-          )}
-
-          {step === 'code' && sent && (
-            <div className="animate-rise">
-              <button type="button" onClick={() => { setStep(firstRun ? 'setup' : 'start'); setErr(null); }} className="mb-6 flex items-center gap-1.5 text-[13px] font-semibold text-ink-3 hover:text-ink"><ArrowLeft className="size-4" />{t('Retour', 'Back')}</button>
-              <h2 className="text-3xl font-extrabold tracking-tight">{t('Entrez le code', 'Enter the code')}</h2>
-              <p className="mt-2 text-ink-3">{sent.channel === 'sms' ? t('Envoyé par texto à', 'Texted to') : t('Envoyé par courriel à', 'Emailed to')} <strong className="text-ink">{sent.sentTo}</strong>. {t('Vous pouvez aussi toucher le lien reçu.', 'You can also tap the link you got.')}</p>
-              <CodeInput onDone={verify} busy={busy} error={Boolean(err)} />
-              {err && <Banner tone="stop" className="mt-3">{err}</Banner>}
-              {sent.devCode && (
-                <Banner tone="info" className="mt-3" action={<Button size="xs" variant="outline" onClick={() => verify(sent.devCode!)}>{t('Utiliser', 'Use')}</Button>}>
-                  {t('Mode développement — courriel/texto non configuré. Code :', 'Development mode — email/SMS not set up. Code:')} <strong className="num">{sent.devCode}</strong>
-                </Banner>
-              )}
-              <div className="mt-6 flex items-center justify-between text-[13px]">
-                <button type="button" disabled={resendIn > 0 || busy} onClick={() => start(contact)} className="font-semibold text-ink disabled:text-ink-4">{resendIn > 0 ? t(`Renvoyer dans ${resendIn} s`, `Resend in ${resendIn}s`) : t('Renvoyer le code', 'Resend the code')}</button>
-                <span className="text-ink-3">{t('Expire dans 10 min', 'Expires in 10 min')}</span>
               </div>
-            </div>
-          )}
+            )}
 
-          {step === 'recovery' && (
-            <form onSubmit={(e) => { e.preventDefault(); recover(); }} className="animate-rise">
-              <button type="button" onClick={() => { setStep('start'); setErr(null); }} className="mb-6 flex items-center gap-1.5 text-[13px] font-semibold text-ink-3 hover:text-ink"><ArrowLeft className="size-4" />{t('Retour', 'Back')}</button>
-              <h2 className="text-3xl font-extrabold tracking-tight">{t('Connexion de secours', 'Recovery sign-in')}</h2>
-              <p className="mt-2 text-ink-3">{t('Mot de passe du propriétaire (DASHBOARD_PASSWORD). À utiliser seulement si le courriel ou le texto ne fonctionne pas.', 'Owner password (DASHBOARD_PASSWORD). Only if email or SMS does not work.')}</p>
-              <Field label={t('Mot de passe', 'Password')} className="mt-8"><Input inputSize="lg" type="password" autoFocus autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
-              {err && <Banner tone="stop" className="mt-3">{err}</Banner>}
-              <Button type="submit" size="lg" className="mt-4 w-full" loading={busy} disabled={!password}>{t('Entrer', 'Sign in')}</Button>
-            </form>
-          )}
-
-          {step === 'setup' && (
-            <form onSubmit={(e) => { e.preventDefault(); createOwner(); }} className="animate-rise">
-              <div className="mb-2 text-xs font-bold tracking-[0.12em] text-brand uppercase">{t('Première ouverture', 'First run')}</div>
-              <h2 className="text-3xl font-extrabold tracking-tight">{t('Créer le compte propriétaire', 'Create the owner account')}</h2>
-              <p className="mt-2 text-ink-3">{t('Ensuite, vous ajouterez vos gérants et employés en 10 secondes chacun.', 'Then you add managers and staff in 10 seconds each.')}</p>
-              <div className="mt-8 space-y-4">
-                <Field label={t('Votre nom', 'Your name')}><Input inputSize="lg" autoFocus autoComplete="name" value={setup.name} onChange={(e) => setSetup({ ...setup, name: e.target.value })} /></Field>
-                <Field label={t('Courriel ou cellulaire', 'Email or cell number')} hint={t('Pour recevoir vos codes de connexion et les alertes.', 'For your sign-in codes and alerts.')}><Input inputSize="lg" autoComplete="email" value={setup.contact} onChange={(e) => setSetup({ ...setup, contact: e.target.value })} /></Field>
-                {needsKey && <Field label={t('Clé de configuration', 'Setup key')} hint={t('La valeur de DASHBOARD_PASSWORD dans Vercel.', 'The DASHBOARD_PASSWORD value in Vercel.')}><Input inputSize="lg" type="password" value={setup.setupKey} onChange={(e) => setSetup({ ...setup, setupKey: e.target.value })} /></Field>}
+            {step === 'code' && sent && (
+              <div>
+                {back('start')}
+                <h1 className={styles.title}>{t('Entrez le code', 'Enter the code')}</h1>
+                <p className={styles.intro} id="login-code-instructions">
+                  {sent.sentTo ? <>{sent.channel === 'sms' ? t('Envoyé par texto à', 'Texted to') : t('Envoyé par courriel à', 'Emailed to')}{' '}<strong>{sent.sentTo}</strong>.</>
+                    : sent.channel === 'sms' ? t('Entrez les six chiffres reçus par texto.', 'Enter the six digits from your text message.')
+                      : t('Entrez les six chiffres reçus par courriel.', 'Enter the six digits from your email.')} {t('Vous pouvez aussi utiliser le lien reçu.', 'You can also use the link in the message.')}
+                </p>
+                <CodeInput onDone={verify} busy={busy} error={Boolean(err)} />
+                {errorText && <Banner tone="stop" className="mt-3">{errorText}</Banner>}
+                {sent.devCode && (
+                  <Banner tone="info" className="mt-3" action={<Button size="xs" variant="outline" onClick={() => verify(sent.devCode!)}>{t('Utiliser', 'Use')}</Button>}>
+                    {t('Mode développement — courriel/texto non configuré. Code :', 'Development mode — email/SMS not set up. Code:')} <strong className="num">{sent.devCode}</strong>
+                  </Banner>
+                )}
+                <div className={styles.codeActions}>
+                  {contact
+                    ? <button type="button" disabled={resendIn > 0 || busy} onClick={() => start(contact)}>{resendIn > 0 ? t(`Renvoyer dans ${resendIn} s`, `Resend in ${resendIn}s`) : t('Renvoyer le code', 'Resend the code')}</button>
+                    : <button type="button" disabled={busy} onClick={() => requestNewCode()}>{t('Demander un nouveau code', 'Request a new code')}</button>}
+                  {sent.expiresAt && <span>{t('Valide jusqu’à', 'Valid until')} {new Date(sent.expiresAt).toLocaleTimeString(lang === 'fr' ? 'fr-CA' : 'en-CA', { hour: '2-digit', minute: '2-digit' })}</span>}
+                </div>
               </div>
-              {err && <Banner tone="stop" className="mt-3">{err}</Banner>}
-              <Button type="submit" size="lg" className="mt-5 w-full" loading={busy} disabled={!setup.name.trim() || setup.contact.trim().length < 5}>{t('Créer et recevoir mon code', 'Create and send my code')}<ArrowRight className="size-4" /></Button>
-              {recovery && <button type="button" onClick={() => setStep('recovery')} className="mt-6 flex w-full items-center justify-center gap-1.5 text-[13px] font-semibold text-ink-3 hover:text-ink"><KeyRound className="size-4" />{t('Connexion de secours du propriétaire', 'Owner recovery sign-in')}</button>}
-            </form>
-          )}
+            )}
+
+            {step === 'recovery' && (
+              <form onSubmit={(e) => { e.preventDefault(); recover(); }}>
+                {back('start')}
+                <h1 className={styles.title}>{t('Connexion de secours', 'Recovery sign-in')}</h1>
+                <p className={styles.intro}>{t('Utilisez le mot de passe du propriétaire si le code de connexion ou Google ne fonctionne pas.', 'Use the owner password if the sign-in code or Google isn’t working.')}</p>
+                <Field label={t('Mot de passe', 'Password')} className={styles.form}><Input inputSize="lg" className={styles.input} type="password" autoFocus autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+                {errorText && <Banner tone="stop" className="mt-3">{errorText}</Banner>}
+                <Button type="submit" variant="brand" size="lg" className={styles.submit} loading={busy} disabled={!password}>{t('Entrer', 'Sign in')}</Button>
+              </form>
+            )}
+
+            {step === 'setup' && (
+              <form onSubmit={(e) => { e.preventDefault(); createOwner(); }}>
+                <h1 className={styles.title}>{t('Créer le compte propriétaire', 'Create the owner account')}</h1>
+                <p className={styles.intro}>{t('Vous pourrez inviter vos gérants et employés depuis les réglages de l’équipe.', 'You can invite managers and staff from your team settings.')}</p>
+                <div className={cn(styles.form, 'space-y-4')}>
+                  <Field label={t('Votre nom', 'Your name')}><Input inputSize="lg" className={styles.input} autoFocus autoComplete="name" value={setup.name} onChange={(e) => setSetup({ ...setup, name: e.target.value })} /></Field>
+                  <Field label={t('Courriel ou cellulaire', 'Email or cell number')} hint={t('Pour recevoir vos codes de connexion et les alertes.', 'For your sign-in codes and alerts.')}><Input inputSize="lg" className={styles.input} autoComplete="email" value={setup.contact} onChange={(e) => setSetup({ ...setup, contact: e.target.value })} /></Field>
+                  {needsKey && <Field label={t('Clé de configuration', 'Setup key')} hint={t('La valeur de DASHBOARD_PASSWORD sur le serveur.', 'The DASHBOARD_PASSWORD value on the server.')}><Input inputSize="lg" className={styles.input} type="password" value={setup.setupKey} onChange={(e) => setSetup({ ...setup, setupKey: e.target.value })} /></Field>}
+                </div>
+                {errorText && <Banner tone="stop" className="mt-3">{errorText}</Banner>}
+                <Button type="submit" variant="brand" size="lg" className={styles.submit} loading={busy} disabled={!setup.name.trim() || setup.contact.trim().length < 5}>{t('Créer et recevoir mon code', 'Create and send my code')}<ArrowRight size={17} aria-hidden /></Button>
+                {recovery && <button type="button" onClick={() => setStep('recovery')} className={styles.recovery}><KeyRound size={16} aria-hidden />{t('Connexion de secours du propriétaire', 'Owner recovery sign-in')}</button>}
+              </form>
+            )}
+          </main>
+
+          <footer className={styles.footer}>
+            <p className={styles.tablet}>
+              <Tablet size={20} aria-hidden />
+              <span>{t('Tablette de cuisine ? Un gérant l’enregistre dans Réglages → Tablettes, puis l’équipe y accède avec son NIP.', 'Kitchen tablet? A manager enrols it in Settings → Tablets, then staff use their PIN.')}</span>
+            </p>
+            {legalLinks && (
+              <div className={styles.footerLinks}>
+                <a href={legalLinks.support}>{t('Assistance', 'Support')}</a>
+                <a href={legalLinks.privacy}>{t('Confidentialité', 'Privacy')}</a>
+              </div>
+            )}
+            <CloverAppBadges apps={cloverApps} lang={lang} variant="compact" />
+          </footer>
         </div>
-        <p className="text-center text-xs text-ink-4">{t('Tablette de cuisine ? Un gérant l’enregistre une fois dans Réglages → Tablettes, puis l’équipe entre avec son NIP.', 'Kitchen tablet? A manager enrols it once in Settings → Tablets, then the team unlocks it with their PIN.')}</p>
-      </main>
+      </div>
     </div>
+  );
+}
+
+/** Google's "G", as the sign-in branding guidelines draw it. */
+function GoogleMark() {
+  return (
+    <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white" aria-hidden>
+      <svg viewBox="0 0 18 18" className="size-[18px]">
+        <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z" />
+        <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.7H.96v2.33A9 9 0 0 0 9 18z" />
+        <path fill="#FBBC05" d="M3.97 10.72A5.41 5.41 0 0 1 3.68 9c0-.6.1-1.18.29-1.72V4.95H.96A9 9 0 0 0 0 9c0 1.45.35 2.83.96 4.05l3.01-2.33z" />
+        <path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.58C13.46.9 11.43 0 9 0A9 9 0 0 0 .96 4.95l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z" />
+      </svg>
+    </span>
   );
 }
 
 /** Six boxes; paste / SMS autofill friendly; submits by itself on the 6th digit. */
 function CodeInput({ onDone, busy, error }: { onDone: (code: string) => void; busy: boolean; error: boolean }) {
+  const { t } = useI18n();
   const [digits, setDigits] = useState<string[]>(Array(6).fill(''));
   const refs = useRef<Array<HTMLInputElement | null>>([]);
   useEffect(() => { refs.current[0]?.focus(); }, []);
@@ -180,11 +309,12 @@ function CodeInput({ onDone, busy, error }: { onDone: (code: string) => void; bu
     if (next.join('').length === 6) onDone(next.join(''));
   };
   return (
-    <div className="mt-8 flex justify-between gap-2" onPaste={(e) => { const s = e.clipboardData.getData('text').replace(/\D/g, ''); if (s.length >= 6) { e.preventDefault(); set(0, s.slice(0, 6)); } }}>
+    <div role="group" aria-label={t('Code de vérification', 'Verification code')} aria-describedby="login-code-instructions" aria-busy={busy || undefined} className={styles.code}
+      onPaste={(e) => { const s = e.clipboardData.getData('text').replace(/\D/g, ''); if (s.length >= 6) { e.preventDefault(); set(0, s.slice(0, 6)); } }}>
       {digits.map((d, i) => (
-        <input key={i} ref={(el) => { refs.current[i] = el; }} value={d} disabled={busy} inputMode="numeric" autoComplete={i === 0 ? 'one-time-code' : 'off'} maxLength={i === 0 ? 6 : 1} aria-label={`Chiffre ${i + 1}`}
+        <input key={i} ref={(el) => { refs.current[i] = el; }} value={d} disabled={busy} inputMode="numeric" autoComplete={i === 0 ? 'one-time-code' : 'off'} maxLength={i === 0 ? 6 : 1} aria-label={t(`Chiffre ${i + 1}`, `Digit ${i + 1}`)} aria-invalid={error || undefined}
           onChange={(e) => set(i, e.target.value)} onKeyDown={(e) => { if (e.key === 'Backspace' && !digits[i] && i > 0) refs.current[i - 1]?.focus(); }}
-          className={cn('num h-16 w-full min-w-0 rounded-lg border-2 bg-surface text-center text-3xl font-extrabold outline-none transition-colors focus:border-ink', error ? 'border-stop' : d ? 'border-ink' : 'border-line-2')} />
+          className={cn('num', styles.digit)} data-filled={Boolean(d) || undefined} />
       ))}
     </div>
   );

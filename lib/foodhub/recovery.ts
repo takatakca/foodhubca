@@ -14,7 +14,7 @@ import { deadlineFor } from './deadline';
 import { armRetryTimer, CLOVER_RETRY_WINDOW_MS, cloverRetryDelaysS, cloverRetryOpen } from './order-retry';
 import { autoAcceptAfterClover, isSendingToClover, resendToClover } from './pipeline';
 import type { StoredOrder } from './types';
-import { getRepo } from './repo';
+import { cloverRetryDate, getRepo } from './repo';
 
 const CLAIM_TTL_MS = 90_000;
 
@@ -33,13 +33,14 @@ export async function runCloverRetries(opts: { now?: number; trigger?: string } 
   const repo = getRepo();
   const out: CloverRetryReport = { due: 0, recovered: 0, failed: 0, gaveUp: 0 };
   const delays = cloverRetryDelaysS();
-  // Waiting, or accepted on the platform's side (the kitchen still needs it) — never one a person accepted here.
-  const waiting = (await repo.listOrders({ statuses: ['new', 'accepted'], limit: 500 })).filter((o) => !o.posOrderId && o.timeline?.posRetry?.nextAt && Date.parse(o.timeline.posRetry.nextAt) <= now);
+  // Select due rows before limiting the batch. The fresh checks below still own send eligibility.
+  const waiting = await repo.listDueCloverRetries(now, 500);
   for (const o of waiting) {
-    if (isSendingToClover(o.id)) continue; // a person's "Send to Clover" (or another run) is on it right now
+    if (await isSendingToClover(o.id)) continue; // a person's "Send to Clover" (or another run, on any server) is on it right now
     const fresh = await repo.getOrder(o.id);
     const pr = fresh?.timeline?.posRetry;
-    if (!fresh || !pr?.nextAt || Date.parse(pr.nextAt) > now) continue;
+    const retryAt = cloverRetryDate(pr?.nextAt);
+    if (!fresh || !pr || !retryAt || Date.parse(retryAt) > now) continue;
     if (!cloverRetryOpen(fresh)) { await repo.patchOrder(fresh.id, { posRetry: { ...pr, nextAt: null } }); continue; }
     if (pr.claimedAt && now - Date.parse(pr.claimedAt) < CLAIM_TTL_MS) continue;
     const late = cloverRetryTooLate(fresh, now);
@@ -71,6 +72,10 @@ export async function runCloverRetries(opts: { now?: number; trigger?: string } 
       continue;
     }
     out.failed++;
+    if (sent.mappingChanged) {
+      out.gaveUp++;
+      continue;
+    }
     const nextS = delays[attempt];
     const gaveUp = nextS === undefined;
     const state = { attempts: attempt, nextAt: gaveUp ? null : new Date(now + nextS * 1000).toISOString(), lastError: sent.pos.error, uncertain: Boolean(sent.pos.uncertain || pr.uncertain), ...(gaveUp ? { gaveUpAt: new Date(now).toISOString() } : {}) };
@@ -87,7 +92,7 @@ export async function runCloverRetries(opts: { now?: number; trigger?: string } 
   return out;
 }
 
-export interface RecoveryReport { at: string; trigger: string; ran: boolean; clover: CloverRetryReport; inbox: { processed: number; failed: number } }
+export interface RecoveryReport { at: string; trigger: string; ran: boolean; clover: CloverRetryReport; inbox: { processed: number; failed: number }; mev?: { due: number; done: number; waiting: number; needsHuman: number } }
 
 const LAST_KEY = 'recovery:last';
 
@@ -108,7 +113,10 @@ export async function runOrderRecovery(opts: { now?: number; trigger?: string; f
     const clover = await runCloverRetries({ now, trigger: opts.trigger }).catch((e) => { console.error('[foodhub] Clover retries failed', e); return empty.clover; });
     const { sweepInbox } = await import('./inbox');
     const inbox = await sweepInbox({ now }).catch((e) => { console.error('[foodhub] inbox sweep failed', e); return empty.inbox; });
-    return { ...empty, ran: true, clover, inbox };
+    // Revenu Québec invoices waiting in the Takatak MEV outbox (nothing at all when FOODHUB_MEV=off).
+    const { runMevOutbox } = await import('./mev/outbox');
+    const m = await runMevOutbox({ now, trigger: opts.trigger }).catch((e) => { console.error('[foodhub] MEV outbox failed', e instanceof Error ? e.message : e); return null; });
+    return { ...empty, ran: true, clover, inbox, ...(m?.ran ? { mev: { due: m.due, done: m.done, waiting: m.waiting, needsHuman: m.needsHuman } } : {}) };
   } finally {
     g.__takatakRecoveryRunning = 0;
   }

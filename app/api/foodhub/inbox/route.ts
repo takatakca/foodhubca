@@ -5,7 +5,7 @@ import { parseSkipOrder } from '@/lib/foodhub/adapters/skip';
 import { logActivity } from '@/lib/foodhub/activity';
 import { withPerm } from '@/lib/foodhub/auth';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
-import { inboxSummary, inboxVisibleTo, receiveWebhook, replayInboxEntry, runInboxEntry, type InboxKind } from '@/lib/foodhub/inbox';
+import { doorDashReceiptProposal, inboxSummary, inboxView, inboxVisibleTo, receiveWebhook, replayInboxEntry, runInboxEntry, type InboxKind } from '@/lib/foodhub/inbox';
 import { getRepo } from '@/lib/foodhub/repo';
 import { can } from '@/lib/foodhub/session';
 import type { ChannelKey } from '@/lib/foodhub/types';
@@ -17,8 +17,14 @@ export const maxDuration = 60;
 // GET → counts + open entries (payloads only for the owner, with ?bodies=1: they hold customer names and phones).
 // A manager limited to some locations sees and replays only their locations' entries (same rule as the orders list).
 export const GET = withPerm('stores:map', async (req, _ctx, actor) => {
-  const bodies = new URL(req.url).searchParams.get('bodies') === '1' && can(actor.role, 'admin');
-  return ok({ inbox: await inboxSummary({ withBodies: bodies, locations: actor.locations }) });
+  const params = new URL(req.url).searchParams;
+  if (params.has('doorDashReceiptProposal')) {
+    if (actor.role !== 'owner' || actor.locations?.length || actor.deviceId) return fail('Only the unrestricted owner can verify this DoorDash destination.', 403);
+    const proposal = await doorDashReceiptProposal(params.get('doorDashReceiptProposal') ?? '');
+    return proposal ? ok({ proposal }) : fail('A unique DoorDash destination could not be proposed for this receipt.', 409);
+  }
+  const bodies = params.get('bodies') === '1' && can(actor.role, 'admin');
+  return ok({ inbox: await inboxSummary({ withBodies: bodies, locations: actor.locations, hideLegacyReview: Boolean(actor.deviceId) }) });
 });
 
 /** A kept "unparsed" payload, read again with today's readers: which inbox handler takes it (null = still unreadable). */
@@ -41,10 +47,19 @@ function asInbox(channel: ChannelKey, body: any): { kind: InboxKind; body: unkno
 // (after a reader was fixed, a store was mapped…). Orders are never duplicated: same platform + order id = same order.
 export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
   const b = await readJson(req);
+  if ('confirmDoorDashReceiptId' in b || 'confirmedDoorDashRoute' in b) {
+    if (actor.role !== 'owner' || actor.locations?.length || actor.deviceId) return fail('Only the unrestricted owner can confirm a DoorDash destination.', 403);
+    const { confirmDoorDashReceiptId: id, confirmedDoorDashRoute: confirmed } = b;
+    if (b.id || b.jobId || typeof id !== 'string' || !confirmed || typeof confirmed.locationCode !== 'string'
+      || (confirmed.merchantId !== null && typeof confirmed.merchantId !== 'string') || typeof confirmed.revision !== 'string') return fail('A verified DoorDash destination and receipt are required.', 400);
+    const done = await replayInboxEntry(id, actor, confirmed);
+    if (!done) return fail('No inbox entry with that id.', 404);
+    return done.status === 'done' ? ok({ entry: inboxView(done) }) : fail('Destination changed or the order could not be released. Review the DoorDash receipt again.', 409);
+  }
   if (b.id) {
     const e = await replayInboxEntry(String(b.id), actor);
     if (!e) return fail('No inbox entry with that id.', 404);
-    return ok({ entry: { ...e, body: undefined } });
+    return ok({ entry: inboxView(e) });
   }
   if (b.jobId) {
     const repo = getRepo();
@@ -58,7 +73,7 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
     if (done?.status === 'done') await repo.updateJob(job.id, { status: 'done', result: { ...(job.result ?? {}), replayedAt: new Date().toISOString(), replayedBy: actor.name, outcome: done.result } });
     await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: 'unparsed_replayed', status: done?.status === 'done' ? 'success' : 'failed', channel: job.channel,
       summary: `Kept ${job.channel} payload replayed: ${done?.status === 'done' ? done.result : done?.lastError ?? 'failed'}` });
-    return ok({ entry: done ? { ...done, body: undefined } : null });
+    return ok({ entry: done ? inboxView(done) : null });
   }
   return fail('id or jobId is required');
 });

@@ -1,5 +1,9 @@
 # Visibility work queue (one agent at a time, nonstop loop)
 
+> **Closed out 2026-12-05.** This loop stopped on 2026-10-10. Every item below is done except G1 (live Google Maps
+> checks, blocked by network) and R1 (hourly DoorDash inbox check, now handled by later sessions: see the agent board).
+> The docs stay as the Google visibility kit; check `docs/REGISTRE_TAKATAK.md` and the board before resuming any item.
+
 Owner's goal (2026-10-09): maximum search visibility for every Quadro Holding restaurant brand. Google first, then every
 food-ordering platform / aggregator and every directory (411, Yelp, TripAdvisor, Pages Jaunes...), all linked together,
 written up as the group's restaurant marketing plan for the TAKATAK V1 back end.

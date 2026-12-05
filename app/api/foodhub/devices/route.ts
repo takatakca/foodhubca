@@ -2,15 +2,16 @@ import { NextResponse } from 'next/server';
 import { approvalGate, inScope, withPerm } from '@/lib/foodhub/auth';
 import { getCatalog } from '@/lib/foodhub/catalog';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
-import { deviceFromRequest, deviceStatus, enrollDevice, listDevices } from '@/lib/foodhub/identity/devices';
+import { deviceForView, deviceFromRequest, enrollDevice, listDevices } from '@/lib/foodhub/identity/devices';
 
 export const dynamic = 'force-dynamic';
 
 // Kitchen tablets: list (with live status) and "make this screen a kitchen tablet".
 export const GET = withPerm('view', async (req, _ctx, actor) => {
-  const now = Date.now();
   const here = await deviceFromRequest(req);
-  const devices = (await listDevices()).filter((d) => !d.revoked && inScope(actor, d.locationCode)).map((d) => ({ ...d, status: deviceStatus(d, now), userAgent: undefined }));
+  const rows = await listDevices({ all: true });
+  const now = Date.now();
+  const devices = rows.filter((d) => !d.revoked && inScope(actor, d.locationCode)).map((d) => deviceForView(d, now));
   return ok({ devices, thisDevice: here ? here.id : null });
 });
 

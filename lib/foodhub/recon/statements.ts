@@ -10,9 +10,19 @@
 // the owner picks once per file shape — Food Hub remembers it.
 import crypto from 'node:crypto';
 import { strFromU8, unzipSync } from 'fflate';
+import { CHANNEL_LABELS } from '../config';
 import type { ChannelKey } from '../types';
 
 export type LineKind = 'order' | 'refund' | 'adjustment' | 'error_charge' | 'promotion' | 'ads' | 'fee' | 'other';
+
+export interface UberReportValues {
+  orderStatus: string | null;
+  orderAcceptTime: string | null;
+  paymentDescription: string | null;
+  sourceStoreRef: string | null;
+  sourceStoreUuid: string | null;
+}
+export interface UberReportObservation extends UberReportValues { importId: string; row: number }
 
 export interface PayoutLine {
   id: string;
@@ -25,6 +35,12 @@ export interface PayoutLine {
   /** Second reference when the statement has two (Uber: Order ID + Workflow ID). */
   orderRef2: string | null;
   storeRef: string | null;
+  /** Provider storefront UUID, distinct from the merchant-entered Store ID and display name. */
+  uberStoreUuid?: string;
+  uberExternalStoreId?: string;
+  uberReportObservations?: UberReportObservation[];
+  /** Import that supplied the historical combined description, independently of later memberships. */
+  uberDescriptionImportId?: string;
   orderDate: string | null;
   payoutDate: string | null;
   payoutRef: string | null;
@@ -128,6 +144,16 @@ export function readTable(fileName: string, bytes: Uint8Array): string[][] {
   return parseCsv(decodeText(bytes));
 }
 
+/**
+ * Uber Eats Manager downloads print two header rows: a row of long descriptions ("Store name as per Uber Eats manager",
+ * "Unique ID to identify the order"…), then the column names (Store Name, Workflow ID, Total payout…). The table is
+ * returned from the row of names, so the description row is never read as the header (nor as a data row).
+ */
+export function withoutDescriptionRow(table: string[][]): string[][] {
+  const named = table.findIndex((r, i) => i < 3 && r.some((c) => /^workflow id$/i.test(c.trim())) && r.some((c) => /^(total payout|order id)$/i.test(c.trim())));
+  return named > 0 ? table.slice(named) : table;
+}
+
 /** Finds the header row: the first row with several non-numeric labels (portals sometimes add title lines). */
 export function splitHeader(table: string[][]): { headers: string[]; rows: string[][]; headerRow: number } {
   const idx = table.findIndex((r) => r.filter((c) => c && !/^[-\d.,$()\s%]+$/.test(c)).length >= 3);
@@ -151,9 +177,14 @@ export function parseAmount(v: string | undefined | null): number {
   return Number.isFinite(n) ? Math.round((neg ? -n : n) * 100) / 100 : 0;
 }
 
+/** Uber exports use a year-zero date for a payment movement with no order date. */
+export function withoutYearZero(date: string | null | undefined): string | null {
+  return date && !/^(?:0000[-/.]|\d{1,2}[-/.]\d{1,2}[-/.]0000(?:$|[ T]))/.test(date.trim()) ? date : null;
+}
+
 /** Dates as ISO (YYYY-MM-DD or full timestamp). Accepts ISO, M/D/YYYY, D/M/YYYY (when day > 12), Excel serials. */
 export function parseDate(v: string | undefined | null): string | null {
-  const s = String(v ?? '').trim();
+  const s = String(withoutYearZero(v) ?? '').trim();
   if (!s) return null;
   if (/^\d{5}(\.\d+)?$/.test(s)) { // Excel serial day number
     const ms = Math.round((Number(s) - 25569) * 86400_000);
@@ -199,15 +230,16 @@ export function detectFormat(headers: string[]): { format: FormatKey; channel: C
 export function knownMapping(format: FormatKey, headers: string[]): ColumnMapping {
   if (format === 'uber_payment_details') {
     return {
-      orderRef: find(headers, ['Workflow ID']), orderRef2: find(headers, ['Order ID']), storeRef: find(headers, ['Store ID', 'Store Name']),
+      orderRef: find(headers, ['Workflow ID']), orderRef2: find(headers, ['Order ID']), storeRef: find(headers, ['Store ID', 'External Store ID', 'Store Name']),
       orderDate: find(headers, ['Order Date']), payoutDate: find(headers, ['Payout Date']), payoutRef: find(headers, ['Payout reference ID']),
       kind: find(headers, ['Order Status']), description: find(headers, ['Other payments description']),
       sales: find(headers, ['Sales (excluding tax)', 'Sales (excl. tax)']),
       tax: find(headers, ['Tax on Sales']) ?? findAll(headers, ['GST/HST on Sales', 'QST on Sales', 'PST on Sales']),
       commission: findAll(headers, ['Marketplace fee', 'Delivery Network Fee', 'Order Processing Fee']),
       commissionTax: find(headers, ['Tax on Marketplace fee']) ?? findAll(headers, ['GST/HST on Marketplace fee', 'QST on Marketplace fee']),
-      promotions: findAll(headers, ['Promotions on items', 'Tax on Promotions on items', 'Promotions on delivery', 'Tax on Promotions on delivery']),
-      adjustments: findAll(headers, ['Price Adjustments (excluding tax)', 'Tax on Price Adjustments', 'Marketing adjustment']),
+      // Uber Eats Manager prints "Offers on items" / "Delivery Offer Redemptions (incl. tax)" (help.uber.com: "Promotions on …").
+      promotions: findAll(headers, ['Promotions on items', 'Tax on Promotions on items', 'Promotions on delivery', 'Tax on Promotions on delivery', 'Offers on items', 'Tax On Offers on items', 'Delivery Offer Redemptions (incl. tax)']),
+      adjustments: findAll(headers, ['Price Adjustments (excluding tax)', 'Price adjustments (excl. tax)', 'Tax on Price Adjustments', 'Marketing adjustment']),
       otherFees: findAll(headers, ['Other payments']),
       net: find(headers, ['Total payout']),
     };
@@ -247,9 +279,20 @@ export function guessMapping(headers: string[]): ColumnMapping {
   };
 }
 
+/**
+ * Exports print a placeholder where a cell is empty: DoorDash writes the literal text "NULL" in "DoorDash order ID" and
+ * "Merchant delivery ID" on tablet-fee and equipment-rebate rows. Such a cell is no order reference (a fee row must not
+ * become an order called "NULL") and no description.
+ */
+const PLACEHOLDER = /^(null|nil|none|undefined|nan|n\/?a|-+|—)$/i;
+export function isPlaceholder(v: string | null | undefined): boolean {
+  return PLACEHOLDER.test(String(v ?? '').trim());
+}
+
 function pick(row: string[], m: number | number[] | undefined): string {
   if (m === undefined) return '';
-  return Array.isArray(m) ? (m.length ? row[m[0]] ?? '' : '') : row[m] ?? '';
+  const v = Array.isArray(m) ? (m.length ? row[m[0]] ?? '' : '') : row[m] ?? '';
+  return isPlaceholder(v) ? '' : v;
 }
 function sum(row: string[], m: number | number[] | undefined): number {
   if (m === undefined) return 0;
@@ -276,15 +319,27 @@ export interface ParsedStatement {
   channel: ChannelKey | null;
   headers: string[];
   mapping: ColumnMapping;
-  lines: Omit<PayoutLine, 'id' | 'importId' | 'channel'>[];
+  lines: (Omit<PayoutLine, 'id' | 'importId' | 'channel' | 'uberReportObservations'> & { uberReportValues?: UberReportValues })[];
   skipped: number;
   /** First data rows, for the column-mapping screen. */
   sample: string[][];
 }
 
 /** Applies a mapping to every row. Rows without any amount are skipped (blank/summary lines). */
-export function toLines(headers: string[], rows: string[][], mapping: ColumnMapping, format: FormatKey): ParsedStatement['lines'] {
+export function toLines(headers: string[], rows: string[][], mapping: ColumnMapping, format: FormatKey, channel?: ChannelKey | null): ParsedStatement['lines'] {
   const out: ParsedStatement['lines'] = [];
+  const uber = format === 'uber_payment_details';
+  // Financial detection and the operator's selected amount columns stay independent of these report observations.
+  const mappedFrenchUber = format === 'generic' && channel === 'uber_eats' && find(headers, ['Identifiant du flux de travail']) !== undefined
+    && find(headers, ['Numéro de commande']) !== undefined;
+  const statusColumn = uber || mappedFrenchUber ? find(headers, ['Order Status', 'Statut de la commande']) : undefined;
+  const timeColumn = uber || mappedFrenchUber ? find(headers, ['Order Accept Time', 'Heure d’acceptation de la commande']) : undefined;
+  const frenchStoreColumn = mappedFrenchUber ? find(headers, ['Identifiant du commerce']) : undefined;
+  const frenchNoteColumn = mappedFrenchUber ? find(headers, ['Description des autres paiements']) : undefined;
+  const uuidColumn = uber ? find(headers, ['Store UUID']) : undefined;
+  const merchantColumn = uber ? find(headers, ['Store ID']) : undefined;
+  const externalColumn = uber ? find(headers, ['External Store ID']) : undefined;
+  const nameColumn = uber ? find(headers, ['Store Name']) : undefined;
   rows.forEach((row, i) => {
     const orderRef = pick(row, mapping.orderRef) || null;
     const orderRef2 = pick(row, mapping.orderRef2) || null;
@@ -302,9 +357,21 @@ export function toLines(headers: string[], rows: string[][], mapping: ColumnMapp
     const kindText = pick(row, mapping.kind);
     const description = pick(row, mapping.description);
     if (format === 'generic' && /^(total|totals|sum|subtotal)$/i.test(String(orderRef ?? kindText).trim())) return;
+    const orderStatus = pick(row, statusColumn) || null;
+    const orderAcceptTime = pick(row, timeColumn) || null;
+    const uberStoreUuid = pick(row, uuidColumn).toLowerCase();
+    const uberExternalStoreId = pick(row, merchantColumn) || pick(row, externalColumn);
+    const storeRef = pick(row, mapping.storeRef) || uberExternalStoreId || pick(row, nameColumn) || null;
+    const paymentDescription = mappedFrenchUber && frenchNoteColumn !== undefined ? pick(row, frenchNoteColumn)
+      : mapping.description === statusColumn || mapping.description === timeColumn ? '' : description;
     out.push({
-      orderRef, orderRef2,
-      storeRef: pick(row, mapping.storeRef) || null,
+      orderRef, orderRef2, storeRef,
+      ...((orderRef || orderRef2) && (uber || mappedFrenchUber) && { uberReportValues: {
+        orderStatus, orderAcceptTime, paymentDescription: paymentDescription || null,
+        sourceStoreRef: pick(row, frenchStoreColumn) || storeRef, sourceStoreUuid: uberStoreUuid || null,
+      } }),
+      ...(uberStoreUuid && { uberStoreUuid }),
+      ...(uberExternalStoreId && { uberExternalStoreId }),
       orderDate: parseDate(pick(row, mapping.orderDate)),
       payoutDate: parseDate(pick(row, mapping.payoutDate)),
       payoutRef: pick(row, mapping.payoutRef) || null,
@@ -317,18 +384,31 @@ export function toLines(headers: string[], rows: string[][], mapping: ColumnMapp
 }
 
 export function parseStatement(fileName: string, bytes: Uint8Array, opts: { mapping?: ColumnMapping; channel?: ChannelKey | null } = {}): ParsedStatement {
-  const table = readTable(fileName, bytes);
+  const table = withoutDescriptionRow(readTable(fileName, bytes));
   if (table.length < 2) throw new Error('The file has no data rows.');
   const { headers, rows } = splitHeader(table);
   const det = detectFormat(headers);
+  if (opts.channel && det.channel && opts.channel !== det.channel) {
+    throw new Error(`This statement is from ${CHANNEL_LABELS[det.channel]}, but ${CHANNEL_LABELS[opts.channel]} was selected. Select ${CHANNEL_LABELS[det.channel]} or upload a ${CHANNEL_LABELS[opts.channel]} statement.`);
+  }
   const mapping = opts.mapping && Object.keys(opts.mapping).length ? opts.mapping : det.format === 'generic' ? guessMapping(headers) : knownMapping(det.format, headers);
-  const lines = toLines(headers, rows, mapping, det.format);
+  const lines = toLines(headers, rows, mapping, det.format, opts.channel ?? det.channel);
   return { format: det.format, channel: opts.channel ?? det.channel, headers, mapping, lines, skipped: rows.length - lines.length, sample: rows.slice(0, 5) };
 }
 
-/** Stable id: the same statement row imported twice (or in two overlapping files) is stored once. */
-export function lineId(channel: ChannelKey, l: Pick<PayoutLine, 'orderRef' | 'orderRef2' | 'kind' | 'net' | 'orderDate' | 'payoutRef' | 'description'>, occurrence: number) {
-  const key = [channel, l.orderRef ?? '', l.orderRef2 ?? '', l.kind, l.net.toFixed(2), l.orderDate ?? '', l.payoutRef ?? '', l.orderRef || l.orderRef2 ? '' : l.description, occurrence].join('|');
+export function statementStoreRef(value: string | null | undefined): string {
+  return isPlaceholder(value) ? '' : (value ?? '').trim();
+}
+
+/** Stable id: repeated files share the same row, with each store's occurrences counted separately. */
+export function lineId(channel: ChannelKey, l: Pick<PayoutLine, 'orderRef' | 'orderRef2' | 'storeRef' | 'uberStoreUuid' | 'kind' | 'net' | 'orderDate' | 'payoutRef' | 'description'> & { payoutDate?: string | null }, occurrence: number) {
+  const fields = [channel, l.orderRef ?? '', l.orderRef2 ?? '', l.kind, l.net.toFixed(2), l.orderDate ?? '', l.payoutRef ?? '', l.orderRef || l.orderRef2 ? '' : l.description, occurrence];
+  // A fee without an order day can recur for the same amount on subsequent payouts.
+  if (channel === 'uber_eats' && !l.orderDate && !l.orderRef && !l.orderRef2 && l.payoutDate) fields.push('payout-date', l.payoutDate);
+  const store = statementStoreRef(l.storeRef);
+  // A merchant-entered reference and a provider UUID live in different namespaces.
+  const key = l.uberStoreUuid ? JSON.stringify([...fields, 'uber-store-uuid', l.uberStoreUuid.toLowerCase()])
+    : store ? JSON.stringify([...fields, store]) : fields.join('|');
   return crypto.createHash('sha1').update(key).digest('hex').slice(0, 24);
 }
 

@@ -88,6 +88,18 @@ export const PLAYBOOK: Record<IncidentKind, { fr: string; en: string; doFr: stri
     doFr: ['Toucher l’écran pour réactiver le son', 'Remettre TAKATAK au premier plan'],
     doEn: ['Tap the screen to turn sound on', 'Bring TAKATAK back to the front'],
   },
+  screen_down: {
+    fr: 'Un écran de plateforme (Uber Eats, DoorDash…) sur le serveur relais ne répond plus, ou la plateforme demande de se reconnecter. Les commandes de cette plateforme ne sonnent peut-être plus.',
+    en: 'A platform screen (Uber Eats, DoorDash…) on the relay host stopped answering, or the platform asks to sign in again. Orders from that platform may no longer ring.',
+    doFr: ['Ouvrir Magasins → Écrans des plateformes', 'Toucher « Recharger », ou se reconnecter dans l’écran (le propriétaire tape le mot de passe)', 'Si l’écran reste hors ligne : vérifier le serveur relais (internet, alimentation)'],
+    doEn: ['Open Stores → Platform screens', 'Tap “Reload”, or sign in again inside the screen (the owner types the password)', 'If it stays offline: check the relay host (internet, power)'],
+  },
+  screen_waiting: {
+    fr: 'La page de la plateforme affiche des commandes en attente ou son application Android signale des notifications persistantes. Vérifiez les commandes dans l’écran indiqué.',
+    en: 'The platform page shows waiting orders or its Android app has persistent notifications. Check the indicated screen for orders.',
+    doFr: ['Ouvrir Magasins → Écrans des plateformes (ou le mur des écrans)', 'Si une commande attend, l’accepter dans la plateforme', 'Si personne n’est en cuisine : mettre le magasin en pause sur la plateforme'],
+    doEn: ['Open Stores → Platform screens (or the screens wall)', 'If an order is waiting, accept it in the platform', 'If nobody is in the kitchen: pause the store on the platform'],
+  },
   cancel_spike: {
     fr: 'Plusieurs annulations dans la dernière heure. Les plateformes baissent le classement des magasins qui annulent souvent.',
     en: 'Several cancellations in the last hour. Platforms rank stores that cancel often lower.',
@@ -106,11 +118,17 @@ export const PLAYBOOK: Record<IncidentKind, { fr: string; en: string; doFr: stri
     doFr: ['Envoyer le message conservé à votre développeur (Réglages → Canaux)'],
     doEn: ['Send the kept message to your developer (Settings → Channels)'],
   },
+  mev_pending: {
+    fr: 'Takatak MEV n’a pas encore enregistré cette vente : aucune facture n’existe pour elle. La facture doit être remise au client tout de suite après le paiement. Le délai de 48 heures ne vaut que pour une vente déjà enregistrée par Takatak MEV pendant une panne d’Internet, pas pour celle-ci. Un sac parti sans sa facture ne la recevra plus.',
+    en: 'Takatak MEV has not recorded this sale yet: no invoice exists for it. The invoice must be handed to the customer right after payment. The 48-hour delay only applies to a sale Takatak MEV already recorded during an Internet outage, not to this one. A bag that left without its invoice will never get it.',
+    doFr: ['Ouvrir la commande : la raison est écrite sous « Facture (MEV) »', 'Si Takatak MEV est arrêté, le redémarrer tout de suite : la vente part toute seule', 'Garder le sac tant que la facture n’est pas sortie, puis « Imprimer la facture » et la mettre dans le sac', 'Si une personne doit trancher : corriger puis « Renvoyer »'],
+    doEn: ['Open the order: the reason is under “Invoice (MEV)”', 'If Takatak MEV is down, restart it now: the sale goes out by itself', 'Keep the bag until the invoice is out, then “Print the invoice” and put it in the bag', 'If a person must decide: fix it, then “Send again”'],
+  },
   platform_silent: {
-    fr: 'Aucune commande de cette plateforme depuis des heures alors que ses magasins sont ouverts : le branchement (webhook, clés, magasin désactivé) est peut-être cassé.',
-    en: 'No order from this platform for hours while its stores are open: the connection (webhook, keys, deactivated store) may be broken.',
-    doFr: ['Vérifier la tablette de la plateforme : des commandes y arrivent-elles ?', 'Voir Réglages → Plateformes et Clover → Boîte de réception des webhooks', 'Vérifier que les magasins sont actifs chez la plateforme'],
-    doEn: ['Check the platform tablet: are orders arriving there?', 'See Settings → Platforms & Clover → Webhook inbox', 'Check the stores are active on the platform'],
+    fr: 'Cette activité peut provenir d’une commande de plateforme, d’une saisie sur écran, d’un import Clover ou d’un essai. Pour confirmer les ventes et l’état des magasins, consultez le portail marchand.',
+    en: 'This activity can come from a platform order, a screen entry, a Clover import or a test. Check the merchant portal to confirm sales and store status.',
+    doFr: ['Comparer les commandes récentes du portail marchand avec celles de Food Hub', 'Si une commande manque, vérifier la réception dans Clover ou dans la boîte de réception des webhooks, puis sur la tablette de la cuisine concernée'],
+    doEn: ['Compare recent orders in the merchant portal with those in Food Hub', 'If an order is missing, check Clover or the webhook inbox, then the tablet in the intended kitchen'],
   },
   menu_failed: {
     fr: 'Une publication de menu, un 86 ou une pause n’a pas été acceptée par une plateforme.',

@@ -1,7 +1,5 @@
-// Kitchen printing check for Clover: an item prints in the kitchen only if it carries a LABEL that is linked to a
-// printer (Clover → Setup → Printers → Order receipts → labels). Items without such a label never print — that is
-// why DoorDash orders that reach Clover through Clover's own integration can arrive silently.
-// Food Hub lists those items and, when the owner clicks, adds the chosen kitchen label to them. Nothing is removed.
+// Clover kitchen printing configuration: check for labels that link items to printers in Clover → Setup → Printers.
+// The owner can request additional label links for uncovered items. Physical tickets require a separate check.
 // Clover endpoints (docs.clover.com):
 //   GET  /v3/merchants/{mId}/tags?expand=printers            labels and their printers
 //   GET  /v3/merchants/{mId}/items?expand=tags                items and their labels (paged)
@@ -19,7 +17,7 @@ export interface CloverLabelReport {
   /** Labels linked to at least one printer. */
   kitchenLabels: CloverLabel[];
   items: number;
-  /** Items (not hidden / not deleted) that no printer label covers: they never print in the kitchen. */
+  /** Visible, active items that have no label linked to a printer. */
   unprinted: Array<{ id: string; name: string }>;
 }
 
@@ -31,25 +29,52 @@ async function cloverGet(mid: string, token: string, path: string, qs: Record<st
   return res.json();
 }
 
+type InventoryRow = {
+  id: string; name?: string; hidden?: boolean; deleted?: boolean;
+  printers?: { elements?: Array<{ id: string }> }; tags?: { elements?: Array<{ id: string }> };
+};
+
+async function readPrintInventory(mid: string, token: string, path: 'tags' | 'items', printerLabel?: string): Promise<InventoryRow[]> {
+  const limit = 1000;
+  const rows = new Map<string, InventoryRow>();
+  const query: Record<string, string> = printerLabel ? { filter: `tags.id=${printerLabel}` } : { expand: path === 'tags' ? 'printers' : 'tags' };
+  for (let offset = 0; ; offset += limit) {
+    const page = await cloverGet(mid, token, path, { ...query, limit: String(limit), offset: String(offset) });
+    if (!Array.isArray(page?.elements)) throw new Error(`Clover returned an incomplete ${path} page. Retry the printing check.`);
+    for (const row of page.elements) {
+      if (!row?.id || rows.has(row.id)) throw new Error(`Clover returned a missing or repeated ${path} ID. Retry the printing check.`);
+      rows.set(row.id, row);
+    }
+    if (page.elements.length < limit) return [...rows.values()];
+  }
+}
+
 export async function cloverLabelReport(mid: string): Promise<CloverLabelReport> {
   const empty: CloverLabelReport = { merchantId: mid, ok: false, labels: [], kitchenLabels: [], items: 0, unprinted: [] };
   const token = await cloverToken(mid);
   if (!token) return { ...empty, error: `No Clover API token for merchant ${mid}` };
   try {
-    const tagsJson = await cloverGet(mid, token, 'tags', { expand: 'printers', limit: '500' });
-    const labels: CloverLabel[] = (tagsJson?.elements ?? []).map((t: any) => ({ id: String(t.id), name: String(t.name ?? ''), printers: (t.printers?.elements ?? []).length }));
-    const kitchen = new Set(labels.filter((l) => l.printers > 0).map((l) => l.id));
-    const items: any[] = [];
-    for (let page = 0; page < 20; page++) {
-      const json = await cloverGet(mid, token, 'items', { expand: 'tags', limit: '1000', offset: String(page * 1000) });
-      const rows: any[] = json?.elements ?? [];
-      items.push(...rows);
-      if (rows.length < 1000) break;
-    }
+    const tags = await readPrintInventory(mid, token, 'tags');
+    const labels = tags.map((tag) => ({ id: tag.id, name: tag.name ?? '', printers: tag.printers?.elements?.length ?? 0 }));
+    const kitchen = new Set(labels.filter((label) => label.printers > 0).map((label) => label.id));
+    const items = await readPrintInventory(mid, token, 'items');
     const live = items.filter((i) => !i.hidden && !i.deleted);
-    const unprinted = live
-      .filter((i) => !(i.tags?.elements ?? []).some((t: any) => kitchen.has(String(t.id))))
-      .map((i) => ({ id: String(i.id), name: String(i.name ?? '') }))
+    const uncovered = new Map<string, InventoryRow>();
+    const truncated = new Set<string>();
+    for (const item of live) {
+      const tags = item.tags?.elements ?? [];
+      if (tags.some((tag) => kitchen.has(tag.id))) continue;
+      uncovered.set(item.id, item);
+      // Clover's expanded fields stop at 100. The printer tag can be outside this item's embedded list.
+      if (tags.length >= 100) truncated.add(item.id);
+    }
+    for (const printerLabel of kitchen) {
+      if (!truncated.size) break;
+      for (const item of await readPrintInventory(mid, token, 'items', printerLabel)) {
+        if (truncated.delete(item.id)) uncovered.delete(item.id);
+      }
+    }
+    const unprinted = [...uncovered.values()].map((item) => ({ id: item.id, name: item.name ?? '' }))
       .sort((a, b) => a.name.localeCompare(b.name));
     return { merchantId: mid, ok: true, labels, kitchenLabels: labels.filter((l) => l.printers > 0), items: live.length, unprinted };
   } catch (error) {
@@ -57,7 +82,7 @@ export async function cloverLabelReport(mid: string): Promise<CloverLabelReport>
   }
 }
 
-/** Adds a printer label to items (links only — existing labels stay). Batches of 100. */
+/** Requests label links in batches of 100. `added` counts the items in Clover-acknowledged batches. */
 export async function assignCloverLabel(mid: string, tagId: string, itemIds: string[], actor: string): Promise<{ ok: boolean; added: number; error?: string }> {
   const token = await cloverToken(mid);
   if (!token) return { ok: false, added: 0, error: `No Clover API token for merchant ${mid}` };
@@ -72,13 +97,13 @@ export async function assignCloverLabel(mid: string, tagId: string, itemIds: str
       body: JSON.stringify({ elements: chunk.map((id) => ({ item: { id }, tag: { id: tagId } })) }),
     });
     if (!res.ok) {
-      const error = `Clover refused the labels (HTTP ${res.status}) after ${added} item(s).`;
-      await logActivity({ actor, source: 'dashboard', kind: 'settings', action: 'clover_labels', status: 'failed', summary: `Kitchen printer label not added in Clover (merchant ${mid}): ${error}` });
+      const error = `Clover refused a label batch (HTTP ${res.status}). Earlier requests were accepted for ${added} item(s).`;
+      await logActivity({ actor, source: 'dashboard', kind: 'settings', action: 'clover_labels', status: 'failed', summary: `Kitchen printer label request in Clover (merchant ${mid}): ${error}` });
       return { ok: false, added, error };
     }
     added += chunk.length;
   }
-  await logActivity({ actor, source: 'dashboard', kind: 'settings', action: 'clover_labels', status: 'success', summary: `Kitchen printer label added to ${added} Clover item(s) (merchant ${mid}) — they now print in the kitchen.` });
+  await logActivity({ actor, source: 'dashboard', kind: 'settings', action: 'clover_labels', status: 'success', summary: `Clover accepted the kitchen printer label request for ${added} item(s) (merchant ${mid}).` });
   return { ok: true, added };
 }
 

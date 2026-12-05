@@ -1,16 +1,16 @@
 'use client';
 
 // Payouts & deposits — each platform payout from its statement, next to what reached the bank.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { CheckCircle2, Download, XCircle } from 'lucide-react';
 import { PlatformTag } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Banner, Card } from '@/components/ui/card';
+import { Button, ButtonLink } from '@/components/ui/button';
+import { Banner, Card, EmptyState } from '@/components/ui/card';
 import { FilterBar } from '@/components/ui/filter-bar';
 import { Field, Input } from '@/components/ui/form';
 import { Modal } from '@/components/ui/overlay';
 import { FormDraftNote } from '@/components/ui/save-chip';
-import { Table, Td, Th, Tr } from '@/components/ui/table';
+import { Table, TableSkeleton, Td, Th, Tr } from '@/components/ui/table';
 import { useToast } from '@/components/ui/toast';
 import { StatTile, fmtInt } from '@/components/charts/charts';
 import { useViewer } from '@/components/shell/viewer';
@@ -18,6 +18,8 @@ import { Hint } from '@/components/help/hint';
 import { useOptionalHelp } from '@/components/help/help-provider';
 import { CH_NAME, MoneyHead, cad, signed } from '../money-ui';
 import { api, ApiError, dayOf, downloadCsv, ymd } from '@/lib/ui/api';
+import { useFinanceRead } from '@/lib/ui/use-finance-read';
+import { usePulse } from '@/components/live/pulse';
 import { useFilters } from '@/lib/ui/range';
 import { formDraftId, useFormDraft } from '@/lib/ui/use-form-draft';
 import { useI18n } from '@/lib/i18n/client';
@@ -31,14 +33,13 @@ export default function PayoutsPage() {
   const { t, loc } = useI18n();
   const { can, locations } = useViewer();
   const toast = useToast();
-  const { filters, set, query } = useFilters('last_month');
-  const [rows, setRows] = useState<Batch[]>([]);
-  const [err, setErr] = useState('');
+  const { channels, site } = usePulse();
+  const { filters, set, query } = useFilters('last_month', [], [], channels);
   const [dep, setDep] = useState<Batch | null>(null);
-  const [loaded, setLoaded] = useState(false);
 
-  const load = useCallback(() => api<{ payouts: Batch[] }>(`/api/foodhub/recon/payouts?${query}`).then((d) => { setRows(d.payouts); setErr(''); setLoaded(true); }).catch((e) => setErr(e instanceof Error ? e.message : String(e))), [query]);
-  useEffect(() => { load(); }, [load]);
+  const read = useCallback(() => api<{ payouts: Batch[] }>(`/api/foodhub/recon/payouts?${query}`), [query]);
+  const { data, err, loaded, load } = useFinanceRead(query, read);
+  const rows = useMemo(() => data?.payouts ?? [], [data]);
 
   const tot = useMemo(() => ({
     net: rows.reduce((s, b) => s + b.net, 0),
@@ -58,12 +59,13 @@ export default function PayoutsPage() {
   return (
     <div>
       <MoneyHead title={t('Paiements et dépôts', 'Payouts & deposits')} intro={t('Chaque paiement tel que le relevé de la plateforme le décrit — ventes, commission, taxes sur frais, promotions, remboursements — et le montant arrivé dans votre compte de banque. Entrez le dépôt de votre relevé bancaire pour boucler la boucle.', 'Each payout as the platform statement describes it — sales, commission, tax on fees, promotions, refunds — and the amount that actually reached your bank account. Enter the deposit from your bank statement to close the loop.')} />
+      {(site.brand || site.kitchen) && <Banner tone="info" className="mb-4">{t('Les paiements et écritures regroupent toutes les marques et succursales de la plateforme choisie. Ils ne sont pas divisés par restaurant.', 'Payouts and ledger entries include every brand and location for the selected platform. They are not split by restaurant.')}</Banner>}
       {err && <Banner tone="stop" className="mb-4">{err}</Banner>}
       <FilterBar filters={filters} set={set} locations={locations} showLocations={false} showBrands={false} presets={['7d', '30d', 'month', 'last_month', 'custom']} extra={<Hint id="payouts.csv"><Button size="sm" variant="outline" onClick={exportCsv} disabled={!rows.length} icon={<Download className="size-4" />}>CSV</Button></Hint>} />
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile hero label={t('Payé (relevés)', 'Paid out (statements)')} value={cad(tot.net, loc)} note={`${fmtInt(rows.length)} ${t('paiement(s)', 'payout(s)')}`} />
+        <StatTile hero label={t('Payé (relevés)', 'Paid out (statements)')} value={cad(tot.net, loc)} note={`${fmtInt(rows.length, loc)} ${t('paiement(s)', 'payout(s)')}`} />
         <StatTile label={t('Arrivé à la banque', 'Reached the bank')} value={cad(tot.deposited, loc)} note={`${tot.waiting} ${t('paiement(s) sans dépôt entré', 'payout(s) without a deposit entered')}`} />
-        <Hint id="payouts.gaps"><StatTile label={t('Dépôts différents', 'Deposits that differ')} value={fmtInt(tot.gaps.length)} note={tot.gaps.length ? signed(tot.gaps.reduce((s, b) => s + (b.gap ?? 0), 0), loc) : t('aucun', 'none')} /></Hint>
+        <Hint id="payouts.gaps"><StatTile label={t('Dépôts différents', 'Deposits that differ')} value={fmtInt(tot.gaps.length, loc)} note={tot.gaps.length ? signed(tot.gaps.reduce((s, b) => s + (b.gap ?? 0), 0), loc) : t('aucun', 'none')} /></Hint>
         <StatTile label={t('Commission + taxes sur frais', 'Commission + tax on fees')} value={cad(tot.fees, loc)} note={t('les taxes sur frais sont récupérables (CTI / RTI)', 'tax on fees is recoverable (ITC / ITR)')} />
       </div>
 
@@ -99,13 +101,15 @@ export default function PayoutsPage() {
                 </Tr>
               );
             })}
-            {rows.length === 0 && <tr><td colSpan={9} className="px-4 py-10 text-center text-sm text-ink-3">{loaded ? t('Aucun paiement dans cette période. Importez les relevés dans Relevés.', 'No payout in this period. Import the statements in Statements.') : t('Chargement…', 'Loading…')}</td></tr>}
+            {rows.length === 0 && (!loaded ? <TableSkeleton columns={9} label={t('Chargement…', 'Loading…')} /> : <tr><td colSpan={9}>
+              <EmptyState compact title={t('Aucun paiement dans cette période', 'No payout in this period')} body={t('Les paiements viennent des relevés des plateformes.', 'Payouts come from the platform statements.')} action={<ButtonLink href="/money/statements" variant="outline">{t('Importer un relevé', 'Import a statement')}</ButtonLink>} />
+            </td></tr>)}
           </tbody>
         </Table>
         <p className="border-t border-line px-4 py-3 text-xs leading-relaxed text-ink-3">{t('Ventes + taxes − commission et ses taxes + tout le reste = net payé. « Tout le reste » = promotions, ajustements, remboursements, frais d’erreur, pubs et autres frais (le CSV les détaille). « Net seulement » veut dire que le relevé n’avait pas de détail — importez le rapport détaillé pour le répartir.', 'Food sales + tax − commission and its tax + everything else = net paid. “Everything else” is promotions, adjustments, refunds, error charges, ads and other fees (the CSV has each one). “Net only” means the statement had no breakdown — import the detailed report to split it.')}</p>
       </Card>
 
-      {dep && <DepositDialog key={dep.key} b={dep} onClose={() => setDep(null)} onSaved={() => { toast.success(t('Dépôt enregistré', 'Deposit saved')); setDep(null); load(); }} />}
+      {dep && (!site.channel || dep.channel === site.channel) && <DepositDialog key={dep.key} b={dep} onClose={() => setDep(null)} onSaved={() => { toast.success(t('Dépôt enregistré', 'Deposit saved')); setDep(null); load(); }} />}
     </div>
   );
 }
@@ -128,8 +132,8 @@ function DepositDialog({ b, onClose, onSaved }: { b: Batch; onClose: () => void;
   const v: DepFields = { amount: f.value.amount ?? cur.amount, date: f.value.date ?? cur.date, note: f.value.note ?? cur.note };
   const dirty = DEP_KEYS.some((k) => v[k] !== cur[k]);
   const put = (k: keyof DepFields, x: string) => f.set((p) => ({ ...p, [k]: x === cur[k] ? null : x }));
-  const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
   const gap = Number(v.amount) - b.net;
   const ready = v.amount.trim() !== '' && Number.isFinite(Number(v.amount)) && /^\d{4}-\d{2}-\d{2}$/.test(v.date);
   /** X, backdrop, Esc or Cancel: nothing is sent; what was typed waits for the next opening. */

@@ -1,10 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { CalendarClock, Download, Eye, Mail, Trash2 } from 'lucide-react';
+import { CalendarClock, ChevronDown, Download, Eye, FileSpreadsheet, FileText, Mail, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonClass } from '@/components/ui/button';
-import { Banner, Card, CardHeader, PageHeader } from '@/components/ui/card';
+import { Banner, Card, CardHeader, EmptyState, PageHeader, SkeletonList } from '@/components/ui/card';
 import { FilterBar, MultiPick, CHANNEL_OPTIONS } from '@/components/ui/filter-bar';
 import { Field, Input, Select } from '@/components/ui/form';
 import { Modal } from '@/components/ui/overlay';
@@ -26,7 +26,7 @@ type Preview = { title: string; columns: string[]; rows: Array<Array<string | nu
 type MailForm = { emails: string; format: 'xlsx' | 'csv' };
 type ScheduleForm = MailForm & { frequency: Schedule['frequency']; locationCodes: string[]; channels: string[]; brands: string[] };
 const FR: Record<string, [string, string]> = {
-  order_transactions: ['Transactions par commande', 'Une ligne par commande : montants, taxes, statut, plateforme, Clover.'],
+  order_transactions: ['Transactions par commande', 'Montants, statut et identifiants disponibles. Pour les imports Clover, Order number donne la référence affichée et Clover order id permet de retrouver la commande dans la caisse.'],
   order_status_transitions: ['Étapes des commandes', 'Heures de réception, acceptation, prête, ramassée, annulée — et qui l’a fait.'],
   item_wise: ['Articles vendus', 'Quantités et revenus par article.'],
   option_wise: ['Options vendues', 'Quantités et revenus par option (sauces, extras…).'],
@@ -37,19 +37,20 @@ const FR: Record<string, [string, string]> = {
 
 export default function ReportsPage() {
   const { t, lang, loc } = useI18n();
-  const { can, locations, brands, locName } = useViewer();
+  const { can, full, locations, brands, locName } = useViewer();
   // Emailing and scheduling a report need finance:edit on the server (owner, manager); an accountant / analyst downloads.
   const canSend = can('finance:edit');
-  const { scope } = usePulse();
+  const { scope, brands: brandScope, channels: channelScope } = usePulse();
   const toast = useToast();
-  const { filters, set, query } = useFilters('yesterday', scope);
+  const { filters, set, query } = useFilters('yesterday', scope, brandScope, channelScope);
   const [reports, setReports] = useState<Report[]>([]);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [emailOn, setEmailOn] = useState(false);
   const [preview, setPreview] = useState<{ key: string; data: Preview | null } | null>(null);
   const [mailFor, setMailFor] = useState<Report | null>(null);
   const [schedFor, setSchedFor] = useState<Report | null>(null);
-  const load = useCallback(() => api<{ reports: Report[]; schedules: Schedule[]; emailConfigured: boolean }>('/api/foodhub/reports').then((d) => { setReports(d.reports); setSchedules(d.schedules); setEmailOn(d.emailConfigured); }).catch((e) => toast.error(e.message)), [toast]);
+  const [loaded, setLoaded] = useState(false);
+  const load = useCallback(() => api<{ reports: Report[]; schedules: Schedule[]; emailConfigured: boolean }>('/api/foodhub/reports').then((d) => { setReports(d.reports); setSchedules(d.schedules); setEmailOn(d.emailConfigured); }).catch((e) => toast.error(e.message)).finally(() => setLoaded(true)), [toast]);
   useEffect(() => { load(); }, [load]);
   const title = (r: Report) => (lang === 'fr' && FR[r.key] ? FR[r.key][0] : r.title);
   const desc = (r: Report) => (lang === 'fr' && FR[r.key] ? FR[r.key][1] : r.description);
@@ -60,26 +61,36 @@ export default function ReportsPage() {
   const FREQ = { daily: t('Chaque jour (la veille)', 'Daily (yesterday)'), weekly: t('Chaque lundi (semaine passée)', 'Mondays (last week)'), monthly: t('Le 1er du mois (mois passé)', 'The 1st (last month)') };
   return (
     <div>
-      <PageHeader title={t('Analyses', 'Insights')} subtitle={t('Téléchargez n’importe quel rapport pour la période choisie, envoyez-le maintenant ou chaque jour, semaine ou mois.', 'Download any report for the chosen period, email it now, or every day, week or month.')} />
+      <PageHeader title={t('Rapports détaillés', 'Detailed reports')} subtitle={t('Téléchargez n’importe quel rapport pour la période choisie, envoyez-le maintenant ou chaque jour, semaine ou mois.', 'Download any report for the chosen period, email it now, or every day, week or month.')} />
       <InsightsTabs />
       {emailOn && !canSend && <Banner tone="info" className="mb-4">{t('Envoyer ou programmer un rapport : réservé au propriétaire et aux gérants. Les téléchargements marchent pour tous.', 'Emailing or scheduling a report: owner and managers only. Downloads work for everyone.')}</Banner>}
-      {!emailOn && <Banner tone="warn" className="mb-4">{t('Courriel pas branché : les téléchargements marchent, mais « Envoyer » et les envois programmés demandent SMTP_HOST + SMTP_USER + SMTP_PASS (votre boîte courriel) ou RESEND_API_KEY, et REPORT_EMAIL_FROM (ou AUTH_EMAIL_FROM).', 'Email not set up: downloads work, but “Email” and schedules need SMTP_HOST + SMTP_USER + SMTP_PASS (your own mailbox) or RESEND_API_KEY, and REPORT_EMAIL_FROM (or AUTH_EMAIL_FROM).')}</Banner>}
+      {/* The simple view says it in plain words; the setup names are for the technician (full view, owner). */}
+      {!emailOn && !(full && can('admin')) && <Banner tone="info" className="mb-4">{t('Envoi par courriel pas encore activé : les téléchargements marchent.', 'Sending by email is not turned on yet: downloads work.')}</Banner>}
+      {!emailOn && full && can('admin') && <Banner tone="warn" className="mb-4">{t('Courriel pas branché : les téléchargements marchent, mais « Envoyer » et les envois programmés demandent SMTP_HOST + SMTP_USER + SMTP_PASS (votre boîte courriel) ou RESEND_API_KEY, et REPORT_EMAIL_FROM (ou AUTH_EMAIL_FROM).', 'Email not set up: downloads work, but “Email” and schedules need SMTP_HOST + SMTP_USER + SMTP_PASS (your own mailbox) or RESEND_API_KEY, and REPORT_EMAIL_FROM (or AUTH_EMAIL_FROM).')}</Banner>}
       <Hint id="reports.period"><FilterBar filters={filters} set={set} locations={locations} brands={brands} /></Hint>
+      {/* Each card is the report: one outline "Télécharger" menu (Excel, CSV, preview) and quiet send / schedule links. No black primary per card. */}
+      {!loaded && <SkeletonList count={3} className="mb-6" />}
       <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {reports.map((r) => (
-          <Card key={r.key} className="flex flex-col p-5">
-            <h2 className="text-[15px] font-bold">{title(r)}</h2>
-            <p className="mt-1 flex-1 text-[13px] text-ink-3">{desc(r)}</p>
-            <div className="mt-4 flex flex-wrap gap-1.5">
-              <Hint id="reports.download"><a className={buttonClass('primary', 'md')} href={`/api/foodhub/reports/${r.key}?format=xlsx&${query}`}><Download className="size-4" />Excel</a></Hint>
-              <a className={buttonClass('outline', 'md')} href={`/api/foodhub/reports/${r.key}?format=csv&${query}`}>CSV</a>
-              <Button variant="ghost" onClick={() => show(r.key)} icon={<Eye className="size-4" />}>{t('Aperçu', 'Preview')}</Button>
+          <Card key={r.key} className="flex min-w-0 flex-col p-5">
+            <h2 className="text-heading text-ink">{title(r)}</h2>
+            <p className="text-small mt-1 flex-1 text-ink-3">{desc(r)}</p>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <Hint id="reports.download"><details className="group relative">
+                <summary className={buttonClass('outline', 'md', 'list-none [&::-webkit-details-marker]:hidden')}><Download className="size-4" />{t('Télécharger', 'Download')}<ChevronDown className="size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden /></summary>
+                <div className="absolute left-0 z-20 mt-1 w-56 rounded-md border border-line bg-surface p-1 shadow-pop motion-safe:animate-fade" role="menu">
+                  <a role="menuitem" className="text-body flex min-h-11 items-center gap-2 rounded-sm px-3 font-semibold text-ink hover:bg-sunken" href={`/api/foodhub/reports/${r.key}?format=xlsx&${query}`}><FileSpreadsheet className="size-4" aria-hidden />Excel</a>
+                  <a role="menuitem" className="text-body flex min-h-11 items-center gap-2 rounded-sm px-3 font-semibold text-ink hover:bg-sunken" href={`/api/foodhub/reports/${r.key}?format=csv&${query}`}><FileText className="size-4" aria-hidden />CSV</a>
+                  <button type="button" role="menuitem" className="text-body flex min-h-11 w-full items-center gap-2 rounded-sm px-3 text-left font-semibold text-ink hover:bg-sunken" onClick={(e) => { (e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute('open'); show(r.key); }}><Eye className="size-4" aria-hidden />{t('Aperçu', 'Preview')}</button>
+                </div>
+              </details></Hint>
               <Hint id="reports.email"><Button variant="ghost" disabled={!emailOn || !canSend} onClick={() => setMailFor(r)} icon={<Mail className="size-4" />}>{t('Envoyer', 'Email')}</Button></Hint>
               <Hint id="reports.schedule"><Button variant="ghost" disabled={!emailOn || !canSend} onClick={() => setSchedFor(r)} icon={<CalendarClock className="size-4" />}>{t('Programmer', 'Schedule')}</Button></Hint>
             </div>
           </Card>
         ))}
       </div>
+      {loaded && reports.length === 0 && <Card className="mb-6"><EmptyState title={t('Aucun rapport disponible', 'No report available')} body={t('Les rapports apparaissent quand des commandes arrivent.', 'Reports appear once orders arrive.')} /></Card>}
       <Card>
         <CardHeader title={t(`Envois programmés (${schedules.length})`, `Scheduled emails (${schedules.length})`)} subtitle={t('Envoyés après 8 h (Montréal) par la tâche quotidienne.', 'Sent after 8:00 (Montréal) by the daily job.')} />
         <div className="divide-y divide-line border-t border-line">
@@ -99,7 +110,7 @@ export default function ReportsPage() {
               }} aria-label={t('Arrêter', 'Stop')} title={t('Arrêter cet envoi', 'Stop this email')}><Trash2 className="size-5" /></button></Hint>}
             </div>
           ))}
-          {schedules.length === 0 && <div className="px-5 py-6 text-sm text-ink-3">{t('Aucun envoi programmé.', 'No scheduled email.')}</div>}
+          {schedules.length === 0 && <EmptyState compact title={t('Aucun envoi programmé', 'No scheduled email')} body={t('« Programmer » sur un rapport l’envoie chaque jour, semaine ou mois.', '“Schedule” on a report sends it every day, week or month.')} />}
         </div>
       </Card>
       {preview && (

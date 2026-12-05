@@ -4,11 +4,16 @@ import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
 import {
   ArrowRight, Check, CircleAlert, ExternalLink, Globe, Hourglass, Layers, Loader2, Lock, Mail, MonitorSmartphone,
-  PartyPopper, Phone, PlugZap, Printer, Receipt, ShieldCheck, Store, Tablet, Tags, UtensilsCrossed, X,
+  Phone, PlugZap, Printer, Receipt, ShieldCheck, Store, Tablet, Tags, UtensilsCrossed, X,
 } from 'lucide-react';
+import { TakatakMark } from '@/components/brand/takatak-mark';
 import { buttonClass } from '@/components/ui/button';
+import { CelebrationBanner, Confetti, useCelebrateOnce } from '@/components/ui/celebration';
+import { ProgressRing } from '@/components/ui/progress-ring';
 import { useI18n } from '@/lib/i18n/client';
+import { CELEBRATION_KEYS } from '@/lib/ui/celebrate';
 import { cn } from '@/lib/ui/cn';
+import type { MevMerchantSetup } from '@/lib/foodhub/mev/clover-merchants';
 import type { CloverBilling, CloverMerchantProfile } from '@/lib/foodhub/pos/clover-oauth';
 import type { OnboardingKey, OnboardingStep } from '@/lib/foodhub/onboarding';
 
@@ -26,6 +31,11 @@ export interface WelcomeData {
   loginHref: string;
   cloverUrl: string;
   support: { email: string | null; phone: string | null; hours: FrEn };
+  /** Which Clover app was opened (absent = TAKATAK Food Hub) and its listing name. */
+  app?: 'foodhub' | 'phone' | 'mev';
+  appName?: string;
+  /** TAKATAK MEV: the merchant's own self-serve set-up in Takatak MEV (lib/foodhub/mev/clover-merchants.ts). */
+  mevSetup?: MevMerchantSetup;
 }
 
 type T = (fr: string, en: string) => string;
@@ -52,16 +62,21 @@ const STEP_ORDER: OnboardingKey[] = ['platforms', 'menu', 'kitchen'];
 export function WelcomeView({ data }: { data: WelcomeData }) {
   const { t, lang, setLang } = useI18n();
   const allDone = data.state === 'connected' && Boolean(data.steps?.length) && data.steps!.every((s) => s.done);
+  // Clover connected: this page is where the Clover app lands once the register is connected. The first time this device
+  // sees it, one confetti burst over the status (once per device; not when the "all set" celebration already shows).
+  const connectedNow = useCelebrateOnce(CELEBRATION_KEYS.cloverConnected, data.state === 'connected');
+  // All set: every opening of the Clover app lands here, so the "all set" message stays, but its confetti bursts once
+  // per device only (its own moment, after "connected").
+  const allSetNow = useCelebrateOnce(CELEBRATION_KEYS.cloverAllSet, allDone);
   return (
     <div className="grid min-h-dvh grid-cols-1 bg-canvas text-ink lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)]">
-      <Rail t={t} />
+      <Rail t={t} appName={data.appName} />
       <main className="relative flex min-w-0 flex-col px-4 pt-5 pb-8 sm:px-10">
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(60%_100%_at_70%_0%,rgb(255_91_20/0.08),transparent)]" aria-hidden />
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(60%_100%_at_70%_0%,rgb(31_139_255/0.08),transparent)]" aria-hidden />
         <header className="relative flex items-center justify-between gap-3">
           <span className="flex items-center gap-2 lg:invisible">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/icons/icon-192.png" alt="" className="size-8 rounded-lg" />
-            <span className="font-extrabold tracking-tight">TAKATAK Food Hub</span>
+            <TakatakMark size="sm" />
+            <span className="font-extrabold tracking-tight">{data.appName || 'TAKATAK Food Hub'}</span>
           </span>
           <button type="button" onClick={() => setLang(lang === 'fr' ? 'en' : 'fr')} className="flex h-9 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-bold text-ink-3 hover:bg-sunken hover:text-ink" aria-label={lang === 'fr' ? 'Switch to English' : 'Passer au français'}>
             <Globe className="size-4" />{lang === 'fr' ? 'English' : 'Français'}
@@ -69,11 +84,12 @@ export function WelcomeView({ data }: { data: WelcomeData }) {
         </header>
 
         <div className="relative mx-auto w-full max-w-2xl flex-1 space-y-5 py-8">
-          <StatusHero data={data} t={t} />
-          {allDone && <Celebration t={t} />}
+          <StatusHero data={data} t={t} confetti={connectedNow && !allDone} />
+          {allDone && <Celebration t={t} confetti={allSetNow} />}
           {data.merchant && data.state !== 'gone' && <RegisterCard data={data} t={t} lang={lang} />}
-          {(data.state === 'connected' || data.state === 'pending') && <Steps data={data} t={t} />}
-          {data.state === 'connected' && data.ticket && <TestOrder ticket={data.ticket} t={t} />}
+          {(!data.app || data.app === 'foodhub') && (data.state === 'connected' || data.state === 'pending') && <Steps data={data} t={t} />}
+          {(!data.app || data.app === 'foodhub') && data.state === 'connected' && data.ticket && <TestOrder ticket={data.ticket} t={t} />}
+          {data.app === 'mev' && data.state === 'connected' && data.ticket && data.mevSetup?.open && !data.mevSetup.kitchen && <MevSetup ticket={data.ticket} initial={data.mevSetup} t={t} />}
           <Help data={data} t={t} lang={lang} />
         </div>
       </main>
@@ -83,7 +99,7 @@ export function WelcomeView({ data }: { data: WelcomeData }) {
 
 /* ---------------------------------------------------------------- rail */
 
-function Rail({ t }: { t: T }) {
+function Rail({ t, appName }: { t: T; appName?: string }) {
   const platforms = [
     { name: 'Uber Eats', dot: 'bg-uber' },
     { name: 'DoorDash', dot: 'bg-doordash' },
@@ -93,10 +109,9 @@ function Rail({ t }: { t: T }) {
   return (
     <aside className="relative hidden overflow-hidden bg-rail p-10 text-white lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col xl:p-12">
       <div className="flex items-center gap-3">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/icons/icon-192.png" alt="" className="size-10 rounded-xl" />
+        <TakatakMark />
         <div>
-          <div className="text-lg leading-tight font-extrabold tracking-tight">TAKATAK Food Hub</div>
+          <div className="text-lg leading-tight font-extrabold tracking-tight">{appName || 'TAKATAK Food Hub'}</div>
           <div className="text-[13px] text-white/50">{t('pour votre caisse Clover', 'for your Clover register')}</div>
         </div>
       </div>
@@ -149,7 +164,7 @@ function FlowLine() {
 
 /* ---------------------------------------------------------------- status */
 
-function StatusHero({ data, t }: { data: WelcomeData; t: T }) {
+function StatusHero({ data, t, confetti }: { data: WelcomeData; t: T; confetti?: boolean }) {
   const who = data.merchant?.name || null;
   const where = [data.merchant?.city, data.merchant?.region].filter(Boolean).join(', ');
   const tone = {
@@ -164,10 +179,18 @@ function StatusHero({ data, t }: { data: WelcomeData; t: T }) {
     pending: t('Demande reçue', 'Request received'),
     gone: t('Cette connexion n’est plus active', 'This connection is no longer active'),
     error: t('Le branchement n’a pas fonctionné', 'The connection did not work'),
-    intro: t('Bienvenue dans TAKATAK Food Hub', 'Welcome to TAKATAK Food Hub'),
+    intro: t(`Bienvenue dans ${data.appName || 'TAKATAK Food Hub'}`, `Welcome to ${data.appName || 'TAKATAK Food Hub'}`),
   }[data.state];
   const body = {
-    connected: t('Les commandes de livraison de ce restaurant arriveront dans Clover, s’imprimeront à la cuisine et se fermeront payées.', 'This restaurant’s delivery orders will land in Clover, print in the kitchen and close as paid.'),
+    connected: data.app === 'phone'
+      ? t('L’IA répondra aux appels de ce restaurant : la commande payée arrivera dans Clover et s’imprimera à la cuisine.', 'The AI will answer this restaurant’s calls: the paid order will land in Clover and print in the kitchen.')
+      : data.app === 'mev' && data.mevSetup?.kitchen
+      ? t('Votre caisse est reliée à TAKATAK MEV. Ses ventes reçoivent leur facture par votre cuisine Food Hub : rien d’autre à faire ici.', 'Your register is linked to TAKATAK MEV. Its sales get their invoice through your Food Hub kitchen: nothing else to do here.')
+      : data.app === 'mev' && data.mevSetup?.open
+      ? t('Votre caisse est reliée à TAKATAK MEV. Suivez les 3 étapes ci-dessous pour que ses ventes reçoivent leur facture Revenu Québec.', 'Your register is linked to TAKATAK MEV. Follow the 3 steps below so its sales get their Revenu Québec invoice.')
+      : data.app === 'mev'
+      ? t('Votre caisse est reliée à TAKATAK MEV. Avant la première facture Revenu Québec, l’équipe TAKATAK configure votre dossier (NEQ, code d’autorisation, certificat) et active votre caisse : nous vous contactons.', 'Your register is linked to TAKATAK MEV. Before the first Revenu Québec invoice, the TAKATAK team sets up your file (NEQ, authorization code, certificate) and turns your register on: we will contact you.')
+      : t('Les commandes de livraison de ce restaurant arriveront dans Clover, s’imprimeront à la cuisine et se fermeront payées.', 'This restaurant’s delivery orders will land in Clover, print in the kitchen and close as paid.'),
     pending: t('Votre caisse attend l’approbation de l’équipe TAKATAK. Rien n’est envoyé à votre caisse avant. Nous sommes avisés et répondons en général le jour ouvrable même.', 'Your register is waiting for the TAKATAK team’s approval. Nothing is sent to your register until then. We have been notified and usually answer the same business day.'),
     gone: t('L’application a été désinstallée ou la demande a été refusée. Rouvrez l’application depuis Clover pour recommencer.', 'The app was uninstalled or the request was declined. Open the app again from Clover to start over.'),
     error: data.error ? t(data.error.fr, data.error.en) : '',
@@ -175,8 +198,9 @@ function StatusHero({ data, t }: { data: WelcomeData; t: T }) {
   }[data.state];
 
   return (
-    <section className="motion-safe:animate-rise rounded-2xl border border-line bg-surface p-6 shadow-card sm:p-7">
-      <div className="flex items-start gap-4">
+    <section className="relative overflow-hidden motion-safe:animate-rise rounded-2xl border border-line bg-surface p-6 shadow-card sm:p-7">
+      {confetti && <Confetti />}
+      <div className="relative flex items-start gap-4">
         <span className={cn('flex size-14 shrink-0 items-center justify-center rounded-full motion-safe:animate-pop', tone.ring)}>{tone.icon}</span>
         <div className="min-w-0">
           {(who || where) && <div className="mb-1 truncate text-[13px] font-semibold text-ink-3">{[who, where].filter(Boolean).join(' · ')}</div>}
@@ -290,7 +314,7 @@ function Steps({ data, t }: { data: WelcomeData; t: T }) {
           <div className="text-xs font-bold tracking-[0.12em] text-brand uppercase">{t('Mise en route', 'Getting started')}</div>
           <h3 className="mt-1 text-lg font-extrabold">{t('3 étapes et vos commandes arrivent dans Clover', '3 steps and your orders reach Clover')}</h3>
         </div>
-        {live && <ProgressRing done={done} total={live.length} t={t} />}
+        {live && <ProgressRing value={live.length ? done / live.length : 0} label={`${done}/${live.length}`} ariaLabel={t(`${done} étape(s) sur ${live.length}`, `${done} of ${live.length} step(s)`)} />}
       </div>
       <ol className="mt-4 space-y-2">
         {STEP_ORDER.map((key, i) => {
@@ -322,40 +346,14 @@ function Steps({ data, t }: { data: WelcomeData; t: T }) {
   );
 }
 
-function ProgressRing({ done, total, t }: { done: number; total: number; t: T }) {
-  const r = 20;
-  const c = 2 * Math.PI * r;
-  const pct = total ? done / total : 0;
+/**
+ * The wizard's last moment (components/ui/celebration.tsx holds the confetti shared with Go-live and the menus): the
+ * message on every visit, the burst only the first time on this device.
+ */
+function Celebration({ t, confetti }: { t: T; confetti: boolean }) {
   return (
-    <div className="relative size-14 shrink-0" role="img" aria-label={t(`${done} étape(s) sur ${total}`, `${done} of ${total} step(s)`)}>
-      <svg viewBox="0 0 48 48" className="size-14 -rotate-90">
-        <circle cx="24" cy="24" r={r} fill="none" strokeWidth="5" className="stroke-sunken" />
-        <circle cx="24" cy="24" r={r} fill="none" strokeWidth="5" strokeLinecap="round" className="stroke-go transition-[stroke-dashoffset] duration-500" strokeDasharray={c} strokeDashoffset={c * (1 - pct)} />
-      </svg>
-      <span className="num absolute inset-0 flex items-center justify-center text-[13px] font-extrabold">{done}/{total}</span>
-    </div>
-  );
-}
-
-const CONFETTI_COLORS = ['bg-brand', 'bg-go', 'bg-info', 'bg-wait', 'bg-violet', 'bg-clover'];
-
-function Celebration({ t }: { t: T }) {
-  return (
-    <section className="relative overflow-hidden rounded-2xl bg-rail p-6 text-white shadow-pop" role="status">
-      <div className="pointer-events-none absolute inset-0" aria-hidden>
-        {Array.from({ length: 28 }, (_, i) => (
-          <span key={i} className={cn('absolute top-0 h-2.5 w-1.5 rounded-[2px] opacity-0 motion-safe:animate-confetti', CONFETTI_COLORS[i % CONFETTI_COLORS.length])}
-            style={{ left: `${(i * 37) % 100}%`, animationDelay: `${(i % 7) * 70}ms`, ['--r' as string]: `${(i * 53) % 360}deg`, ['--x' as string]: `${((i * 29) % 60) - 30}px` }} />
-        ))}
-      </div>
-      <div className="relative flex items-center gap-4">
-        <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-brand motion-safe:animate-pop"><PartyPopper className="size-6" /></span>
-        <div>
-          <div className="text-xl font-extrabold">{t('Tout est prêt !', 'You’re all set!')}</div>
-          <div className="text-[14px] text-white/70">{t('Plateformes branchées, menu importé, cuisine équipée. La prochaine commande arrive directement dans Clover.', 'Platforms connected, menu imported, kitchen equipped. The next order goes straight into Clover.')}</div>
-        </div>
-      </div>
-    </section>
+    <CelebrationBanner confetti={confetti} title={t('Tout est prêt !', 'You’re all set!')}
+      body={t('Plateformes branchées, menu importé, cuisine équipée. La prochaine commande arrive directement dans Clover.', 'Platforms connected, menu imported, kitchen equipped. The next order goes straight into Clover.')} />
   );
 }
 
@@ -413,6 +411,109 @@ function TestOrder({ ticket, t }: { ticket: string; t: T }) {
           ))}
         </ul>
       )}
+      {err && <p className="mt-3 flex items-start gap-2 rounded-lg bg-stop-soft px-3 py-2 text-[13px] text-ink" aria-live="polite"><CircleAlert className="mt-0.5 size-4 shrink-0 text-stop" />{err}</p>}
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- TAKATAK MEV set-up */
+
+function MevSetup({ ticket, initial, t }: { ticket: string; initial: MevMerchantSetup; t: T }) {
+  const [setup, setSetup] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const active = setup.status === 'active';
+  const r = setup.ready;
+  async function check() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await fetch('/api/foodhub/mev/clover-merchant', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: ticket }) });
+      const j = (await res.json().catch(() => null)) as { ok?: boolean; reason?: string; setup?: MevMerchantSetup } | null;
+      if (j?.ok && j.setup) {
+        setSetup(j.setup);
+        if (j.setup.error) setErr(t('Takatak MEV ne répond pas pour le moment. Réessayez dans quelques minutes.', 'Takatak MEV is not answering right now. Try again in a few minutes.'));
+      } else if (j?.reason === 'ticket') setErr(t('Lien expiré : rouvrez l’application depuis Clover.', 'Link expired: open the app again from Clover.'));
+      else setErr(t('La vérification n’a pas fonctionné.', 'The check did not work.'));
+    } catch {
+      setErr(t('La vérification n’a pas fonctionné.', 'The check did not work.'));
+    } finally { setBusy(false); }
+  }
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(setup.locationCode ?? '');
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { /* the code stays visible to copy by hand */ }
+  }
+  const flags: Array<{ ok: boolean; label: string }> = [
+    { ok: Boolean(r?.linked), label: t('Code lié', 'Code linked') },
+    { ok: Boolean(r?.deviceReady), label: t('Caisse inscrite', 'Register enrolled') },
+    { ok: Boolean(r?.certReady), label: t('Certificat', 'Certificate') },
+    { ok: Boolean(r?.usersReady), label: t('Utilisateur Food Hub', 'Food Hub user') },
+  ];
+  const steps = [
+    {
+      title: t('Créez votre compte Takatak MEV', 'Create your Takatak MEV account'),
+      body: t('Le nom de l’entreprise, son NEQ, ses numéros de TPS et de TVQ, et le gérant qui s’y connectera.', 'The business name, its NEQ, its GST and QST numbers, and the manager who will sign in.'),
+    },
+    {
+      title: t('Inscrivez votre caisse et demandez son certificat', 'Enrol your register and request its certificate'),
+      body: t('Dans Appareils : le numéro de dossier et le code d’autorisation que Revenu Québec vous a donnés pour cet établissement. Puis Paramètres → Demander un certificat.', 'In Appareils (Devices): the file number and authorization code Revenu Québec gave you for this establishment. Then Paramètres (Settings) → Demander un certificat.'),
+    },
+    {
+      title: t('Liez votre caisse à Food Hub', 'Link your register to Food Hub'),
+      body: t(`Dans Appareils → Cuisines Food Hub : locataire « ${setup.tenantId} », cuisine = votre code ci-dessous.`, `In Appareils (Devices) → Cuisines Food Hub: tenant “${setup.tenantId}”, kitchen = your code below.`),
+    },
+  ];
+  return (
+    <section className="motion-safe:animate-rise rounded-2xl border border-line bg-surface p-5 shadow-card sm:p-6">
+      <div className="text-xs font-bold tracking-[0.12em] text-brand uppercase">{t('Mise en route', 'Getting started')}</div>
+      <h3 className="mt-1 text-lg font-extrabold">{active ? t('Vos factures Revenu Québec sont activées', 'Your Revenu Québec invoices are on') : t('3 étapes dans Takatak MEV', '3 steps in Takatak MEV')}</h3>
+      {setup.testMode && (
+        <p className="mt-2 flex items-start gap-2 rounded-lg bg-wait-soft px-3 py-2 text-[13px] text-ink">
+          <CircleAlert className="mt-0.5 size-4 shrink-0 text-wait-2" />
+          {t('Mode essai : Takatak MEV attend sa certification par Revenu Québec. D’ici là, les factures sont des essais, sans valeur fiscale.', 'Test mode: Takatak MEV is waiting for its Revenu Québec certification. Until then, invoices are tests with no tax value.')}
+        </p>
+      )}
+      {!active && (
+        <ol className="mt-4 space-y-2">
+          {steps.map((s, i) => (
+            <li key={i} className="flex items-start gap-4 rounded-xl border border-line bg-raised px-4 py-3">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-surface text-sm font-extrabold text-ink shadow-card">{i + 1}</span>
+              <div className="min-w-0">
+                <div className="font-bold">{s.title}</div>
+                <div className="mt-0.5 text-[13px] text-ink-2">{s.body}</div>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-raised px-4 py-3">
+        <div className="min-w-0 flex-1 basis-56">
+          <div className="text-[12px] font-semibold text-ink-3">{t('Votre code de cuisine Food Hub (gardez-le pour vous)', 'Your Food Hub kitchen code (keep it to yourself)')}</div>
+          <div className="num mt-0.5 font-mono text-[15px] font-extrabold break-all">{setup.locationCode}</div>
+        </div>
+        <button type="button" onClick={copy} className={buttonClass('outline', 'sm')}>{copied ? <Check className="size-3.5" /> : null}{copied ? t('Copié', 'Copied') : t('Copier', 'Copy')}</button>
+      </div>
+      <ul className="mt-3 flex flex-wrap gap-2" aria-live="polite">
+        {flags.map((f) => (
+          <li key={f.label} className={cn('inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-bold', f.ok ? 'bg-go-soft text-go-2' : 'bg-sunken text-ink-3')}>
+            {f.ok ? <Check className="size-3.5" strokeWidth={3} /> : <Hourglass className="size-3.5" />}{f.label}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        {!active && setup.signUpUrl && <a href={setup.signUpUrl} target="_blank" rel="noopener noreferrer" className={buttonClass('primary', 'lg')}>{t('Ouvrir Takatak MEV', 'Open Takatak MEV')}<ExternalLink className="size-4" /></a>}
+        {!active && (
+          <button type="button" onClick={check} disabled={busy} className={buttonClass('outline', 'lg')}>
+            {busy ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}{t('Vérifier maintenant', 'Check now')}
+          </button>
+        )}
+      </div>
+      {!active && !setup.signUpUrl && <p className="mt-3 text-[13px] text-ink-3">{t('L’adresse de Takatak MEV vous est envoyée par l’équipe TAKATAK : écrivez-nous.', 'The TAKATAK team sends you the Takatak MEV address: write to us.')}</p>}
+      {active && <p className="mt-3 text-[13px] text-ink-2">{t('Chaque vente payée à votre caisse reçoit sa facture. L’application TAKATAK MEV sur votre appareil Clover l’imprime avec son code QR.', 'Every sale paid at your register gets its invoice. The TAKATAK MEV app on your Clover device prints it with its QR code.')}</p>}
       {err && <p className="mt-3 flex items-start gap-2 rounded-lg bg-stop-soft px-3 py-2 text-[13px] text-ink" aria-live="polite"><CircleAlert className="mt-0.5 size-4 shrink-0 text-stop" />{err}</p>}
     </section>
   );

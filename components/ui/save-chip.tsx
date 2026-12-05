@@ -19,7 +19,7 @@ export function SaveChip({ autosave, undo, className }: { autosave: Pick<Autosav
   useTick(15_000);
   const { status, problems, error, lastSavedAt, saveNow } = autosave;
   const at = lastSavedAt ? new Date(lastSavedAt).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' }) : null;
-  const base = 'inline-flex min-h-10 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold';
+  const base = 'inline-flex min-h-10 items-center gap-1.5 rounded-full px-3 text-small font-semibold';
   let chip;
   switch (status) {
     case 'saving':
@@ -31,13 +31,13 @@ export function SaveChip({ autosave, undo, className }: { autosave: Pick<Autosav
     case 'offline':
       chip = <span className={cn(base, 'bg-stop-soft text-stop-2')} role="status"><CloudOff className="size-4" />{t('Hors ligne — gardé ici, envoyé au retour du réseau', 'Offline — kept here, sent when the network is back')}</span>; break;
     case 'error':
-      chip = <button type="button" onClick={() => void saveNow()} className={cn(base, 'bg-stop text-white hover:bg-stop-2')} title={error ?? ''}><RotateCcw className="size-4" />{t('Pas enregistré — Réessayer', 'Not saved — Retry')}</button>; break;
+      chip = <button type="button" onClick={() => void saveNow()} className={cn(base, 'bg-stop-fill text-on-stop hover:bg-stop-fill-hover')} title={error ?? ''}><RotateCcw className="size-4" />{t('Pas enregistré — Réessayer', 'Not saved — Retry')}</button>; break;
     case 'cancelled':
       chip = <button type="button" onClick={() => void saveNow()} className={cn(base, 'bg-ink text-canvas hover:bg-ink/90')}><X className="size-4" />{t('NIP annulé — Enregistrer', 'PIN cancelled — Save')}</button>; break;
     case 'saved':
       chip = <span className={cn(base, 'text-go-2')} role="status"><Check className="size-4" />{t('Enregistré', 'Saved')}{at ? ` · ${at}` : ''}</span>; break;
     default:
-      chip = <span className={cn(base, 'text-ink-4')} role="status"><Check className="size-4" />{t('À jour — enregistrement automatique', 'Up to date — saves automatically')}</span>;
+      chip = <span className={cn(base, 'text-ink-3')} role="status"><Check className="size-4" />{t('À jour — enregistrement automatique', 'Up to date — saves automatically')}</span>;
   }
   return (
     <div className={cn('flex flex-wrap items-center gap-1', className)} data-help="autosave.chip">
@@ -56,7 +56,7 @@ export function SaveChip({ autosave, undo, className }: { autosave: Pick<Autosav
 export function DraftRestoredBanner({ onDiscard, className }: { onDiscard: () => void; className?: string }) {
   const { t } = useI18n();
   return (
-    <div className={cn('mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-info/30 bg-info-soft px-4 py-3 text-sm text-info-2', className)} role="status">
+    <div className={cn('mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-info/30 bg-info-soft px-4 py-3 text-body text-info-2', className)} role="status">
       <span className="flex-1 font-semibold">{t('Vos changements non enregistrés ont été récupérés sur cet écran et vont être enregistrés.', 'Your unsaved changes were recovered on this screen and are being saved.')}</span>
       <button type="button" onClick={onDiscard} className="min-h-10 rounded-md px-3 font-bold hover:bg-info/10">{t('Revenir à la version enregistrée', 'Go back to the saved version')}</button>
     </div>
@@ -71,7 +71,7 @@ export function FormDraftNote({ restored, onDiscard, className }: { restored: bo
   const { t } = useI18n();
   if (!restored) return null;
   return (
-    <div className={cn('mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-info/30 bg-info-soft px-3 py-2 text-sm text-info-2', className)} role="status" data-testid="form-draft-note">
+    <div className={cn('mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-info/30 bg-info-soft px-3 py-2 text-body text-info-2', className)} role="status" data-testid="form-draft-note">
       <span className="flex-1 font-semibold">{t('Repris là où vous étiez — rien n’a encore été envoyé.', 'Picked up where you left off — nothing was sent yet.')}</span>
       <button type="button" onClick={onDiscard} className="min-h-10 rounded-md px-3 font-bold hover:bg-info/10">{t('Recommencer', 'Start over')}</button>
     </div>

@@ -1,5 +1,6 @@
 import { approvalGate, inScope, scopeFilter, withPerm } from '@/lib/foodhub/auth';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
+import { getDevice } from '@/lib/foodhub/identity/devices';
 import { maskContact, sendSms } from '@/lib/foodhub/notify';
 import { getRepo } from '@/lib/foodhub/repo';
 import { customerContact } from '@/lib/foodhub/watch/customer';
@@ -10,14 +11,27 @@ export const dynamic = 'force-dynamic';
 
 const STATUSES: IncidentStatus[] = ['open', 'acknowledged', 'snoozed', 'resolved'];
 
-// GET ?status=open,acknowledged&days=3
+const list = (v: string | null) => (v || '').split(',').map((x) => x.trim()).filter(Boolean);
+
+// GET ?status=open,acknowledged&days=3&locations=A
+// `locations`: the console's location scope, always kept inside the person's own locations (incidents that name no
+// location, e.g. a platform-wide problem, still show).
 export const GET = withPerm('view', async (req, _ctx, actor) => {
   const q = new URL(req.url).searchParams;
   const status = (q.get('status') || '').split(',').filter((s) => STATUSES.includes(s as IncidentStatus)) as IncidentStatus[];
   const days = Math.max(1, Math.min(30, Number(q.get('days') || 3)));
-  const list = await listIncidents({ status, since: new Date(Date.now() - days * 86400_000).toISOString(), locationCodes: scopeFilter(actor) });
-  const one = q.get('id');
-  return ok({ incidents: one ? list.filter((i) => i.id === one) : list });
+  const id = q.get('id') || undefined;
+  let locationCodes = scopeFilter(actor, list(q.get('locations')));
+  if (id && actor.deviceId) {
+    // A direct link can bypass the console's selected location, but it still belongs on this tablet.
+    const device = await getDevice(actor.deviceId);
+    if (!device?.locationCode || device.revoked || (locationCodes && !locationCodes.includes(device.locationCode))) {
+      return ok({ incidents: [] });
+    }
+    locationCodes = [device.locationCode];
+  }
+  const incidents = await listIncidents({ id, status, since: new Date(Date.now() - days * 86400_000).toISOString(), locationCodes });
+  return ok({ incidents });
 });
 
 // { id, action: 'ack' | 'resolve' | 'snooze' | 'note' | 'reopen' | 'customer_sms', minutes?, note?, text? }

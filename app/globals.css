@@ -1,42 +1,61 @@
 @import 'tailwindcss';
 
 /* ------------------------------------------------------------------------------------------------
-   TAKATAK Food Hub — design tokens (RC10)
-   Warm neutrals, one brand colour (TAKATAK orange), four signal colours, platform tags.
+   TAKATAK Food Hub — design tokens
+   GROUPE TAKATAK identity (BRAND.md): electric blue on deep navy. Cool neutrals, one brand colour (blue), four signal
+   colours (green, amber and red are for status only), platform tags.
    Everything is a CSS variable so the kitchen screen can switch to its dark theme.
 ------------------------------------------------------------------------------------------------- */
 @theme {
   --font-sans: 'Manrope Variable', 'Manrope', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, monospace;
 
-  --color-canvas: #f5f4f0;
+  --color-canvas: #f4f6fa;
   --color-surface: #ffffff;
-  --color-raised: #faf9f6;
-  --color-sunken: #efeee9;
-  --color-ink: #151514;
-  --color-ink-2: #4a4843;
+  --color-raised: #f9fafc;
+  --color-sunken: #eceff5;
+  --color-ink: #0b1220;
+  --color-ink-2: #3d4757;
   /* ink-3 ≥ 4.5:1 on canvas, surface and sunken (WCAG AA; Clover's app design requirements). */
-  --color-ink-3: #6b6860;
-  --color-ink-4: #b7b4ab;
-  --color-line: #e7e5de;
-  --color-line-2: #d8d5cb;
-  --color-rail: #121211;
-  --color-rail-2: #1e1e1c;
-  --color-rail-3: #2b2b28;
+  --color-ink-3: #5c6677;
+  --color-ink-4: #aab3c2;
+  --color-line: #e3e7ee;
+  --color-line-2: #d2d8e2;
+  /* The rail and other chrome: BRAND.md navy and midnight. */
+  --color-rail: #060d1f;
+  --color-rail-2: #0b1b3d;
+  --color-rail-3: #16294f;
 
-  --color-brand: #ff5b14;
-  --color-brand-2: #e14b07;
-  --color-brand-soft: #fff0e8;
+  /* Brand blue on light (white text passes contrast); electric blue and cyan on navy. */
+  --color-brand: #1565d8;
+  --color-brand-2: #0f4fae;
+  --color-brand-soft: #e8f1fd;
+  --color-electric: #1f8bff;
+  --color-cyan: #29c3ff;
+  --color-silver: #b8c4d3;
 
   --color-go: #0e9f5a;
   --color-go-2: #0b7f48;
   --color-go-soft: #e6f6ed;
   --color-wait: #d99a00;
-  --color-wait-2: #a87500;
+  /* #8a6500: 4.9:1 on wait-soft (was #a87500, 3.7:1: amber badge text failed WCAG AA, docs/ACCESSIBILITY.md). */
+  --color-wait-2: #8a6500;
   --color-wait-soft: #fff5d6;
   --color-stop: #e23b3e;
   --color-stop-2: #bd2427;
   --color-stop-soft: #fdeceb;
+  /* Filled controls with text (Button brand / go / danger, PIN OK, red alert bands): the fill and the text on it,
+     each pair >= 4.5:1 (WCAG AA). Status dots and bars keep --color-go / --color-stop. The kitchen theme turns the
+     text dark on its bright fills. */
+  --color-on-brand: #ffffff;
+  --color-go-fill: #0b7f48;
+  --color-go-fill-hover: #096b3c;
+  --color-on-go: #ffffff;
+  --color-stop-fill: #ca2e31;
+  --color-stop-fill-hover: #bd2427;
+  --color-on-stop: #ffffff;
+  /* Dark text on bright fills that stay the same in both themes (platform tags, amber and blue count badges). */
+  --color-on-bright: #0b1220;
   --color-info: #2f6fed;
   --color-info-2: #1f56c7;
   --color-info-soft: #eaf1fe;
@@ -56,9 +75,24 @@
   --radius-xl: 20px;
   --radius-2xl: 28px;
 
-  --shadow-card: 0 1px 2px rgb(20 20 18 / 0.04), 0 1px 0 rgb(20 20 18 / 0.02);
-  --shadow-pop: 0 18px 50px -12px rgb(20 20 18 / 0.28), 0 2px 8px rgb(20 20 18 / 0.08);
-  --shadow-ring: 0 0 0 4px rgb(255 91 20 / 0.18);
+  --shadow-card: 0 1px 2px rgb(6 13 31 / 0.05), 0 1px 0 rgb(6 13 31 / 0.02);
+  --shadow-pop: 0 18px 50px -12px rgb(6 13 31 / 0.3), 0 2px 8px rgb(6 13 31 / 0.08);
+  --shadow-ring: 0 0 0 4px rgb(31 139 255 / 0.2);
+
+  /* Spacing scale (premium rule 2): 4 / 8 / 12 / 16 / 20 / 24 / 32. Card padding 20, grid gap 16, section gap 24. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Motion: three durations, one curve. 180–280 ms, never longer, and only with motion-safe. */
+  --duration-fast: 180ms;
+  --duration-base: 220ms;
+  --duration-slow: 280ms;
+  --ease-premium: cubic-bezier(0.2, 0.8, 0.2, 1);
 
   --animate-ring: ring 1.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
   --animate-slide-in: slide-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -70,7 +104,7 @@
   --animate-confetti: confetti 1.9s cubic-bezier(0.2, 0.7, 0.3, 1) both;
   --animate-flow: flow 1.8s ease-in-out infinite;
 
-  @keyframes ring { 0% { box-shadow: 0 0 0 0 rgb(255 91 20 / 0.55); } 70% { box-shadow: 0 0 0 22px rgb(255 91 20 / 0); } 100% { box-shadow: 0 0 0 0 rgb(255 91 20 / 0); } }
+  @keyframes ring { 0% { box-shadow: 0 0 0 0 rgb(31 139 255 / 0.55); } 70% { box-shadow: 0 0 0 22px rgb(31 139 255 / 0); } 100% { box-shadow: 0 0 0 0 rgb(31 139 255 / 0); } }
   @keyframes slide-in { from { transform: translateX(24px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
   @keyframes rise { from { transform: translateY(10px) scale(0.985); opacity: 0; } to { transform: translateY(0) scale(1); opacity: 1; } }
   @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
@@ -80,41 +114,95 @@
   @keyframes flow { 0% { transform: translateY(0); opacity: 0; } 20% { opacity: 1; } 80% { opacity: 1; } 100% { transform: translateY(21px); opacity: 0; } }
 }
 
-/* Kitchen screen: dark, high contrast, readable from 2 m. */
+/* Kitchen screen: dark, high contrast, readable from 2 m. Every token the light theme defines has a dark value here,
+   so a shared component (badge, banner, toast, table) needs no kitchen-specific class. */
 .theme-kitchen {
-  --color-canvas: #0c0c0b;
-  --color-surface: #171716;
-  --color-raised: #1f1f1d;
-  --color-sunken: #0f0f0e;
-  --color-ink: #f6f5f0;
-  --color-ink-2: #c9c6bd;
-  --color-ink-3: #8f8c84;
-  --color-ink-4: #5d5b55;
-  --color-line: #2b2b28;
-  --color-line-2: #3a3a36;
-  --color-brand-soft: #3a1c0d;
+  --color-canvas: #050a17;
+  --color-surface: #0d1730;
+  --color-raised: #13203d;
+  --color-sunken: #08101f;
+  --color-ink: #f5f8fc;
+  --color-ink-2: #c9d3e1;
+  --color-ink-3: #93a1b8;
+  --color-ink-4: #52617d;
+  --color-line: #1c2a49;
+  --color-line-2: #29395c;
+  --color-brand: #1f8bff;
+  --color-brand-2: #6fb4ff;
+  --color-brand-soft: #0d2147;
+  /* The "-2" text shades sit on the "-soft" fills: each pair stays ≥ 4.5:1 in the dark. */
+  --color-go: #22c55e;
+  --color-go-2: #86efac;
   --color-go-soft: #0e2d1d;
+  --color-wait: #f5b800;
+  --color-wait-2: #fcd34d;
   --color-wait-soft: #33280a;
+  --color-stop: #f05252;
+  --color-stop-2: #fca5a5;
   --color-stop-soft: #3a1415;
+  /* White text on these bright fills is only 2.3-3.5:1: buttons and red bands carry dark text here (5.7-8.7:1). */
+  --color-on-brand: #050a17;
+  --color-go-fill: #22c55e;
+  --color-go-fill-hover: #86efac;
+  --color-on-go: #050a17;
+  --color-stop-fill: #f05252;
+  --color-stop-fill-hover: #fca5a5;
+  --color-on-stop: #050a17;
+  --color-info: #5b9bff;
+  --color-info-2: #a9c8ff;
   --color-info-soft: #13213e;
+  --color-violet: #b7a3ff;
   --color-violet-soft: #221b45;
+  --color-silver: #8a98ab;
   --shadow-card: 0 0 0 1px rgb(255 255 255 / 0.04);
+  --shadow-pop: 0 18px 50px -12px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.06);
   color-scheme: dark;
 }
 
 @layer base {
   html { -webkit-text-size-adjust: 100%; text-rendering: optimizeLegibility; }
   body { @apply bg-canvas text-ink font-sans antialiased; font-feature-settings: 'ss01', 'cv11'; }
-  ::selection { background: rgb(255 91 20 / 0.22); }
+  ::selection { background: rgb(31 139 255 / 0.24); }
+  /* One focus ring everywhere: 2 px brand outline, 2 px offset. On navy chrome and on the dark kitchen it turns cyan
+     (blue on navy is under 3:1). Mouse clicks never show it (focus-visible). */
   :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; border-radius: 6px; }
+  .bg-rail :focus-visible, .theme-kitchen :focus-visible { outline-color: var(--color-cyan); }
   input, select, textarea, button { font: inherit; color: inherit; }
   input[type='number']::-webkit-inner-spin-button { opacity: 0.4; }
-  h1, h2, h3 { letter-spacing: -0.015em; }
+  h1, h2, h3 { letter-spacing: -0.015em; text-wrap: balance; }
   a { color: inherit; text-decoration: none; }
   button:disabled { cursor: not-allowed; }
+  /* Native pickers in the French console: the calendar/clock glyphs follow the ink, not the browser's grey. */
+  input[type='date'], input[type='time'] { font-variant-numeric: tabular-nums; }
+  .theme-kitchen input[type='date']::-webkit-calendar-picker-indicator, .theme-kitchen input[type='time']::-webkit-calendar-picker-indicator { filter: invert(1); }
 }
 
+/* ------------------------------------------------------------------------------------------------
+   Type scale (premium rule 1): six steps, nothing under 11 px. Pixel-based so every screen agrees, and multiplied by
+   --ts so the A / A+ / A++ text-size setting scales them like the rem sizes.
+     text-display  28  page title (H1)              text-body   15  running text, inputs, buttons
+     text-title    22  hero number, dialog title     text-small  13  labels, meta, table header
+     text-heading  17  card title, section (H2)      text-micro  11  badges, eyebrows, bottom-bar labels
+------------------------------------------------------------------------------------------------- */
+@utility text-display { font-size: calc(28px * var(--ts)); line-height: 1.15; font-weight: 800; letter-spacing: -0.02em; }
+@utility text-title { font-size: calc(22px * var(--ts)); line-height: 1.2; font-weight: 800; letter-spacing: -0.015em; }
+@utility text-heading { font-size: calc(17px * var(--ts)); line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; }
+@utility text-body { font-size: calc(15px * var(--ts)); line-height: 1.5; }
+@utility text-small { font-size: calc(13px * var(--ts)); line-height: 1.45; }
+@utility text-micro { font-size: calc(11px * var(--ts)); line-height: 1.4; }
+/* Eyebrow: micro, bold, spaced capitals (section name above an H1, group name in a sheet). */
+@utility eyebrow { font-size: calc(11px * var(--ts)); line-height: 1.4; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
+
 @utility num { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum'; }
+/* Horizontal strips (tabs, chips) that may overflow: a soft fade on the side that hides more. Driven by data-fade on
+   the element (none | start | end | both), set by the component from its scroll position. */
+@utility fade-x {
+  &[data-fade='end'] { mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
+  &[data-fade='start'] { mask-image: linear-gradient(to right, transparent, #000 40px); }
+  &[data-fade='both'] { mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
+}
+/* Every target on a touch screen is at least 44 px (the shared buttons are 40 px on a desktop with a mouse). */
+@utility touch-target { @media (pointer: coarse) { min-height: 44px; min-width: 44px; } }
 @utility scrollbar-thin {
   scrollbar-width: thin;
   scrollbar-color: var(--color-line-2) transparent;
@@ -165,11 +253,28 @@
 .t-rule { border-top: 1px dashed black; margin: 6px 0; }
 .t-row { display: flex; justify-content: space-between; gap: 8px; }
 .t-line { margin: 4px 0; } .t-mod { padding-left: 14px; font-size: 12px; }
+/* Too Good To Go bag label: one per bag, stuck on the bag (customer name, pickup window and code, big). */
+.t-bag { margin-top: 6mm; border: 2px solid black; padding: 3mm; text-align: center; }
+.t-bag-name { font-size: 34px; font-weight: 800; line-height: 1.1; word-break: break-word; }
+.t-bag-code { font-size: 26px; font-weight: 800; letter-spacing: 1px; }
+.t-bag-when { font-size: 18px; font-weight: 700; }
+/* Takatak MEV invoice: QCMEV's 42 columns, never wrapped. The ticket's content box is 64 mm (72 mm − 2 × 4 mm), so one
+   column may take 64 / 42 = 1.52 mm: at 2.4 mm a 0.6-em monospace (Courier New) needs 60.5 mm, Consolas 55.5 mm
+   (measured in Chrome: 42 columns in 240 of the 240 px, no line wrapped). components/live/mev-ticket.tsx shrinks the
+   font further if a printer's font is wider. */
+.t-mev-box { width: 100%; overflow: hidden; font-size: 2.4mm; }
+.t-mev { font-family: 'Courier New', Consolas, 'Liberation Mono', monospace; font-size: 1em; line-height: 1.25; white-space: pre; margin: 0; overflow: hidden; }
+.t-mev-qr { display: block; width: 36mm; height: 36mm; margin: 1mm auto; image-rendering: pixelated; }
+.t-mev-preview-print { display: none; }
 @media print {
+  .t-bag { break-before: page; page-break-before: always; }
   @page { size: 80mm auto; margin: 0; }
   body { background: white !important; }
   .no-print { display: none !important; }
   .ticket { border: 0; width: 72mm; }
+  /* A preview (?autoprint=0) never prints the invoice. */
+  .t-mev-preview { display: none !important; }
+  .t-mev-preview-print { display: block; }
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -203,7 +308,62 @@ html[data-density='compact'] { --row-py: 0.5rem; }
 html[data-density='comfortable'] { --row-py: 0.75rem; }
 
 html[data-motion='reduce'] *, html[data-motion='reduce'] *::before, html[data-motion='reduce'] *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
-@media (prefers-reduced-motion: reduce) { .taktak-spin, .taktak-bob, .taktak-wave { animation: none !important; } }
+/* Premium rule 7: every entrance animation is motion-safe. The incoming-order ring (animate-ring) is the one
+   exception: it is an alarm, so it keeps pulsing (from the sm width, see the data-motion='alarm' rules below). */
+@media (prefers-reduced-motion: reduce) {
+  .taktak-spin, .taktak-bob, .taktak-wave, .animate-rise, .animate-fade, .animate-slide-in, .animate-pulse-soft, .animate-pop, .animate-confetti, .animate-flow { animation: none !important; }
+  .animate-pulse, .animate-bounce, .animate-ping { animation: none !important; }
+}
+
+/* ------------------------------------------------------------------------------------------------
+   Tables (premium rule 4): one style. Under 768 px a `cards` table turns each row into a card and each cell into a
+   "label · value" line (the label comes from Td's `label`, written to data-label), so nothing scrolls sideways.
+------------------------------------------------------------------------------------------------- */
+@media (max-width: 767px) {
+  .table-cards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .table-cards, .table-cards tbody, .table-cards tr, .table-cards td { display: block; }
+  .table-cards tr { border: 1px solid var(--color-line); border-radius: var(--radius-md); background: var(--color-surface); padding: 8px 16px; margin-bottom: 12px; }
+  .table-cards tr:hover { background: var(--color-surface); }
+  .table-cards td { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; border: 0; padding: 8px 0; min-height: 0; text-align: right; }
+  .table-cards td + td { border-top: 1px solid var(--color-line); }
+  .table-cards td[data-label]::before { content: attr(data-label); flex: 0 0 auto; color: var(--color-ink-3); font-size: calc(13px * var(--ts)); font-weight: 600; text-align: left; }
+  .table-cards td:not([data-label]) { justify-content: flex-end; }
+  .table-cards td[data-primary] { justify-content: flex-start; text-align: left; font-weight: 700; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* OS accessibility preferences are honoured without changing screen settings. */
+  html *, html *::before, html *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+/* …except the new-order alarm's ring (data-motion="alarm", components/live/incoming.tsx): a soft box-shadow halo, no
+   movement, the one looping animation the plan allows. Only the `ring` keyframes are given back, and only from the `sm`
+   width (40rem) where `sm:animate-ring` shows it: on a phone the alert sheet's entrance (`rise`, which moves and fades)
+   is the only animation it carries, so it must stay at 1 ms × 1 like everything else, never loop. Same for the system
+   setting and for the console's own "reduce motion" setting (html[data-motion='reduce'] above). Checked at phone and
+   desktop size, both settings, by npm run verify:a11y (docs/ACCESSIBILITY.md). */
+@media (prefers-reduced-motion: reduce) and (min-width: 40rem) {
+  html [data-motion='alarm'] { animation-name: ring !important; animation-duration: 1.4s !important; animation-iteration-count: infinite !important; }
+}
+@media (min-width: 40rem) {
+  html[data-motion='reduce'] [data-motion='alarm'] { animation-name: ring !important; animation-duration: 1.4s !important; animation-iteration-count: infinite !important; }
+}
+
+/* Kitchen touch controls and portaled dialogs: 48px minimum, even in compact mode. */
+html.theme-kitchen :is(button, a[role='button'], select, input:not([type='checkbox']):not([type='radio']):not([type='range'])) {
+  min-height: 48px;
+}
+
+/* Invalid PIN feedback; short, non-looping and disabled by reduced motion above. */
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  75% { transform: translateX(5px); }
+}
 
 /* Undo toast countdown, help coach marks, guided tour, TakTak the mascot. */
 @keyframes toast-countdown { from { width: 100%; } to { width: 0%; } }
@@ -212,10 +372,22 @@ html[data-motion='reduce'] *, html[data-motion='reduce'] *::before, html[data-mo
 @keyframes taktak-wave { 0%, 100% { transform: rotate(0deg); } 25% { transform: rotate(-18deg); } 75% { transform: rotate(14deg); } }
 @keyframes taktak-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.1); } }
 @keyframes taktak-glow { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
-@keyframes help-pulse { 0% { box-shadow: 0 0 0 0 rgb(255 91 20 / 0.55); } 100% { box-shadow: 0 0 0 14px rgb(255 91 20 / 0); } }
+@keyframes help-pulse { 0% { box-shadow: 0 0 0 0 rgb(31 139 255 / 0.55); } 100% { box-shadow: 0 0 0 14px rgb(31 139 255 / 0); } }
 .taktak-spin { animation: taktak-spin 0.9s cubic-bezier(0.3, 0.9, 0.3, 1) 1; transform-origin: 50% 55%; }
 .taktak-bob { animation: taktak-bob 2.4s ease-in-out infinite; }
 .taktak-wave { animation: taktak-wave 1.2s ease-in-out 2; transform-origin: 20% 90%; transform-box: fill-box; }
 .taktak-eye { animation: taktak-blink 4.5s infinite; transform-origin: center; transform-box: fill-box; }
 .taktak-antenna { animation: taktak-glow 1.6s ease-in-out infinite; }
 .help-target-pulse { animation: help-pulse 1.2s ease-out 3; border-radius: 10px; }
+
+/* ------------------------------------------------------------------------------------------------
+   Brand kit (docs/BRAND_KIT.md, MASTER_PLAN Phase 3 P1). A brand's own colour reaches an element as two CSS variables
+   set by the server (lib/foodhub/brand-kit.ts brandVars: validated #rrggbb only): --brand-accent, and --brand-on-accent
+   (black or white, whichever reads at 4.5:1 or more on it). The classes below are only added when a brand has a
+   colour, so a brand without one looks exactly as before. The accent is a stripe, a border or a small badge, never a
+   large background behind running text: the dark kitchen screen stays readable. Nothing here animates.
+   Unlayered on purpose: the stripe wins over a card's status border colour on its left edge only, so a late card with
+   a stripe also gets a red ring (LATE_RING in components/live/order-card.tsx).
+------------------------------------------------------------------------------------------------- */
+.brand-stripe { border-left: 4px solid var(--brand-accent); }
+.brand-stripe-inset { box-shadow: inset 4px 0 0 var(--brand-accent); }

@@ -16,7 +16,7 @@ import type { ChannelKey, OrderStatus, StoredOrder } from './types';
 export type ReportKey = 'order_transactions' | 'order_status_transitions' | 'item_wise' | 'option_wise' | 'items_summary' | 'menu_snapshot' | 'store_actions';
 
 export const REPORTS: Record<ReportKey, { title: string; description: string }> = {
-  order_transactions: { title: 'Order Transactions', description: 'Every order with platform ids, brand, store, status, fulfilment, amounts (subtotal, tax, fees, tip, discount, total), customer and Clover id.' },
+  order_transactions: { title: 'Order Transactions', description: 'Merchant orders with available platform ids, status, amounts and Clover id. For Clover imports, Order number is the display reference. Use Clover order id to look up the register record.' },
   order_status_transitions: { title: 'Order Status Transitions', description: 'When each order was placed, accepted (auto or by whom), ready, handed to the courier, completed or cancelled — with who cancelled, why, and the minutes between steps.' },
   item_wise: { title: 'Item-wise Order Transactions', description: 'One line per item sold: order, date, brand, platform, store, quantity, unit price, modifiers and line total.' },
   option_wise: { title: 'Option-wise Order Transactions', description: 'One line per modifier/option sold (sauces, sizes, extras) with its parent item.' },
@@ -44,6 +44,9 @@ export interface ReportTable {
   truncated?: boolean;
 }
 
+/** What the file formats need from a table: any module (sales mix, …) can build one and render it as CSV or Excel. */
+export type TableData = Pick<ReportTable, 'title' | 'columns' | 'rows' | 'filename'>;
+
 /** Most rows one report reads from the store (orders or activity entries). */
 export const ROW_CAP = 50_000;
 
@@ -57,8 +60,16 @@ function local(iso?: string | null): string {
 const mins = (a?: string | null, b?: string | null) => (a && b ? Math.round((new Date(b).getTime() - new Date(a).getTime()) / 6000) / 10 : null);
 const money = (n: number | undefined | null) => Math.round((Number(n) || 0) * 100) / 100;
 
-async function ordersFor(f: ReportFilter): Promise<{ orders: StoredOrder[]; truncated: boolean }> {
-  let orders = await getRepo().listOrders({ since: f.from, until: f.to, limit: ROW_CAP, locationCodes: f.locationCodes?.length ? f.locationCodes : undefined, statuses: f.statuses });
+function reportPlatformOrderId(order: StoredOrder): string {
+  // Clover imports use an ID that Food Hub constructs from the register order.
+  return order.viaPos === 'clover' ? '' : order.externalOrderId;
+}
+
+async function ordersFor(f: ReportFilter, excludeCloverOperatorTests: boolean): Promise<{ orders: StoredOrder[]; truncated: boolean }> {
+  let orders = await getRepo().listOrders({
+    since: f.from, until: f.to, limit: ROW_CAP, locationCodes: f.locationCodes?.length ? f.locationCodes : undefined,
+    statuses: f.statuses, excludeCloverOperatorTests,
+  });
   const truncated = orders.length >= ROW_CAP;
   if (f.channels?.length) orders = orders.filter((o) => f.channels!.includes(o.channel));
   if (f.brands?.length) orders = orders.filter((o) => o.brandName && f.brands!.includes(o.brandName));
@@ -106,14 +117,18 @@ export async function buildReport(key: ReportKey, f: ReportFilter): Promise<Repo
     return out(['Brand', 'Store', 'Platform', 'Platform store id', 'Category', 'Item id', 'Item', 'In stock', 'Base price', 'Platform price', 'Clover item id'], rows);
   }
 
-  const { orders, truncated: cut } = await ordersFor(f);
+  const { orders, truncated: cut } = await ordersFor(f, key !== 'order_status_transitions');
   truncated = cut;
 
   if (key === 'order_transactions') {
     return out(
       ['Order id', 'Platform order id', 'Order number', 'Brand', 'Platform', 'Created', 'Placed', 'Status', 'Fulfilment', 'Ready by', 'Payment', 'Subtotal', 'Taxes', 'Delivery fee', 'Tip', 'Discount', 'Total', 'Customer', 'Store', 'Location code', 'Platform store id', 'City', 'Clover order id', 'Clover error', 'Platform message'],
-      orders.map((o) => [o.id, o.externalOrderId, o.displayId ?? '', o.brandName ?? '', CHANNEL_LABELS[o.channel], local(o.createdAt), local(o.placedAt), o.status, o.fulfillment, local(o.readyBy ?? o.timeline?.readyTarget), 'Paid on platform',
-        money(o.subtotal), money(o.tax), money(o.deliveryFee), money(o.tip), money(o.discount), money(o.total), o.customerName ?? '', locName(o.locationCode), o.locationCode ?? '', o.channelStoreId, city(o.locationCode), o.posOrderId ?? '', o.posError ?? '', o.channelError ?? '']),
+      orders.map((o) => {
+        // A Clover import can infer a store from the configured candidates and the receipt title.
+        const cloverImport = o.viaPos === 'clover';
+        return [o.id, reportPlatformOrderId(o), o.displayId ?? '', o.brandName ?? '', CHANNEL_LABELS[o.channel], local(o.createdAt), local(o.placedAt), o.status, o.fulfillment, local(o.readyBy ?? o.timeline?.readyTarget), cloverImport ? 'Not verified' : 'Paid on platform',
+          money(o.subtotal), money(o.tax), money(o.deliveryFee), money(o.tip), money(o.discount), money(o.total), o.customerName ?? '', locName(o.locationCode), o.locationCode ?? '', cloverImport ? '' : o.channelStoreId, city(o.locationCode), o.posOrderId ?? '', o.posError ?? '', o.channelError ?? ''];
+      }),
     );
   }
 
@@ -122,9 +137,12 @@ export async function buildReport(key: ReportKey, f: ReportFilter): Promise<Repo
       ['Order id', 'Platform order id', 'Brand', 'Platform', 'Store', 'Fulfilment', 'Created', 'Placed', 'Accepted', 'Accepted by', 'Ready', 'Handed to courier', 'Completed', 'Cancelled', 'Cancelled by', 'Cancel stage', 'Cancel reason', 'Minutes to accept', 'Minutes accept → ready', 'Minutes total', 'Status now'],
       orders.map((o) => {
         const t = o.timeline ?? {};
+        // The importer seeds this field with Clover's creation time, without an acceptance event.
+        const importTimestamp = o.viaPos === 'clover' && t.acceptedBy === 'clover';
+        const acceptedAt = importTimestamp ? undefined : t.acceptedAt;
         const end = t.completedAt ?? t.cancelledAt ?? t.dispatchedAt;
-        return [o.id, o.externalOrderId, o.brandName ?? '', CHANNEL_LABELS[o.channel], locName(o.locationCode), o.fulfillment, local(o.createdAt), local(o.placedAt), local(t.acceptedAt), t.acceptedBy ?? '', local(t.readyAt), local(t.dispatchedAt), local(t.completedAt), local(t.cancelledAt), t.cancelledBy ?? '', t.cancelStage?.replace('_', ' ') ?? '', t.cancelReason ?? '',
-          mins(o.createdAt, t.acceptedAt), mins(t.acceptedAt, t.readyAt), mins(o.createdAt, end), o.status];
+        return [o.id, reportPlatformOrderId(o), o.brandName ?? '', CHANNEL_LABELS[o.channel], locName(o.locationCode), o.fulfillment, local(o.createdAt), local(o.placedAt), local(acceptedAt), importTimestamp ? '' : t.acceptedBy ?? '', local(t.readyAt), local(t.dispatchedAt), local(t.completedAt), local(t.cancelledAt), t.cancelledBy ?? '', t.cancelStage?.replace('_', ' ') ?? '', t.cancelReason ?? '',
+          mins(o.createdAt, acceptedAt), mins(acceptedAt, t.readyAt), mins(o.createdAt, end), o.status];
       }),
     );
   }
@@ -133,7 +151,7 @@ export async function buildReport(key: ReportKey, f: ReportFilter): Promise<Repo
     const rows: ReportTable['rows'] = [];
     for (const o of orders) for (const l of o.lines) {
       const mods = l.modifiers.reduce((s, m) => s + m.unitPrice * (m.quantity || 1), 0);
-      rows.push([o.id, o.externalOrderId, local(o.createdAt), o.brandName ?? '', CHANNEL_LABELS[o.channel], locName(o.locationCode), l.externalId ?? '', l.posItemRef ?? '', l.name, l.quantity, money(l.unitPrice), money(mods), money(l.total), l.modifiers.map((m) => m.name).join(', '), o.status]);
+      rows.push([o.id, reportPlatformOrderId(o), local(o.createdAt), o.brandName ?? '', CHANNEL_LABELS[o.channel], locName(o.locationCode), l.externalId ?? '', l.posItemRef ?? '', l.name, l.quantity, money(l.unitPrice), money(mods), money(l.total), l.modifiers.map((m) => m.name).join(', '), o.status]);
     }
     return out(['Order id', 'Platform order id', 'Date', 'Brand', 'Platform', 'Store', 'Item id', 'Clover item id', 'Item', 'Quantity', 'Unit price', 'Modifiers per unit', 'Line total', 'Modifiers', 'Order status'], rows);
   }
@@ -141,7 +159,7 @@ export async function buildReport(key: ReportKey, f: ReportFilter): Promise<Repo
   if (key === 'option_wise') {
     const rows: ReportTable['rows'] = [];
     for (const o of orders) for (const l of o.lines) for (const m of l.modifiers) {
-      rows.push([o.id, o.externalOrderId, local(o.createdAt), o.brandName ?? '', CHANNEL_LABELS[o.channel], locName(o.locationCode), l.name, m.externalId ?? '', m.name, (m.quantity || 1) * (l.quantity || 1), money(m.unitPrice), money(m.unitPrice * (m.quantity || 1) * (l.quantity || 1)), o.status]);
+      rows.push([o.id, reportPlatformOrderId(o), local(o.createdAt), o.brandName ?? '', CHANNEL_LABELS[o.channel], locName(o.locationCode), l.name, m.externalId ?? '', m.name, (m.quantity || 1) * (l.quantity || 1), money(m.unitPrice), money(m.unitPrice * (m.quantity || 1) * (l.quantity || 1)), o.status]);
     }
     return out(['Order id', 'Platform order id', 'Date', 'Brand', 'Platform', 'Store', 'Item', 'Option id', 'Option', 'Quantity', 'Unit price', 'Total', 'Order status'], rows);
   }
@@ -170,7 +188,7 @@ function cell(v: string | number | null): string {
 }
 
 /** UTF-8 CSV with BOM so Excel opens accents correctly. Formula-looking text is neutralised. */
-export function toCsv(t: ReportTable): string {
+export function toCsv(t: TableData | ReportTable): string {
   return '﻿' + [t.columns, ...t.rows].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }
 
@@ -178,7 +196,7 @@ const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 function colName(i: number): string { let s = ''; for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; }
 
 /** Minimal valid .xlsx (one sheet, bold header, numbers stay numbers). */
-export function toXlsx(t: ReportTable): Uint8Array {
+export function toXlsx(t: TableData | ReportTable): Uint8Array {
   const rows = [t.columns, ...t.rows].map((r, ri) => `<row r="${ri + 1}">${r.map((v, ci) => {
     const ref = `${colName(ci)}${ri + 1}`;
     if (typeof v === 'number' && Number.isFinite(v)) return `<c r="${ref}"><v>${v}</v></c>`;
@@ -196,7 +214,7 @@ export function toXlsx(t: ReportTable): Uint8Array {
   return zipSync(files, { level: 6 });
 }
 
-export function renderReport(t: ReportTable, format: 'csv' | 'xlsx'): { body: Uint8Array | string; contentType: string; filename: string } {
+export function renderReport(t: TableData | ReportTable, format: 'csv' | 'xlsx'): { body: Uint8Array | string; contentType: string; filename: string } {
   return format === 'xlsx'
     ? { body: toXlsx(t), contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', filename: `${t.filename}.xlsx` }
     : { body: toCsv(t), contentType: 'text/csv; charset=utf-8', filename: `${t.filename}.csv` };

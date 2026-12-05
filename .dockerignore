@@ -5,6 +5,8 @@ node_modules
 .env.*
 !.env.example
 data/media
-tests
+private/
 tsconfig.tsbuildinfo
 *.zip
+# Device apps (Android projects, built by their own GitHub workflows): never part of the Food Hub image.
+apps

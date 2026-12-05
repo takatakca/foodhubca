@@ -1,3 +1,4 @@
+import { GUARD_REASON } from './store-availability/common';
 // TAKATAK Food Hub — automatic sync engine.
 //
 // Every run (dashboard auto-trigger every 2 min, Vercel cron, or "Sync now"):
@@ -19,6 +20,7 @@ import { CHANNEL_LABELS } from './config';
 import { pollCloverInventory } from './clover-sync';
 import { settleInClover } from './clover-settle';
 import { dailyReconciliation } from './recon/automation';
+import { runAutopilot } from './autopilot';
 import { runDuePublishes } from './menu/schedule';
 import { fireDueScheduled } from './scheduling';
 import { applyHolidayClosures, reenableExpiredItems, reopenExpiredPauses } from './ops';
@@ -26,6 +28,7 @@ import { sendDueReports } from './reports';
 import { cloverReadiness, cloverSalesSince, allCloverMerchants, type CloverSales } from './pos/clover';
 import { importCloverPlatformOrders } from './pos/clover-platform-orders';
 import { importCloverWebsiteOrders } from './pos/clover-website-orders';
+import { tickExtraBrandBilling } from './pos/clover-extra-brands';
 import { runOrderRecovery } from './recovery';
 import { getRepo } from './repo';
 import { startOfLocalDayMs } from './time';
@@ -71,7 +74,7 @@ export interface SyncReport {
   /** Once a day: reconciliation cases opened / closed. */
   recon: { opened: number; closed: number } | null;
   stores: StoreSyncRow[];
-  clover: Array<CloverSales & { locationCodes: string[]; platformOrders?: number; platformOrdersError?: string; websiteOrders?: number; websiteOrdersError?: string }>;
+  clover: Array<CloverSales & { locationCodes: string[]; platformOrders?: number; platformOrdersError?: string; websiteOrders?: number; websiteOrdersPending?: true; websiteOrdersError?: string }>;
   cloverConfigured: boolean;
   /** Per-platform problems of this run (a platform that stopped answering, Clover sales failures…). Partial reports are still saved. */
   platformErrors?: Partial<Record<ChannelKey | 'clover', string>>;
@@ -131,8 +134,22 @@ async function pool<T, R>(items: T[], size: number, fn: (t: T) => Promise<R>): P
 
 type Fetched = { ok: boolean; state: PlatformState; detail?: string; until?: string | null; error?: string };
 
+// Providers may echo a generic pause and Uber sends the guard deadline with whole-second precision.
+function agreesWithGuardPause(store: ChannelStore, fetched: Fetched): boolean {
+  if (fetched.state !== 'paused') return false;
+  if (fetched.until) {
+    const precision = store.channel === 'uber_eats' ? 1000 : 1;
+    if (Math.floor(Date.parse(fetched.until) / precision) !== Math.floor(Date.parse(store.pausedUntil ?? '') / precision)) return false;
+  }
+  const detail = fetched.detail?.trim().toLowerCase();
+  const guard = GUARD_REASON.toLowerCase();
+  if (!detail || detail === guard) return true;
+  return store.channel === 'uber_eats' ? detail === 'paused' || detail === 'offline'
+    : detail === 'operational_issues' || detail === `operational_issues — ${guard}`;
+}
+
 /** Polls one store; `timedOut` reports back so the caller can stop hammering a platform that stopped answering. */
-async function pollStore(store: ChannelStore, opts: { skipReason?: string; timedOut?: (v: boolean) => void } = {}): Promise<StoreSyncRow> {
+async function pollStore(store: ChannelStore, opts: { skipReason?: string; timedOut?: (v: boolean) => void; onUberScopeRefused?: (reason: string) => void } = {}): Promise<StoreSyncRow> {
   const base = { storeId: store.id, channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, channelStoreId: store.channelStoreId };
   const previous = (store.meta?.platformStatus ?? null) as PlatformStatus | null;
   let fetched: Fetched | null = null;
@@ -142,7 +159,12 @@ async function pollStore(store: ChannelStore, opts: { skipReason?: string; timed
     return { ...base, polled: true, ok: false, state: previous?.state ?? 'unknown', detail: previous?.detail, error: opts.skipReason, changed: false };
   }
   if (polled) {
-    const read = store.channel === 'uber_eats' ? fetchUberStoreStatus(store.channelStoreId) : fetchDoorDashStoreStatus(store.channelStoreId);
+    const read = store.channel === 'uber_eats'
+      ? fetchUberStoreStatus(store.channelStoreId).then((result) => {
+        if (result.oauthScopeRefused && result.error) opts.onUberScopeRefused?.(result.error);
+        return result;
+      })
+      : fetchDoorDashStoreStatus(store.channelStoreId);
     try {
       fetched = await withTimeout(read, STATUS_READ_TIMEOUT_MS, `${CHANNEL_LABELS[store.channel]} status read`);
       opts.timedOut?.(false);
@@ -159,19 +181,29 @@ async function pollStore(store: ChannelStore, opts: { skipReason?: string; timed
     return { ...base, polled: false, ok: true, state, detail: previous?.detail, changed: false };
   }
 
-  if (!fetched.ok && fetched.state === 'unknown') {
+  const guardPause = store.meta?.tabletGuardPause !== null && previous?.detail === GUARD_REASON
+    && previous.state === 'paused' && !store.online && !!store.pausedUntil && store.lastStatusSource === 'foodhub';
+  if ((!fetched.ok || guardPause) && fetched.state === 'unknown') {
     // Keep the last good state but record the error so the dashboard can flag it.
-    const status: PlatformStatus = { ...(previous ?? { state: 'unknown', source: 'sync' }), checkedAt: nowIso(), source: 'sync', error: fetched.error } as PlatformStatus;
-    await getRepo().updateStore(store.id, { meta: { ...store.meta, platformStatus: status } });
-    return { ...base, polled: true, ok: false, state: previous?.state ?? 'unknown', detail: previous?.detail, error: fetched.error, changed: false };
+    const error = fetched.error || 'The provider did not report the current state.';
+    const source = guardPause ? 'dashboard' : 'sync';
+    const status: PlatformStatus = { ...previous, state: previous?.state ?? 'unknown', checkedAt: nowIso(), source, error };
+    await getRepo().updateStore(store.id, { meta: { ...store.meta, platformStatus: status } }, store);
+    return { ...base, polled: true, ok: false, state: status.state, detail: status.detail, error, changed: false };
   }
 
-  // A pause made from TAKATAK stays "from TAKATAK" (with its reason and re-open time) as long as the platform agrees on the state.
-  const keepDashboard = previous?.source === 'dashboard' && previous.state === fetched.state;
+  const guardReplaced = guardPause && !agreesWithGuardPause(store, fetched);
+  const keepDashboard = previous && previous.state === fetched.state
+    && (guardPause ? !guardReplaced : previous.source === 'dashboard');
   const status: PlatformStatus = keepDashboard
-    ? { ...previous, checkedAt: nowIso(), error: fetched.ok ? undefined : fetched.error }
+    ? { ...previous, source: 'dashboard', checkedAt: nowIso(), error: fetched.ok ? undefined : fetched.error }
     : { state: fetched.state, detail: fetched.detail, until: fetched.until ?? null, checkedAt: nowIso(), source: 'sync', error: fetched.ok ? undefined : fetched.error };
   const patch: Partial<ChannelStore> = { meta: { ...store.meta, platformStatus: status } };
+  if (guardReplaced) {
+    patch.meta = { ...patch.meta, tabletGuardPause: null };
+    patch.pausedUntil = null;
+    patch.lastStatusSource = `${store.channel}:platform`;
+  }
   // The platform is the source of truth for whether the store takes orders.
   if (fetched.state === 'online' && !store.online) { patch.online = true; patch.pausedUntil = null; patch.lastStatusSource = `${store.channel}:platform`; }
   if ((fetched.state === 'paused' || fetched.state === 'deactivated') && store.online) {
@@ -179,8 +211,8 @@ async function pollStore(store: ChannelStore, opts: { skipReason?: string; timed
     patch.pausedUntil = fetched.state === 'paused' ? fetched.until ?? null : null;
     patch.lastStatusSource = `${store.channel}:platform`;
   }
-  await getRepo().updateStore(store.id, patch);
-  const changed = previous?.state !== fetched.state;
+  const saved = await getRepo().updateStore(store.id, patch, store);
+  const changed = Boolean(saved) && previous?.state !== fetched.state;
   if (changed && previous) {
     await logActivity({ actor: CHANNEL_LABELS[store.channel], source: 'platform', kind: 'store_status', action: `platform_${fetched.state}`, status: fetched.state === 'online' ? 'success' : 'info',
       channel: store.channel, brandName: store.brandName, locationCode: store.locationCode, storeId: store.id,
@@ -202,7 +234,7 @@ export async function autoCompleteOldOrders(now = Date.now()): Promise<number> {
   if (!(minutes > 0)) return 0;
   const repo = getRepo();
   // Scheduled (advance) orders wait for their fire time: their age only starts counting from fireAt, never before.
-  const stale = (await repo.listOrders({ statuses: ['accepted', 'ready', 'dispatched'], limit: 1000 }))
+  const stale = (await repo.listOrders({ statuses: ['accepted', 'ready', 'dispatched'], limit: 1000, excludeCloverOperatorTests: true }))
     .filter((o) => !(o.timeline?.fireAt && Date.parse(o.timeline.fireAt) > now))
     .filter((o) => now - autoCompleteBaseMs(o) > minutes * 60_000)
     // Never sweep up ancient open orders (an upgrade, a long outage): only those expected done in the last 48 h.
@@ -248,6 +280,11 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
     const scheduledFired = await fireDueScheduled().catch(() => 0);
     const inv = await pollCloverInventory().catch((e) => ({ turnedOff: 0, turnedOn: 0, priceChanges: 0, errors: [String(e?.message ?? e)] }));
     const recon = await dailyReconciliation().catch(() => null);
+    // Settings → Autopilot: remembers what the housekeeping above did, then runs the new automations that are switched
+    // on (all OFF by default: with every switch off it only reads its switches).
+    await runAutopilot({ sync: { reopened: reopened.length, itemsReenabled, scheduledPublishes, autoCompleted, holidayClosures, recon, cloverInventory: inv } }).catch(() => null);
+    // Clover extra-brand billing (off unless FOODHUB_CLOVER_METERED_ENABLED=true; at most once an hour).
+    await tickExtraBrandBilling().catch((e) => console.error('[foodhub] extra-brand billing failed', e instanceof Error ? e.message : e));
     const stores = await repo.listStores();
     const dayStart = startOfLocalDayMs();
     const todays = await repo.listOrders({ since: new Date(dayStart).toISOString(), limit: 2000 });
@@ -260,13 +297,21 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
       storeId: s.id, channel: s.channel, brandName: s.brandName, locationCode: s.locationCode, channelStoreId: s.channelStoreId,
       polled: true, ok: false, state: 'unknown' as PlatformState, error: e instanceof Error ? e.message : String(e), changed: false,
     });
-    const pollPlatform = (channel: ChannelKey) => {
+    const pollPlatform = async (channel: ChannelKey) => {
       let streak = 0;
-      return pool(stores.filter((s) => s.channel === channel), 4, (s) => {
-        const skipReason = streak >= MAX_CONSECUTIVE_TIMEOUTS ? `${CHANNEL_LABELS[channel]} stopped answering (${streak} status reads timed out) — skipped for this run` : undefined;
+      let uberScopeRefusal: string | undefined;
+      const rows = await pool(stores.filter((s) => s.channel === channel), 4, (s) => {
+        const skipReason = uberScopeRefusal ?? (streak >= MAX_CONSECUTIVE_TIMEOUTS ? `${CHANNEL_LABELS[channel]} stopped answering (${streak} status reads timed out) — skipped for this run` : undefined);
         if (skipReason) platformErrors[channel] = skipReason;
-        return pollStore(s, { skipReason, timedOut: (t) => { streak = t ? streak + 1 : 0; } }).catch((e) => errorRow(s, e));
+        return pollStore(s, {
+          skipReason,
+          timedOut: (t) => { streak = t ? streak + 1 : 0; },
+          onUberScopeRefused: (reason) => { uberScopeRefusal ??= reason; },
+        }).catch((e) => errorRow(s, e));
       });
+      // A late reply can still stop queued reads. Only report what was observed before this group finished.
+      if (uberScopeRefusal) platformErrors[channel] = uberScopeRefusal;
+      return rows;
     };
     const groups: Array<[string, Promise<StoreSyncRow[]>]> = [
       ['uber_eats', pollPlatform('uber_eats')],
@@ -279,11 +324,17 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
       const viaClover = await importCloverPlatformOrders(mid).catch((e) => ({ imported: 0, posOrderIds: [] as string[], error: String(e?.message ?? e) }));
       // Website orders taken by Clover Online Ordering: mirrored on the kitchen screen (Clover keeps control). They are
       // the restaurant's own Clover sales, so they stay in the in-store total.
-      const website = await importCloverWebsiteOrders(mid).catch((e) => ({ imported: 0, error: String(e?.message ?? e) }));
+      const website = await importCloverWebsiteOrders(mid).catch((e) => ({ imported: 0, pending: undefined, error: String(e?.message ?? e) }));
       const excluded = new Set([...injected, ...viaClover.posOrderIds]);
       const sales = await cloverSalesSince(mid, dayStart, excluded);
       const locationCodes = [...new Set(stores.filter((s) => (s.cloverMerchantId || process.env.CLOVER_MERCHANT_ID) === mid).map((s) => s.locationCode))];
-      return { ...sales, locationCodes, platformOrders: viaClover.imported, ...(viaClover.error ? { platformOrdersError: viaClover.error } : {}), websiteOrders: website.imported, ...(website.error ? { websiteOrdersError: website.error } : {}) };
+      return {
+        ...sales, locationCodes, platformOrders: viaClover.imported,
+        ...(viaClover.error ? { platformOrdersError: viaClover.error } : {}),
+        websiteOrders: website.imported,
+        ...(website.pending ? { websiteOrdersPending: website.pending } : {}),
+        ...(website.error ? { websiteOrdersError: website.error } : {}),
+      };
     });
     const settled = await Promise.allSettled([...groups.map(([, p]) => p), cloverRun]);
     const storeRows: StoreSyncRow[] = [];

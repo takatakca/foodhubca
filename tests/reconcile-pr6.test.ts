@@ -4,14 +4,17 @@
 // /api/health, the unmapped-store incident, the silence alarm in opening minutes, SESSION_SECRET set / long / stable.
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GET as channels } from '../app/api/foodhub/channels/route';
 import { saveUberWebhook } from '../lib/foodhub/adapters/uber-inbox';
-import { cloverUnreachableStores, sessionSecretCheck } from '../lib/foodhub/go-live';
+import { hashPassword, OWNER as RECOVERY_OWNER } from '../lib/foodhub/auth';
+import { goLiveFacts, sessionSecretCheck } from '../lib/foodhub/go-live';
 import { buildHealth, cachedHealth, syncMaxAgeMin } from '../lib/foodhub/health';
 import { allDayWeek, saveHours } from '../lib/foodhub/hours';
 import { getInboxEntry, INBOX, inboxSummary, MAX_RECOVERY_ATTEMPTS, receiveWebhook, refuseInboxEntry, replayInboxEntry, runInboxEntry, sweepInbox, type InboxEntry } from '../lib/foodhub/inbox';
 import { cloverRetryOpen, noteLastOrder } from '../lib/foodhub/order-retry';
-import { _resetOrderTypeCache, cloverOrderTitle } from '../lib/foodhub/pos/clover-order';
-import { processIncomingOrder, resendToClover } from '../lib/foodhub/pipeline';
+import { _resetOrderTypeCache, cloverOrderTitle, printKitchenTicket } from '../lib/foodhub/pos/clover-order';
+import { importCloverPlatformOrders } from '../lib/foodhub/pos/clover-platform-orders';
+import { applyExternalStatus, processIncomingOrder, resendToClover } from '../lib/foodhub/pipeline';
 import { cloverRetryTooLate, runCloverRetries } from '../lib/foodhub/recovery';
 import { getRepo } from '../lib/foodhub/repo';
 import type { MasterMenu, NormalizedOrder, StoredOrder } from '../lib/foodhub/types';
@@ -29,7 +32,7 @@ type Call = { method: string; path: string; body: any };
 let calls: Call[] = [];
 let cloverOrders: Array<{ id: string; title: string; total: number; createdTime: number }> = [];
 /** Runs while Clover is creating an order (a person's send or a platform cancel landing meanwhile). */
-let duringAtomic: (() => Promise<void>) | null = null;
+let duringAtomic: (() => Promise<Response | void>) | null = null;
 let seq = 0;
 
 const json = (j: unknown, status = 200) => new Response(JSON.stringify(j), { status, headers: { 'Content-Type': 'application/json' } });
@@ -50,7 +53,8 @@ function mockPlatforms() {
       if (p.endsWith('/atomic_order/orders')) {
         const id = `CLV${++seq}`;
         cloverOrders.push({ id, title: body.orderCart.title, total: 1999, createdTime: Date.now() });
-        if (duringAtomic) await duringAtomic();
+        const reply = await duringAtomic?.();
+        if (reply) return reply;
         return json({ id, total: 1999 });
       }
       if (/\/orders$/.test(p) && method === 'GET') return json({ elements: cloverOrders.map((o) => ({ ...o })) });
@@ -90,7 +94,8 @@ const ENV: Record<string, string> = {
   FOODHUB_RELAY_SECRET: 'relay-secret-token-1234567890', FOODHUB_RELAY_CHANNELS: 'skip,tgtg',
 };
 const CLEARED = ['CLOVER_MERCHANT_TOKENS', 'FOODHUB_POS_INJECTION', 'FOODHUB_CLOVER_RETRY_S', 'FOODHUB_INBOX_MAX_AGE_MIN', 'FOODHUB_VIA_CLOVER', 'CLOVER_CLIENT_ID',
-  'FOODHUB_HEALTH_SYNC_MAX_MIN', 'FOODHUB_INTERNAL_SYNC_MIN', 'VERCEL', 'SESSION_SECRET', 'DASHBOARD_PASSWORD', 'FOODHUB_RELAY_CALLBACK_URL'];
+  'FOODHUB_HEALTH_SYNC_MAX_MIN', 'FOODHUB_INTERNAL_SYNC_MIN', 'VERCEL', 'SESSION_SECRET', 'DASHBOARD_PASSWORD', 'FOODHUB_RELAY_CALLBACK_URL',
+  'CLOVER_PRINT_DEVICE_ID', 'CLOVER_PRINT_DEVICES', 'FOODHUB_CLOVER_AUTOPRINT'];
 const saved: Record<string, string | undefined> = {};
 
 beforeEach(async () => {
@@ -168,8 +173,8 @@ describe('webhook inbox: never a late ticket, never a 503 copy, a person after r
 
   it('a write that landed but answered with an error: the route answers 503 and that copy is marked refused', async () => {
     const repo = getRepo();
-    const put = repo.putDocs.bind(repo);
-    vi.spyOn(repo, 'putDocs').mockImplementationOnce(async (...args: Parameters<typeof repo.putDocs>) => { await put(...args); throw new Error('statement timeout'); });
+    const insert = repo.insertDocIfNew.bind(repo);
+    vi.spyOn(repo, 'insertDocIfNew').mockImplementationOnce(async (collection, doc) => { await insert(collection, doc); throw new Error('statement timeout'); });
     expect(await saveThenProcess({ channel: 'skip', kind: 'order', body: { externalOrderId: 'skip-1' }, reference: 'skip-1' })).toBe(false);
     const all = (await repo.listDocs<InboxEntry>(INBOX, { limit: 10 })).map((d) => d.data);
     expect(all).toHaveLength(1);
@@ -217,7 +222,7 @@ describe('an order stored before a server stop is finished, not answered "duplic
     const n = await storedOnly('uber-resume-2', 2);
     cloverOrders.push({ id: 'CLV-EARLIER', title: cloverOrderTitle(n), total: 1931, createdTime: Date.now() - 60_000 });
     const out = await processIncomingOrder(await uberOrder('uber-resume-2'));
-    expect(out.order.posOrderId).toBe('CLV-EARLIER');
+    expect(await getRepo().getOrder(out.order.id)).toMatchObject({ posOrderId: 'CLV-EARLIER', timeline: { posMerchantId: MID } });
     expect(sent('POST', /atomic_order/)).toHaveLength(0);
   });
 
@@ -225,6 +230,108 @@ describe('an order stored before a server stop is finished, not answered "duplic
     await storedOnly('uber-resume-3', 0.5);
     expect((await processIncomingOrder(await uberOrder('uber-resume-3'))).duplicate).toBe(true);
     expect(calls.filter((c) => /clover/.test(c.path) || /atomic/.test(c.path))).toHaveLength(0);
+  });
+});
+
+describe('Clover kitchen printing uses the register that received the order', () => {
+  const locationCode = 'NDG_6284';
+  const explicitMerchant = 'TESTMERCH0004';
+  const appMerchant = (merchantId: string, status: 'active' | 'pending') => ({
+    merchantId, status, accessToken: 'test-app-token', connectedAt: ago(10), accessTokenExpiration: Math.floor(Date.now() / 1000) + 3600,
+  });
+  const approvedAndPending = () => getRepo().setKv('clover_oauth_merchants', {
+    [MID2]: appMerchant(MID2, 'active'), TESTMERCH0003: appMerchant('TESTMERCH0003', 'pending'),
+  });
+
+  it.each([
+    { choice: 'OAuth with a kitchen printer', envDefault: false, explicit: null, selected: MID2, printer: 'KITCHEN-TEST', autoPrint: true },
+    { choice: 'OAuth with the register default printer', envDefault: false, explicit: null, selected: MID2, printer: null, autoPrint: true },
+    { choice: 'the environment default ahead of OAuth', envDefault: true, explicit: null, selected: MID, printer: 'KITCHEN-TEST', autoPrint: true },
+    { choice: 'an explicit register ahead of the environment default and OAuth', envDefault: true, explicit: explicitMerchant, selected: explicitMerchant, printer: 'KITCHEN-TEST', autoPrint: true },
+    { choice: 'OAuth while auto-print is off', envDefault: false, explicit: null, selected: MID2, printer: 'KITCHEN-TEST', autoPrint: false },
+  ])('uses $choice and keeps the order and ticket together', async ({ envDefault, explicit, selected, printer, autoPrint }) => {
+    if (!envDefault) {
+      delete process.env.CLOVER_MERCHANT_ID;
+      delete process.env.CLOVER_ACCESS_TOKEN;
+    }
+    if (explicit) process.env.CLOVER_MERCHANT_TOKENS = JSON.stringify({ [explicit]: 'test-explicit-token' });
+    if (!autoPrint) process.env.FOODHUB_CLOVER_AUTOPRINT = 'off';
+    if (printer) process.env.CLOVER_PRINT_DEVICES = JSON.stringify({ [selected]: 'REGISTER-TEST', [`${selected}|${locationCode}`]: printer });
+    await approvedAndPending();
+    const repo = getRepo();
+    await repo.saveMenu({ ...menu, posMerchantId: selected });
+    await repo.upsertStore({ channel: 'uber_eats', channelStoreId: 'ue-popoulet-ndg', brandName: menu.brandName, locationCode, cloverMerchantId: explicit, autoAccept: true, online: true, meta: {} });
+
+    const outcome = await processIncomingOrder(await uberOrder('uber-clover-print-1'));
+    const register = `/v3/merchants/${selected}`;
+    const orderRef = { id: outcome.order.posOrderId };
+    expect(outcome.order).toMatchObject({ status: 'accepted', posOrderId: 'CLV1' });
+    expect(sent('POST', /atomic_order/)).toMatchObject([{ path: `${register}/atomic_order/orders` }]);
+    if (autoPrint) {
+      const prints = sent('POST', /print_event$/);
+      expect(prints).toEqual([{ method: 'POST', path: `${register}/print_event`, body: { orderRef, ...(printer ? { deviceRef: { id: printer } } : {}) } }]);
+      expect(outcome.order.timeline?.printedAt).toBeTruthy();
+      expect(outcome.order.timeline?.printError).toBeUndefined();
+    } else {
+      expect(sent('POST', /print_event$/)).toEqual([]);
+    }
+  });
+
+  it('does not guess a register for a ticket when two OAuth merchants are approved and no default is configured', async () => {
+    delete process.env.CLOVER_MERCHANT_ID;
+    await getRepo().setKv('clover_oauth_merchants', { [MID]: appMerchant(MID, 'active'), [MID2]: appMerchant(MID2, 'active') });
+    expect(await printKitchenTicket('test-existing-order', null, locationCode)).toMatchObject({ ok: false, message: 'No Clover merchant configured.' });
+    expect(sent('POST', /print_event$/)).toEqual([]);
+  });
+
+  it('prints at the confirmed OAuth merchant if a second merchant is approved during creation', async () => {
+    delete process.env.CLOVER_MERCHANT_ID;
+    delete process.env.CLOVER_ACCESS_TOKEN;
+    const repo = getRepo();
+    await approvedAndPending();
+    await repo.upsertStore({ channel: 'uber_eats', channelStoreId: 'ue-popoulet-ndg', brandName: menu.brandName, locationCode, cloverMerchantId: null, autoAccept: true, online: true, meta: {} });
+    duringAtomic = () => repo.setKv('clover_oauth_merchants', { [MID2]: appMerchant(MID2, 'active'), [MID]: appMerchant(MID, 'active') });
+
+    const outcome = await processIncomingOrder(await uberOrder('uber-clover-print-oauth-change'));
+    expect(sent('POST', /atomic_order/)).toMatchObject([{ path: `/v3/merchants/${MID2}/atomic_order/orders` }]);
+    expect(sent('POST', /print_event$/)).toEqual([{ method: 'POST', path: `/v3/merchants/${MID2}/print_event`, body: { orderRef: { id: 'CLV1' } } }]);
+    expect(outcome.order).toMatchObject({ posOrderId: 'CLV1', timeline: { posMerchantId: MID2, printedAt: expect.any(String) } });
+  });
+});
+
+describe('cancellation during the first Clover send', () => {
+  it.each([true, false])('closes the late Clover receipt without printing when auto-accept is %s', async (autoAccept) => {
+    const repo = getRepo();
+    const n = await uberOrder('uber-cancel-during-first-send');
+    const mapping = (await repo.findStore(n.channel, n.channelStoreId))!;
+    await repo.upsertStore({ ...mapping, autoAccept });
+    duringAtomic = async () => { await applyExternalStatus(n.channel, n.externalOrderId, 'cancelled'); };
+
+    const outcome = await processIncomingOrder(n);
+
+    expect(outcome.order).toMatchObject({ status: 'cancelled', posOrderId: 'CLV1', timeline: { posMerchantId: MID, posClosedAt: expect.any(String) } });
+    expect(sent('DELETE', /\/orders\/CLV1$/)).toHaveLength(1);
+    expect(sent('POST', /print_event|\/accept/)).toHaveLength(0);
+  });
+
+  it('does not request Skip tablet fallback after a cancellation during a failed Clover send', async () => {
+    const repo = getRepo();
+    const n = { ...(await uberOrder('skip-cancel-during-first-send')), channel: 'skip' as const, marketplace: 'skip' as const };
+    await repo.upsertStore({ channel: n.channel, channelStoreId: n.channelStoreId, brandName: 'Po Poulet', locationCode: 'NDG_6284', cloverMerchantId: MID, autoAccept: true, online: true, meta: {} });
+    duringAtomic = async () => {
+      await applyExternalStatus(n.channel, n.externalOrderId, 'cancelled');
+      return json({ error: 'Clover temporarily unavailable' }, 503);
+    };
+
+    const outcome = await processIncomingOrder(n);
+
+    expect(outcome.order.status).toBe('cancelled');
+    expect(outcome.pos?.ok).toBe(false);
+    const events = (await repo.listEvents(outcome.order.id)).map((event) => event.type);
+    expect(events).toContain('pos_failed');
+    expect(events).not.toContain('routed_to_skip_tablet');
+    expect(events).not.toContain('routed_to_skip_tablet_failed');
+    expect(sent('POST', /print_event|sent-to-pos/)).toHaveLength(0);
   });
 });
 
@@ -255,10 +362,25 @@ describe('Clover retry guards', () => {
     expect((await getRepo().listEvents(o.id)).map((e) => e.type)).toContain('pos_duplicate');
   });
 
+  it('removes the extra copy from the sending register when another register already confirmed the same POS ID', async () => {
+    process.env.CLOVER_MERCHANT_TOKENS = JSON.stringify({ [MID]: 'clover-token', [MID2]: 'clover-token-2' });
+    const o = await waiting('uber-guard-cross-register');
+    duringAtomic = async () => {
+      await getRepo().updateOrder(o.id, { posOrderId: 'CLV1', timeline: { posMerchantId: MID2 } });
+    };
+
+    const result = await resendToClover(o);
+
+    expect(result.order).toMatchObject({ posOrderId: 'CLV1', timeline: { posMerchantId: MID2 } });
+    expect(sent('DELETE', /\/orders\/CLV1$/)).toEqual([{ method: 'DELETE', path: `/v3/merchants/${MID}/orders/CLV1`, body: null }]);
+    expect(sent('POST', /print_event/)).toHaveLength(0);
+  });
+
   it('cancelled by the platform while Clover was called: no kitchen ticket, removed from Clover', async () => {
     const o = await waiting('uber-guard-3');
     duringAtomic = async () => { await getRepo().updateOrder(o.id, { status: 'cancelled' }); };
     await resendToClover(o);
+    expect(await getRepo().getOrder(o.id)).toMatchObject({ status: 'cancelled', posOrderId: 'CLV1', timeline: { posMerchantId: MID } });
     expect(sent('POST', /print_event/)).toHaveLength(0);
     expect(sent('DELETE', /\/orders\/CLV1$/)).toHaveLength(1);
   });
@@ -290,6 +412,74 @@ describe('Clover retry guards', () => {
     expect(cloverRetryOpen({ status: 'accepted', timeline: { acceptedBy: 'owner' } })).toBe(false);
     expect(cloverRetryOpen({ status: 'new', viaPos: 'clover', timeline: {} })).toBe(false);
     expect(cloverRetryOpen({ status: 'cancelled', timeline: {} })).toBe(false);
+  });
+});
+
+describe('Clover recovery for orders entered from a platform screen', () => {
+  const code = 'AA123';
+  const storeRefs = ['a'.repeat(24), 'b'.repeat(24)];
+
+  async function waitingScreenOrder(index: number, externalOrderId = `screen-${storeRefs[index]}:${code}`): Promise<StoredOrder> {
+    const channelStoreId = `test-doordash-${index}`;
+    const locationCode = index === 0 ? 'NDG_6284' : 'SAINT_LEONARD';
+    const repo = getRepo();
+    await repo.upsertStore({ channel: 'doordash', channelStoreId, brandName: 'Po Poulet', locationCode, cloverMerchantId: MID, autoAccept: false, online: true, meta: {} });
+    const { order } = await repo.insertOrderIfNew({
+      ...await uberOrder('screen-order-fixture'), channel: 'doordash', marketplace: 'doordash',
+      viaHub: 'screen', externalOrderId, displayId: code,
+      channelStoreId, locationCode, brandName: 'Po Poulet',
+    });
+    return (await repo.updateOrder(order.id, { posError: 'Clover returned HTTP 503' }))!;
+  }
+
+  function existingCloverOrder(id: string, title: string) {
+    cloverOrders.push({ id, title, total: 1999, createdTime: Date.now() - 3 * 60_000 });
+  }
+
+  it('sends store B to the shared register when only store A has a saved Clover order with the same code', async () => {
+    const storeA = await waitingScreenOrder(0);
+    const storeB = await waitingScreenOrder(1);
+    existingCloverOrder('CLOVER-A', cloverOrderTitle(storeA));
+
+    const retried = await resendToClover(storeB);
+    expect(retried.pos).toMatchObject({ ok: true, posOrderId: 'CLV1' });
+    expect(sent('GET', /\/orders$/).map((c) => c.path)).toEqual([`/v3/merchants/${MID}/orders`]);
+    const created = sent('POST', /\/atomic_order\/orders$/);
+    expect(created).toHaveLength(1);
+    expect(created[0].path).toBe(`/v3/merchants/${MID}/atomic_order/orders`);
+    expect(created[0].body.orderCart.title).toBe(`DoorDash [${storeRefs[1]}] #${code}`);
+  });
+
+  it('adopts store B’s existing Clover order before creating another copy', async () => {
+    const storeA = await waitingScreenOrder(0);
+    const storeB = await waitingScreenOrder(1);
+    existingCloverOrder('CLOVER-A', cloverOrderTitle(storeA));
+    existingCloverOrder('CLOVER-B', `⏰ DoorDash [${storeRefs[1]}] #${code}`);
+
+    const retried = await resendToClover(storeB);
+    expect(retried.pos).toMatchObject({ ok: true, posOrderId: 'CLOVER-B', adopted: true });
+    expect((await getRepo().getOrder(storeB.id))?.posOrderId).toBe('CLOVER-B');
+    expect(sent('POST', /\/atomic_order\/orders$/)).toHaveLength(0);
+  });
+
+  it('preserves the title and lookup for an existing unscoped screen entry', async () => {
+    const legacy = await waitingScreenOrder(0, `screen-${code}`);
+    expect(cloverOrderTitle(legacy)).toBe(`DoorDash #${code}`);
+    existingCloverOrder('CLOVER-LEGACY', `DoorDash #${code}`);
+    expect((await resendToClover(legacy)).pos).toMatchObject({ ok: true, posOrderId: 'CLOVER-LEGACY', adopted: true });
+    expect(sent('POST', /\/atomic_order\/orders$/)).toHaveLength(0);
+  });
+
+  it('excludes Food Hub’s own scoped title and imports a native order with the same visible code', async () => {
+    vi.stubEnv('FOODHUB_CLOVER_PLATFORM_ORDERS', undefined);
+    vi.stubEnv('FOODHUB_MEV', 'off');
+    await waitingScreenOrder(0);
+    existingCloverOrder('CLOVER-SCOPED', `DoorDash [${storeRefs[0]}] #${code}`);
+    existingCloverOrder('CLOVER-NATIVE', `DoorDash #${code}`);
+
+    expect(await importCloverPlatformOrders(MID)).toMatchObject({ imported: 1, posOrderIds: ['CLOVER-NATIVE'] });
+    expect(await getRepo().findOrder('doordash', 'clover-CLOVER-SCOPED')).toBeNull();
+    expect(await getRepo().findOrder('doordash', 'clover-CLOVER-NATIVE')).toMatchObject({ viaPos: 'clover', displayId: code });
   });
 });
 
@@ -347,10 +537,11 @@ describe('/api/health: cheap, time-bounded, honest in production', () => {
     expect(syncMaxAgeMin()).toBe(20);
     expect((await buildHealth({ uptimeSec: 60 })).checks.sync.status).toBe('warn');
     expect((await buildHealth({ uptimeSec: 3600 })).checks.sync.status).toBe('down');
-    const at = async (min: number) => { await getRepo().setKv('sync:at', { at: ago(min), cloverDown: 0 }); return (await buildHealth()).checks.sync.status; };
-    expect(await at(5)).toBe('ok');
-    expect(await at(15)).toBe('warn');
-    expect(await at(25)).toBe('down');
+    const at = async (min: number, uptimeSec: number) => { await getRepo().setKv('sync:at', { at: ago(min), cloverDown: 0 }); return (await buildHealth({ uptimeSec })).checks.sync.status; };
+    expect(await at(5, 3600)).toBe('ok');
+    expect(await at(15, 3600)).toBe('warn');
+    expect(await at(25, 3600)).toBe('down');
+    expect(await at(25, 60)).toBe('warn'); // old stamp from before this process started
   });
 
   it('callers in flight share one computation; memory mode is never reused once done', async () => {
@@ -425,11 +616,16 @@ describe('Watchtower', () => {
     await runWatch({ force: true });
     const silent = (await listIncidents({ status: ['open'] })).filter((i) => i.kind === 'platform_silent');
     expect(silent.map((i) => i.channel)).toEqual(['uber_eats']);
-    expect(silent[0].detailEn).toMatch(/of opening hours without an order/);
+    expect(silent[0].detailEn).toMatch(/scheduled to be open now/);
   });
 });
 
 describe('Go-live facts', () => {
+  const clover = async () => (await goLiveFacts(RECOVERY_OWNER)).clover;
+  const map = (channel: 'uber_eats' | 'doordash', channelStoreId: string, locationCode: string, cloverMerchantId: string | null) => getRepo().upsertStore({
+    channel, channelStoreId, brandName: 'Po Poulet', locationCode, cloverMerchantId, autoAccept: true, online: true, meta: {},
+  });
+
   it('SESSION_SECRET: set, at least 32 characters, and the same as before (a change is dated)', async () => {
     expect(await sessionSecretCheck()).toMatchObject({ set: false, strong: false, since: null });
     process.env.SESSION_SECRET = 'short';
@@ -445,10 +641,71 @@ describe('Go-live facts', () => {
   });
 
   it('a mapped store whose register has no token keeps the Clover row to-do', async () => {
-    expect(await cloverUnreachableStores()).toEqual([]);
-    await getRepo().upsertStore({ channel: 'doordash', channelStoreId: 'dd-verdun', brandName: 'Po Poulet', locationCode: 'VERDUN', cloverMerchantId: MID2, autoAccept: true, online: true, meta: {} });
-    expect(await cloverUnreachableStores()).toEqual([{ channel: 'doordash', brandName: 'Po Poulet', locationCode: 'VERDUN', merchantId: MID2, reason: 'no_token' }]);
+    expect((await clover()).unreachableStores).toEqual([]);
+    await map('doordash', 'dd-verdun', 'VERDUN', MID2);
+    expect((await clover()).unreachableStores).toEqual([{ channel: 'doordash', brandName: 'Po Poulet', locationCode: 'VERDUN', merchantId: MID2, reason: 'no_token' }]);
     process.env.FOODHUB_VIA_CLOVER = 'doordash'; // Clover's own DoorDash integration has those orders
-    expect(await cloverUnreachableStores()).toEqual([]);
+    expect((await clover()).unreachableStores).toEqual([]);
+  });
+
+  it('reports a reachable fallback, skips via-Clover and injection-off, and keeps an unreachable fallback in the existing list', async () => {
+    await map('doordash', 'dd-verdun', 'VERDUN', null);
+    const fallback = { channel: 'doordash', brandName: 'Po Poulet', locationCode: 'VERDUN' };
+    expect(await clover()).toEqual({ injectionEnabled: true, unreachableStores: [], defaultRoutedStores: [fallback] });
+
+    process.env.FOODHUB_VIA_CLOVER = 'doordash';
+    expect(await clover()).toEqual({ injectionEnabled: true, unreachableStores: [], defaultRoutedStores: [] });
+    delete process.env.FOODHUB_VIA_CLOVER;
+
+    process.env.CLOVER_MERCHANT_TOKENS = JSON.stringify({ [MID2]: 'explicit-token' });
+    await map('uber_eats', 'ue-popoulet-ndg', 'NDG_6284', MID2);
+    delete process.env.CLOVER_ACCESS_TOKEN;
+    expect(await clover()).toEqual({ injectionEnabled: true, unreachableStores: [{ ...fallback, merchantId: MID, reason: 'no_token' }], defaultRoutedStores: [] });
+
+    process.env.FOODHUB_POS_INJECTION = 'off';
+    expect(await clover()).toEqual({ injectionEnabled: false, unreachableStores: [], defaultRoutedStores: [] });
+    expect(calls).toEqual([]);
+  });
+
+  it('uses the only approved OAuth merchant as fallback when there is no environment default', async () => {
+    delete process.env.CLOVER_MERCHANT_ID;
+    delete process.env.CLOVER_ACCESS_TOKEN;
+    await map('doordash', 'dd-verdun', 'VERDUN', null);
+    const fallback = { channel: 'doordash', brandName: 'Po Poulet', locationCode: 'VERDUN' };
+    const account = { merchantId: MID, accessToken: 'test-oauth-token', connectedAt: '2026-10-01T00:00:00.000Z', accessTokenExpiration: Math.floor(Date.now() / 1000) + 3600 };
+    await getRepo().setKv('clover_oauth_merchants', { [MID]: { ...account, status: 'active' }, [MID2]: { ...account, merchantId: MID2, status: 'pending' } });
+    expect(await clover()).toEqual({ injectionEnabled: true, unreachableStores: [], defaultRoutedStores: [fallback] });
+
+    await getRepo().setKv('clover_oauth_merchants', { [MID]: { ...account, accessTokenExpiration: 1 } });
+    expect(await clover()).toEqual({ injectionEnabled: true, defaultRoutedStores: [], unreachableStores: [
+      { channel: 'uber_eats', brandName: 'Po Poulet', locationCode: 'NDG_6284', merchantId: MID, reason: 'reconnect' },
+      { ...fallback, merchantId: MID, reason: 'reconnect' },
+    ] });
+    expect(calls).toEqual([]);
+  });
+
+  it('returns only location-authorized Clover routing diagnostics and requires a session', async () => {
+    const password = 'go-live-diagnostic-test';
+    process.env.DASHBOARD_PASSWORD = password;
+    await getRepo().saveUser({ username: 'scope-manager', name: 'Scope manager', role: 'manager', locations: ['NDG_6284'], active: true, passwordHash: hashPassword(password) });
+    await map('uber_eats', 'ue-ndg-default', 'NDG_6284', null);
+    await map('doordash', 'dd-verdun-default', 'VERDUN', null);
+    await map('doordash', 'dd-verdun-unreachable', 'VERDUN', MID2);
+    const request = (username?: string) => channels(new Request('http://hub.local/api/foodhub/channels', {
+      headers: username ? { authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}` } : undefined,
+    }), undefined);
+
+    expect((await request()).status).toBe(401);
+    const ownerResponse = await request('owner');
+    expect(ownerResponse.status).toBe(200);
+    const owner = (await ownerResponse.json()).goLive.clover;
+    expect(owner.defaultRoutedStores.map((store: { locationCode: string }) => store.locationCode).sort()).toEqual(['NDG_6284', 'VERDUN']);
+    expect(owner.unreachableStores).toHaveLength(1);
+    const managerResponse = await request('scope-manager');
+    expect(managerResponse.status).toBe(200);
+    expect((await managerResponse.json()).goLive.clover).toEqual({ injectionEnabled: true, unreachableStores: [], defaultRoutedStores: [
+      { channel: 'uber_eats', brandName: 'Po Poulet', locationCode: 'NDG_6284' },
+    ] });
+    expect(calls).toEqual([]);
   });
 });

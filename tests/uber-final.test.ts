@@ -3,7 +3,7 @@
 // replay, documented event payloads, missed-order check, tokens, "Do not touch" and the publish-to-all-Uber dry run.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { forgetUberTokenMemory, invalidateUberToken, listUberStorePages, uberAccessToken, uberApiBase, uberOrderManager, uberTokenUrl } from '../lib/foodhub/adapters/uber-eats';
-import { activateUberStores, activationMessage, explainActivationError, suggestMapping, uberPosDataBody } from '../lib/foodhub/adapters/uber-provision';
+import { activateUberStores, activationMessage, explainActivationError, finishUberConnect, startUberConnect, uberConnectSession, suggestMapping, uberPosDataBody } from '../lib/foodhub/adapters/uber-provision';
 import { saveUberWebhook, UBER_INBOX, type UberInboxEntry } from '../lib/foodhub/adapters/uber-inbox';
 import { getInboxEntry, sweepInbox } from '../lib/foodhub/inbox';
 import { handleUberEvent, recoverMissedUberOrders, runUberWebhook } from '../lib/foodhub/adapters/uber-events';
@@ -67,10 +67,11 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('store suggestions for the 17 Uber stores', () => {
-  it('9 NDG stores at 6280 Somerled and 8 at 5839 Jean-Talon (Food Hub says 5837) get a location; brands from Uber names', () => {
+  it('9 NDG stores at 6280 Somerled and 8 at 5839 Jean-Talon (5837 = the next unit, same kitchen) get a location; brands from Uber names', () => {
     expect(suggestMapping('BIN MOLLE & BIN DURE', '6280 Avenue Somerled, Montréal')).toEqual({ suggestedBrand: 'Bin molle & Bin Dure', suggestedLocation: 'NDG_MAIN' });
     expect(suggestMapping("O'OEUFS EXPRESS", '6280 Avenue Somerled')).toEqual({ suggestedBrand: 'OOeuf', suggestedLocation: 'NDG_MAIN' });
     expect(suggestMapping('Po Poulet', '5839 Rue Jean-Talon E, Saint-Léonard')).toEqual({ suggestedBrand: 'Po Poulet', suggestedLocation: 'SAINT_LEONARD' });
+    expect(suggestMapping('Taco Mexican', '5837 Rue Jean-Talon E, Saint-Léonard').suggestedLocation).toBe('SAINT_LEONARD');
     expect(suggestMapping('Pi Pita', 'Rue Jean-Talon Est').suggestedLocation).toBe('SAINT_LEONARD'); // the only kitchen on that street
     expect(suggestMapping('X', '6290 Avenue Somerled').suggestedLocation).toBeUndefined(); // two kitchens on Somerled: never guessed
     expect(suggestMapping('Pizza Algerie', '6280 Avenue Somerled').suggestedBrand).toBeUndefined();
@@ -166,17 +167,70 @@ describe('tokens and hosts', () => {
     expect(uberTokenUrl()).toBe('https://sandbox-login.uber.com/oauth/v2/token');
     expect(uberApiBase()).toBe('https://test-api.uber.com');
   });
-  it('store list follows next_key and stops on a repeated key', async () => {
-    const pages: Record<string, unknown> = { '': { stores: [{ store_id: 'a' }], next_key: 'k1' }, k1: { stores: [{ store_id: 'b' }], next_key: 'k1' } };
-    const rows = await listUberStorePages(async (url) => new Response(JSON.stringify(pages[new URL(url).searchParams.get('start_key') ?? '']), { status: 200 }));
-    expect(rows.map((r) => r.store_id)).toEqual(['a', 'b']);
+  it('returns unique stores from a complete inventory, including overlapping and legacy data pages', async () => {
+    const first = { store_id: 'a', name: 'Restaurant A' };
+    const pages = [
+      { stores: [first], next_key: 'next/+' },
+      { data: [{ name: first.name, store_id: first.store_id }, { id: 'b' }] },
+    ];
+    const get = vi.fn(async (_url: string) => Response.json(pages.shift()));
+    expect(await listUberStorePages(get)).toEqual([first, { id: 'b' }]);
+    expect(new URL(get.mock.calls[1][0]).searchParams.get('start_key')).toBe('next/+');
+    expect(await listUberStorePages(async () => Response.json({ stores: [] }))).toEqual([]);
+  });
+
+  it.each([
+    ['missing stores', { message: 'try later' }],
+    ['invalid stores', { stores: {} }],
+    ['missing identity', { stores: [{ name: 'Missing ID' }] }],
+    ['conflicting store details', { stores: [{ id: 'a', name: 'Another restaurant' }] }],
+    ['invalid pagination', { stores: [], next_key: {} }],
+  ])('keeps a partial inventory unavailable after %s', async (_description, lastPage) => {
+    const pages = [{ stores: [{ id: 'a' }], next_key: 'next' }, lastPage];
+    await expect(listUberStorePages(async () => Response.json(pages.shift()))).rejects.toThrow(/store list is incomplete/i);
+  });
+
+  it('rejects a cursor cycle and a truncated scan; accepts exactly 40 complete pages', async () => {
+    const cursors = ['k1', 'k2', 'k1'];
+    const loop = vi.fn(async () => Response.json({ stores: [], next_key: cursors.shift() }));
+    await expect(listUberStorePages(loop)).rejects.toThrow(/store list is incomplete/i);
+    expect(loop).toHaveBeenCalledTimes(3);
+    for (const hasMore of [true, false]) {
+      let page = 0;
+      const scan = listUberStorePages(async () => {
+        page++;
+        return Response.json({ stores: [{ id: String(page) }], next_key: page < 40 || hasMore ? String(page) : '' });
+      });
+      if (hasMore) await expect(scan).rejects.toThrow(/store list is incomplete/i);
+      else expect(await scan).toHaveLength(40);
+      expect(page).toBe(40);
+    }
+  });
+
+  it('keeps provisioning inactive on incomplete inventory and allows a fresh connection to recover', async () => {
+    let interrupted = true;
+    mockFetch((c) => appToken(c) ?? { status: 200, body: c.url.includes('start_key=')
+      ? (interrupted ? { message: 'not a store page' } : { stores: [{ id: 'b' }] })
+      : { stores: [{ id: 'a' }], next_key: 'page2' } });
+    const connect = async () => {
+      const state = new URL(await startUberConnect()).searchParams.get('state')!;
+      return finishUberConnect(state, 'test-code');
+    };
+    const failed = await connect();
+    expect(failed).toMatchObject({ ok: false, error: expect.stringMatching(/store list is incomplete/i) });
+    expect(await uberConnectSession(failed.id)).toMatchObject({ active: false, stores: [] });
+    interrupted = false;
+    const retry = await connect();
+    expect(retry.ok).toBe(true);
+    expect(await uberConnectSession(retry.id)).toMatchObject({ active: true, stores: [{ id: 'a' }, { id: 'b' }] });
+    expect(calls.filter((c) => c.method !== 'GET' && !c.url.endsWith('/oauth/v2/token'))).toHaveLength(0);
   });
 });
 
 // Uber webhooks live in the shared webhook inbox (lib/foodhub/inbox.ts, kind "uber"; entry id = Uber's event_id).
 describe('webhook inbox (saved before the 200, replayed if unfinished)', () => {
   it('a re-delivered event_id is a duplicate; an unfinished copy older than 2 minutes is processed again', async () => {
-    const body = { event_type: 'orders.notification', event_id: 'evt-1', meta: { resource_id: 'o1' } };
+    const body = { event_type: 'orders.notification', event_id: 'evt-1', meta: { resource_id: 'o1', user_id: 'uber-ndg' } };
     const raw = JSON.stringify(body);
     const first = await saveUberWebhook(body, raw);
     expect(first).toEqual({ id: 'evt-1', duplicate: false });
@@ -204,7 +258,11 @@ describe('webhook inbox (saved before the 200, replayed if unfinished)', () => {
     await settle();
     expect((await getRepo().getDoc<UberInboxEntry>(UBER_INBOX, 'evt-status-1'))?.data.status).toBe('done');
     expect((await getRepo().findStore('uber_eats', 'uber-ndg'))?.online).toBe(false);
-    const spy = vi.spyOn(getRepo(), 'putDocs').mockRejectedValueOnce(new Error('db down'));
+    const insert = getRepo().insertDocIfNew.bind(getRepo());
+    const spy = vi.spyOn(getRepo(), 'insertDocIfNew').mockImplementation(async (collection, doc) => {
+      if (collection === UBER_INBOX) throw new Error('db down');
+      return insert(collection, doc);
+    });
     const raw2 = raw.replace('evt-status-1', 'evt-status-2');
     const res = await POST(new Request('http://hub.local/x', { method: 'POST', headers: { 'x-uber-signature': crypto.createHmac('sha256', 'sign-key').update(raw2).digest('hex') }, body: raw2 }) as any);
     expect(res.status).toBe(503);
@@ -212,6 +270,7 @@ describe('webhook inbox (saved before the 200, replayed if unfinished)', () => {
   });
   it('a failed processing is kept and retried by itself; after the last automatic try it waits for Replay and alerts', async () => {
     mockFetch((c) => appToken(c) ?? { status: 500, body: { message: 'boom' } });
+    await getRepo().upsertStore(store());
     const body = { event_type: 'orders.notification', event_id: 'evt-fail', meta: { resource_id: 'o-fail', user_id: 'uber-ndg' }, resource_href: `${API}/v2/eats/order/o-fail` };
     const { id } = await saveUberWebhook(body, JSON.stringify(body));
     const failedNow = () => getRepo().listActivity({}).then((rows) => rows.filter((a) => a.action === 'webhook_failed'));
@@ -251,7 +310,7 @@ describe('documented event payloads', () => {
     mockFetch((c) => appToken(c) ?? (c.method === 'PATCH' ? ((enabled = true), { status: 204 }) : c.url.endsWith('/pos_data') ? { status: 200, body: { order_manager_client_id: 'uber-id', integration_enabled: enabled } } : { status: 204 }));
     await handleUberEvent({ event_type: 'store.provisioned', store_id: 'uber-ndg', perform_refresh_menu: true });
     const s = await repo.findStore('uber_eats', 'uber-ndg');
-    expect(s?.meta).toMatchObject({ provisioned: true, awaitingProvision: false, uberPos: { orderManager: 'foodhub', integrationEnabled: true } });
+    expect(s?.meta).toMatchObject({ provisioned: true, awaitingProvision: false, uberPos: { storeId: 'uber-ndg', orderManager: 'foodhub', integrationEnabled: true } });
     expect(s?.meta.menuRefreshRequested).toBeTruthy();
     expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1);
     expect(calls.some((c) => c.method === 'PUT')).toBe(false); // the menu is never pushed blindly

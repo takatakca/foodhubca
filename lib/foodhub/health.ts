@@ -8,20 +8,26 @@
 //   inbox      — no webhook stuck or failing
 //   clover     — Clover configured, its merchants answered the last sync, no order Clover still does not have
 //   console    — the screens open: proxy.ts locks them all when live without DASHBOARD_PASSWORD, or with no session secret
+// Beside the checks, `services` (connections.ts): e-mail, SMS, the AI, the screens relay and the Too Good To Go mailbox.
+// They never change the status below; the Overview shows them and the public answer never carries them.
 // Status: "down" (HTTP 503) when an order could be missed or nobody would be alerted; "degraded" (200) for a warning.
 // The public answer (anyone can call it) is computed at most once per HEALTH_CACHE_MS on Supabase, callers in flight
 // share it, and every database read is time-bounded — a burst of requests never becomes a burst of reads.
 import { CHANNEL_KEYS, getAdapter } from './adapters';
 import { CHANNEL_LABELS } from './config';
+import { screensRelayWanted, serviceHealth, tgtgMailWanted, type ServiceHealth } from './connections';
 import { liveConnectorsGloballyEnabled } from './env-utils';
 import { inboxSummary } from './inbox';
 import { lastOrderTimes } from './order-retry';
 import { cloverReadiness } from './pos/clover';
 import { lastRecoveryRun } from './recovery';
 import { getRepo } from './repo';
+import { listScreens } from './screens';
 import { sessionSecretSource } from './session';
 import { lastSyncAt } from './sync';
+import { getMailboxStatus, getTgtgEmailSettings } from './tgtg-email/settings';
 import type { ChannelKey } from './types';
+import { WATCH_BACKGROUND_COMPLETION_KEY, type WatchBackgroundCompletion } from './watch/types';
 
 export type CheckStatus = 'ok' | 'warn' | 'down';
 export interface HealthCheck { status: CheckStatus; detail: string; detailFr: string; at?: string | null; ageS?: number | null }
@@ -29,8 +35,12 @@ export interface PlatformHealth { channel: ChannelKey; label: string; mode: 'dir
 export interface HealthReport {
   status: 'ok' | 'degraded' | 'down';
   at: string;
-  checks: Record<'database' | 'sync' | 'watchtower' | 'recovery' | 'inbox' | 'clover' | 'console', HealthCheck>;
+  checks: Record<'database' | 'sync' | 'recovery' | 'inbox' | 'clover' | 'console', HealthCheck> & {
+    watchtower: HealthCheck & { lastBackgroundCompletion?: WatchBackgroundCompletion | null };
+  };
   platforms: PlatformHealth[];
+  /** E-mail, SMS, AI, screens relay, Too Good To Go mailbox: shown on the Overview, never part of the status. */
+  services: ServiceHealth[];
   version?: string;
 }
 
@@ -80,7 +90,7 @@ export function cachedHealth(): Promise<HealthReport> {
   return p;
 }
 
-export async function buildHealth(opts: { now?: number; uptimeSec?: number } = {}): Promise<HealthReport> {
+export async function buildHealth(opts: { now?: number; uptimeSec?: number; includeWatchBackgroundCompletion?: boolean } = {}): Promise<HealthReport> {
   const now = opts.now ?? Date.now();
   const repo = getRepo();
   const checks = {} as HealthReport['checks'];
@@ -88,7 +98,10 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number } = {
   // Database: a real write and read-back, within HEALTH_DB_TIMEOUT_MS.
   try {
     const stamp = new Date(now).toISOString();
-    const back = await within((async () => { await repo.setKv('health:ping', { at: stamp }); return repo.getKv<{ at: string }>('health:ping'); })());
+    // One key per process. A rolling update runs two containers, and they used to overwrite the same health:ping
+    // between the write and the read-back, so the new container saw a mismatch and reported the database down.
+    const pingKey = `health:ping:${process.pid}`;
+    const back = await within((async () => { await repo.setKv(pingKey, { at: stamp }); return repo.getKv<{ at: string }>(pingKey); })());
     checks.database = back?.at !== stamp
       ? { status: 'down', detail: 'Database write could not be read back.', detailFr: 'Écriture dans la base de données non relue.' }
       : repo.mode !== 'memory'
@@ -105,12 +118,13 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number } = {
 
   // A database that did not answer is not asked again for each check below.
   const read = <T,>(p: () => Promise<T>, fallback: T): Promise<T> => (dbDown ? Promise.resolve(fallback) : within(p()).catch(() => fallback));
-  const [sync, watch, recovery, stores, last] = await Promise.all([
+  const [sync, watch, recovery, stores, last, watchBackground] = await Promise.all([
     read(() => lastSyncAt(), null),
     read(() => repo.getKv<{ at: string }>('watch:last'), null),
     read(() => lastRecoveryRun(), null),
     read(() => repo.listStores(), []),
     read(() => lastOrderTimes(), {} as Partial<Record<ChannelKey, string>>),
+    opts.includeWatchBackgroundCompletion ? read(() => repo.getKv<WatchBackgroundCompletion>(WATCH_BACKGROUND_COMPLETION_KEY), null) : undefined,
   ]);
 
   const syncAge = age(sync?.at, now);
@@ -121,14 +135,27 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number } = {
     checks.sync = { status: stale ? 'down' : 'warn', detail: stale ? `The platform sync never ran (server up for over ${maxMin} min): the scheduler is not running.` : 'The platform sync has not run yet.', detailFr: stale ? `La synchronisation n’a jamais roulé (serveur actif depuis plus de ${maxMin} min) : le planificateur ne tourne pas.` : 'La synchronisation n’a pas encore roulé.', at: null, ageS: null };
   } else {
     // With a promised schedule: on time, then late, then down (the scheduler died). Without one: never down.
-    const status: CheckStatus = maxMin > 0 ? (syncAge <= (maxMin * 60) / 2 ? 'ok' : syncAge <= maxMin * 60 ? 'warn' : 'down') : syncAge <= 15 * 60 ? 'ok' : 'warn';
-    checks.sync = { status, detail: `Last sync ${mins(syncAge)} ago.`, detailFr: `Dernière synchronisation il y a ${mins(syncAge)}.`, at: sync!.at, ageS: syncAge };
+    const aged: CheckStatus = maxMin > 0 ? (syncAge <= (maxMin * 60) / 2 ? 'ok' : syncAge <= maxMin * 60 ? 'warn' : 'down') : syncAge <= 15 * 60 ? 'ok' : 'warn';
+    // A restart inherits the previous process's timestamp. Coolify checks health about a minute after start, before
+    // this process has synced, so an outage's old stamp is a warning until the first sync window has passed.
+    const starting = aged === 'down' && maxMin > 0 && (opts.uptimeSec ?? process.uptime()) <= maxMin * 60;
+    const status: CheckStatus = starting ? 'warn' : aged;
+    checks.sync = { status, detail: `Last sync ${mins(syncAge)} ago.${starting ? ' This server just started.' : ''}`, detailFr: `Dernière synchronisation il y a ${mins(syncAge)}.${starting ? ' Ce serveur vient de démarrer.' : ''}`, at: sync!.at, ageS: syncAge };
   }
 
   const watchAge = age(watch?.at, now);
+  // A production process that just started has not written watch:last yet. Warn for the first 3 minutes so a
+  // rolling update is not failed for that alone. After that, never having run is still down.
+  const watchStarting = watchAge === null && process.env.NODE_ENV === 'production' && (opts.uptimeSec ?? process.uptime()) < 180;
   checks.watchtower = watchAge === null
-    ? { status: 'down', detail: 'The Watchtower never ran: nobody would be alerted.', detailFr: 'Le Watchtower n’a jamais roulé : personne ne serait alerté.', at: null, ageS: null }
+    ? { status: watchStarting ? 'warn' : 'down', detail: watchStarting ? 'The Watchtower is starting.' : 'The Watchtower never ran: nobody would be alerted.', detailFr: watchStarting ? 'Le Watchtower démarre.' : 'Le Watchtower n’a jamais roulé : personne ne serait alerté.', at: null, ageS: null }
     : { status: watchAge <= 5 * 60 ? 'ok' : watchAge <= 15 * 60 ? 'warn' : 'down', detail: `Watchtower ran ${mins(watchAge)} ago.`, detailFr: `Le Watchtower a roulé il y a ${mins(watchAge)}.`, at: watch!.at, ageS: watchAge };
+  if (opts.includeWatchBackgroundCompletion) {
+    const timestamp = typeof watchBackground?.at === 'string' ? Date.parse(watchBackground.at) : NaN;
+    const trigger = watchBackground?.trigger;
+    checks.watchtower.lastBackgroundCompletion = Number.isFinite(timestamp) && (trigger === 'timer' || trigger === 'cron')
+      ? { at: new Date(timestamp).toISOString(), trigger } : null;
+  }
 
   const recAge = age(recovery?.at, now);
   checks.recovery = recAge === null
@@ -167,12 +194,26 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number } = {
     return { channel: ch, label: CHANNEL_LABELS[ch], mode, live: r.canSend, stores: stores.filter((s) => s.channel === ch).length, lastOrderAt: last[ch] ?? null };
   });
 
+  // Only what is set up is read: no screen list without the relay token, no mailbox state without the mailbox.
+  const [screens, mailbox, tgtg] = await Promise.all([
+    screensRelayWanted() ? read(() => listScreens(), []) : Promise.resolve([]),
+    tgtgMailWanted() ? read(() => getMailboxStatus(), null) : Promise.resolve(null),
+    tgtgMailWanted() ? read(() => getTgtgEmailSettings(), null) : Promise.resolve(null),
+  ]);
+  const services = serviceHealth({ screens, mailbox, tgtgEnabled: tgtg?.enabled, now });
+
   const all = Object.values(checks).map((c) => c.status);
+  const status = all.includes('down') ? 'down' : all.includes('warn') ? 'degraded' : 'ok';
+  if (status === 'down') {
+    const failed = Object.entries(checks).filter(([, c]) => c.status === 'down').map(([name]) => name).join(',');
+    console.error('[foodhub] health down:', failed || 'unknown');
+  }
   return {
-    status: all.includes('down') ? 'down' : all.includes('warn') ? 'degraded' : 'ok',
+    status,
     at: new Date(now).toISOString(),
     checks,
     platforms,
+    services,
     version: process.env.npm_package_version,
   };
 }

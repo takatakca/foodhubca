@@ -17,8 +17,32 @@ export const HINTS: Record<string, HintEntry> = {
     body: ['Touchez-moi n’importe quand : aide de cet écran, visite guidée, taille du texte, état de la connexion, ou une question au copilote.', 'Tap me any time: help for this screen, a guided tour, text size, connection status, or a question for the co-pilot.'],
   },
   'shell.scope': {
-    title: ['Quelle succursale ?', 'Which location?'],
-    body: ['Choisissez les succursales affichées. Tout l’écran (commandes, ventes, alertes) suit ce choix. Une tablette de cuisine reste sur sa succursale.', 'Pick which locations you see. The whole screen (orders, sales, alerts) follows. A kitchen tablet stays on its own location.'],
+    title: ['Quel restaurant ?', 'Which restaurant?'],
+    body: ['Tous les restaurants, une succursale, une marque, une plateforme. Toute la console suit, et le choix reste dans le lien. Les alarmes sonnent quand même pour toutes les marques et plateformes de la succursale. Une tablette reste sur sa succursale.', 'All restaurants, one location, one brand, one platform. The whole console follows, and the choice stays in the link. Alarms still ring for every brand and platform of the location. A tablet stays on its own location.'],
+  },
+  'shell.help': {
+    title: ['Besoin d’aide ?', 'Need help?'],
+    body: ['L’aide de l’écran où vous êtes, une visite guidée, et une question au copilote si vous êtes bloqué.', 'Help for the screen you are on, a guided tour, and a question for the co-pilot if you are stuck.'],
+  },
+  'shell.view': {
+    title: ['Vue complète', 'Full view'],
+    body: ['La vue simple montre l’essentiel. La vue complète ajoute les outils avancés : branchements, API, mise en service. Vous pouvez revenir quand vous voulez.', 'The simple view shows the essentials. The full view adds the advanced tools: connections, APIs, go-live. You can switch back any time.'],
+  },
+  'home.start': {
+    title: ['Pour bien démarrer', 'Get started'],
+    body: ['Trois étapes : brancher vos magasins, importer votre menu, installer la tablette de cuisine. La carte disparaît quand tout est fait.', 'Three steps: connect your stores, import your menu, set up the kitchen tablet. The card goes away once everything is done.'],
+  },
+  'home.platforms': {
+    title: ['Par plateforme', 'By platform'],
+    body: ['Vos magasins, commandes et ventes de chaque plateforme. Touchez une ligne pour voir cette plateforme seule.', 'Your stores, orders and sales on each platform. Tap a row to see that platform on its own.'],
+  },
+  'stores.list': {
+    title: ['Tous les magasins', 'All stores'],
+    body: ['Une ligne par marque, plateforme et succursale, avec son statut. « Gérer » ouvre la pause, la réouverture et le temps de préparation.', 'One row per brand, platform and location, with its status. “Manage” opens pause, reopen and prep time.'],
+  },
+  'settings.advanced': {
+    title: ['Outils avancés', 'Advanced tools'],
+    body: ['Branchements, API et mise en service : pour votre technicien ou notre équipe. « Passer à la vue complète » les montre.', 'Connections, APIs and go-live: for your technician or our team. “Switch to the full view” shows them.'],
   },
   'shell.search': {
     title: ['Tout trouver', 'Find anything'],
@@ -274,8 +298,8 @@ export const HINTS: Record<string, HintEntry> = {
     body: ['Touchez une ligne pour la recharger dans le formulaire, corrigez, puis « Enregistrer la journée ». Les nouveaux chiffres remplacent les anciens.', 'Tap a row to load it into the form, fix it, then “Save day”. The new numbers replace the old ones.'],
   },
   'orders.view': {
-    title: ['En direct ou historique', 'Live or history'],
-    body: ['En direct : les commandes en cours, rangées par étape. Historique : toutes les commandes d’une période, avec recherche et export CSV.', 'Live: orders in progress, sorted by step. History: every order for a period, with search and a CSV export.'],
+    title: ['Actives, Planifiées ou Historique', 'Active, Scheduled or History'],
+    body: ['Actives : les commandes en cours, rangées par étape. Planifiées : celles pour plus tard. Historique : toutes les commandes d’une période, avec recherche et export CSV.', 'Active: orders in progress, sorted by step. Scheduled: orders for later. History: every order for a period, with search and a CSV export.'],
   },
   'orders.card': {
     title: ['Une commande', 'An order'],
@@ -283,7 +307,7 @@ export const HINTS: Record<string, HintEntry> = {
   },
   'orders.filters': {
     title: ['Retrouver une commande', 'Find an order'],
-    body: ['Choisissez la période, la succursale, la marque ou le statut. La recherche trouve un numéro de commande, un client ou un numéro Clover. « CSV » télécharge la liste.', 'Pick the period, location, brand or status. Search finds an order number, a customer or a Clover number. “CSV” downloads the list.'],
+    body: ['Succursale, marque, plateforme, statut… La recherche trouve un numéro de commande, un client ou un numéro Clover. « Exporter (CSV) » télécharge la liste.', 'Location, brand, platform, status… Search finds an order number, a customer or a Clover number. “Export (CSV)” downloads the list.'],
   },
   'kitchen.ticket': {
     title: ['À préparer', 'To cook'],
@@ -302,8 +326,8 @@ export const HINTS: Record<string, HintEntry> = {
     body: ['Cache les barres du navigateur pour donner plus de place aux commandes. « Quitter » pour en sortir.', 'Hides the browser bars to give the orders more room. “Exit” to leave.'],
   },
   'menu86.toggle': {
-    title: ['En rupture d’un geste', '86 in one tap'],
-    body: ['Touchez un article : il disparaît d’Uber Eats, DoorDash et Skip à cette succursale. Touchez-le encore pour le remettre. En rouge = en rupture.', 'Tap an item: it disappears from Uber Eats, DoorDash and Skip at this location. Tap it again to bring it back. Red = 86’d.'],
+    title: ['Épuisé d’un geste', 'Sold out in one tap'],
+    body: ['Touchez un article : il disparaît d’Uber Eats, DoorDash et Skip à cette succursale. Touchez-le encore pour le remettre. En rouge = épuisé.', 'Tap an item: it disappears from Uber Eats, DoorDash and Skip at this location. Tap it again to bring it back. Red = sold out.'],
   },
   'menu86.return': {
     title: ['Retour automatique', 'Automatic return'],
@@ -311,11 +335,11 @@ export const HINTS: Record<string, HintEntry> = {
   },
   'menu86.location': {
     title: ['La bonne succursale', 'The right location'],
-    body: ['Une rupture vaut pour une seule succursale. Vérifiez que c’est la bonne avant de toucher. Une tablette de cuisine reste sur sa succursale.', 'An 86 applies to one location only. Check it’s the right one before tapping. A kitchen tablet stays on its own location.'],
+    body: ['Un article épuisé l’est dans une seule succursale. Vérifiez que c’est la bonne avant de toucher. Une tablette de cuisine reste sur sa succursale.', 'Sold out applies to one location only. Check it’s the right one before tapping. A kitchen tablet stays on its own location.'],
   },
   'menu86.tabs': {
-    title: ['Articles, options, en rupture', 'Items, options, 86’d now'],
-    body: ['Les options, ce sont les sauces, tailles et extras. « En rupture » montre tout ce qui est retiré pour cette marque à cette succursale : touchez pour le remettre.', 'Options are sauces, sizes and extras. “86’d now” shows everything off for this brand at this location: tap to bring it back.'],
+    title: ['Articles, options, épuisés', 'Items, options, sold out now'],
+    body: ['Les options, ce sont les sauces, tailles et extras. « Épuisés maintenant » montre tout ce qui est retiré pour cette marque à cette succursale : touchez pour le remettre.', 'Options are sauces, sizes and extras. “Sold out now” shows everything off for this brand at this location: tap to bring it back.'],
   },
   'incident.card': {
     title: ['Une alerte', 'An alert'],
@@ -346,8 +370,8 @@ export const HINTS: Record<string, HintEntry> = {
     body: ['Ce qui a été payé moins ce qui était attendu selon votre plan de commission. Négatif : vous avez reçu moins. Un écart étrange ? Vérifiez d’abord le plan de commission.', 'What was paid minus what your commission plan says you should get. Negative: you got less. Odd difference? Check the commission plan first.'],
   },
   'money.unknown': {
-    title: ['Payées mais inconnues', 'Paid but unknown'],
-    body: ['Des commandes payées par une plateforme que TAKATAK n’a jamais reçues : un magasin pas encore relié ou un message perdu. Reliez-le dans Magasins → Branchement des magasins.', 'Orders a platform paid for that TAKATAK never received: a store not linked yet, or a lost message. Link it under Stores → Store connections.'],
+    title: ['Lignes de relevé à vérifier', 'Unmatched statement entries'],
+    body: ['Chaque ligne attend une correspondance avec une commande. Comparez le magasin, la date et la référence complète sur le relevé de la plateforme.', 'Each entry needs a matching order. Check the store, date and full order reference on the platform statement.'],
   },
   'insights.period': {
     title: ['Période et filtres', 'Period and filters'],
@@ -404,13 +428,13 @@ export const PAGES: PageHelp[] = [
   {
     match: '/orders',
     title: ['Commandes', 'Orders'],
-    intro: ['Toutes les commandes d’Uber Eats, DoorDash et Skip au même endroit. En direct : rangées par étape. Historique : par période, avec recherche. Touchez une commande pour tout voir et agir.', 'Every Uber Eats, DoorDash and Skip order in one place. Live: sorted by step. History: by period, with search. Tap an order to see everything and act.'],
+    intro: ['Toutes les commandes de vos plateformes au même endroit. Actives : rangées par étape. Planifiées : pour plus tard. Historique : par période, avec recherche. Touchez une commande pour tout voir et agir.', 'Every order from your platforms in one place. Active: sorted by step. Scheduled: for later. History: by period, with search. Tap an order to see everything and act.'],
     steps: [
-      { target: 'orders.view', title: ['En direct ou historique', 'Live or history'], body: ['En direct pour le service ; Historique pour retrouver une commande passée.', 'Live for service; History to find a past order.'] },
+      { target: 'orders.view', title: ['Actives, Planifiées ou Historique', 'Active, Scheduled or History'], body: ['Actives pour le service ; Planifiées pour plus tard ; Historique pour retrouver une commande passée.', 'Active for service; Scheduled for later; History to find a past order.'] },
       { target: 'orders.card', title: ['Une commande', 'An order'], body: ['Les colonnes suivent l’étape : nouvelles, en préparation, prêtes, parties. Le bouton du bas passe à l’étape suivante.', 'Columns follow the step: new, preparing, ready, picked up. The bottom button moves it to the next step.'] },
-      { target: 'orders.filters', title: ['Retrouver une commande', 'Find an order'], body: ['Dans Historique : période, succursale, statut, et recherche par numéro, client ou numéro Clover.', 'In History: period, location, status, and search by number, customer or Clover number.'] },
+      { target: 'orders.filters', title: ['Filtrer', 'Filter'], body: ['Succursale, marque, plateforme et statut. Dans Historique : période et recherche par numéro, client ou numéro Clover.', 'Location, brand, platform and status. In History: period and search by number, customer or Clover number.'] },
     ],
-    tips: [['Une commande d’un magasin non relié attend une personne : vérifiez la marque et la cuisine avant d’accepter.', 'An order from an unlinked store waits for a person: check the brand and kitchen before accepting.'], ['Une bande rouge en haut = des commandes en retard sur leur heure « prête ».', 'A red strip at the top = orders past their ready time.']],
+    tips: [['Une commande d’un magasin non relié attend une personne : vérifiez la marque et la succursale avant d’accepter.', 'An order from an unlinked store waits for a person: check the brand and location before accepting.'], ['Une bande rouge en haut = des commandes en retard sur leur heure « prête ».', 'A red strip at the top = orders past their ready time.']],
   },
   {
     match: '/kitchen',
@@ -426,13 +450,13 @@ export const PAGES: PageHelp[] = [
   },
   {
     match: '/menu/86',
-    title: ['Ruptures (86)', 'Out of stock (86)'],
+    title: ['Épuisés', 'Sold out'],
     intro: ['Un article manque ? Touchez-le : il disparaît d’Uber Eats, DoorDash et Skip à cette succursale. Choisissez d’abord s’il revient tout seul.', 'Out of something? Tap it: it disappears from Uber Eats, DoorDash and Skip at this location. Pick first whether it comes back by itself.'],
     steps: [
-      { target: 'menu86.location', title: ['La succursale', 'The location'], body: ['Une rupture vaut pour une seule succursale. Vérifiez-la avant de toucher.', 'An 86 applies to one location. Check it before tapping.'] },
+      { target: 'menu86.location', title: ['La succursale', 'The location'], body: ['Un article épuisé l’est dans une seule succursale. Vérifiez-la avant de toucher.', 'Sold out applies to one location. Check it before tapping.'] },
       { target: 'menu86.return', title: ['Retour automatique', 'Automatic return'], body: ['30 min, 1 h, 2 h ou fin de journée : l’article revient tout seul. Sinon, il reste retiré jusqu’à ce que vous le remettiez.', '30 min, 1 h, 2 h or end of day: the item comes back by itself. Otherwise it stays off until you bring it back.'] },
       { target: 'menu86.toggle', title: ['Un geste', 'One tap'], body: ['Touchez l’article : il passe en rouge et disparaît des plateformes. Touchez encore pour le remettre.', 'Tap the item: it turns red and disappears from the platforms. Tap again to bring it back.'] },
-      { target: 'menu86.tabs', title: ['Ce qui est en rupture', 'What’s 86’d'], body: ['« En rupture » liste tout ce qui est retiré pour cette marque à cette succursale.', '“86’d now” lists everything off for this brand at this location.'] },
+      { target: 'menu86.tabs', title: ['Ce qui est épuisé', 'What’s sold out'], body: ['« Épuisés maintenant » liste tout ce qui est retiré pour cette marque à cette succursale.', '“Sold out now” lists everything off for this brand at this location.'] },
     ],
     tips: [['DoorDash n’a pas de minuterie : TAKATAK remet l’article lui-même à l’heure prévue.', 'DoorDash has no timer: TAKATAK turns the item back on itself at the planned time.']],
   },
@@ -510,7 +534,7 @@ export const PAGES: PageHelp[] = [
       { target: 'disputes.update', title: ['Noter ce que vous avez fait', 'Record what you did'], body: ['Statut, no de dossier de la plateforme, montant revenu. Si vous fermez par erreur, c’est gardé.', 'Status, platform case number, amount back. If you close by mistake, it is kept.'] },
       { target: 'disputes.how', title: ['Où contester', 'Where to dispute'], body: ['Les étapes pour chaque plateforme. Faites-le vite : le délai est limité.', 'The steps for each platform. Do it quickly: time is limited.'] },
     ],
-    tips: [['« Payées mais absentes de Food Hub » n’est pas de l’argent perdu : vérifiez Magasins → Jumelage.', '“Paid orders not in Food Hub” is not money lost: check Stores → Mapping.']],
+    tips: [['Pour rapprocher une ligne du relevé, comparez sa référence et son magasin à la commande.', 'To match a statement entry, compare its reference and store with the order.']],
   },
   {
     match: '/money/tgtg',
@@ -532,7 +556,7 @@ export const PAGES: PageHelp[] = [
       { target: 'money.recover', title: ['Argent à récupérer', 'Money to recover'], body: ['Le gros chiffre : ce que les plateformes vous doivent encore pour la période.', 'The big number: what the platforms still owe you for the period.'] },
       { target: 'money.period', title: ['La période', 'The period'], body: ['Changez la période ou la succursale ; tout l’écran suit.', 'Change the period or location; the whole screen follows.'] },
       { target: 'money.diff', title: ['L’écart', 'The difference'], body: ['Payé moins attendu. Négatif : vous avez reçu moins que prévu.', 'Paid minus expected. Negative: you got less than expected.'] },
-      { target: 'money.unknown', title: ['Payées mais inconnues', 'Paid but unknown'], body: ['Des commandes payées que TAKATAK n’a pas reçues : souvent un magasin pas encore relié.', 'Paid orders TAKATAK never received: often a store not linked yet.'] },
+      { target: 'money.unknown', title: ['Lignes de relevé à vérifier', 'Unmatched statement entries'], body: ['Vérifiez le magasin et la référence complète des lignes du relevé qui restent à rapprocher.', 'Check the store and the full order reference for outstanding statement entries.'] },
     ],
     tips: [['Sans relevé importé, rien ne peut être marqué absent ou payé en moins : « Importer un relevé » en haut.', 'Without an imported statement, nothing can be marked missing or paid less: “Import a statement” at the top.']],
   },
@@ -571,6 +595,13 @@ export const PAGES: PageHelp[] = [
       { target: 'autosave.chip', title: ['Enregistré tout seul', 'Saved by itself'], body: ['Pas de bouton Enregistrer. La flèche ↶ (ou ⌘Z) annule le dernier changement.', 'No Save button. The ↶ arrow (or ⌘Z) undoes the last change.'] },
     ],
     tips: [['Testez un texto et un appel avant le premier service.', 'Test a text and a call before your first service.'], ['Vos propres alertes (texto, appel, heures calmes) sont dans Mon profil.', 'Your own alerts (text, call, quiet hours) are in My profile.'], ['Le bip et le plein écran des nouvelles commandes se règlent par tablette, dans « Cet écran ».', 'The new-order beep and full-screen pop-up are set per tablet, under “This screen”.']],
+  },
+  {
+    match: '/settings/autopilot',
+    title: ['Pilote automatique', 'Autopilot'],
+    intro: ['Tout ce que Food Hub fait tout seul : la règle en mots simples, le dernier passage et ce qu’il a fait. Les nouveautés restent arrêtées tant qu’un gérant ou le propriétaire ne les active pas.', 'Everything Food Hub does by itself: the rule in plain words, the last run and what it did. The new ones stay off until a manager or the owner turns them on.'],
+    steps: [],
+    tips: [['Chaque geste du pilote automatique est écrit au journal d’activité sous « Autopilot ».', 'Every Autopilot action is written to the activity log as “Autopilot”.'], ['Une publication prévue ou un nouvel essai peut être annulé ici tant qu’il n’a pas commencé.', 'A planned publish or a retry can be cancelled here until it starts.']],
   },
   {
     match: '/settings/team',
@@ -617,7 +648,7 @@ export const PAGES: PageHelp[] = [
     title: ['Aperçu', 'Overview'],
     intro: ['Les ventes du jour, ce qui attend, et l’état de chaque plateforme. Les nouvelles commandes sonnent et s’ouvrent en plein écran.', 'Today’s sales, what is waiting, and every platform’s status. New orders ring and open full screen.'],
     steps: [
-      { target: 'shell.scope', title: ['Vos succursales', 'Your locations'], body: ['Choisissez ce que vous voulez voir. Tout l’écran suit.', 'Pick what you want to see. The whole screen follows.'] },
+      { target: 'shell.scope', title: ['Vos restaurants', 'Your restaurants'], body: ['Tous, une succursale, une marque ou une plateforme : toute la console suit.', 'All, one location, one brand or one platform: the whole console follows.'] },
       { target: 'shell.search', title: ['Chercher', 'Search'], body: ['Une commande, un client ou une page, d’un mot.', 'An order, a customer or a page, in one word.'] },
       { target: 'shell.sound', title: ['Le son', 'Sound'], body: ['Touchez une fois pour que les commandes sonnent sur cette tablette.', 'Tap once so orders ring on this tablet.'] },
       { target: 'shell.taktak', title: ['Toujours là', 'Always here'], body: ['Besoin d’aide sur n’importe quel écran ? Touchez-moi.', 'Need help on any screen? Tap me.'] },

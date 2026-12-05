@@ -16,11 +16,13 @@
 // { modifier: { id }, name, amount } ("If you pass both name and amount values, these override default modifiers set
 // in the merchant's inventory"). Tax rates come from each inventory item and cannot be overridden on an atomic order.
 import { MARKETPLACE_LABELS, toCents } from '../config';
+import { screenEntryStoreRef } from '../screen-entry-id';
 import { cloverFetch } from './clover-http';
-import type { ChannelKey, MasterMenu, MenuItem, MenuModifier, OrderLine, OrderMappingWarning, OrderModifier, StoredOrder } from '../types';
+import type { ChannelKey, ChannelStore, MasterMenu, MenuItem, MenuModifier, OrderLine, OrderMappingWarning, OrderModifier, StoredOrder } from '../types';
 import { orderSourceLabel } from '../types';
 import { customerContact } from '../watch/customer';
 import { cloverOrderTypeFor, cloverOrderTypesEnabled } from './clover-books';
+import { isTgtgEmailOrder } from '../tgtg-email/ids';
 
 // ---------------------------------------------------------------- names
 
@@ -160,6 +162,8 @@ export function cloverOrderNote(order: StoredOrder, freeLines = 0): string {
     order.timeline?.scheduledFor ? scheduledLabel(order.timeline.scheduledFor) : '',
     FULFILLMENT_NOTE[order.fulfillment] ?? order.fulfillment.toUpperCase(),
     orderSourceLabel(order.orderSource) ? `Source: ${orderSourceLabel(order.orderSource)}` : '',
+    // DoorDash: the customer's plastic cutlery choice (plasticware toggle) goes on the kitchen ticket.
+    order.doorDash?.plasticware === true ? 'Ustensiles / Cutlery: OUI/YES' : order.doorDash?.plasticware === false ? 'Ustensiles / Cutlery: NON/NO' : '',
     order.customerName ? `Client: ${order.customerName}` : '',
     c.phone ? `Tél: ${c.phone}${c.code ? ` code ${c.code}` : ''}` : '',
     courier,
@@ -219,10 +223,17 @@ export function buildCloverOrderCart(order: StoredOrder, opts: { orderTypeId?: s
   };
 }
 
-/** "<Platform> #<short id>" — also how Food Hub recognises its own orders when it reads Clover back. */
-export function cloverOrderTitle(order: Pick<StoredOrder, 'marketplace' | 'displayId' | 'externalOrderId'>, prefix = ''): string {
+type CloverOrderTitleFields = Pick<StoredOrder, 'marketplace' | 'displayId' | 'externalOrderId' | 'viaHub'>;
+
+/** Keep a distinct recovery title for each store when screen orders share a display code. */
+export function cloverOrderTitle(order: CloverOrderTitleFields, prefix = ''): string {
   const label = MARKETPLACE_LABELS[order.marketplace] || order.marketplace;
-  return `${prefix}${label} #${order.displayId || order.externalOrderId.slice(0, 8)}`.slice(0, 127);
+  const storeRef = order.viaHub === 'screen' ? screenEntryStoreRef(order.externalOrderId) : undefined;
+  return `${prefix}${label}${storeRef ? ` [${storeRef}]` : ''} #${order.displayId || order.externalOrderId.slice(0, 8)}`.slice(0, 127);
+}
+
+export function normalizeCloverOrderTitle(title: unknown): string {
+  return String(title ?? '').replace(/^⏰\s*/, '').trim().toLowerCase();
 }
 
 // ---------------------------------------------------------------- totals and tips
@@ -261,13 +272,13 @@ export function cloverTipCents(order: Pick<StoredOrder, 'tip' | 'fulfillment' | 
  * An order Food Hub may already have created in Clover (the answer was lost: time-out, 5xx): looked up by its title
  * among the orders created since `sinceMs`, so a retry adopts it instead of printing a second kitchen ticket.
  */
-export async function findCloverOrderByTitle(mid: string, token: string, base: string, order: Pick<StoredOrder, 'marketplace' | 'displayId' | 'externalOrderId'>, sinceMs: number): Promise<{ id: string; totalCents?: number } | null> {
-  const want = cloverOrderTitle(order).toLowerCase();
+export async function findCloverOrderByTitle(mid: string, token: string, base: string, order: CloverOrderTitleFields, sinceMs: number): Promise<{ id: string; totalCents?: number } | null> {
+  const want = normalizeCloverOrderTitle(cloverOrderTitle(order));
   const qs = new URLSearchParams({ filter: `createdTime>=${Math.floor(sinceMs)}`, limit: '100' });
   const res = await cloverFetch(`${base}/v3/merchants/${encodeURIComponent(mid)}/orders?${qs}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
   if (!res.ok) throw new Error(`Clover orders HTTP ${res.status}`);
   const rows: any[] = (await res.json())?.elements ?? [];
-  const hit = rows.find((o) => String(o?.title ?? '').replace(/^⏰\s*/, '').trim().toLowerCase() === want && !/^cancel/i.test(String(o?.title ?? '')));
+  const hit = rows.find((o) => normalizeCloverOrderTitle(o?.title) === want && !/^cancel/i.test(String(o?.title ?? '')));
   if (!hit?.id) return null;
   const total = Number(hit.total);
   return { id: String(hit.id), ...(Number.isFinite(total) ? { totalCents: total } : {}) };
@@ -306,13 +317,20 @@ export async function printCloverOrderOn(posOrderId: string, merchantId: string,
   }
 }
 
+/** An order already assigned to a kitchen must stay there if the store moves. */
+export function cloverKitchenChanged(order: Pick<StoredOrder, 'locationCode'>, store: Pick<ChannelStore, 'locationCode'> | null): boolean {
+  return Boolean(store && order.locationCode && order.locationCode !== store.locationCode);
+}
+
+export const CLOVER_REPRINT_KITCHEN_CHANGED = 'This store is now mapped to a different kitchen. Review the order and store mapping before reprinting.';
+
 /** The kitchen ticket for an order: that kitchen's printer when one is set for its location, else the merchant's. */
 export async function printKitchenTicket(posOrderId: string, merchantId: string | null | undefined, locationCode?: string | null): Promise<{ ok: boolean; message: string; printEventId?: string }> {
-  const { cloverBaseUrl, cloverToken, printCloverOrder } = await import('./clover');
-  const mid = merchantId || process.env.CLOVER_MERCHANT_ID;
+  const { cloverBaseUrl, cloverToken, defaultCloverMerchant, printCloverOrder } = await import('./clover');
+  const mid = merchantId || (await defaultCloverMerchant());
   const device = mid ? cloverPrintDeviceForLocation(mid, locationCode) : null;
   if (mid && device) return printCloverOrderOn(posOrderId, mid, device, { token: await cloverToken(mid), base: cloverBaseUrl() });
-  return printCloverOrder(posOrderId, merchantId);
+  return printCloverOrder(posOrderId, mid);
 }
 
 // ---------------------------------------------------------------- order types
@@ -361,8 +379,11 @@ function envOrderType(mid: string, fulfillment: StoredOrder['fulfillment']): str
  * Order type for a delivery order in this merchant's Clover. FOODHUB_CLOVER_ORDER_TYPE_MODE=platform keeps the
  * one-type-per-platform behaviour; the default uses the merchant's delivery / pickup types when it has them.
  */
-export async function cloverOrderTypeForOrder(mid: string | null | undefined, order: Pick<StoredOrder, 'channel' | 'fulfillment'>, auth?: { token: string | null; base: string }): Promise<string | null> {
+export async function cloverOrderTypeForOrder(mid: string | null | undefined, order: Pick<StoredOrder, 'channel' | 'fulfillment'> & Partial<Pick<StoredOrder, 'raw' | 'externalOrderId'>>, auth?: { token: string | null; base: string }): Promise<string | null> {
   if (!mid || !cloverOrderTypesEnabled()) return null;
+  // Bags read from Too Good To Go e-mails carry the merchant's own "Too Good To Go" order type (owner: it exists in
+  // Clover). Only those: Deliverect, TGTG-webhook and relay orders keep the rules below, as before.
+  if (isTgtgEmailOrder({ channel: order.channel, raw: order.raw, externalOrderId: order.externalOrderId ?? '' })) return cloverOrderTypeFor(mid, 'tgtg');
   if (process.env.FOODHUB_CLOVER_ORDER_TYPE_MODE !== 'platform') {
     const fromEnv = envOrderType(mid, order.fulfillment);
     if (fromEnv) return fromEnv;

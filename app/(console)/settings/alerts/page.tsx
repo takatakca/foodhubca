@@ -14,6 +14,7 @@ import { Hint } from '@/components/help/hint';
 import { useViewer } from '@/components/shell/viewer';
 import { readAlertSettings, writeAlertSettings, type AlertSettings } from '@/components/live/incoming';
 import { Section, SettingsHead } from '../settings-ui';
+import type { SharedScreenCallPreview } from '@/lib/foodhub/watch/types';
 import { api } from '@/lib/ui/api';
 import { useAutosave } from '@/lib/ui/use-autosave';
 import { useUndo } from '@/lib/ui/use-undo';
@@ -26,6 +27,7 @@ type RuleSetting = { enabled: boolean; escalate: boolean };
 type Watch = {
   enabled: boolean; smsAfterMin: number; callAfterMin: number; ownerAfterMin: number; unacceptedAfterSec: number; unseenAfterSec: number; lateAfterMin: number; courierWaitMin: number; silenceAfterMin: number;
   quietFrom: string; quietTo: string; postToChat: boolean; aiExplain: boolean; autoTextLateCustomers: boolean; supportPhones: string[]; rules: Record<string, RuleSetting>; updatedAt?: string; updatedBy?: string;
+  screenAlertPhone?: string | null;
 };
 /** The document this screen edits (it saves by itself): the rules, without who changed them and when. */
 type Rules = Omit<Watch, 'updatedAt' | 'updatedBy'>;
@@ -55,21 +57,25 @@ const showPhone = (p: string) => p.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, '+1 $1 
 
 export default function AlertSettingsPage() {
   const { t, lang, loc } = useI18n();
-  const { viewer, can } = useViewer();
+  const { viewer, can, allLocations } = useViewer();
   const toast = useToast();
   const edit = can('admin');
+  const canPreviewSharedCall = edit && allLocations && !viewer.device;
   const [w, setW] = useState<Rules | null>(null);
   const [changed, setChanged] = useState<{ at?: string; by?: string }>({});
   const [kinds, setKinds] = useState<Kind[]>([]);
   const [channels, setChannels] = useState<Channels | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [sharedPreview, setSharedPreview] = useState<{ settingsAt?: string; result: SharedScreenCallPreview } | null>(null);
   const [err, setErr] = useState('');
   // A number typed but not added yet is kept on this device (reload, crash) until "Add".
   const newPhone = useFormDraft(formDraftId('alert-phone'), viewer.username, '', { enabled: edit });
   const [phoneErr, setPhoneErr] = useState('');
+  const screenPhoneError = t('Vérifiez le numéro commun des alertes d’écran.', 'Check the shared screen alert number.');
+  const screenPhoneInvalid = Boolean(w?.screenAlertPhone && !e164(w.screenAlertPhone));
 
   const validate = useCallback((r: Rules) => {
-    const names: Record<NumKey, [string, string]> = { smsAfterMin: ['Texto', 'Text'], callAfterMin: ['Appel', 'Call'], ownerAfterMin: ['Propriétaire', 'Owner'], unacceptedAfterSec: ['Non acceptée', 'Not accepted'], unseenAfterSec: ['Pas vue', 'Not seen'], lateAfterMin: ['En retard', 'Late'], courierWaitMin: ['Livreur', 'Courier'], silenceAfterMin: ['Plateforme silencieuse', 'Platform quiet'] };
+    const names: Record<NumKey, [string, string]> = { smsAfterMin: ['Texto', 'Text'], callAfterMin: ['Appel', 'Call'], ownerAfterMin: ['Propriétaire', 'Owner'], unacceptedAfterSec: ['Non acceptée', 'Not accepted'], unseenAfterSec: ['Pas vue', 'Not seen'], lateAfterMin: ['En retard', 'Late'], courierWaitMin: ['Livreur', 'Courier'], silenceAfterMin: ['Réception des commandes', 'Order intake'] };
     const out: string[] = [];
     for (const k of Object.keys(RANGE) as NumKey[]) {
       const [min, max, unit] = RANGE[k];
@@ -80,20 +86,24 @@ export default function AlertSettingsPage() {
     if (!HHMM.test(r.quietFrom) || !HHMM.test(r.quietTo)) out.push(t('Heures calmes : choisissez les deux heures', 'Quiet hours: pick both times'));
     if (r.supportPhones.length > MAX_PHONES) out.push(t(`${MAX_PHONES} numéros au maximum`, `${MAX_PHONES} numbers at most`));
     for (const p of r.supportPhones) if (!e164(p)) out.push(t(`Numéro à vérifier : ${p}`, `Check this number: ${p}`));
+    if (r.screenAlertPhone && !e164(r.screenAlertPhone)) out.push(screenPhoneError);
     return out;
-  }, [t]);
+  }, [screenPhoneError, t]);
   // The rules save by themselves (no Save button): kept on this screen at once, sent 1.2 s after the last change.
   const autosave = useAutosave<Rules>({
     formKey: 'alert-rules', user: viewer.username, value: w, enabled: edit, validate,
     save: async (r) => {
-      const d = await api<{ settings: Watch }>('/api/foodhub/watch/settings', { method: 'PUT', json: { settings: r } });
+      const settings = { ...r, screenAlertPhone: r.screenAlertPhone ? e164(r.screenAlertPhone) : r.screenAlertPhone };
+      const d = await api<{ settings: Watch }>('/api/foodhub/watch/settings', { method: 'PUT', json: { settings } });
       setChanged({ at: d.settings.updatedAt, by: d.settings.updatedBy });
       return rulesOf(d.settings);
     },
-    onRestore: (r) => setW(r),
+    onRestore: (r) => setW((cur) => (cur && r.screenAlertPhone === undefined ? { ...r, screenAlertPhone: cur.screenAlertPhone } : r)),
     onSaved: (r) => setW(r),
   });
   const undo = useUndo<Rules>(w, (r) => setW(r), { enabled: edit });
+  const previewSavePending = autosave.dirty || autosave.status === 'saving';
+  const latestSharedPreview = !previewSavePending && sharedPreview?.settingsAt === changed.at ? sharedPreview?.result : null;
   const { markLoaded } = autosave;
   const resetUndo = undo.reset;
 
@@ -137,6 +147,20 @@ export default function AlertSettingsPage() {
       const r = await api<{ result: { ok: boolean; message: string } }>('/api/foodhub/watch/test', { method: 'POST', json: { channel } });
       if (r.result.ok) toast.success(t('Test envoyé', 'Test sent'), r.result.message); else toast.warn(t('Pas envoyé', 'Not sent'), r.result.message);
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); } finally { setBusy(null); }
+  }
+
+  async function previewSharedCall() {
+    if (!canPreviewSharedCall || previewSavePending) return;
+    setBusy('shared-call-preview');
+    setSharedPreview(null);
+    try {
+      const result = await api<SharedScreenCallPreview>('/api/foodhub/watch/test');
+      setSharedPreview({ settingsAt: changed.at, result });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
   }
 
   const chip = (ok: boolean | undefined, label: string, icon: ReactNode, hint: string) => (
@@ -195,6 +219,27 @@ export default function AlertSettingsPage() {
                 </li>
               ))}
             </ol></Hint>
+            {edit && (
+              <Field
+                className="mt-4 max-w-md"
+                label={t('Numéro commun pour les alertes d’écran', 'Shared phone for screen alerts')}
+                hint={t('Le premier appel utilise cette ligne pour une tablette hors ligne, un écran indisponible ou une attente prolongée sur un écran. Si le champ est vide, la relève utilise le numéro de la cuisine.', 'The first call uses this line for an offline tablet, an unavailable screen, or a prolonged wait on a screen. When this field is empty, routing uses the kitchen’s phone.')}
+                error={screenPhoneInvalid ? screenPhoneError : undefined}
+              >
+                <Input type="tel" inputMode="tel" autoComplete="off" maxLength={40} placeholder="514 555-0123"
+                  value={w.screenAlertPhone ?? ''} invalid={screenPhoneInvalid}
+                  onChange={(e) => set({ screenAlertPhone: e.target.value.trim() ? e.target.value : null })} />
+              </Field>
+            )}
+            {canPreviewSharedCall && (
+              <div className="mt-3 max-w-md">
+                <Button variant="outline" onClick={previewSharedCall} disabled={previewSavePending} loading={busy === 'shared-call-preview'}>
+                  {t('Simuler la relève des écrans', 'Simulate screen alert routing')}
+                </Button>
+                <p className="text-small mt-1 text-ink-3">{t('Montre où irait le premier appel pour chaque cuisine active, selon les réglages enregistrés. Aucun appel n’est passé.', 'Shows where the first call would go for each active kitchen using the saved settings. No call is placed.')}</p>
+                <SharedCallPreview result={latestSharedPreview ?? null} />
+              </div>
+            )}
             <Hint id="alerts.phones"><div className="mt-4">
               <div className="text-[13px] font-semibold text-ink-2">{t('Numéros qui reçoivent toutes les urgences (soutien, agent en direct)', 'Numbers that get every critical alert (support, live agent)')}</div>
               <div className="mt-1.5 flex flex-wrap items-center gap-2">
@@ -227,7 +272,7 @@ export default function AlertSettingsPage() {
               <Field label={t('Pas vue en cuisine après (s)', 'Not seen in the kitchen after (s)')}><NumField range={RANGE.unseenAfterSec} value={w.unseenAfterSec} disabled={!edit} onChange={(v) => setNum('unseenAfterSec', v)} /></Field>
               <Field label={t('En retard après (min)', 'Late after (min)')} hint={t('Après l’heure promise.', 'Past the promised time.')}><NumField range={RANGE.lateAfterMin} value={w.lateAfterMin} disabled={!edit} onChange={(v) => setNum('lateAfterMin', v)} /></Field>
               <Field label={t('Livreur qui attend (min)', 'Courier waiting (min)')}><NumField range={RANGE.courierWaitMin} value={w.courierWaitMin} disabled={!edit} onChange={(v) => setNum('courierWaitMin', v)} /></Field>
-              <Field label={t('Aucune commande d’une plateforme depuis (min)', 'No order from a platform for (min)')} hint={t('Pendant que ses magasins sont ouverts : un branchement est peut-être cassé.', 'While its stores are open: a connection may be broken.')}><NumField range={RANGE.silenceAfterMin} value={w.silenceAfterMin ?? 180} disabled={!edit} onChange={(v) => setNum('silenceAfterMin', v)} /></Field>
+              <Field label={t('Délai sans activité de commande dans Food Hub (min)', 'Time without order activity in Food Hub (min)')} hint={t('Seules les minutes d’ouverture prévues à l’horaire des magasins de la plateforme comptent.', 'Only time within the scheduled hours of stores on the platform counts.')}><NumField range={RANGE.silenceAfterMin} value={w.silenceAfterMin ?? 180} disabled={!edit} onChange={(v) => setNum('silenceAfterMin', v)} /></Field>
             </div>
           </Section>
 
@@ -272,6 +317,90 @@ export default function AlertSettingsPage() {
       )}
       </div>
     </div>
+  );
+}
+
+function SharedCallPreview({ result }: { result: SharedScreenCallPreview | null }) {
+  const { t } = useI18n();
+  const coverage = result?.coverage;
+  const status = {
+    'watch-off': t('Surveillance arrêtée', 'Watchtower off'),
+    'rule-off': t('Relève désactivée pour cette règle', 'Escalation off for this rule'),
+    'missing-number': t('Ligne commune non configurée', 'Shared line not configured'),
+  };
+  const route = {
+    shared: t('Ligne commune', 'Shared line'),
+    kitchen: t('Numéro de la cuisine', 'Kitchen phone'),
+    missing: t('Aucun numéro configuré', 'No number configured'),
+    invalid: t('Numéro invalide', 'Invalid number'),
+    unknown: t('Destination inconnue', 'Unknown destination'),
+  };
+  const rules = [
+    ['device_offline', t('Tablette de cuisine hors ligne', 'Kitchen tablet offline')],
+    ['screen_down', t('Écran de plateforme indisponible', 'Platform screen unavailable')],
+    ['screen_waiting', t('En attente sur un écran', 'Waiting on a screen')],
+  ] as const;
+  let kitchenSummary = coverage ? t('La liste des cuisines actives est indisponible.', 'The list of active kitchens is unavailable.')
+    : t('L’aperçu par cuisine est indisponible sur cette version.', 'Kitchen-level coverage is unavailable on this version.');
+  if (coverage?.kitchens) {
+    const count = coverage.kitchens.length;
+    if (count === 0) kitchenSummary = t('Aucune cuisine active.', 'No active kitchens.');
+    else {
+      const kitchens = count === 1 ? t('1 cuisine active.', '1 active kitchen.') : t(`${count} cuisines actives.`, `${count} active kitchens.`);
+      const distinct = coverage.distinctDestinations;
+      const numbers = distinct === null ? t('Nombre de destinations inconnu.', 'Number of destinations unknown.')
+        : distinct === 1 ? t('1 numéro distinct configuré.', '1 distinct phone number configured.')
+        : t(`${distinct} numéros distincts configurés.`, `${distinct} distinct phone numbers configured.`);
+      kitchenSummary = `${kitchens} ${numbers}`;
+      if (coverage.kitchens.every((kitchen) => kitchen.route !== 'unknown')) {
+        const missing = coverage.kitchens.filter((kitchen) => kitchen.route === 'missing' || kitchen.route === 'invalid').length;
+        const missingLabel = missing === 1 ? t('1 cuisine sans numéro utilisable.', '1 kitchen without a usable number.')
+          : t(`${missing} cuisines sans numéro utilisable.`, `${missing} kitchens without a usable number.`);
+        kitchenSummary += ' ' + missingLabel;
+      }
+    }
+  }
+  return (
+    <section aria-labelledby={result ? 'first-call-preview' : undefined} className={result ? 'mt-3 min-w-0 space-y-4 rounded-md border border-line bg-raised p-3 text-small' : undefined}>
+      {result && <h3 id="first-call-preview" className="font-bold text-ink">{t('Premier appel par cuisine', 'First call by kitchen')}</h3>}
+      <p role="status" aria-atomic="true" className={result ? 'text-ink-2' : 'sr-only'}>{result ? kitchenSummary : ''}</p>
+      {coverage && result && (
+        <>
+          {!!coverage.kitchens?.length && <dl className="divide-y divide-line rounded-md border border-line bg-surface px-3">
+            {coverage.kitchens.map((kitchen) => (
+              <div key={kitchen.code} className="grid min-w-0 gap-x-4 gap-y-0.5 py-2 sm:grid-cols-2">
+                <dt className="min-w-0 font-semibold text-ink [overflow-wrap:anywhere]">{kitchen.name || kitchen.code}</dt>
+                <dd className={cn('w-fit max-w-full text-ink-2', (kitchen.route === 'missing' || kitchen.route === 'invalid') && 'rounded bg-wait-soft px-1.5 font-semibold text-wait-2')}>{route[kitchen.route]}</dd>
+              </div>
+            ))}
+          </dl>}
+          <div>
+            <h4 className="font-semibold text-ink">{t('Conditions d’appel', 'Call conditions')}</h4>
+            <dl className="mt-1 space-y-1 text-ink-2">
+              <div className="flex flex-wrap justify-between gap-x-3"><dt>{t('Surveillance', 'Watchtower')}</dt><dd>{coverage.watchEnabled === null ? t('État inconnu', 'Unknown') : coverage.watchEnabled ? t('Activée', 'Enabled') : t('Arrêtée', 'Off')}</dd></div>
+              <div className="flex flex-wrap justify-between gap-x-3"><dt>{t('Service téléphonique', 'Voice service')}</dt><dd>{result.callConfigured ? t('Configuré', 'Configured') : t('Non configuré', 'Not configured')}</dd></div>
+              {rules.map(([key, label]) => (
+                <div key={key} className="flex flex-wrap justify-between gap-x-3"><dt>{label}</dt><dd>{coverage.rules === null ? t('État inconnu', 'Unknown') : coverage.rules[key] ? t('Relève activée', 'Escalation on') : t('Relève désactivée', 'Escalation off')}</dd></div>
+              ))}
+            </dl>
+          </div>
+        </>
+      )}
+      {result && result.checks.length > 0 && <div className="border-t border-line pt-3">
+        <h4 className="mb-2 font-semibold text-ink">{t('Simulation de la ligne commune', 'Shared line simulation')}</h4>
+        <dl className="space-y-2">
+          {result.checks.map(({ kind, state, destination }) => (
+            <div key={kind} className="flex flex-wrap justify-between gap-x-3 gap-y-1">
+              <dt>{kind === 'screen_down' ? t('Écran indisponible', 'Screen unavailable') : t('En attente sur un écran', 'Waiting on a screen')}</dt>
+              <dd className="text-ink-2">{state === 'simulated' ? t(`Relève simulée vers ${destination}`, `Simulated routing to ${destination}`) : status[state]}</dd>
+            </div>
+          ))}
+        </dl>
+        {!coverage && !result.callConfigured && result.checks.some(({ state }) => state === 'simulated') && (
+          <p className="mt-2 text-ink-3">{t('Configurez Twilio pour les appels réels.', 'Set up Twilio for real calls.')}</p>
+        )}
+      </div>}
+    </section>
   );
 }
 

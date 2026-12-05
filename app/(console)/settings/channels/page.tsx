@@ -10,8 +10,12 @@ import { Table, Td, Th, Tr } from '@/components/ui/table';
 import { Select } from '@/components/ui/form';
 import { useViewer } from '@/components/shell/viewer';
 import { Section, SettingsHead } from '../settings-ui';
+import { TgtgEmailSection } from './tgtg-email';
+import { DoorDashSandboxTests } from './doordash-sandbox';
+import { DoorDashReceiptReview } from './doordash-receipt-review';
 import { api } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
+import { countEn, countFr } from '@/lib/ui/count-label';
 
 type Channel = {
   channel: string; label: string; configured: boolean; canSend: boolean; missing: string[]; note: string; noteFr?: string; viaClover?: boolean; webhookUrl: string;
@@ -50,7 +54,7 @@ function UrlRow({ label, value }: { label: string; value: string }) {
 type TaxCheck = { ok: boolean; error?: string; rates: Array<{ id: string; name: string; percent: number; isDefault: boolean }>; defaultPercent: number; problems: string[]; problemsFr?: string[] };
 type LabelReport = { merchantId: string; ok: boolean; error?: string; kitchenLabels: Array<{ id: string; name: string; printers: number }>; items: number; unprinted: Array<{ id: string; name: string }>; unprintedCount: number };
 
-/** Clover kitchen printing check: items without a printer label never print (e.g. DoorDash orders through Clover). */
+/** Reports Clover's printer label configuration for the selected merchant. */
 function CloverPrinting() {
   const { t } = useI18n();
   const { can } = useViewer();
@@ -58,43 +62,63 @@ function CloverPrinting() {
   const [mid, setMid] = useState('');
   const [tag, setTag] = useState('');
   const [busy, setBusy] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ tone: 'go' | 'stop'; text: string } | null>(null);
-  const check = async (m = mid) => {
-    setBusy(true); setMsg(null);
+  const readReport = async (m: string) => {
     try {
       const d = await api<{ merchants: string[]; report: LabelReport | null; taxes?: TaxCheck }>(`/api/foodhub/clover-labels${m ? `?merchantId=${encodeURIComponent(m)}` : ''}`);
-      setData(d); setMid(d.report?.merchantId ?? ''); setTag(d.report?.kitchenLabels[0]?.id ?? '');
-    } catch (e) { setMsg({ tone: 'stop', text: e instanceof Error ? e.message : String(e) }); } finally { setBusy(false); }
+      const nextMerchant = d.report?.merchantId ?? '';
+      const labels = d.report?.kitchenLabels ?? [];
+      const selectedLabel = data?.report?.merchantId === nextMerchant ? labels.find((label) => label.id === tag) : undefined;
+      setData(d);
+      setMid(nextMerchant);
+      setTag(selectedLabel?.id ?? labels[0]?.id ?? '');
+      setCheckError(null);
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      setCheckError(t('Impossible de vérifier la couverture actuelle dans Clover.', 'Could not check current coverage in Clover.') + ` ${detail}`);
+    }
   };
+  const check = async (m = mid) => {
+    setBusy(true);
+    setMsg(null);
+    await readReport(m);
+    setBusy(false);
+  };
+  const r = !checkError && data?.report?.merchantId === mid ? data.report : null;
   const assign = async () => {
-    const r = data?.report;
-    if (!r || !tag) return;
+    if (busy || !r?.ok || !tag) return;
     const label = r.kitchenLabels.find((l) => l.id === tag)?.name ?? '';
     if (!window.confirm(t(`Ajouter l’étiquette « ${label} » aux ${r.unprintedCount} articles dans Clover ?`, `Add the "${label}" label to the ${r.unprintedCount} items in Clover?`))) return;
     setBusy(true);
+    setMsg(null);
     try {
       const res = await api<{ added: number; label: string }>('/api/foodhub/clover-labels', { method: 'POST', json: { merchantId: r.merchantId, tagId: tag, all: true } });
-      setMsg({ tone: 'go', text: t(`${res.added} article(s) s’imprimeront maintenant à la cuisine (« ${res.label} »).`, `${res.added} item(s) now print in the kitchen ("${res.label}").`) });
-      await check(r.merchantId);
-    } catch (e) { setMsg({ tone: 'stop', text: e instanceof Error ? e.message : String(e) }); } finally { setBusy(false); }
+      setMsg({ tone: 'go', text: t(`Clover a accepté la demande d’ajout de l’étiquette « ${res.label} » pour ${countFr(res.added, 'article')}.`, `Clover accepted the “${res.label}” label request for ${countEn(res.added, 'item')}.`) });
+    } catch (e) {
+      setMsg({ tone: 'stop', text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      await readReport(r.merchantId);
+      setBusy(false);
+    }
   };
-  const r = data?.report;
   return (
     <div className="mt-5 border-t border-line pt-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 font-bold text-ink"><Printer className="size-4" />{t('Vérification Clover : impression en cuisine et taxes', 'Clover check: kitchen printing and taxes')}</div>
-          <div className="text-[13px] text-ink-3">{t('Un article s’imprime en cuisine seulement s’il a une étiquette reliée à une imprimante dans Clover. Les taxes sont seulement vérifiées : corrigez-les dans Clover → Configuration → Taxes et frais.', 'An item prints in the kitchen only if it has a label linked to a printer in Clover. Taxes are only checked: fix them in Clover → Setup → Taxes & Fees.')}</div>
+          <div className="text-[13px] text-ink-3">{t('Vérifiez les étiquettes reliées aux imprimantes dans Clover. Pour confirmer l’impression, observez le ticket en cuisine lors d’un essai autorisé. Pour corriger les taxes, ouvrez Clover → Configuration → Taxes et frais.', 'Check the labels linked to printers in Clover. To confirm printing, check the kitchen ticket during an authorized test. To correct taxes, open Clover → Setup → Taxes & Fees.')}</div>
         </div>
         <div className="flex items-center gap-2">
-          {data && data.merchants.length > 1 && <Select selectSize="sm" value={mid} onChange={(e) => { setMid(e.target.value); void check(e.target.value); }}>{data.merchants.map((m) => <option key={m} value={m}>{m}</option>)}</Select>}
-          <Button variant="outline" loading={busy && !r} onClick={() => check()}>{t('Vérifier', 'Check')}</Button>
+          {data && data.merchants.length > 1 && <Select selectSize="sm" value={mid} disabled={busy} onChange={(e) => { setMid(e.target.value); void check(e.target.value); }}>{data.merchants.map((m) => <option key={m} value={m}>{m}</option>)}</Select>}
+          <Button variant="outline" disabled={busy} loading={busy && !r} onClick={() => check()}>{t('Vérifier', 'Check')}</Button>
         </div>
       </div>
       {msg && <Banner tone={msg.tone} className="mt-3">{msg.text}</Banner>}
-      {data && !r && <Banner tone="info" className="mt-3">{t('Aucun marchand Clover branché.', 'No Clover merchant connected.')}</Banner>}
+      {checkError && <Banner tone="stop" className="mt-3">{checkError}</Banner>}
+      {data && !checkError && !data.report && <Banner tone="info" className="mt-3">{t('Aucun marchand Clover branché.', 'No Clover merchant connected.')}</Banner>}
       {r && !r.ok && <Banner tone="stop" className="mt-3">{r.error}</Banner>}
-      {data?.taxes?.ok && (
+      {r && data?.taxes?.ok && (
         <div className="mt-3 text-[13px]">
           {data.taxes.problems.length
             ? <Banner tone="stop"><strong>{t('Taxes Clover à vérifier :', 'Clover taxes to check:')}</strong> {t((data.taxes.problemsFr ?? data.taxes.problems).join(' '), data.taxes.problems.join(' '))} <span className="text-ink-3">({data.taxes.rates.map((x) => `${x.name} ${x.percent}%${x.isDefault ? ' ✓' : ''}`).join(' · ')})</span></Banner>
@@ -104,12 +128,12 @@ function CloverPrinting() {
       {r?.ok && (
         <div className="mt-3 space-y-2 text-[13px]">
           {r.kitchenLabels.length === 0 && <Banner tone="warn">{t('Aucune étiquette n’est reliée à une imprimante. Dans Clover : Configuration → Imprimantes → Reçus de commande → étiquettes.', 'No label is linked to a printer. In Clover: Setup → Printers → Order receipts → labels.')}</Banner>}
-          {r.unprintedCount === 0
-            ? <Banner tone="go">{t(`Les ${r.items} articles s’impriment en cuisine.`, `All ${r.items} items print in the kitchen.`)}</Banner>
-            : <Banner tone="warn">{t(`${r.unprintedCount} article(s) sur ${r.items} ne s’impriment pas en cuisine :`, `${r.unprintedCount} of ${r.items} item(s) never print in the kitchen:`)} {r.unprinted.slice(0, 12).map((i) => i.name).join(', ')}{r.unprintedCount > 12 ? '…' : ''}</Banner>}
+          {r.items === 0 ? <Banner tone="info">{t('Aucun article actif à vérifier.', 'No active items to check.')}</Banner> : r.unprintedCount === 0
+            ? <Banner tone="go">{t(`Étiquette reliée à une imprimante de cuisine pour ${countFr(r.items, 'article')} sur ${r.items}.`, `Kitchen printer label assigned to ${r.items} of ${countEn(r.items, 'item')}.`)}</Banner>
+            : <Banner tone="warn">{t(`${countFr(r.unprintedCount, 'article')} sur ${r.items} sans étiquette reliée à une imprimante de cuisine.`, `Missing kitchen printer label on ${r.unprintedCount} of ${countEn(r.items, 'item')}.`)} {r.unprinted.slice(0, 12).map((i) => i.name).join(', ')}{r.unprintedCount > 12 ? '…' : ''}</Banner>}
           {r.unprintedCount > 0 && r.kitchenLabels.length > 0 && can('admin') && (
             <div className="flex flex-wrap items-center gap-2">
-              <Select selectSize="sm" value={tag} onChange={(e) => setTag(e.target.value)}>{r.kitchenLabels.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.printers} {t('imprimante(s)', 'printer(s)')})</option>)}</Select>
+              <Select selectSize="sm" value={tag} disabled={busy} onChange={(e) => setTag(e.target.value)}>{r.kitchenLabels.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.printers} {t('imprimante(s)', 'printer(s)')})</option>)}</Select>
               <Button loading={busy} onClick={assign}>{t(`Ajouter l’étiquette aux ${r.unprintedCount} articles`, `Add the label to the ${r.unprintedCount} items`)}</Button>
             </div>
           )}
@@ -119,7 +143,7 @@ function CloverPrinting() {
   );
 }
 
-type InboxEntry = { id: string; channel: string; kind: string; reference: string | null; status: 'received' | 'processing' | 'done' | 'failed'; receivedAt: string; updatedAt: string; attempts: number; nextAt?: string | null; lastError?: string | null; result?: string | null; orderId?: string | null };
+type InboxEntry = { requiresDoorDashRouteConfirmation?: boolean; id: string; channel: string; kind: string; reference: string | null; status: 'received' | 'processing' | 'done' | 'failed'; receivedAt: string; updatedAt: string; attempts: number; nextAt?: string | null; lastError?: string | null; result?: string | null; orderId?: string | null };
 type InboxData = { received: number; stuck: number; failed: number; waiting: number; lastAt: string | null; entries: InboxEntry[] };
 
 /**
@@ -128,6 +152,8 @@ type InboxData = { received: number; stuck: number; failed: number; waiting: num
  */
 function WebhookInbox({ unparsed, onChanged }: { unparsed: Job[]; onChanged: () => void }) {
   const { t, loc } = useI18n();
+  const { allLocations, viewer } = useViewer();
+  const canConfirmDoorDash = viewer.role === 'owner' && allLocations && !viewer.device;
   const [data, setData] = useState<InboxData | null>(null);
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState<{ tone: 'go' | 'stop'; text: string } | null>(null);
@@ -143,7 +169,9 @@ function WebhookInbox({ unparsed, onChanged }: { unparsed: Job[]; onChanged: () 
     } catch (e) { setMsg({ tone: 'stop', text: e instanceof Error ? e.message : String(e) }); } finally { setBusy(''); }
   };
   const when = (iso: string) => new Date(iso).toLocaleString(loc, { dateStyle: 'short', timeStyle: 'short' });
-  const status = (e: InboxEntry): [Tone, string] => e.status === 'failed'
+  const status = (e: InboxEntry): [Tone, string] => e.requiresDoorDashRouteConfirmation
+    ? ['wait', t('Destination à confirmer', 'Destination needs confirmation')]
+    : e.status === 'failed'
     ? (e.nextAt ? ['wait', t('Nouvel essai auto', 'Auto retry')] : ['stop', t('À rejouer', 'Needs replay')])
     : e.status === 'done' ? ['go', t('Traité', 'Processed')] : ['info', t('En cours', 'In progress')];
   const open = data?.entries ?? [];
@@ -170,7 +198,14 @@ function WebhookInbox({ unparsed, onChanged }: { unparsed: Job[]; onChanged: () 
                   <Td className="max-w-40 truncate font-mono text-xs" title={e.reference ?? ''}>{e.reference ?? '—'}</Td>
                   <Td><Badge tone={tone}>{label}</Badge><div className="mt-0.5 text-[11px] text-ink-3">{t(`${e.attempts} essai(s)`, `${e.attempts} attempt(s)`)}{e.nextAt ? ` · ${t('prochain', 'next')} ${new Date(e.nextAt).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : ''}</div></Td>
                   <Td className="max-w-md text-xs text-ink-2">{e.lastError ?? e.result ?? ''}</Td>
-                  <Td align="right"><Button size="sm" variant="outline" loading={busy === e.id} onClick={() => replay({ id: e.id })} icon={<RefreshCw className="size-4" />}>{t('Rejouer', 'Replay')}</Button></Td>
+                  <Td align="right">{e.requiresDoorDashRouteConfirmation === true
+                    ? canConfirmDoorDash
+                      ? <DoorDashReceiptReview id={e.id} reference={e.reference} onProcessed={(done, detail) => {
+                        setMsg({ tone: done ? 'go' : 'stop', text: done ? t('Commande traitée.', 'Order processed.') : detail || t('Commande en attente de vérification.', 'Order awaiting review.') });
+                        void load(); onChanged();
+                      }} />
+                      : <span className="text-small text-ink-2">{t('Vérification du propriétaire requise', 'Owner verification required')}</span>
+                    : <Button size="sm" variant="outline" loading={busy === e.id} onClick={() => replay({ id: e.id })} icon={<RefreshCw className="size-4" />}>{t('Rejouer', 'Replay')}</Button>}</Td>
                 </Tr>
               );
             })}</tbody>
@@ -237,7 +272,7 @@ export default function ChannelsSettingsPage() {
       {error && <Banner tone="stop" className="mb-4">{error}</Banner>}
       {flash && <Banner tone={flash.tone} className="mb-4">{flash.tone === 'go' ? t('Marchand Clover branché : ', 'Clover merchant connected: ') : ''}{flash.text}</Banner>}
       {data.mode === 'memory' && <Banner tone="warn" className="mb-4">{t('Mode démo (mémoire) : rien n’est gardé au redémarrage. Branchez Supabase pour la production.', 'Demo mode (memory): nothing is kept across restarts. Connect Supabase for production.')}</Banner>}
-      {!data.liveEnabled && <Banner tone="warn" className="mb-4">{t('Mode sécurité (LIVE_CONNECTORS_GLOBAL_ENABLED=false) : les commandes arrivent, mais rien n’est envoyé aux plateformes tant que ce n’est pas activé.', 'Safe mode (LIVE_CONNECTORS_GLOBAL_ENABLED=false): orders still arrive, but nothing is sent to the platforms until you switch it on.')}</Banner>}
+      {!data.liveEnabled && <Banner tone="warn" className="mb-4 wrap-anywhere">{t('Mode sécurité (LIVE_CONNECTORS_GLOBAL_ENABLED=false) : les commandes arrivent, mais rien n’est envoyé aux plateformes tant que ce n’est pas activé.', 'Safe mode (LIVE_CONNECTORS_GLOBAL_ENABLED=false): orders still arrive, but nothing is sent to the platforms until you switch it on.')}</Banner>}
       {!data.dashboardProtected && <Banner tone="warn" className="mb-4">{t('Aucun DASHBOARD_PASSWORD : définissez-en un avant la mise en service (compte de secours et signature des sessions).', 'No DASHBOARD_PASSWORD: set one before going live (recovery login and session signing).')}</Banner>}
 
       <Section icon={<PlatformMark channel="clover" size="sm" />} title={t('Clover (caisse)', 'Clover POS')} subtitle={t(data.clover.noteFr ?? data.clover.note, data.clover.note) + (!data.clover.injectionEnabled ? ` ${t('Injection désactivée (FOODHUB_POS_INJECTION=off).', 'Injection is OFF (FOODHUB_POS_INJECTION=off).')}` : '')}
@@ -312,7 +347,12 @@ export default function ChannelsSettingsPage() {
                 <Badge tone={tone}>{label}</Badge>
               </div>
               <p className="mt-2 text-[13px] leading-relaxed text-ink-3">{t(c.noteFr ?? c.note, c.note)}</p>
-              {c.missing.length > 0 && <p className="mt-2 text-xs text-ink-3">{t('Manque :', 'Missing:')} {c.missing.map((m) => <code key={m} className="mr-1 rounded bg-sunken px-1 font-mono">{m}</code>)}</p>}
+              {c.missing.length > 0 && (
+                <p className="mt-2 flex flex-wrap items-baseline gap-1 text-xs text-ink-3">
+                  <span>{t('Manque :', 'Missing:')}</span>
+                  {c.missing.map((m) => <code key={m} className="max-w-full rounded bg-sunken px-1 font-mono wrap-anywhere">{m}</code>)}
+                </p>
+              )}
               <UrlRow label={c.extraWebhooks.length ? t('Webhook des commandes', 'Order webhook URL') : t('Adresse webhook', 'Webhook URL')} value={c.webhookUrl} />
               {c.extraWebhooks.map((w) => <UrlRow key={w.url} label={w.label} value={w.url} />)}
               {c.handoff.map((h) => (
@@ -328,6 +368,8 @@ export default function ChannelsSettingsPage() {
         })}
       </div>
 
+
+      <TgtgEmailSection />
 
       {data.relay && (
         <Section icon={<PlugZap className="size-5" />} title={t('Relais de commandes Food Hub', 'Food Hub Order Relay')}
@@ -346,6 +388,8 @@ export default function ChannelsSettingsPage() {
           </Card>
         </Section>
       )}
+
+      <DoorDashSandboxTests />
 
       <WebhookInbox unparsed={data.unparsed} onChanged={() => load(revealed)} />
 

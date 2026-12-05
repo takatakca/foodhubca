@@ -3,33 +3,40 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { ChevronDown, ChevronsLeft, ChevronsRight, Globe, Lock, LogOut, MapPin, Menu as MenuIcon, Search, Sparkles, UserRound, Volume2, VolumeX, WifiOff, X } from 'lucide-react';
+import { BellRing, ChevronsLeft, ChevronsRight, CircleHelp, Globe, Lock, LogOut, Menu as MenuIcon, Search, SlidersHorizontal, Sparkles, UserRound, Volume2, VolumeX, WifiOff, X } from 'lucide-react';
 import { ConfirmProvider } from '@/components/ui/confirm';
+import { TakatakMark } from '@/components/brand/takatak-mark';
+import shell from './console-shell.module.css';
 import { CoachMark, Hint } from '@/components/help/hint';
 import { HelpDrawer } from '@/components/help/help-drawer';
-import { HelpProvider } from '@/components/help/help-provider';
+import { HelpProvider, useHelp } from '@/components/help/help-provider';
 import { TakTakButton } from '@/components/help/taktak-button';
 import { Tour } from '@/components/help/tour';
 import { Welcome } from '@/components/help/welcome';
 import { ErrorBoundary } from '@/components/supervisor/error-boundary';
 import { clearAllDrafts } from '@/lib/ui/autosave-core';
-import { nextTextSize, useDisplay } from '@/lib/ui/display';
+import { nextTextSize, useDisplay, type TextSize } from '@/lib/ui/display';
 import { health, installSupervisor, setScreen, subscribe as subscribeHealth } from '@/lib/ui/supervisor';
-import { Kbd, StatusDot } from '@/components/ui/badge';
+import { Kbd } from '@/components/ui/badge';
 import { ToastProvider } from '@/components/ui/toast';
+import { useDialogFocus, useEscape } from '@/components/ui/overlay';
 import { ApprovalProvider } from '@/components/live/approval';
 import { IncomingOrders } from '@/components/live/incoming';
 import { CancelAlarm } from '@/components/live/cancel-alarm';
-import { PulseProvider, usePulse } from '@/components/live/pulse';
+import { PulseProvider, usePulse, useScopeHref } from '@/components/live/pulse';
 import { DeviceHeartbeat } from '@/components/live/device-heartbeat';
+import { roleLabel } from '@/app/(console)/settings/settings-ui';
 import { CommandPalette } from './command-palette';
-import { NAV, navVisible, type NavItem } from './nav';
+import { ALERTS, childActive, mobileNav, navActive, navFor, navVisible, type NavItem } from './nav';
 import { CopilotDrawer } from './copilot';
-import { shortLoc, useViewer } from './viewer';
+import { ScopeSwitcher } from './scope-switcher';
+import { PlatformWorkspace } from './platform-workspace';
+import { useViewer } from './viewer';
 import { audioReady, playSound, unlockAudio } from '@/lib/ui/sound';
-import { api, money } from '@/lib/ui/api';
-import { useI18n } from '@/lib/i18n/client';
+import { api } from '@/lib/ui/api';
+import { useI18n, useProduct } from '@/lib/i18n/client';
 import { cn } from '@/lib/ui/cn';
+import { isKitchenRoute } from '@/lib/ui/kitchen-theme';
 
 export function ConsoleShell({ children }: { children: ReactNode }) {
   const { viewer } = useViewer();
@@ -44,7 +51,6 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
               <CancelAlarm />
               <CommandPalette />
               {viewer.device && <DeviceHeartbeat />}
-              <TakTakButton />
               <HelpDrawer />
               <CoachMark />
               <Tour />
@@ -57,13 +63,44 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
   );
 }
 
+const openHelp = () => window.dispatchEvent(new Event('takatak:help'));
+const SHEET_TILE = 'text-small flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-md bg-sunken p-3 text-center font-semibold text-ink';
+
+/**
+ * The product's mark on navy. The default product keeps the GROUPE TAKATAK lockup (BRAND.md): a white T in a glowing
+ * electric-blue circle, "TAKATAK / FOOD HUB". Any other product name: its first letter as the mark, and its name.
+ */
+function Logo({ compact }: { compact?: boolean }) {
+  const product = useProduct();
+  return (
+    <span className="flex min-w-0 items-center gap-3">
+      {product.isDefault ? <TakatakMark size="sm" /> : (
+        <span aria-hidden className={shell.customMark}>{product.name.charAt(0).toUpperCase()}</span>
+      )}
+      {!compact && (product.isDefault ? (
+        <span className={shell.wordmark}>
+          <strong>TAKATAK</strong>
+          <span>FOOD HUB</span>
+        </span>
+      ) : <strong className="truncate text-body font-extrabold">{product.name}</strong>)}
+    </span>
+  );
+}
+
 function Frame({ children }: { children: ReactNode }) {
-  const { can, allLocations, features } = useViewer();
+  const { viewer, can, allLocations, features, full } = useViewer();
   const { t } = useI18n();
+  const product = useProduct();
   const pathname = usePathname();
+  const href = useScopeHref();
+  const { site } = usePulse();
   const [collapsed, setCollapsed] = useState(false);
   const [copilot, setCopilot] = useState(false);
   const [more, setMore] = useState(false);
+  // The phone's "Plus" sheet: Esc closes it, the focus moves in when it opens and back to "Plus" when it closes.
+  const moreRef = useRef<HTMLDivElement>(null);
+  useEscape(() => setMore(false), more);
+  useDialogFocus(moreRef, more);
   useEffect(() => { try { setCollapsed(localStorage.getItem('takatak.rail') === '1'); } catch { /* ignore */ } }, []);
   useEffect(() => { const o = () => setCopilot(true); window.addEventListener('takatak:copilot', o); return () => window.removeEventListener('takatak:copilot', o); }, []);
   useEffect(() => { setMore(false); setScreen(pathname); }, [pathname]);
@@ -74,53 +111,84 @@ function Frame({ children }: { children: ReactNode }) {
     window.addEventListener('pointerdown', first, { once: true });
     return () => window.removeEventListener('pointerdown', first);
   }, []);
-  const items = NAV.filter((n) => navVisible(n, can, allLocations, features));
+  const visible = (n: Pick<NavItem, 'perm' | 'allLocations' | 'features'>) => navVisible(n, can, allLocations, features);
+  const who = { device: viewer.device, role: viewer.role };
+  const items = navFor(full, who, site.channel).filter(visible);
   const toggle = () => { setCollapsed((c) => { try { localStorage.setItem('takatak.rail', c ? '0' : '1'); } catch { /* ignore */ } return !c; }); };
-  const kitchen = pathname.startsWith('/kitchen');
+  const kitchen = isKitchenRoute(pathname);
+  const mobile = mobileNav(full, who, visible, site.channel);
+  const inBar = new Set(mobile.map((n) => n.href));
+  // "Plus" lights up when the current page is reachable from the sheet only.
+  const moreActive = !more && pathname !== '/' && !mobile.some((n) => (n.href === '/menu/86' ? pathname === '/menu/86' : navActive(n, pathname)));
 
   return (
     <div className={cn('min-h-dvh', kitchen && 'theme-kitchen bg-canvas text-ink')}>
-      <aside className={cn('fixed inset-y-0 left-0 z-40 hidden flex-col bg-rail text-white transition-[width] duration-200 lg:flex', collapsed ? 'w-[72px]' : 'w-60')}>
-        <div className={cn('flex h-16 items-center gap-2 px-5', collapsed && 'justify-center px-0')}>
-          <span className="flex size-8 items-center justify-center rounded-md bg-brand text-sm font-black">T</span>
-          {!collapsed && <span className="text-[15px] font-extrabold tracking-[0.14em]">TAKATAK</span>}
-        </div>
-        <nav className="scrollbar-thin flex-1 space-y-0.5 overflow-y-auto px-3 py-2">
-          {items.map((n) => <NavLink key={n.href} item={n} collapsed={collapsed} />)}
+      <a href="#console-content" className={shell.skip}>{t('Aller au contenu', 'Skip to content')}</a>
+      <aside className={cn(shell.rail, 'fixed inset-y-0 left-0 z-40 hidden flex-col bg-rail text-white transition-[width] duration-200 lg:flex', collapsed ? 'w-[76px]' : 'w-64')}>
+        {/* Expanded, the link reads its visible words (WCAG 2.5.3 label in name); collapsed, only the letter shows: then the label. */}
+        <Link href={href('/')} className={cn(shell.masthead, 'flex h-16 items-center px-5', collapsed && 'justify-center px-0')} aria-label={collapsed ? product.fullName : undefined}><Logo compact={collapsed} /></Link>
+        <nav className="scrollbar-thin flex-1 space-y-1 overflow-y-auto px-3 py-3" aria-label={t('Menu principal', 'Main menu')}>
+          {items.map((n) => <NavGroup key={n.href} item={n} collapsed={collapsed} visible={visible} />)}
         </nav>
         <div className="space-y-1 border-t border-white/10 p-3">
-          <button type="button" onClick={() => setCopilot(true)} className={cn('flex h-10 w-full items-center gap-3 rounded-md px-3 text-sm font-semibold text-white/80 hover:bg-white/10 hover:text-white', collapsed && 'justify-center px-0')}>
-            <Sparkles className="size-[18px] text-brand" />{!collapsed && t('Copilote', 'Co-pilot')}
-          </button>
-          <button type="button" onClick={toggle} className={cn('flex h-9 w-full items-center gap-3 rounded-md px-3 text-[13px] text-white/50 hover:bg-white/10 hover:text-white', collapsed && 'justify-center px-0')} aria-label={collapsed ? t('Agrandir le menu', 'Expand menu') : t('Réduire le menu', 'Collapse menu')}>
-            {collapsed ? <ChevronsRight className="size-4" /> : <><ChevronsLeft className="size-4" />{t('Réduire', 'Collapse')}</>}
+          {full && (
+            <button type="button" onClick={() => setCopilot(true)} title={collapsed ? t('Copilote', 'Co-pilot') : undefined} className={cn('text-body flex h-11 w-full items-center gap-3 rounded-lg px-3 font-semibold text-white/75 hover:bg-white/[0.08] hover:text-white', collapsed && 'justify-center px-0')}>
+              <Sparkles className="size-5 text-electric" aria-hidden />{!collapsed && t('Copilote', 'Co-pilot')}
+            </button>
+          )}
+          <Hint id="shell.help">
+            <button type="button" onClick={openHelp} title={collapsed ? t('Aide', 'Help') : undefined} className={cn('text-body flex h-11 w-full items-center gap-3 rounded-lg px-3 font-semibold text-white/75 hover:bg-white/[0.08] hover:text-white', collapsed && 'justify-center px-0')}>
+              <CircleHelp className="size-5 text-white/60" aria-hidden />{!collapsed && t('Aide', 'Help')}
+            </button>
+          </Hint>
+          <button type="button" onClick={toggle} className={cn('text-small flex h-10 w-full items-center gap-3 rounded-lg px-3 text-white/50 hover:bg-white/[0.08] hover:text-white', collapsed && 'justify-center px-0')} aria-label={collapsed ? t('Agrandir le menu', 'Expand menu') : t('Réduire le menu', 'Collapse menu')}>
+            {collapsed ? <ChevronsRight className="size-4" aria-hidden /> : <><ChevronsLeft className="size-4" aria-hidden />{t('Réduire', 'Collapse')}</>}
           </button>
         </div>
       </aside>
 
-      <div className={cn('flex min-h-dvh flex-col transition-[padding] duration-200', collapsed ? 'lg:pl-[72px]' : 'lg:pl-60')}>
-        <Topbar onCopilot={() => setCopilot(true)} />
+      <div className={cn('flex min-h-dvh flex-col transition-[padding] duration-200', collapsed ? 'lg:pl-[76px]' : 'lg:pl-64')}>
+        <Topbar />
         <StatusBanners />
-        <main className={cn('mx-auto w-full flex-1 px-4 pt-5 pb-28 sm:px-6 lg:pb-24', kitchen ? 'max-w-none' : 'max-w-[1400px]')}>
+        <main id="console-content" tabIndex={-1} className={cn('mx-auto w-full flex-1 px-4 pt-6 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-6 lg:px-8 lg:pb-10', kitchen ? 'max-w-none' : 'max-w-[1320px]')}>
           <ErrorBoundary resetKey={pathname} name={pathname}>{children}</ErrorBoundary>
         </main>
       </div>
 
-      {/* mobile bottom bar */}
-      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 backdrop-blur lg:hidden">
-        <div className="grid grid-cols-5">
-          {items.filter((n) => ['/', '/orders', '/kitchen', '/alerts'].includes(n.href)).map((n) => <MobileLink key={n.href} item={n} />)}
-          <button type="button" onClick={() => setMore(true)} className="flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-semibold text-ink-3"><MenuIcon className="size-5" />{t('Plus', 'More')}</button>
+      {/* Phone bottom bar: 4 destinations, then "Plus" (premium rule 10). 64 px tall, 11 px labels, 44 px targets. */}
+      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 backdrop-blur lg:hidden" aria-label={t('Menu', 'Menu')}>
+        <div className="grid" style={{ gridTemplateColumns: `repeat(${mobile.length + 1},1fr)` }}>
+          {mobile.map((n) => <MobileLink key={n.href} item={n} />)}
+          <button type="button" onClick={() => setMore(true)} aria-expanded={more} aria-haspopup="dialog"
+            className={cn('text-micro relative flex h-16 flex-col items-center justify-center gap-1 font-semibold', moreActive ? 'text-ink' : 'text-ink-3')}>
+            {moreActive && <span className="absolute top-0 h-0.5 w-8 rounded-b-full bg-brand" aria-hidden />}
+            <MenuIcon className={cn('size-5', moreActive && 'text-brand')} aria-hidden />{t('Plus', 'More')}
+          </button>
         </div>
       </nav>
       {more && (
-        <div className="fixed inset-0 z-50 bg-ink/40 lg:hidden" onClick={() => setMore(false)}>
-          <div className="safe-bottom absolute inset-x-0 bottom-0 rounded-t-2xl bg-surface p-4 animate-rise" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-3 flex items-center justify-between"><span className="font-extrabold">TAKATAK</span><button type="button" onClick={() => setMore(false)} aria-label="Close"><X className="size-5" /></button></div>
+        <div className="fixed inset-0 z-50 bg-rail/50 motion-safe:animate-fade lg:hidden" onClick={() => setMore(false)}>
+          {/* The sheet lists only what the bar does not: the other destinations, each group's sections, help, display and sign-out. */}
+          <div ref={moreRef} tabIndex={-1} className="safe-bottom absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto rounded-t-2xl bg-surface p-4 outline-none motion-safe:animate-rise" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={t('Plus', 'More')}>
+            <div className="mb-3 flex items-center justify-between"><span className="eyebrow text-ink">{product.shortName}</span><button type="button" onClick={() => setMore(false)} className="-mr-2 flex size-11 items-center justify-center rounded-md text-ink-3 hover:bg-sunken hover:text-ink" aria-label={t('Fermer', 'Close')}><X className="size-5" aria-hidden /></button></div>
             <div className="grid grid-cols-3 gap-2">
-              {items.map((n) => <Link key={n.href} href={n.href} className="flex flex-col items-center gap-1.5 rounded-lg bg-sunken p-3 text-xs font-semibold"><n.icon className="size-5" />{n.label(t)}</Link>)}
-              <button type="button" onClick={() => { setMore(false); setCopilot(true); }} className="flex flex-col items-center gap-1.5 rounded-lg bg-brand-soft p-3 text-xs font-semibold text-brand-2"><Sparkles className="size-5" />{t('Copilote', 'Co-pilot')}</button>
+              {items.filter((n) => !inBar.has(n.href)).map((n) => <Link key={n.href} href={href(n.href)} aria-current={navActive(n, pathname) ? 'page' : undefined} className={cn(SHEET_TILE, navActive(n, pathname) && 'bg-brand-soft text-brand-2')}><n.icon className="size-5" aria-hidden />{n.label(t)}</Link>)}
+              {visible(ALERTS) && !inBar.has(ALERTS.href) && <Link href={href(ALERTS.href)} aria-current={pathname.startsWith('/alerts') ? 'page' : undefined} className={cn(SHEET_TILE, pathname.startsWith('/alerts') && 'bg-brand-soft text-brand-2')}><BellRing className="size-5" aria-hidden />{ALERTS.label(t)}</Link>}
+              <button type="button" onClick={() => { setMore(false); openHelp(); }} className={SHEET_TILE}><CircleHelp className="size-5" aria-hidden />{t('Aide', 'Help')}</button>
+              {full && <button type="button" onClick={() => { setMore(false); setCopilot(true); }} className={SHEET_TILE}><Sparkles className="size-5 text-brand" aria-hidden />{t('Copilote', 'Co-pilot')}</button>}
             </div>
+            {items.some((n) => (n.children ?? []).filter(visible).length > 1) && (
+              <div className="mt-5 space-y-4">
+                {items.filter((n) => (n.children ?? []).filter(visible).length > 1).map((n) => (
+                  <div key={n.href}>
+                    <div className="eyebrow mb-2 text-ink-3">{n.label(t)}</div>
+                    <div className="flex flex-wrap gap-2">{(n.children ?? []).filter(visible).map((c) => <Link key={c.href} href={href(c.href)} aria-current={childActive(c, pathname) ? 'page' : undefined} className={cn('text-body flex h-11 items-center rounded-md border border-line px-3 font-semibold', childActive(c, pathname) ? 'border-ink bg-ink text-canvas' : 'bg-surface text-ink')}>{c.label(t)}</Link>)}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="mt-5 space-y-2 border-t border-line pt-4"><DisplayControls /><div className="-mx-3"><FullViewSwitch /></div></div>
+            <div className="mt-2 border-t border-line pt-2"><SignOutButton className="-mx-3 w-[calc(100%+1.5rem)]" /></div>
           </div>
         </div>
       )}
@@ -138,101 +206,36 @@ function useBadge(kind?: NavItem['badge']): { n: number; tone: 'brand' | 'stop' 
   return null;
 }
 
-function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
+const BADGE_BG = { stop: 'bg-stop-fill', wait: 'bg-wait', brand: 'bg-electric' } as const;
+/** The count on each badge colour, ≥ 4.5:1 (white on amber or electric blue is 2.5–3.4:1). */
+const BADGE_TEXT = { stop: 'text-on-stop', wait: 'text-on-bright', brand: 'text-on-bright' } as const;
+/** Small badges (bell, bottom bar) stop at "9+": a growing red number is noise (A4 #6); the rail keeps the full count. */
+const capCount = (n: number) => (n > 9 ? '9+' : String(n));
+
+/** One group of the rail: its page, and its sub-pages underneath while it is open. */
+function NavGroup({ item, collapsed, visible }: { item: NavItem; collapsed: boolean; visible: (n: Pick<NavItem, 'perm' | 'allLocations' | 'features'>) => boolean }) {
   const { t } = useI18n();
   const path = usePathname();
-  const on = item.href === '/' ? path === '/' : path === item.href || path.startsWith(`${item.href}/`);
+  const href = useScopeHref();
+  const on = navActive(item, path);
   const b = useBadge(item.badge);
+  const kids = (item.children ?? []).filter(visible);
   return (
-    <Link href={item.href} title={collapsed ? item.label(t) : undefined}
-      className={cn('relative flex h-10 items-center gap-3 rounded-md px-3 text-sm font-semibold transition-colors', on ? 'bg-white text-[#151514]' : 'text-white/70 hover:bg-white/10 hover:text-white', collapsed && 'justify-center px-0')}>
-      <item.icon className={cn('size-[18px] shrink-0', on && 'text-brand')} />
-      {!collapsed && <span className="flex-1 truncate">{item.label(t)}</span>}
-      {b && (collapsed
-        ? <span className={cn('absolute top-1.5 right-2 size-2.5 rounded-full', b.tone === 'stop' ? 'bg-stop' : b.tone === 'wait' ? 'bg-wait' : 'bg-brand')} />
-        : <span className={cn('num min-w-6 rounded-full px-1.5 text-center text-[11px] leading-5 font-bold text-white', b.tone === 'stop' ? 'bg-stop' : b.tone === 'wait' ? 'bg-wait' : 'bg-brand', b.tone !== 'wait' && 'animate-pulse-soft')}>{b.n}</span>)}
-    </Link>
-  );
-}
-
-function MobileLink({ item }: { item: NavItem }) {
-  const { t } = useI18n();
-  const path = usePathname();
-  const on = item.href === '/' ? path === '/' : path.startsWith(item.href);
-  const b = useBadge(item.badge);
-  return (
-    <Link href={item.href} className={cn('relative flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-semibold', on ? 'text-ink' : 'text-ink-3')}>
-      <item.icon className={cn('size-5', on && 'text-brand')} />{item.label(t)}
-      {b && <span className={cn('num absolute top-2 right-[calc(50%-20px)] min-w-4 rounded-full px-1 text-[10px] leading-4 font-bold text-white', b.tone === 'stop' ? 'bg-stop' : 'bg-brand')}>{b.n}</span>}
-    </Link>
-  );
-}
-
-function Topbar({ onCopilot }: { onCopilot: () => void }) {
-  const { viewer, locations, allLocations } = useViewer();
-  const { pulse, scope, setScope, online } = usePulse();
-  const { t, lang, setLang, loc } = useI18n();
-  const [sound, setSound] = useState(false);
-  useEffect(() => { const i = setInterval(() => setSound(audioReady()), 1000); return () => clearInterval(i); }, []);
-  const scopeLabel = viewer.device ? shortLoc(locations.find((l) => l.code === viewer.device!.locationCode)?.name ?? viewer.device.locationCode)
-    : scope.length === 0 ? (allLocations ? t('Toutes les succursales', 'All locations') : t('Mes succursales', 'My locations'))
-      : scope.length === 1 ? shortLoc(locations.find((l) => l.code === scope[0])?.name ?? scope[0]) : `${scope.length} ${t('succursales', 'locations')}`;
-  return (
-    <header className="sticky top-0 z-30 border-b border-line bg-canvas/85 backdrop-blur-md">
-      <div className="flex h-16 items-center gap-2 px-4 sm:px-6">
-        <Link href="/" className="mr-1 flex items-center gap-2 lg:hidden"><span className="flex size-8 items-center justify-center rounded-md bg-brand text-sm font-black text-white">T</span></Link>
-        <Hint id="shell.scope"><ScopePicker label={scopeLabel} locked={Boolean(viewer.device) || locations.length <= 1} scope={scope} setScope={setScope} /></Hint>
-        <Hint id="shell.search">
-          <button type="button" onClick={() => window.dispatchEvent(new Event('takatak:palette'))}
-            className="hidden h-10 min-w-0 flex-1 items-center gap-2 rounded-md border border-line bg-surface px-3 text-sm text-ink-3 hover:border-line-2 md:flex md:max-w-sm">
-            <Search className="size-4" /><span className="truncate">{t('Chercher une commande, une page…', 'Search an order, a page…')}</span><span className="ml-auto flex gap-1"><Kbd>⌘</Kbd><Kbd>K</Kbd></span>
-          </button>
-        </Hint>
-        <div className="ml-auto flex items-center gap-1 sm:gap-1.5">
-          {pulse && (
-            <div className="hidden items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5 text-[13px] font-semibold sm:flex" title={t('Ventes du jour (livraison)', 'Today’s delivery sales')}>
-              <StatusDot tone={!online ? 'stop' : pulse.live ? 'go' : 'wait'} pulse={online && pulse.live} />
-              <span className="num">{money(pulse.orders.sales, loc)}</span><span className="text-ink-3">· {pulse.orders.today} {t('cmd', 'orders')}</span>
-            </div>
-          )}
-          <Hint id="shell.sound">
-          <button type="button" onClick={() => { unlockAudio(); playSound('soft'); setSound(true); }} className={cn('flex size-10 items-center justify-center rounded-md hover:bg-sunken', sound ? 'text-ink-3' : 'text-wait-2')} aria-label={t('Son', 'Sound')} title={sound ? t('Son actif', 'Sound on') : t('Touchez pour activer le son', 'Tap to turn sound on')}>
-            {sound ? <Volume2 className="size-5" /> : <VolumeX className="size-5" />}
-          </button>
-          </Hint>
-          <button type="button" onClick={() => window.dispatchEvent(new Event('takatak:palette'))} className="flex size-10 items-center justify-center rounded-md text-ink-3 hover:bg-sunken md:hidden" aria-label={t('Chercher', 'Search')}><Search className="size-5" /></button>
-          <Hint id="shell.copilot"><button type="button" onClick={onCopilot} className="hidden size-10 items-center justify-center rounded-md text-brand hover:bg-brand-soft sm:flex" aria-label={t('Copilote', 'Co-pilot')}><Sparkles className="size-5" /></button></Hint>
-          <TextSizeButton />
-          <button type="button" onClick={() => setLang(lang === 'fr' ? 'en' : 'fr')} className="hidden h-10 items-center gap-1 rounded-md px-2 sm:flex text-[13px] font-bold text-ink-3 hover:bg-sunken hover:text-ink" aria-label="Langue / Language"><Globe className="size-4" />{lang === 'fr' ? 'EN' : 'FR'}</button>
-          <UserMenu />
-        </div>
-      </div>
-    </header>
-  );
-}
-
-function ScopePicker({ label, locked, scope, setScope }: { label: string; locked: boolean; scope: string[]; setScope: (s: string[]) => void }) {
-  const { locations } = useViewer();
-  const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { const c = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); }; document.addEventListener('mousedown', c); return () => document.removeEventListener('mousedown', c); }, []);
-  if (locked) return <div className="flex h-10 items-center gap-2 rounded-md px-2 text-sm font-bold text-ink"><MapPin className="size-4 text-brand" />{label}</div>;
-  return (
-    <div className="relative" ref={ref}>
-      <button type="button" onClick={() => setOpen(!open)} className="flex h-10 items-center gap-2 rounded-md px-2 text-sm font-bold text-ink hover:bg-sunken">
-        <MapPin className="size-4 text-brand" /><span className="max-w-[24vw] truncate sm:max-w-[40vw]">{label}</span><ChevronDown className="size-4 text-ink-3" />
-      </button>
-      {open && (
-        <div className="absolute top-12 left-0 z-50 w-72 rounded-lg border border-line bg-surface p-1.5 shadow-pop animate-rise">
-          <button type="button" onClick={() => { setScope([]); setOpen(false); }} className={cn('flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm font-semibold hover:bg-sunken', !scope.length && 'bg-sunken')}>{t('Toutes', 'All')}{!scope.length && <span className="text-brand">✓</span>}</button>
-          {locations.map((l) => {
-            const on = scope.includes(l.code);
-            return (
-              <button key={l.code} type="button" onClick={() => setScope(on ? scope.filter((c) => c !== l.code) : [...scope, l.code])} className={cn('flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-sunken', on && 'bg-sunken')}>
-                <span><span className="font-semibold">{shortLoc(l.name)}</span><span className="block text-xs text-ink-3">{l.address}</span></span>{on && <span className="text-brand">✓</span>}
-              </button>
-            );
+    <div>
+      <Link href={href(item.href)} title={collapsed ? item.label(t) : undefined} aria-current={on && path === item.href ? 'page' : undefined}
+        className={cn(on && shell.activeNav, 'text-body relative flex h-11 items-center gap-3 rounded-lg px-3 font-semibold transition-colors duration-(--duration-fast)', on ? 'bg-white/[0.09] text-white' : 'text-white/65 hover:bg-white/[0.06] hover:text-white', collapsed && 'justify-center px-0')}>
+        {on && <span className="absolute top-2 bottom-2 left-0 w-[3px] rounded-r-full bg-electric" aria-hidden />}
+        <item.icon className={cn('size-5 shrink-0', on ? 'text-electric' : 'text-white/55')} aria-hidden />
+        {!collapsed && <span className="flex-1 truncate">{item.label(t)}</span>}
+        {b && (collapsed
+          ? <span className={cn('absolute top-2 right-3 size-2.5 rounded-full', BADGE_BG[b.tone])} />
+          : <span className={cn('num text-micro min-w-6 rounded-full px-1.5 text-center leading-5 font-bold', BADGE_BG[b.tone], BADGE_TEXT[b.tone])}>{b.n}</span>)}
+      </Link>
+      {on && !collapsed && kids.length > 1 && (
+        <div className="mt-0.5 mb-1.5 ml-[22px] space-y-0.5 border-l border-white/10 pl-3">
+          {kids.map((c) => {
+            const here = childActive(c, path);
+            return <Link key={c.href} href={href(c.href)} aria-current={here ? 'page' : undefined} className={cn('text-small flex h-9 items-center rounded-md px-2.5 font-medium', here ? 'text-white' : 'text-white/55 hover:text-white')}>{c.label(t)}</Link>;
           })}
         </div>
       )}
@@ -240,34 +243,169 @@ function ScopePicker({ label, locked, scope, setScope }: { label: string; locked
   );
 }
 
+function MobileLink({ item }: { item: NavItem }) {
+  const { t } = useI18n();
+  const path = usePathname();
+  const href = useScopeHref();
+  // The sold-out board lights up on its own page only (Menus is a different entry).
+  const on = item.href === '/menu/86' ? path === '/menu/86' : navActive(item, path) && !(item.href === '/menu' && path === '/menu/86');
+  const b = useBadge(item.badge);
+  const label = item.href === '/kitchen' ? t('Cuisine', 'Kitchen') : item.label(t);
+  return (
+    <Link href={href(item.href)} aria-current={on ? 'page' : undefined} className={cn('text-micro relative flex h-16 min-w-0 flex-col items-center justify-center gap-1 px-1 font-semibold', on ? 'text-ink' : 'text-ink-3')}>
+      {on && <span className="absolute top-0 h-0.5 w-8 rounded-b-full bg-brand" aria-hidden />}
+      <item.icon className={cn('size-5', on && 'text-brand')} aria-hidden /><span className="max-w-full truncate">{label}</span>
+      {b && <span className={cn('num text-micro absolute top-1.5 right-[calc(50%-22px)] flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 font-bold', b.tone === 'stop' ? 'bg-stop-fill text-on-stop' : b.tone === 'wait' ? 'bg-wait text-on-bright' : 'bg-brand text-on-brand')} aria-label={String(b.n)}>{capCount(b.n)}</span>}
+    </Link>
+  );
+}
+
+/** Alerts: a bell with the number of open alerts (red when one is critical). */
+function AlertsBell() {
+  const { t } = useI18n();
+  const href = useScopeHref();
+  const path = usePathname();
+  const b = useBadge('alerts');
+  return (
+    <Link href={href('/alerts')} aria-label={b ? t(b.n > 1 ? `Alertes : ${b.n} ouvertes` : 'Alertes : 1 ouverte', b.n > 1 ? `Alerts: ${b.n} open` : 'Alerts: 1 open') : t('Alertes', 'Alerts')}
+      title={t('Alertes', 'Alerts')} className={cn('relative flex size-11 items-center justify-center rounded-lg hover:bg-sunken', path.startsWith('/alerts') ? 'text-brand' : 'text-ink-2')}>
+      <BellRing className="size-5" aria-hidden />
+      {b && <span className={cn('num text-micro absolute top-1.5 right-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 font-bold', b.tone === 'stop' ? 'bg-stop-fill text-on-stop' : 'bg-wait text-on-bright')} aria-hidden>{capCount(b.n)}</span>}
+    </Link>
+  );
+}
+
+function Topbar() {
+  const { t, lang, setLang } = useI18n();
+  const { viewer, full } = useViewer();
+  const product = useProduct();
+  const href = useScopeHref();
+  const help = useHelp();
+  const [sound, setSound] = useState(false);
+  const [searchKey, setSearchKey] = useState('Ctrl');
+  useEffect(() => { if (/Mac|iPhone|iPad/.test(navigator.platform)) setSearchKey('⌘'); }, []);
+  useEffect(() => { const i = setInterval(() => setSound(audioReady()), 1000); return () => clearInterval(i); }, []);
+  // The full view and kitchen tablets keep today's bar (text size button on it); the simple view moves it to the avatar menu.
+  const textSizeInBar = full || Boolean(viewer.device);
+  return (
+    <header className={cn(shell.topbar, "sticky top-0 z-30 border-b border-line bg-canvas/90 backdrop-blur-md")}>
+      <div className="flex h-16 items-center gap-2 px-3 sm:px-6 lg:px-8">
+        <Link href={href('/')} className={cn(shell.mobileBrand, 'mr-0.5 hidden sm:flex lg:hidden')} aria-label={product.fullName}><Logo compact /></Link>
+        <Hint id="shell.scope"><ScopeSwitcher /></Hint>
+        <Hint id="shell.search">
+          <button type="button" onClick={() => window.dispatchEvent(new Event('takatak:palette'))}
+            className="text-small ml-2 hidden h-10 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-ink-3 hover:border-line-2 md:flex md:max-w-xs">
+            <Search className="size-4" aria-hidden /><span className="truncate">{t('Chercher une commande, une page…', 'Search an order, a page…')}</span><span aria-hidden className="ml-auto flex gap-1"><Kbd>{searchKey}</Kbd><Kbd>K</Kbd></span>
+          </button>
+        </Hint>
+        <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
+          <button type="button" onClick={() => window.dispatchEvent(new Event('takatak:palette'))} className="flex size-11 items-center justify-center rounded-lg text-ink-2 hover:bg-sunken md:hidden" aria-label={t('Chercher', 'Search')}><Search className="size-5" aria-hidden /></button>
+          <AlertsBell />
+          <Hint id="shell.sound">
+          <button type="button" onClick={() => { unlockAudio(); playSound('soft'); setSound(true); }} className={cn('hidden size-11 items-center justify-center rounded-lg hover:bg-sunken sm:flex', sound ? 'text-ink-2' : 'text-wait-2')} aria-label={t('Son', 'Sound')} title={sound ? t('Son actif', 'Sound on') : t('Touchez pour activer le son', 'Tap to turn sound on')}>
+            {sound ? <Volume2 className="size-5" aria-hidden /> : <VolumeX className="size-5" aria-hidden />}
+          </button>
+          </Hint>
+          {textSizeInBar && <TextSizeButton />}
+          <button type="button" onClick={() => setLang(lang === 'fr' ? 'en' : 'fr')} className="text-small hidden h-11 items-center gap-1 rounded-lg px-2 font-bold text-ink-2 hover:bg-sunken hover:text-ink sm:flex" aria-label={`${lang === 'fr' ? 'EN' : 'FR'} — Langue / Language`} title={lang === 'fr' ? 'Switch to English' : 'Passer en français'}><Globe className="size-4" aria-hidden />{lang === 'fr' ? 'EN' : 'FR'}</button>
+          {!help.tour && <TakTakButton />}
+          <UserMenu />
+        </div>
+      </div>
+      <PlatformWorkspace />
+    </header>
+  );
+}
+
+/** Language and text size, as one row of buttons (avatar menu and the phone's "Plus" sheet). */
+function DisplayControls() {
+  const { t, lang, setLang } = useI18n();
+  const [display, setDisplay] = useDisplay();
+  const sizes: Array<[TextSize, string]> = [['md', 'A'], ['lg', 'A+'], ['xl', 'A++']];
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2">
+        <span className="text-small flex w-28 shrink-0 items-center gap-1.5 font-semibold text-ink-3"><Globe className="size-4" aria-hidden />{t('Langue', 'Language')}</span>
+        <div className="inline-flex rounded-md bg-sunken p-0.5" role="group" aria-label={t('Langue', 'Language')}>
+          {(['fr', 'en'] as const).map((l) => (
+            <button key={l} type="button" aria-pressed={lang === l} onClick={() => setLang(l)} className={cn('text-small h-9 min-w-11 rounded-[9px] px-2.5 font-bold', lang === l ? 'bg-surface text-ink shadow-card' : 'text-ink-3 hover:text-ink')}>{l === 'fr' ? 'FR' : 'EN'}</button>
+          ))}
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="text-small flex w-28 shrink-0 items-center gap-1.5 font-semibold text-ink-3"><SlidersHorizontal className="size-4" aria-hidden />{t('Taille du texte', 'Text size')}</span>
+        <div className="inline-flex rounded-md bg-sunken p-0.5" role="group" aria-label={t('Taille du texte', 'Text size')}>
+          {sizes.map(([k, l]) => (
+            <button key={k} type="button" aria-pressed={display.text === k} onClick={() => setDisplay({ text: k })} className={cn('text-small h-9 min-w-11 rounded-[9px] px-2.5 font-extrabold', display.text === k ? 'bg-surface text-ink shadow-card' : 'text-ink-3 hover:text-ink')}>{l}</button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** "Vue complète (outils avancés)": owners and managers only, never a kitchen tablet. */
+function FullViewSwitch() {
+  const { t } = useI18n();
+  const { full, canFull, setFull } = useViewer();
+  if (!canFull) return null;
+  return (
+    <Hint id="shell.view">
+      <button type="button" role="switch" aria-checked={full} onClick={() => setFull(!full)} className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 py-2 text-left text-body hover:bg-sunken">
+        <span className="min-w-0 flex-1"><span className="text-body block font-semibold text-ink">{t('Vue complète', 'Full view')}</span><span className="text-small block text-ink-3">{t('Outils avancés', 'Advanced tools')}</span></span>
+        {/* Off: outlined track and a grey knob (both well above 3:1 on the white menu); on: blue track, white knob. */}
+        <span className={cn('relative h-6 w-10 shrink-0 rounded-full border-2 transition-colors', full ? 'border-brand bg-brand' : 'border-ink-3 bg-surface')} aria-hidden>
+          <span className={cn('absolute top-[2px] size-4 rounded-full shadow transition-[left]', full ? 'left-[18px] bg-white' : 'left-[2px] bg-ink-3')} />
+        </span>
+      </button>
+    </Hint>
+  );
+}
+
+/** Signs the person out (the avatar menu, and "Lock" on Settings → Devices): their drafts are cleared, then a full page
+ * load to where the server says (the PIN screen on a kitchen tablet), so no state of theirs stays in memory. */
+export function useSignOut(fallback = '/login') {
+  const { viewer } = useViewer();
+  return useCallback(async () => {
+    // Drafts belong to the person: never left behind on a shared tablet.
+    try { clearAllDrafts(window.localStorage, viewer.username); } catch { /* ignore */ }
+    const r = await api<{ next: string }>('/api/foodhub/auth/logout', { method: 'POST' }).catch(() => ({ next: fallback }));
+    window.location.assign(r.next || fallback);
+  }, [viewer.username, fallback]);
+}
+
+/** "Se déconnecter", or "Verrouiller la tablette" on a kitchen tablet (avatar menu and the phone's "Plus" sheet). */
+function SignOutButton({ className }: { className?: string }) {
+  const { viewer } = useViewer();
+  const { t } = useI18n();
+  const signOut = useSignOut();
+  return viewer.device
+    ? <button type="button" onClick={signOut} className={cn('text-body flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 font-semibold text-ink hover:bg-sunken', className)}><Lock className="size-4" aria-hidden />{t('Verrouiller la tablette', 'Lock the tablet')}</button>
+    : <button type="button" onClick={signOut} className={cn('text-body flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-ink hover:bg-sunken', className)}><LogOut className="size-4" aria-hidden />{t('Se déconnecter', 'Sign out')}</button>;
+}
+
 function UserMenu() {
   const { viewer } = useViewer();
-  const { t, lang, setLang } = useI18n();
+  const { t } = useI18n();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { const c = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); }; document.addEventListener('mousedown', c); return () => document.removeEventListener('mousedown', c); }, []);
-  const signOut = useCallback(async () => {
-    // Drafts belong to the person: never left behind on a shared tablet.
-    try { clearAllDrafts(window.localStorage, viewer.username); } catch { /* ignore */ }
-    const r = await api<{ next: string }>('/api/foodhub/auth/logout', { method: 'POST' }).catch(() => ({ next: '/login' }));
-    window.location.href = r.next;
-  }, [viewer.username]);
+  useEffect(() => { if (!open) return; const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k); }, [open]);
   const initials = viewer.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
   return (
     <div className="relative" ref={ref}>
-      <button type="button" onClick={() => setOpen(!open)} className="flex size-10 items-center justify-center rounded-full bg-ink text-[13px] font-extrabold text-canvas" aria-label={viewer.name}>{initials}</button>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="menu" title={viewer.name} className="text-small flex size-10 items-center justify-center rounded-full bg-ink font-extrabold text-canvas" aria-label={t(`Compte : ${viewer.name}`, `Account: ${viewer.name}`)}>{initials}</button>
       {open && (
-        <div className="absolute top-12 right-0 z-50 w-64 rounded-lg border border-line bg-surface p-1.5 shadow-pop animate-rise">
+        <div className="absolute top-12 right-0 z-50 w-[min(18rem,calc(100vw-1.5rem))] rounded-lg border border-line bg-surface p-1.5 shadow-pop motion-safe:animate-rise">
           <div className="px-3 py-2">
-            <div className="font-bold text-ink">{viewer.name}</div>
-            <div className="text-xs text-ink-3">{viewer.role}{viewer.device ? ` · ${viewer.device.name}` : ''}</div>
+            <div className="text-body truncate font-bold text-ink">{viewer.name}</div>
+            <div className="text-small text-ink-3">{roleLabel(t, viewer.role)}{viewer.device ? ` · ${viewer.device.name}` : ''}</div>
           </div>
-          <button type="button" onClick={() => { setLang(lang === 'fr' ? 'en' : 'fr'); setOpen(false); }} className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-sunken sm:hidden"><Globe className="size-4" />{lang === 'fr' ? 'English' : 'Français'}</button>
-          {!viewer.builtin && <button type="button" onClick={() => { setOpen(false); router.push('/settings/profile'); }} className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-sunken"><UserRound className="size-4" />{t('Mon profil et NIP', 'My profile & PIN')}</button>}
-          {viewer.device
-            ? <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold hover:bg-sunken"><Lock className="size-4" />{t('Verrouiller la tablette', 'Lock the tablet')}</button>
-            : <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-sunken"><LogOut className="size-4" />{t('Se déconnecter', 'Sign out')}</button>}
+          <div className="border-y border-line px-3 py-3"><DisplayControls /></div>
+          <FullViewSwitch />
+          {!viewer.builtin && <button type="button" onClick={() => { setOpen(false); router.push('/settings/profile'); }} className="text-body flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-ink hover:bg-sunken"><UserRound className="size-4" aria-hidden />{t('Mon profil', 'My profile')}</button>}
+          <SignOutButton />
         </div>
       )}
     </div>
@@ -277,23 +415,39 @@ function UserMenu() {
 function StatusBanners() {
   const { pulse, online } = usePulse();
   const healthNow = useSyncExternalStore(subscribeHealth, () => health(), () => 'good' as const);
-  const { can } = useViewer();
+  const { can, full } = useViewer();
   const { t } = useI18n();
   const [netOk, setNetOk] = useState(true);
   useEffect(() => { const u = () => setNetOk(navigator.onLine); u(); window.addEventListener('online', u); window.addEventListener('offline', u); return () => { window.removeEventListener('online', u); window.removeEventListener('offline', u); }; }, []);
   const bars: ReactNode[] = [];
-  if (netOk && online && healthNow === 'stale') bars.push(<Bar key="stale" tone="wait" icon={<WifiOff className="size-4" />}>{t('Les données ne se rafraîchissent plus — reconnexion… Les commandes continuent sur les tablettes des plateformes et dans Clover.', 'Data is not refreshing — reconnecting… Orders keep arriving on the platform tablets and in Clover.')}</Bar>);
-  if (!netOk || !online) bars.push(<Bar key="off" tone="stop" icon={<WifiOff className="size-4" />}>{t('Pas de connexion — les commandes continuent sur les tablettes des plateformes et dans Clover. Reconnexion automatique…', 'No connection — orders keep coming on the platform tablets and in Clover. Reconnecting…')}</Bar>);
-  if (pulse?.devices.offline) bars.push(<Bar key="dev" tone="wait" href="/alerts">{t(`${pulse.devices.offline} tablette(s) de cuisine hors ligne`, `${pulse.devices.offline} kitchen tablet(s) offline`)}</Bar>);
-  if (pulse && !pulse.live && can('admin')) bars.push(<Bar key="live" tone="wait" href="/settings/channels">{t('Mode sécurité : rien n’est envoyé aux plateformes (LIVE_CONNECTORS_GLOBAL_ENABLED=false).', 'Safe mode: nothing is sent to the platforms (LIVE_CONNECTORS_GLOBAL_ENABLED=false).')}</Bar>);
-  if (pulse?.mode === 'memory' && can('admin')) bars.push(<Bar key="mem" tone="info">{t('Mode démo : Supabase n’est pas branché, les données sont en mémoire.', 'Demo mode: Supabase is not connected, data lives in memory.')}</Bar>);
+  const offline = !netOk || !online;
+  if (offline || healthNow === 'stale') {
+    bars.push(
+      <Bar key="connection" tone={offline ? 'stop' : 'wait'} icon={<WifiOff className="size-4" aria-hidden />}>
+        {offline ? t('Connexion à Food Hub interrompue.', 'Connection to Food Hub lost.') : t('Les données de Food Hub ne se mettent plus à jour.', 'Food Hub data has stopped refreshing.')}
+        {' '}{t('Vérifiez les commandes sur la tablette du partenaire ou dans Clover, selon votre installation. Food Hub réessaie automatiquement.', 'Check for orders on the partner tablet or in Clover, depending on your setup. Food Hub retries automatically.')}
+      </Bar>,
+    );
+  }
+  if (pulse?.devices.offline) bars.push(<Bar key="dev" tone="wait" href="/alerts">{t(pulse.devices.offline > 1 ? `${pulse.devices.offline} tablettes de cuisine hors ligne` : '1 tablette de cuisine hors ligne', pulse.devices.offline > 1 ? `${pulse.devices.offline} kitchen tablets offline` : '1 kitchen tablet offline')}</Bar>);
+  if (pulse?.devices.awaitingSignal) bars.push(<Bar key="dev-first-signal" tone="wait" href="/alerts">{t(pulse.devices.awaitingSignal > 1 ? `${pulse.devices.awaitingSignal} tablettes de cuisine sans premier signal` : '1 tablette de cuisine sans premier signal', pulse.devices.awaitingSignal > 1 ? `${pulse.devices.awaitingSignal} kitchen tablets awaiting a first signal` : '1 kitchen tablet awaiting a first signal')}</Bar>);
+  if (pulse && !pulse.live && can('admin')) {
+    bars.push(full
+      ? <Bar key="live" tone="wait" href="/settings/channels">{t('Mode sécurité : rien n’est envoyé aux plateformes (LIVE_CONNECTORS_GLOBAL_ENABLED=false).', 'Safe mode: nothing is sent to the platforms (LIVE_CONNECTORS_GLOBAL_ENABLED=false).')}</Bar>
+      // Mise en service explains it and can be opened by URL in either view (owner only).
+      : <Bar key="live" tone="wait" href="/settings/go-live">{t('Pas encore en direct : rien n’est envoyé aux plateformes. Votre technicien l’active dans Mise en service.', 'Not live yet: nothing is sent to the platforms. Your technician turns it on in Go-live.')}</Bar>);
+  }
+  if (pulse?.mode === 'memory') {
+    bars.push(<Bar key="mem" tone="wait">{t('Mode test · Données temporaires. Les changements sont perdus au redémarrage.', 'Test mode · Temporary data. Changes are lost on restart.')}</Bar>);
+  }
   if (!bars.length) return null;
   return <div className="space-y-px">{bars}</div>;
 }
 
-function Bar({ tone, children, href, icon }: { tone: 'stop' | 'wait' | 'info'; children: ReactNode; href?: string; icon?: ReactNode }) {
-  const cls = cn('flex items-center justify-center gap-2 px-4 py-2 text-center text-[13px] font-semibold', tone === 'stop' ? 'bg-stop text-white' : tone === 'wait' ? 'bg-wait-soft text-wait-2' : 'bg-info-soft text-info-2');
-  return href ? <Link href={href} className={cls}>{icon}{children} →</Link> : <div className={cls}>{icon}{children}</div>;
+function Bar({ tone, children, href, icon }: { tone: 'stop' | 'wait'; children: ReactNode; href?: string; icon?: ReactNode }) {
+  const cls = cn('text-small flex min-h-9 flex-1 items-center justify-center gap-2 px-4 py-1.5 text-center font-semibold wrap-anywhere', tone === 'stop' ? 'bg-stop-fill text-on-stop' : 'bg-wait-soft text-wait-2');
+  if (href) return <Link href={href} className={cls}>{icon}{children} →</Link>;
+  return <div className={cls}>{icon}{children}</div>;
 }
 
 /** A → A+ → A++ for this screen (kitchen tablets start at A+). */
@@ -303,7 +457,7 @@ function TextSizeButton() {
   const label = display.text === 'md' ? 'A' : display.text === 'lg' ? 'A+' : 'A++';
   return (
     <Hint id="shell.textsize">
-      <button type="button" onClick={() => setDisplay({ text: nextTextSize(display.text) })} className="flex h-10 min-w-10 items-center justify-center rounded-md px-2 text-[15px] font-extrabold text-ink-3 hover:bg-sunken hover:text-ink"
+      <button type="button" onClick={() => setDisplay({ text: nextTextSize(display.text) })} className="text-body hidden h-11 min-w-11 items-center justify-center rounded-lg px-2 font-extrabold text-ink-3 hover:bg-sunken hover:text-ink sm:flex"
         aria-label={t(`Taille du texte : ${label}`, `Text size: ${label}`)} title={t('Taille du texte', 'Text size')}>{label}</button>
     </Hint>
   );

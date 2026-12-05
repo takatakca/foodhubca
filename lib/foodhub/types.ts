@@ -1,4 +1,5 @@
 // TAKATAK Food Hub — shared domain types.
+import type { MevRecord, MevTaxCode } from './mev/types';
 // One normalized model for every channel, so the order board, Clover
 // injection and the finance control tower all read the same shape.
 
@@ -13,6 +14,8 @@ export type OrderStatus = 'new' | 'accepted' | 'ready' | 'dispatched' | 'complet
 
 /** When each step happened (Atlas "order status transitions"). ISO timestamps. */
 export interface OrderTimeline {
+  /** The native import and its source register survived a restart before receipt bookkeeping completed. */
+  cloverReceiptPendingFor?: string;
   acceptedAt?: string;
   /** 'auto' or the username who accepted. */
   acceptedBy?: string;
@@ -35,13 +38,19 @@ export interface OrderTimeline {
   firedAt?: string;
   /** Courier / driver as reported by the platform. */
   courier?: CourierInfo;
+  /** Clover merchant that returned or already held this order when its POS order ID was linked. */
+  posMerchantId?: string;
   /** Clover: payment recorded with the platform tender (when the order leaves the kitchen). */
   posPaymentId?: string;
   posPaymentError?: string;
   /** Clover: the cancelled order was removed from (or marked cancelled in) Clover. */
   posClosedAt?: string;
-  /** Items reported missing to the platform after accepting (Skip modification). */
+  /** Items reported missing to the platform after accepting (Skip modification, DoorDash order adjustment). */
   missingItems?: Array<{ name: string; ref?: string; quantity: number; at: string }>;
+  /** DoorDash: the Auto Order Release event arrived (a Dasher is near the store: start preparing now). */
+  releasedAt?: string;
+  /** DoorDash: adjustments DoorDash confirmed on the order (OrderAdjustment webhook). */
+  adjustments?: Array<{ at: string; source: string; summary: string }>;
   /** A person saw the new-order pop-up (auto-accepted orders still need eyes in the kitchen). */
   seenAt?: string;
   seenBy?: string;
@@ -52,6 +61,8 @@ export interface OrderTimeline {
   /** The kitchen confirmed it saw that the platform / customer cancelled this order (stop cooking). */
   cancelSeenAt?: string;
   cancelSeenBy?: string;
+  /** Revenu Québec invoice issued by Takatak MEV (QCMEV): the current receipt as QCMEV rendered it (mev/outbox.ts). */
+  mev?: MevRecord;
   /** Automatic Clover retries after a failed injection (order-retry.ts). */
   posRetry?: {
     attempts: number;
@@ -84,6 +95,8 @@ export interface OrderModifier {
   externalId?: string;
   /** Clover modifier id, when the option is linked to the Clover inventory (sent as a real Clover modification). */
   posModifierRef?: string;
+  /** DoorDash line_option_id: the id the order adjustment endpoint needs to change or remove this option. */
+  lineOptionId?: string;
   name: string;
   quantity: number;
   unitPrice: number;
@@ -91,6 +104,8 @@ export interface OrderModifier {
 
 export interface OrderLine {
   externalId?: string;
+  /** DoorDash line_item_id: the id the order adjustment endpoint needs to change, remove or substitute this line. */
+  lineItemId?: string;
   /** Clover inventory item id, when the item is mapped in the master menu. */
   posItemRef?: string;
   /** How the line was linked to Clover: by id, by name, or not at all (free-text line, with a warning). */
@@ -137,8 +152,11 @@ export interface NormalizedOrder {
   /**
    * 'relay' = received on the Food Hub Order Relay (a partner pushes the order: TGTG feed, website…).
    * Runs the normal pipeline (Clover ticket, kitchen); accept / ready / reject go back to the relay callback.
+   * 'screen' = entered by hand by the staff from a platform screen (Stores → Platform screens → "Enter in Clover"):
+   * the order was accepted on the platform's own screen, so Food Hub accepts it and records it as PAID in Clover right
+   * away (platform tender), and never calls the platform about it (no accept, ready, cancel or adjust).
    */
-  viaHub?: 'relay';
+  viaHub?: 'relay' | 'screen';
   /** The sender's own order id, used for status callbacks. */
   hubOrderId?: string;
   /** Lines / options that reached Clover as free text (not linked to the Clover inventory). */
@@ -148,11 +166,40 @@ export interface NormalizedOrder {
    * CAVIAR, STOREFRONT, …). Shown to the staff (orderSourceLabel).
    */
   orderSource?: string;
+  /** DoorDash order details that have no common field (tax remitted by DoorDash, promotions, scheduled / catering, plasticware…). */
+  doorDash?: DoorDashOrderDetails;
+}
+
+/** What a DoorDash order carries beyond the common fields (Order model + integrated promotions guide). Amounts in dollars. */
+export interface DoorDashOrderDetails {
+  /** DoorDash collects and remits the sales tax (marketplace facilitator): that tax is not paid out to the restaurant. */
+  taxRemittedByDoorDash?: boolean;
+  taxRemittedAmount?: number;
+  /** regular | dashpass: the commission tier of this order. */
+  commissionType?: string;
+  /** Scheduled (advance) order; experience marketplace_catering / online_ordering_catering / meal_manager = catering. */
+  scheduled?: boolean;
+  catering?: boolean;
+  /** The customer asked for plastic cutlery (true) or not (false); undefined = DoorDash did not say. */
+  plasticware?: boolean;
+  /** Customer phone: a masked number when DoorDash enabled masking (call it from the store phone). */
+  customerPhone?: string;
+  /** Promotions on the order, with who pays. */
+  promotions?: Array<{ id?: string; code?: string; campaignId?: string; total: number; merchantFunded: number; doordashFunded: number; itemId?: string }>;
+  merchantFundedDiscount?: number;
+  doordashFundedDiscount?: number;
+  /** Self-delivery (mx_fleet_delivery) orders: where to bring it. */
+  deliveryAddress?: string;
+  addressInstructions?: string;
+  /** DoorDash's own order id and cart id, handy for support. */
+  storeOrderCartId?: string;
 }
 
 /** DoorDash Marketplace order `experience` values (API reference, Order model). */
 export const ORDER_SOURCE_LABELS: Record<string, string> = {
   DOORDASH: 'DoorDash', CAVIAR: 'Caviar', STOREFRONT: 'Storefront', WHITE_LABELED: 'White label', DOORDASH_CHECKOUT: 'DoorDash Checkout', ANY_EXPERIENCE: 'DoorDash',
+  // Catering programmes (catering orders guide): scheduled orders, shown as their own order type.
+  MARKETPLACE_CATERING: 'DoorDash Catering', ONLINE_ORDERING_CATERING: 'Storefront Catering', MEAL_MANAGER: 'Meal Manager',
 };
 
 /** Staff-facing label of an order source ("Caviar", "Storefront"…); null when the platform sent none. */
@@ -163,8 +210,12 @@ export function orderSourceLabel(source?: string | null): string | null {
 }
 
 export interface StoredOrder extends NormalizedOrder {
+  /** Original routing evidence for an authenticated direct DoorDash receipt. */
+  doorDashOrderRoute?: import('./doordash/order-receipt').DoorDashOrderRoute;
   id: string;
   status: OrderStatus;
+  /** Order-list projection determined by the server before removing raw Clover provenance. */
+  cloverOperatorTest?: boolean;
   locationCode?: string;
   posOrderId?: string;
   posError?: string;
@@ -257,6 +308,8 @@ export interface MenuItem {
   channelPrices?: Partial<Record<Marketplace, number>>;
   /** Uber Eats tax class for this item (key of UBER_TAX_CLASSES, lib/foodhub/menu/uber-tax.ts); overrides the menu default. */
   uberTaxClass?: string;
+  /** Québec tax code on the MEV invoice: FP = GST + QST (default, prepared food), F = GST only, P = QST only, NON = none. */
+  mevTax?: MevTaxCode;
   modifierGroupRefs: string[];
 }
 
@@ -297,6 +350,11 @@ export interface MasterMenu {
   pickupMarkupPct?: Partial<Record<Marketplace, number>>;
   /** Default Uber Eats tax class of the brand's items and options (Item.tax_label_info); unset = none sent. */
   uberTaxClass?: string;
+  /**
+   * Set only on the menu a follower brand SEES (never stored): it shows its own dishes of the shared menu `from`.
+   * listed = refs in its dish list, shown = dishes found, missing = listed refs no longer on the shared menu.
+   */
+  sharedDishes?: { from: string; listed: number; shown: number; missing: string[] };
   updatedAt: string;
 }
 
@@ -327,6 +385,8 @@ export interface PublishContext {
   hours: WeeklyHours | null;
   holidays: Holiday[];
   timezone: string;
+  /** DoorDash: send the menu as inactive (false) to hide it on the marketplace; omitted = active. */
+  menuActive?: boolean;
   /** Menu language for this platform: English, French, or both ("Poulet / Chicken"). */
   language?: MenuLanguage;
   /** Today's local date, YYYY-MM-DD. */
@@ -362,6 +422,8 @@ export interface ChannelResult {
   reference?: string;
   httpStatus?: number;
   response?: unknown;
+  /** Set when the platform asked us to slow down (HTTP 429): wait this long before trying again. */
+  retryAfterMs?: number;
 }
 
 export interface ChannelAdapter {
@@ -374,6 +436,8 @@ export interface ChannelAdapter {
   markReady(order: StoredOrder, posRef?: string): Promise<ChannelResult>;
   /** Cancel an order that was already accepted (only where the platform allows it). */
   cancelOrder(order: StoredOrder, reason: CancelReason, details?: string): Promise<ChannelResult>;
+  /** The order was picked up / handed over: tell the platform where it can (Too Good To Go through Deliverect: FINALIZED). Never blocks the kitchen. */
+  completeOrder?(order: StoredOrder): Promise<ChannelResult>;
   publishMenu(store: ChannelStore, menu: MasterMenu, ctx?: PublishContext): Promise<ChannelResult>;
   setItemAvailability(store: ChannelStore, refs: string[], available: boolean, untilMs?: number, kind?: 'item' | 'modifier'): Promise<ChannelResult>;
   setStoreOnline(store: ChannelStore, online: boolean, untilMs?: number, reason?: string): Promise<ChannelResult>;
@@ -397,7 +461,9 @@ export const CANCEL_REASON_LABELS: Record<CancelReason, string> = {
 
 export type ActivitySource = 'dashboard' | 'automation' | 'platform' | 'schedule' | 'api';
 export type ActivityKind = 'order' | 'store_status' | 'item_availability' | 'menu_publish' | 'hours' | 'settings' | 'users' | 'login'
-  | 'device' | 'incident' | 'message' | 'approval' | 'security';
+  | 'device' | 'incident' | 'message' | 'approval' | 'security'
+  /** Customer accounts of the brand websites (lib/foodhub/customers): created, verified, deleted. */
+  | 'customer';
 
 export interface ActivityEntry {
   id?: string;

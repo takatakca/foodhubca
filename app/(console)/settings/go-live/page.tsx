@@ -2,22 +2,25 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, ChevronRight, CircleDashed, RefreshCw, TriangleAlert } from 'lucide-react';
+import { Check, CheckCircle2, ChevronRight, CircleDashed, CirclePlus, RefreshCw, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Banner, Card } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { CelebrationBanner, useCelebrateOnce } from '@/components/ui/celebration';
+import { ProgressRing } from '@/components/ui/progress-ring';
+import { TechDetails } from '../tech-details';
+import { plainTitle } from '../tech-text';
 import { shortLoc, useViewer } from '@/components/shell/viewer';
 import { SettingsHead } from '../settings-ui';
 import { api } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
+import type { WatchSettings } from '@/lib/foodhub/watch/types';
+import { CELEBRATION_KEYS } from '@/lib/ui/celebrate';
 import { cn } from '@/lib/ui/cn';
-import { PUBLIC_URL_PROBLEM_TEXT, type PublicUrlProblem } from '@/lib/foodhub/public-url';
+import type { GoLiveFacts } from '@/lib/foodhub/go-live';
+import { alertSteps, cloverAppSteps, goLiveProgress, goLiveStages, relayGoLiveSteps, stepBadge, stepKind, stepTally, stepText, tallyLine, uberDirectStep, type CloverAppInfo, type GoLiveStage, type RelayGoLiveInput, type Step } from './steps';
 
 type Readiness = { channel: string; label: string; configured: boolean; canSend: boolean; missing: string[]; viaClover?: boolean };
-type CloverAppInfo = {
-  configured: boolean; merchants: Array<{ status?: string }>;
-  legalStatus?: { supportEmailSet: boolean; supportPhoneSet?: boolean; approved: boolean };
-  domain?: { url: string; ready: boolean; problems: PublicUrlProblem[] };
-};
 /** A mapped store whose orders cannot get into Clover (lib/foodhub/go-live.ts, sent by /api/foodhub/channels). */
 type CloverStoreProblem = { channel: string; brandName: string; locationCode: string; merchantId: string | null; reason: 'no_merchant' | 'no_token' | 'reconnect' };
 type SessionSecretInfo = { source: 'env' | 'password' | 'dev' | null; set: boolean; strong: boolean; since: string | null; changedAt: string | null };
@@ -25,16 +28,56 @@ type ChannelsData = {
   mode: string; liveEnabled: boolean; dashboardProtected: boolean;
   clover: { configured: boolean; appConfigured?: boolean; tokenMerchants?: number; missing: string[]; webhookAuthSet?: boolean; verification?: { code: string } | null; app?: CloverAppInfo };
   channels: Readiness[]; relay?: { channels: string[] };
-  goLive?: { clover: { injectionEnabled: boolean; unreachableStores: CloverStoreProblem[] }; sessionSecret: SessionSecretInfo };
+  goLive?: {
+    clover: { injectionEnabled: boolean; unreachableStores: CloverStoreProblem[]; defaultRoutedStores?: Store[] };
+    sessionSecret: SessionSecretInfo;
+    uberDirect?: GoLiveFacts['uberDirect'];
+  };
 };
 /** A SESSION_SECRET that changed less than this long ago is pointed out (everyone, tablets included, had to sign in again). */
 const SECRET_CHANGE_WARN_MS = 7 * 86400_000;
 type Notify = { email: boolean; sms: boolean; call: boolean; chat: boolean; ai: boolean };
+type WatchGoLive = { channels: Notify; settings?: Pick<WatchSettings, 'enabled' | 'rules'>; screenAlertPhoneConfigured?: boolean };
 type User = { username: string; name: string; role: string; locations: string[]; email: string | null; phone: string | null; active: boolean; hasPin: boolean };
 type Device = { id: string; locationCode: string; status: string };
 type Store = { channel: string; brandName: string; locationCode: string };
 type Fees = { confirmed: Record<string, boolean> };
-type Step = { key: string; state: 'done' | 'todo' | 'warn'; title: string; body: string; href: string; cta: string; group: string };
+
+/** A step's text for the owner: plain sentences in view, setting names and commands under « Détails techniques » (steps.ts). */
+function StepText({ step }: { step: Step }) {
+  const { t } = useI18n();
+  const { plain, tech } = stepText(t, step);
+  return (
+    <>
+      <div className="text-small mt-0.5 break-words text-ink-3">{plain}</div>
+      {tech && <TechDetails>{tech}</TechDetails>}
+    </>
+  );
+}
+
+/** One stage per group, in page order: a tap jumps to its list. Wraps on a phone; the word is there for screen readers. */
+function GoLiveStepper({ stages }: { stages: GoLiveStage[] }) {
+  const { t } = useI18n();
+  const word: Record<GoLiveStage['state'], string> = { done: t('prêt', 'ready'), check: t('à vérifier', 'to check'), current: t('en cours', 'in progress'), todo: t('à faire', 'to do') };
+  return (
+    <ol className="mt-5 flex flex-wrap gap-2" aria-label={t('Étapes de la mise en service', 'Go-live stages')}>
+      {stages.map((s, i) => (
+        <li key={s.group}>
+          <a href={`#golive-${i}`} aria-current={s.state === 'current' ? 'step' : undefined}
+            className={cn('text-small flex min-h-11 items-center gap-2 rounded-full border py-1 pr-3 pl-1 font-semibold hover:bg-sunken', s.state === 'current' ? 'border-brand text-ink' : 'border-line text-ink-2')}>
+            <span aria-hidden className={cn('num flex size-7 shrink-0 items-center justify-center rounded-full text-[12px] font-extrabold',
+              s.state === 'done' ? 'bg-go text-white' : s.state === 'check' ? 'bg-wait-soft text-wait-2' : s.state === 'current' ? 'bg-brand text-white' : 'bg-sunken text-ink-3')}>
+              {s.state === 'done' ? <Check className="size-4" strokeWidth={3} /> : s.state === 'check' ? <TriangleAlert className="size-3.5" /> : i + 1}
+            </span>
+            <span>{s.group}</span>
+            {s.counted > 0 && s.state !== 'done' && s.state !== 'check' && <span className="num text-ink-3" aria-hidden>{s.ready}/{s.counted}</span>}
+            <span className="sr-only">: {word[s.state]}{s.counted > 0 && s.state !== 'done' ? t(` (${s.ready} sur ${s.counted})`, ` (${s.ready} of ${s.counted})`) : ''}</span>
+          </a>
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 type CloverCheck = { report: { ok: boolean; unprintedCount: number; items: number; kitchenLabels: unknown[] } | null; taxes?: { ok: boolean; problems: string[]; problemsFr?: string[]; defaultPercent: number } };
 
@@ -75,7 +118,7 @@ function cloverStep(ch: ChannelsData, t: (fr: string, en: string) => string, loc
   return {
     group: t('Plateformes', 'Platforms'), key: 'clover', state: done ? 'done' : 'todo', title: 'Clover',
     body: done
-      ? (active ? t(`Les commandes vont dans la caisse (${active} marchand(s) branché(s) par l’app).`, `Orders go into the register (${active} merchant(s) connected through the app).`) : t('Les commandes vont dans la caisse.', 'Orders go into the register.'))
+      ? (active ? t(`Accès Clover configuré. Marchands branchés par l’app (${active}).`, `Clover access is configured. Merchants connected through the app (${active}).`) : t('Les identifiants Clover sont configurés.', 'Clover credentials are configured.'))
       : appKeys
         ? t('Les clés de l’app sont en place, mais aucun marchand Clover n’est branché : « Brancher un marchand Clover », ou ouvrez l’app depuis Clover.', 'The app keys are in, but no Clover merchant is connected: “Connect a Clover merchant”, or open the app from Clover.')
         : `${t('Manque :', 'Missing:')} ${ch.clover.missing.join(', ')}`,
@@ -83,26 +126,18 @@ function cloverStep(ch: ChannelsData, t: (fr: string, en: string) => string, loc
   };
 }
 
-/** Clover App Market app: domain, keys, webhook, public legal pages, merchants waiting for approval (optional group). */
-function cloverAppSteps(ch: ChannelsData, t: (fr: string, en: string) => string): Step[] {
-  const app = ch.clover.app;
-  if (!app) return [];
-  const g = t('Application Clover (App Market)', 'Clover app (App Market)');
-  const pending = app.merchants.filter((m) => m.status === 'pending').length;
-  const legal = app.legalStatus ?? { supportEmailSet: false, supportPhoneSet: false, approved: false };
-  const hook = Boolean(ch.clover.webhookAuthSet && ch.clover.verification);
-  const legalMissing = [!legal.supportEmailSet && 'FOODHUB_SUPPORT_EMAIL', !legal.supportPhoneSet && 'FOODHUB_SUPPORT_PHONE', !legal.approved && 'FOODHUB_LEGAL_APPROVED=true'].filter(Boolean).join(', ');
-  const domain = app.domain;
-  return [
-    ...(domain ? [{ group: g, key: 'clover-domain', state: domain.ready ? 'done' as const : 'warn' as const, title: t('Votre propre domaine en HTTPS', 'Your own domain over HTTPS'),
-      body: domain.ready ? t(`Site URL Clover : ${domain.url}`, `Clover Site URL: ${domain.url}`) : domain.problems.map((p) => t(PUBLIC_URL_PROBLEM_TEXT[p].fr, PUBLIC_URL_PROBLEM_TEXT[p].en)).join(' '),
-      href: '/settings/clover-app', cta: t('Voir', 'See') }] : []),
-    { group: g, key: 'clover-app', state: app.configured ? 'done' : 'warn', title: t('Clés de l’app Clover', 'Clover app keys'), body: app.configured ? t('Chaque marchand Clover se branche en un clic.', 'Each Clover merchant connects in one click.') : t('Optionnel : CLOVER_CLIENT_ID (l’App ID) et CLOVER_CLIENT_SECRET avec npm run setup.', 'Optional: CLOVER_CLIENT_ID (the App ID) and CLOVER_CLIENT_SECRET with npm run setup.'), href: '/settings/clover-app', cta: t('Voir', 'See') },
-    { group: g, key: 'clover-hook', state: hook ? 'done' : 'warn', title: t('Webhook Clover vérifié', 'Clover webhook verified'), body: hook ? t('Ruptures instantanées et désinstallations reçues.', 'Instant sold-outs and uninstalls received.') : t('Développeur Clover → Webhooks : l’adresse de Réglages → Plateformes, événements Inventaire et App ; recollez le code de vérification, puis CLOVER_WEBHOOK_AUTH.', 'Clover developer → Webhooks: the URL from Settings → Platforms, events Inventory and App; paste back the verification code, then CLOVER_WEBHOOK_AUTH.'), href: '/settings/channels', cta: t('Voir', 'See') },
-    { group: g, key: 'legal', state: legalMissing ? 'warn' : 'done', title: t('Pages confidentialité, conditions, soutien', 'Privacy, terms and support pages'), body: legalMissing ? `${t('Brouillons publics à faire relire. Manque :', 'Public drafts to review. Missing:')} ${legalMissing}` : t('Prêtes pour la fiche Clover.', 'Ready for the Clover listing.'), href: '/legal/privacy', cta: t('Relire', 'Review') },
-    { group: g, key: 'clover-listing', state: 'warn', title: t('Fiche App Market et soumission', 'App Market listing and submission'), body: t('Textes FR/EN, adresses à copier, vidéo fonctionnelle et ce qui reste à faire dans le tableau de bord Clover.', 'FR/EN texts, addresses to copy, functional video and what is left to do in the Clover dashboard.'), href: '/settings/clover-app', cta: t('Ouvrir', 'Open') },
-    ...(pending ? [{ group: g, key: 'clover-pending', state: 'todo' as const, title: t('Marchands Clover en attente', 'Clover merchants waiting'), body: t(`${pending} marchand(s) ont ouvert l’app depuis Clover et attendent votre approbation.`, `${pending} merchant(s) opened the app from Clover and are waiting for your approval.`), href: '/settings/channels', cta: t('Approuver', 'Approve') }] : []),
-  ];
+function cloverDefaultSteps(ch: ChannelsData, t: (fr: string, en: string) => string, locName: (code: string) => string): Step[] {
+  const stores = ch.goLive?.clover.defaultRoutedStores ?? [];
+  if (!stores.length) return [];
+  const label = (channel: string) => ch.channels.find((c) => c.channel === channel)?.label ?? channel;
+  const list = stores.slice(0, 4).map((store) => `${store.brandName} · ${shortLoc(locName(store.locationCode))} · ${label(store.channel)}`).join(', ');
+  const overflow = stores.length > 4 ? ` (+${stores.length - 4})` : '';
+  return [{
+    group: t('Plateformes', 'Platforms'), key: 'clover-default', state: 'warn',
+    title: t('Caisse Clover par défaut', 'Default Clover register'),
+    body: `${t('Vérifiez que la caisse par défaut dessert les cuisines de ces liaisons.', 'Check that the default register serves the kitchens in these mappings.')} ${list}${overflow}`,
+    href: '/stores/mapping', cta: t('Vérifier les liaisons', 'Review mappings'),
+  }];
 }
 
 /** SESSION_SECRET: required (set, long), and stable — a recent change is pointed out. */
@@ -136,52 +171,66 @@ export default function GoLivePage() {
   const load = useCallback(async () => {
     setBusy(true);
     try {
-      const [ch, w, u, d, s, f, cat, ck] = await Promise.all([
+      const [ch, w, u, d, s, f, cat, ck, relay] = await Promise.all([
         api<ChannelsData>('/api/foodhub/channels'),
-        api<{ channels: Notify }>('/api/foodhub/watch/settings'),
+        api<WatchGoLive>('/api/foodhub/watch/settings'),
         api<{ users: User[] }>('/api/foodhub/users'),
         api<{ devices: Device[] }>('/api/foodhub/devices'),
         api<{ stores: Store[] }>('/api/foodhub/stores'),
         api<{ fees: Fees }>('/api/foodhub/recon/fees').catch((): { fees: Fees } => ({ fees: { confirmed: {} } })),
         api<{ locations: Array<{ code: string; name: string; phone?: string | null; active: boolean }> }>('/api/foodhub/catalog'),
         api<CloverCheck>('/api/foodhub/clover-labels').catch((): CloverCheck => ({ report: null })),
+        api<RelayGoLiveInput['relay']>('/api/foodhub/screens').catch(() => null),
       ]);
       const noPhone = cat.locations.filter((l) => l.active && !l.phone);
       const users = u.users.filter((x) => x.active);
       const owner = users.some((x) => x.role === 'owner' && (x.email || x.phone));
       const locNoManager = locations.filter((l) => !users.some((x) => (x.role === 'manager' || x.role === 'owner') && x.phone && x.hasPin && (!x.locations.length || x.locations.includes(l.code))));
       const locNoTablet = locations.filter((l) => !d.devices.some((x) => x.locationCode === l.code));
-      const tabletsOff = d.devices.filter((x) => x.status !== 'online').length;
+      const tabletsOff = d.devices.filter((x) => x.status === 'offline').length;
+      const tabletsWaiting = d.devices.filter((x) => x.status === 'never').length;
+      const tabletWarnings = [
+        tabletsOff ? t(`${tabletsOff} tablette(s) hors ligne en ce moment.`, `${tabletsOff} tablet(s) offline right now.`) : '',
+        tabletsWaiting ? t(`${tabletsWaiting} tablette(s) sans premier signal.`, `${tabletsWaiting} tablet(s) awaiting a first signal.`) : '',
+      ].filter(Boolean).join(' ');
       const staffNoPin = users.filter((x) => x.role === 'operator' && !x.hasPin).length;
       const byCh = (k: string) => s.stores.filter((x) => x.channel === k).length;
       const ready = (k: string) => ch.channels.find((x) => x.channel === k);
       const unconfirmed = ['uber_eats', 'doordash', 'skip'].filter((k) => !f.fees.confirmed[k]);
       const list = (xs: Array<{ name: string }>) => xs.map((l) => shortLoc(l.name)).join(', ');
+      const relayChecks = relayGoLiveSteps({
+        relay,
+        watch: w.settings ? {
+          enabled: w.settings.enabled, rules: w.settings.rules, callConfigured: w.channels.call,
+          sharedPhoneConfigured: w.screenAlertPhoneConfigured === true,
+        } : null,
+        kitchenPhoneLocations: cat.locations.filter((l) => l.phone).map((l) => l.code),
+      }, t, (code) => shortLoc(locName(code)));
 
       const out: Step[] = [
         { group: t('Fondations', 'Foundations'), key: 'db', state: ch.mode === 'memory' ? 'todo' : 'done', title: t('Base de données Supabase', 'Supabase database'), body: ch.mode === 'memory' ? t('Mode démo : rien n’est gardé au redémarrage. Lancez npm run setup avec l’URL et la clé Supabase, puis exécutez INSTALL_ALL.sql.', 'Demo mode: nothing is kept across restarts. Run npm run setup with the Supabase URL and key, then run INSTALL_ALL.sql.') : t('Branchée.', 'Connected.'), href: '/settings/channels', cta: t('Voir', 'See') },
         { group: t('Fondations', 'Foundations'), key: 'secret', state: ch.dashboardProtected ? 'done' : 'todo', title: t('Mot de passe de secours (DASHBOARD_PASSWORD)', 'Recovery password (DASHBOARD_PASSWORD)'), body: ch.dashboardProtected ? t('Défini : connexion de secours « owner ».', 'Set: recovery sign-in as “owner”.') : t('Définissez DASHBOARD_PASSWORD (npm run setup ou l’hébergeur) : la connexion de secours « owner ». Obligatoire avant le mode direct, sinon la console se verrouille. Vous le tapez vous-même — jamais dans le clavardage.', 'Set DASHBOARD_PASSWORD (npm run setup or the hosting settings): the recovery sign-in as “owner”. Required before live mode, or the console locks itself. You type it yourself — never in chat.'), href: '/settings/channels', cta: t('Voir', 'See') },
         sessionSecretStep(ch, t, loc, Date.now()),
-        { group: t('Connexion et alertes', 'Sign-in & alerts'), key: 'email', state: w.channels.email ? 'done' : 'todo', title: t('Courriels de connexion (SMTP ou Resend)', 'Sign-in emails (SMTP or Resend)'), body: w.channels.email ? t('Les codes partent par courriel.', 'Codes are sent by email.') : t('SMTP_HOST + SMTP_USER + SMTP_PASS (votre boîte courriel) ou RESEND_API_KEY (domaine vérifié chez Resend), plus AUTH_EMAIL_FROM.', 'SMTP_HOST + SMTP_USER + SMTP_PASS (your own mailbox) or RESEND_API_KEY (domain verified at Resend), plus AUTH_EMAIL_FROM.'), href: '/settings/alerts', cta: t('Tester', 'Test') },
-        { group: t('Connexion et alertes', 'Sign-in & alerts'), key: 'sms', state: w.channels.sms && w.channels.call ? 'done' : 'todo', title: t('Textos et appels (Twilio)', 'Texts and calls (Twilio)'), body: w.channels.sms ? (w.channels.call ? t('Textos et appels d’alerte prêts.', 'Alert texts and calls ready.') : t('Textos prêts ; ajoutez TWILIO_FROM pour les appels.', 'Texts ready; add TWILIO_FROM for calls.')) : t('TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN et TWILIO_FROM (un numéro canadien).', 'TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_FROM (a Canadian number).'), href: '/settings/alerts', cta: t('Tester', 'Test') },
-        { group: t('Connexion et alertes', 'Sign-in & alerts'), key: 'chat', state: w.channels.chat ? 'done' : 'warn', title: t('Clavardage de l’équipe', 'Team chat'), body: w.channels.chat ? t('Les alertes sont publiées.', 'Alerts are posted.') : t('Optionnel : ALERT_WEBHOOK_URL (Slack, Teams, Google Chat).', 'Optional: ALERT_WEBHOOK_URL (Slack, Teams, Google Chat).'), href: '/settings/alerts', cta: t('Voir', 'See') },
-        { group: t('Connexion et alertes', 'Sign-in & alerts'), key: 'ai', state: w.channels.ai ? 'done' : 'warn', title: t('Surveillance IA (Claude)', 'AI watchtower (Claude)'), body: w.channels.ai ? t('Claude explique les alertes et répond au copilote.', 'Claude explains alerts and answers the copilot.') : t('Optionnel : ANTHROPIC_API_KEY. Sans clé, les règles intégrées expliquent les alertes.', 'Optional: ANTHROPIC_API_KEY. Without it, built-in rules explain alerts.'), href: '/settings/alerts', cta: t('Voir', 'See') },
+        ...alertSteps(w.channels, t),
         { group: t('Équipe', 'Team'), key: 'owner', state: owner ? 'done' : 'todo', title: t('Votre compte propriétaire', 'Your owner account'), body: owner ? t('Connexion par code, sans mot de passe.', 'Code sign-in, no password.') : t('Créez votre compte avec votre courriel ou cellulaire, puis ne gardez le mot de passe que pour le secours.', 'Create your account with your email or cell, then keep the password for recovery only.'), href: '/settings/team', cta: t('Ajouter', 'Add') },
         { group: t('Équipe', 'Team'), key: 'managers', state: locNoManager.length ? 'todo' : 'done', title: t('Un gérant joignable par succursale', 'A reachable manager per location'), body: locNoManager.length ? `${t('Sans gérant avec cellulaire et NIP :', 'No manager with cell and PIN:')} ${list(locNoManager)}` : t('Chaque succursale a un gérant avec cellulaire et NIP.', 'Every location has a manager with a cell and a PIN.'), href: '/settings/team', cta: t('Équipe', 'Team') },
         { group: t('Équipe', 'Team'), key: 'pins', state: staffNoPin ? 'warn' : 'done', title: t('NIP des employés', 'Staff PINs'), body: staffNoPin ? t(`${staffNoPin} employé(s) sans NIP — ils ne peuvent pas déverrouiller une tablette.`, `${staffNoPin} staff without a PIN — they cannot unlock a tablet.`) : t('Tous les employés ont un NIP.', 'All staff have a PIN.'), href: '/settings/team', cta: t('Équipe', 'Team') },
-        { group: t('Cuisine', 'Kitchen'), key: 'tablets', state: locNoTablet.length ? 'todo' : tabletsOff ? 'warn' : 'done', title: t('Une tablette par cuisine', 'A tablet per kitchen'), body: locNoTablet.length ? `${t('Sans tablette :', 'No tablet:')} ${list(locNoTablet)}` : tabletsOff ? t(`${tabletsOff} tablette(s) hors ligne en ce moment.`, `${tabletsOff} tablet(s) offline right now.`) : t('Toutes en ligne.', 'All online.'), href: '/settings/devices', cta: t('Tablettes', 'Tablets') },
+        { group: t('Cuisine', 'Kitchen'), key: 'tablets', state: locNoTablet.length ? 'todo' : tabletWarnings ? 'warn' : 'done', title: t('Une tablette par cuisine', 'A tablet per kitchen'), body: locNoTablet.length ? `${t('Sans tablette :', 'No tablet:')} ${list(locNoTablet)}` : tabletWarnings || t('Toutes en ligne.', 'All online.'), href: '/settings/devices', cta: t('Tablettes', 'Tablets') },
         { group: t('Cuisine', 'Kitchen'), key: 'kphone', state: noPhone.length ? 'warn' : 'done', title: t('Téléphone de chaque cuisine', 'Each kitchen’s phone'), body: noPhone.length ? `${t('La surveillance ne peut pas appeler :', 'The watchtower cannot call:')} ${list(noPhone)}` : t('La surveillance appelle la cuisine en premier, comme Uber.', 'The watchtower calls the kitchen first, like Uber.'), href: '/settings/business', cta: t('Ajouter', 'Add') },
+        ...relayChecks,
         cloverStep(ch, t, locName),
+        ...cloverDefaultSteps(ch, t, locName),
         ...(['uber_eats', 'doordash', 'skip'] as const).map((k): Step => {
           const r = ready(k);
-          const n = byCh(k);
+          const n = k === 'uber_eats' ? ch.goLive?.uberDirect?.mapped ?? byCh(k) : byCh(k);
           if (r?.viaClover) return { group: t('Plateformes', 'Platforms'), key: k, state: 'done', title: r.label, body: t('Relié par Clover : les commandes arrivent dans Clover et Food Hub les lit (lecture seule).', 'Linked through Clover: orders arrive in Clover and Food Hub reads them (read-only).'), href: '/settings/channels', cta: t('Voir', 'See') };
           // A partner pushing this platform's orders to the Food Hub Order Relay (FOODHUB_RELAY_CHANNELS) is a working path too.
           if (ch.relay?.channels.includes(k) && !(r?.configured && n)) return { group: t('Plateformes', 'Platforms'), key: k, state: 'done', title: r?.label ?? k, body: t('Par le relais de commandes Food Hub : un partenaire envoie ces commandes.', 'Through the Food Hub Order Relay: a partner sends these orders.'), href: '/settings/channels', cta: t('Voir', 'See') };
+          if (k === 'uber_eats' && r?.configured && n) return uberDirectStep(r.label, ch.goLive?.uberDirect, t);
           return { group: t('Plateformes', 'Platforms'), key: k, state: r?.configured && n ? 'done' : 'todo', title: r?.label ?? k, body: !r?.configured ? `${t('Manque :', 'Missing:')} ${r?.missing.join(', ') || '—'}` : n ? t(`${n} magasin(s) jumelé(s).`, `${n} store(s) mapped.`) : t('Branché, mais aucun magasin jumelé.', 'Connected, but no store mapped.'), href: r?.configured ? '/stores/mapping' : '/settings/channels', cta: r?.configured ? t('Jumeler', 'Map') : t('Brancher', 'Connect') };
         }),
         ...cloverCheckSteps(ck, t),
-        ...cloverAppSteps(ch, t),
+        ...cloverAppSteps(ch.clover, t),
         { group: t('Argent', 'Money'), key: 'fees', state: unconfirmed.length ? 'warn' : 'done', title: t('Plans de commission confirmés', 'Commission plans confirmed'), body: unconfirmed.length ? `${t('À confirmer :', 'To confirm:')} ${unconfirmed.map((k) => ready(k)?.label ?? k).join(', ')}` : t('Conformes à vos contrats.', 'Match your contracts.'), href: '/money/fees', cta: t('Vérifier', 'Check') },
         { group: t('Ouverture', 'Opening'), key: 'live', state: ch.liveEnabled ? 'done' : 'todo', title: t('Mode direct', 'Live mode'), body: ch.liveEnabled ? t('Les actions partent vers les plateformes.', 'Actions are sent to the platforms.') : t('Dernière étape : LIVE_CONNECTORS_GLOBAL_ENABLED=true, quand tout le reste est vert.', 'Last step: LIVE_CONNECTORS_GLOBAL_ENABLED=true, once everything else is green.'), href: '/settings/channels', cta: t('Voir', 'See') },
       ];
@@ -189,43 +238,70 @@ export default function GoLivePage() {
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }, [locations, locName, loc, t]);
   useEffect(() => { if (can('admin')) load(); }, [load, can]);
+  const progress = goLiveProgress(steps ?? []);
+  // One celebration when nothing is left to do: once per device (lib/ui/celebrate.ts), quiet under reduced motion.
+  const celebrate = useCelebrateOnce(CELEBRATION_KEYS.goLive, Boolean(steps) && progress.complete);
+  const [celebrationClosed, setCelebrationClosed] = useState(false);
 
   if (!can('admin')) return <div><SettingsHead title={t('Mise en service', 'Go-live')} /><Banner tone="info">{t('Réservé au propriétaire.', 'Owner only.')}</Banner></div>;
-  const done = steps?.filter((s) => s.state === 'done').length ?? 0;
+  const tally = stepTally(steps ?? []);
+  const done = tally.done;
   const total = steps?.length ?? 1;
   const groups = steps ? [...new Set(steps.map((s) => s.group))] : [];
+  const left = progress.todo;
 
   return (
     <div>
-      <SettingsHead title={t('Mise en service', 'Go-live')} intro={t('Ce qui reste avant d’ouvrir les vannes. Chaque ligne se vérifie toute seule ; les clés se mettent avec npm run setup ou dans l’hébergeur, jamais dans le clavardage.', 'What is left before switching everything on. Each line checks itself; keys go in with npm run setup or the hosting settings, never in chat.')}
+      <SettingsHead title={t('Mise en service', 'Go-live')} intro={t('Ce qui reste avant d’ouvrir les vannes. Chaque ligne se vérifie toute seule ; les clés sont posées par votre technicien dans l’hébergeur, jamais dans le clavardage.', 'What is left before switching everything on. Each line checks itself; your technician sets the keys in the hosting settings, never in chat.')}
         right={<Button variant="outline" loading={busy} onClick={load} icon={<RefreshCw className="size-4" />}>{t('Revérifier', 'Re-check')}</Button>} />
       <div className="max-w-4xl">
       {err && <Banner tone="stop" className="mb-4">{err}</Banner>}
       {steps && (
         <Card className="mb-5 p-5">
-          <div className="flex items-end justify-between gap-3">
-            <div><div className="text-3xl font-extrabold text-ink num">{done}/{total}</div><div className="text-[13px] text-ink-3">{t('étapes prêtes', 'steps ready')}</div></div>
-            <div className="text-right text-[13px] text-ink-3">{steps.filter((s) => s.state === 'todo').length} {t('à faire', 'to do')} · {steps.filter((s) => s.state === 'warn').length} {t('optionnelles', 'optional')}</div>
+          <div className="flex flex-wrap items-center gap-5">
+            <ProgressRing size="lg" value={progress.percent / 100} label={t(`${progress.percent} %`, `${progress.percent}%`)}
+              ariaLabel={t(`Prêt à ${progress.percent} % : ${progress.ready} étape(s) obligatoire(s) faite(s) sur ${progress.counted}`, `${progress.percent}% ready: ${progress.ready} of ${progress.counted} required step(s) done`)} />
+            <div className="min-w-0 flex-1 basis-56">
+              <div className="text-heading text-ink">{progress.complete
+                ? t('Tout est prêt pour ouvrir.', 'Everything is ready to open.')
+                : t(`Encore ${left} étape${left > 1 ? 's' : ''} à faire avant d’ouvrir.`, `${left} step${left === 1 ? '' : 's'} left before opening.`)}</div>
+              <div className="text-small mt-1 text-ink-3">{t(`${done}/${total} étapes prêtes`, `${done}/${total} steps ready`)} · {tallyLine(t, tally)}</div>
+            </div>
           </div>
-          <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-sunken"><div className="h-full rounded-full bg-go transition-all" style={{ width: `${Math.round((done / total) * 100)}%` }} /></div>
+          <GoLiveStepper stages={goLiveStages(steps)} />
         </Card>
       )}
+      {celebrate && !celebrationClosed && (
+        <CelebrationBanner className="mb-5" title={t('Mise en service terminée !', 'Go-live complete!')}
+          body={t('Plus rien à faire : chaque étape obligatoire est prête. Gardez un œil sur les lignes « À vérifier ».', 'Nothing left to do: every required step is ready. Keep an eye on the “To check” lines.')}
+          onClose={() => setCelebrationClosed(true)} closeLabel={t('Fermer', 'Close')} />
+      )}
       {!steps && !err && <div className="h-96 animate-pulse rounded-lg bg-sunken" />}
-      {groups.map((g) => (
-        <div key={g} className="mb-5">
-          <div className="mb-2 text-xs font-bold tracking-wide text-ink-3 uppercase">{g}</div>
+      {groups.map((g, gi) => (
+        <div key={g} id={`golive-${gi}`} className="mb-5 scroll-mt-24">
+          <h2 className="text-heading mb-3 text-ink">{g}</h2>
           <Card>
             <ul className="divide-y divide-line">
-              {steps!.filter((s) => s.group === g).map((s) => (
-                <li key={s.key} className="flex items-start gap-3 px-5 py-3.5">
-                  {s.state === 'done' ? <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-go" /> : s.state === 'warn' ? <TriangleAlert className="mt-0.5 size-5 shrink-0 text-wait" /> : <CircleDashed className="mt-0.5 size-5 shrink-0 text-ink-4" />}
-                  <div className="min-w-0 flex-1">
-                    <div className={cn('text-sm font-bold', s.state === 'done' ? 'text-ink-2' : 'text-ink')}>{s.title}</div>
-                    <div className="mt-0.5 text-[13px] leading-relaxed text-ink-3">{s.body}</div>
-                  </div>
-                  {s.state !== 'done' && <Link href={s.href} className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[13px] font-bold text-ink hover:bg-sunken">{s.cta}<ChevronRight className="size-4" /></Link>}
-                </li>
-              ))}
+              {steps!.filter((s) => s.group === g).map((s) => {
+                const kind = stepKind(s);
+                const badge = stepBadge(t, s);
+                return (
+                  <li key={s.key} className="flex flex-wrap items-start gap-3 px-5 py-4 sm:flex-nowrap">
+                    {kind === 'done' ? <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-go" aria-hidden />
+                      : kind === 'check' ? <TriangleAlert className="mt-0.5 size-5 shrink-0 text-wait" aria-hidden />
+                        : kind === 'optional' ? <CirclePlus className="mt-0.5 size-5 shrink-0 text-info-2" aria-hidden />
+                          : <CircleDashed className="mt-0.5 size-5 shrink-0 text-ink-3" aria-hidden />}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={cn('text-body font-bold', kind === 'done' ? 'text-ink-2' : 'text-ink')}>{plainTitle(s.title)}</span>
+                        <Badge tone={badge.tone}>{badge.word}</Badge>
+                      </div>
+                      <StepText step={s} />
+                    </div>
+                    {kind !== 'done' && <Link href={s.href} className="text-small ml-8 inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border border-line-2 px-3 font-bold text-ink hover:bg-sunken sm:ml-0">{s.cta}<ChevronRight className="size-4" aria-hidden /></Link>}
+                  </li>
+                );
+              })}
             </ul>
           </Card>
         </div>

@@ -1,51 +1,77 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BatteryCharging, BatteryLow, BatteryMedium, Eye, EyeOff, Lock, MonitorSmartphone, Pencil, Plus, Trash2, Volume2, VolumeX } from 'lucide-react';
 import { Badge, StatusDot } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Banner, Card, EmptyState } from '@/components/ui/card';
+import { Banner, Card, EmptyState, SkeletonList } from '@/components/ui/card';
 import { Field, Input, Select } from '@/components/ui/form';
 import { Modal } from '@/components/ui/overlay';
 import { FormDraftNote } from '@/components/ui/save-chip';
 import { useToast } from '@/components/ui/toast';
 import { Hint } from '@/components/help/hint';
+import { useSignOut } from '@/components/shell/console-shell';
 import { shortLoc, useViewer } from '@/components/shell/viewer';
 import { SettingsHead } from '../settings-ui';
-import { ago, api, ApiError } from '@/lib/ui/api';
+import { ago, api, ApiError, timeOf } from '@/lib/ui/api';
 import { formDraftId, useFormDraft } from '@/lib/ui/use-form-draft';
 import { playSound, unlockAudio } from '@/lib/ui/sound';
 import { useI18n } from '@/lib/i18n/client';
 import { cn } from '@/lib/ui/cn';
 
 type Device = { id: string; name: string; locationCode: string; enrolledBy: string; enrolledAt: string; lastSeenAt?: string | null; soundOn?: boolean | null; visible?: boolean | null; battery?: number | null; charging?: boolean | null; signedIn?: string | null; status: 'online' | 'offline' | 'never' | 'revoked' };
+type DeviceList = { devices: Device[]; thisDevice: string | null };
+type DeviceRead = { sequence: number; snapshot: DeviceList | null; checkedAt: string | null; failed: boolean };
+const POLL_MS = 15_000;
+
 /** What the enrol / edit pop-ups keep on this device when closed by mistake (a name and a location — nothing secret). */
 type TabletForm = { name: string; locationCode: string };
 
 export default function DevicesPage() {
-  const { t, lang } = useI18n();
+  const { t, lang, loc } = useI18n();
   const { can, locations, locName } = useViewer();
   const toast = useToast();
   const router = useRouter();
-  const [devices, setDevices] = useState<Device[]>([]);
-  const [here, setHere] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [err, setErr] = useState('');
+  const sequence = useRef(0);
+  const [read, setRead] = useState<DeviceRead>({ sequence: 0, snapshot: null, checkedAt: null, failed: false });
+  const devices = read.snapshot?.devices;
+  const here = read.snapshot?.thisDevice;
+  const fresh = Boolean(read.snapshot) && !read.failed;
   const [enrol, setEnrol] = useState(false);
   const [rename, setRename] = useState<Device | null>(null);
   const [remove, setRemove] = useState<Device | null>(null);
 
-  const load = useCallback(() => api<{ devices: Device[]; thisDevice: string | null }>('/api/foodhub/devices').then((d) => { setDevices(d.devices); setHere(d.thisDevice); setLoaded(true); setErr(''); }).catch((e) => setErr(e instanceof Error ? e.message : String(e))), []);
-  useEffect(() => { load(); const id = setInterval(load, 15_000); return () => clearInterval(id); }, [load]);
+  const load = useCallback(async () => {
+    const request = ++sequence.current;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 2 * POLL_MS);
+    try {
+      const snapshot = await api<DeviceList>('/api/foodhub/devices', { signal: controller.signal });
+      if (!Array.isArray(snapshot?.devices) || (snapshot.thisDevice !== null && typeof snapshot.thisDevice !== 'string')) {
+        throw new Error('Incomplete tablet inventory');
+      }
+      const checkedAt = new Date().toISOString();
+      setRead((prev) => request > prev.sequence ? { sequence: request, snapshot, checkedAt, failed: false } : prev);
+    } catch (error) {
+      const accessDenied = error instanceof ApiError && (error.status === 401 || error.status === 403);
+      setRead((prev) => {
+        if (request <= prev.sequence) return prev;
+        if (accessDenied) return { sequence: request, snapshot: null, checkedAt: null, failed: true };
+        return { ...prev, sequence: request, failed: true };
+      });
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  }, []);
+  useEffect(() => { void load(); const id = setInterval(load, POLL_MS); return () => clearInterval(id); }, [load]);
 
-  const byLoc = useMemo(() => locations.map((l) => ({ ...l, devices: devices.filter((d) => d.locationCode === l.code) })).filter((l) => l.devices.length || can('stores:map')), [locations, devices, can]);
-  const offline = devices.filter((d) => d.status !== 'online').length;
+  const byLoc = useMemo(() => locations.map((l) => ({ ...l, devices: (devices ?? []).filter((d) => d.locationCode === l.code) })).filter((l) => l.devices.length || can('stores:map')), [locations, devices, can]);
+  const offline = devices?.filter((d) => d.status !== 'online').length ?? 0;
   const manage = can('stores:map');
 
-  async function lockNow() {
-    try { const r = await api<{ next: string }>('/api/foodhub/auth/logout', { method: 'POST' }); window.location.href = r.next || '/kitchen/lock'; } catch { window.location.href = '/kitchen/lock'; }
-  }
+  // "Lock" is a sign-out on this tablet: the same one as the avatar menu, so the person's drafts are cleared too.
+  const lockNow = useSignOut('/kitchen/lock');
   async function doRemove(d: Device) {
     setRemove(null);
     try { await api(`/api/foodhub/devices/${d.id}`, { method: 'DELETE' }); toast.success(t('Tablette retirée', 'Tablet removed'), d.name); await load(); if (d.id === here) router.refresh(); }
@@ -55,30 +81,40 @@ export default function DevicesPage() {
   return (
     <div>
       <SettingsHead title={t('Tablettes de cuisine', 'Kitchen tablets')} intro={t('Une tablette enregistrée reste connectée un an et montre l’écran NIP au lieu de la connexion par courriel. Elle envoie un signe de vie toutes les 30 secondes : si elle s’éteint, perd le son ou le réseau pendant le service, la surveillance avertit les gérants — comme Uber quand votre tablette est hors ligne.', 'An enrolled tablet stays connected for a year and shows the PIN screen instead of the email sign-in. It checks in every 30 seconds: if it turns off, loses sound or network during service, the watchtower warns the managers — like Uber when your tablet is offline.')}
-        right={manage && !here ? <Hint id="devices.enrol"><Button onClick={() => setEnrol(true)} icon={<Plus className="size-4" />}>{t('Enregistrer cet écran', 'Enrol this screen')}</Button></Hint> : undefined} />
-      {err && <Banner tone="stop" className="mb-4">{err}</Banner>}
+        right={fresh && manage && !here ? <Hint id="devices.enrol"><Button onClick={() => setEnrol(true)} icon={<Plus className="size-4" />}>{t('Enregistrer cet écran', 'Enrol this screen')}</Button></Hint> : undefined} />
+      {read.failed && <Banner tone="warn" className="mb-4">
+        {read.checkedAt ? <>
+          {t('L’état actuel des tablettes est indisponible.', 'Current tablet status is unavailable.')} {t('Dernière lecture réussie', 'Last successful check')} · <time dateTime={read.checkedAt}>{timeOf(read.checkedAt, loc, true)}</time>.
+        </> : t('La liste des tablettes est indisponible.', 'The tablet list is unavailable.')} {t('Nouvel essai automatique.', 'Retrying automatically.')}
+      </Banner>}
       {here && (
         <Banner tone="info" className="mb-4" action={<div className="flex flex-wrap gap-2"><Hint id="devices.sound"><Button variant="outline" onClick={() => { unlockAudio(); playSound('order'); }} icon={<Volume2 className="size-4" />}>{t('Tester le son', 'Test sound')}</Button></Hint><Button onClick={lockNow} icon={<Lock className="size-4" />}>{t('Verrouiller (écran NIP)', 'Lock (PIN screen)')}</Button></div>}>
-          {t('Cet écran est une tablette de cuisine :', 'This screen is a kitchen tablet:')} <strong>{devices.find((d) => d.id === here)?.name ?? '…'}</strong>
+          {read.failed ? t('Dernière tablette identifiée sur cet écran', 'Last tablet identified on this screen') : t('Cet écran est une tablette de cuisine :', 'This screen is a kitchen tablet:')} <strong>{devices?.find((d) => d.id === here)?.name ?? '…'}</strong>
         </Banner>
       )}
-      {loaded && offline > 0 && <Banner tone="warn" className="mb-4">{t(`${offline} tablette(s) hors ligne ou jamais vue(s).`, `${offline} tablet(s) offline or never seen.`)}</Banner>}
+      {fresh && offline > 0 && <Banner tone="warn" className="mb-4">{offline === 1 ? t('1 tablette hors ligne ou jamais vue.', '1 tablet offline or never seen.') : t(`${offline} tablettes hors ligne ou jamais vues.`, `${offline} tablets offline or never seen.`)}</Banner>}
 
-      <div className="space-y-5">
-        {byLoc.map((l) => (
-          <div key={l.code}>
-            <div className="mb-2 flex items-center gap-2 text-sm font-extrabold text-ink">{shortLoc(l.name)}<span className="font-normal text-ink-3">· {l.devices.length} {t('écran(s)', 'screen(s)')}</span></div>
-            {l.devices.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-line-2 px-5 py-6 text-center text-sm text-ink-3">{t('Aucune tablette. Ouvrez Food Hub sur la tablette de cette succursale, connectez-vous, puis « Enregistrer cet écran ».', 'No tablet. Open Food Hub on this location’s tablet, sign in, then “Enrol this screen”.')}</div>
-            ) : (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {l.devices.map((d) => <DeviceCard key={d.id} d={d} here={d.id === here} manage={manage} lang={lang} onRename={() => setRename(d)} onRemove={() => setRemove(d)} />)}
+      {!devices && !read.failed && <SkeletonList count={3} />}
+      {fresh && devices?.length === 0 && (
+        <Card><EmptyState icon={<MonitorSmartphone className="size-6" />} title={t('Aucune tablette enregistrée', 'No tablet enrolled')}
+          body={t('Ouvrez Food Hub sur la tablette de la cuisine, connectez-vous, puis enregistrez-la ici.', 'Open Food Hub on the kitchen tablet, sign in, then enrol it here.')}
+          action={manage && !here ? <Button onClick={() => setEnrol(true)} icon={<Plus className="size-4" />}>{t('Enregistrer cet écran', 'Enrol this screen')}</Button> : undefined} /></Card>
+      )}
+      {devices && devices.length > 0 && (
+        <div className="space-y-6">
+          {byLoc.filter((l) => l.devices.length > 0).map((l) => (
+            <section key={l.code}>
+              <h2 className="text-heading mb-3 flex items-center gap-2 text-ink">{shortLoc(l.name)}<span className="text-small font-normal text-ink-3">· {l.devices.length === 1 ? t('1 écran', '1 screen') : t(`${l.devices.length} écrans`, `${l.devices.length} screens`)}</span></h2>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                {l.devices.map((d) => <DeviceCard key={d.id} d={d} stale={read.failed} here={fresh && d.id === here} manage={manage} lang={lang} onRename={() => setRename(d)} onRemove={() => setRemove(d)} />)}
               </div>
-            )}
-          </div>
-        ))}
-        {loaded && byLoc.length === 0 && <Card><EmptyState icon={<MonitorSmartphone className="size-6" />} title={t('Aucune tablette', 'No tablet')} /></Card>}
-      </div>
+            </section>
+          ))}
+          {fresh && byLoc.some((l) => l.devices.length === 0) && (
+            <p className="text-small text-ink-3">{t('Sans tablette :', 'No tablet yet:')} {byLoc.filter((l) => l.devices.length === 0).map((l) => shortLoc(l.name)).join(', ')}</p>
+          )}
+        </div>
+      )}
 
       {enrol && <EnrolDialog locations={locations} onClose={() => setEnrol(false)} onDone={async (name) => { setEnrol(false); toast.success(t('Tablette enregistrée', 'Tablet enrolled'), name); await load(); router.refresh(); }} />}
       {rename && <EditDialog d={rename} locations={locations} onClose={() => setRename(null)} onDone={async (name) => { setRename(null); toast.success(t('Tablette modifiée', 'Tablet updated'), name); await load(); }} />}
@@ -92,29 +128,42 @@ export default function DevicesPage() {
   );
 }
 
-function DeviceCard({ d, here, manage, lang, onRename, onRemove }: { d: Device; here: boolean; manage: boolean; lang: 'fr' | 'en'; onRename: () => void; onRemove: () => void }) {
-  const { t } = useI18n();
-  const online = d.status === 'online';
+function DeviceCard({ d, stale, here, manage, lang, onRename, onRemove }: { d: Device; stale: boolean; here: boolean; manage: boolean; lang: 'fr' | 'en'; onRename: () => void; onRemove: () => void }) {
+  const { t, loc } = useI18n();
+  const online = !stale && d.status === 'online';
+  const tone = stale ? 'neutral' : online ? 'go' : 'stop';
   const Battery = d.charging ? BatteryCharging : (d.battery ?? 1) < 0.25 ? BatteryLow : BatteryMedium;
   return (
-    <Card className={cn('p-4', !online && 'border-stop/40')}>
+    <Card className="p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <div className={cn('grid size-10 shrink-0 place-items-center rounded-md', online ? 'bg-go/10 text-go-2' : 'bg-stop/10 text-stop')}><MonitorSmartphone className="size-5" /></div>
+          <div className={cn('grid size-10 shrink-0 place-items-center rounded-md', stale ? 'bg-sunken text-ink-3' : online ? 'bg-go/10 text-go-2' : 'bg-stop/10 text-stop')}><MonitorSmartphone className="size-5" /></div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 truncate font-bold text-ink">{d.name}{here && <Badge tone="info">{t('cet écran', 'this screen')}</Badge>}</div>
-            <div className="mt-0.5 flex items-center gap-1.5 text-xs text-ink-3"><StatusDot tone={online ? 'go' : 'stop'} pulse={online} />{online ? t('En ligne', 'Online') : d.status === 'never' ? t('Jamais vue', 'Never seen') : `${t('Hors ligne', 'Offline')} · ${ago(d.lastSeenAt, lang)}`}</div>
+            <div className="text-small mt-0.5 flex items-center gap-1.5 text-ink-3"><StatusDot tone={tone} pulse={online} />{stale ? t('État non vérifié', 'Status unverified') : online ? t('En ligne', 'Online') : d.status === 'never' ? t('Jamais vue', 'Never seen') : `${t('Hors ligne', 'Offline')} · ${ago(d.lastSeenAt, lang)}`}</div>
           </div>
         </div>
       </div>
-      <div className="mt-3 flex flex-wrap gap-1.5">
+      {online && <div className="mt-3 flex flex-wrap gap-1.5">
         {d.soundOn === false ? <Badge tone="stop" icon={<VolumeX className="size-3" />}>{t('Son bloqué', 'Sound blocked')}</Badge> : d.soundOn ? <Badge tone="go" icon={<Volume2 className="size-3" />}>{t('Son actif', 'Sound on')}</Badge> : null}
         {d.visible === false && <Badge tone="wait" icon={<EyeOff className="size-3" />}>{t('Écran caché', 'Screen hidden')}</Badge>}
         {d.visible && <Badge icon={<Eye className="size-3" />}>{t('Visible', 'Visible')}</Badge>}
         {typeof d.battery === 'number' && <Badge tone={d.battery < 0.2 && !d.charging ? 'stop' : 'neutral'} icon={<Battery className="size-3" />}>{Math.round(d.battery * 100)} %</Badge>}
         {d.signedIn && <Badge tone="dark">{d.signedIn}</Badge>}
-      </div>
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-line pt-3 text-[11px] text-ink-3">
+      </div>}
+      {!online && d.lastSeenAt && (
+        <div className="text-small mt-3 text-ink-2">
+          <p>{t('Dernier signal', 'Last heartbeat')} · <time dateTime={d.lastSeenAt}>{timeOf(d.lastSeenAt, loc, true)}</time></p>
+          <p>{[
+            d.soundOn == null ? null : d.soundOn ? t('son actif', 'sound on') : t('son bloqué', 'sound blocked'),
+            d.visible == null ? null : d.visible ? t('écran visible', 'screen visible') : t('écran caché', 'screen hidden'),
+            typeof d.battery === 'number' ? t(`batterie à ${Math.round(d.battery * 100)} %`, `battery at ${Math.round(d.battery * 100)}%`) : null,
+            d.charging ? t('en charge', 'charging') : null,
+            d.signedIn ? t(`session de ${d.signedIn}`, `${d.signedIn} signed in`) : null,
+          ].filter(Boolean).join(' · ')}</p>
+        </div>
+      )}
+      <div className="text-small mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-line pt-3 text-ink-3">
         <span>{t('Par', 'By')} {d.enrolledBy} · {new Date(d.enrolledAt).toLocaleDateString(lang === 'fr' ? 'fr-CA' : 'en-CA')}</span>
         {manage && <span className="flex gap-1"><Hint id="devices.edit"><Button variant="ghost" onClick={onRename} icon={<Pencil className="size-4" />}>{t('Modifier', 'Edit')}</Button></Hint><Hint id="devices.remove"><Button variant="ghost" onClick={onRemove} icon={<Trash2 className="size-4" />}>{t('Retirer', 'Remove')}</Button></Hint></span>}
       </div>

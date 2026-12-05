@@ -1,12 +1,17 @@
 'use client';
 
+import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
-import { BellRing, Blocks, Building2, MonitorSmartphone, PlugZap, Rocket, ShieldCheck, Store, UserRound, Users } from 'lucide-react';
 import { PageHeader } from '@/components/ui/card';
 import { LinkTabs } from '@/components/ui/tabs';
+import { useScopeHref } from '@/components/live/pulse';
+import { SETTINGS_PAGES, settingsPageOf } from '@/components/shell/settings-pages';
 import { useViewer } from '@/components/shell/viewer';
 import { useI18n } from '@/lib/i18n/client';
 import type { T } from '@/lib/i18n';
+import { TechDetails } from './tech-details';
+
+export { SETTINGS_GROUPS, SETTINGS_PAGES, type SettingsGroup } from '@/components/shell/settings-pages';
 
 export type Role = 'owner' | 'manager' | 'operator' | 'menu' | 'analyst';
 export const ROLES: Role[] = ['owner', 'manager', 'operator', 'menu', 'analyst'];
@@ -23,41 +28,41 @@ export function roleHelp(t: T, r: string) {
   } as Record<string, string>)[r] ?? '';
 }
 
-export const SETTINGS_PAGES = [
-  { href: '/settings/profile', icon: UserRound, perm: 'view', fr: 'Mon profil', en: 'My profile', dfr: 'Nom, courriel, cellulaire, langue, votre NIP et vos alertes.', den: 'Name, email, cell, language, your PIN and your alerts.' },
-  { href: '/settings/team', icon: Users, perm: 'stores:map', fr: 'Équipe et NIP', en: 'Team & PINs', dfr: 'Qui a accès, à quelles succursales, avec quel rôle et quel NIP.', den: 'Who has access, to which locations, with which role and PIN.' },
-  { href: '/settings/devices', icon: MonitorSmartphone, perm: 'view', fr: 'Tablettes', en: 'Tablets', dfr: 'Les écrans de cuisine : en ligne, son, batterie. Enregistrer ou retirer.', den: 'Kitchen screens: online, sound, battery. Enrol or remove.' },
-  { href: '/settings/security', icon: ShieldCheck, perm: 'view', fr: 'NIP gérant', en: 'Manager PIN', dfr: 'Quelles actions demandent le NIP d’un gérant : refuser, annuler, rembourser, fermer…', den: 'Which actions need a manager PIN: reject, cancel, refund, pause…' },
-  { href: '/settings/alerts', icon: BellRing, perm: 'view', fr: 'Alertes et surveillance', en: 'Alerts & watchtower', dfr: 'Quand texter, appeler, réveiller le propriétaire. Heures calmes, IA, clavardage.', den: 'When to text, call, wake the owner. Quiet hours, AI, chat.' },
-  { href: '/settings/channels', icon: PlugZap, perm: 'stores:map', fr: 'Plateformes et Clover', en: 'Platforms & Clover', dfr: 'Adresses webhook, secrets à donner aux plateformes, état des branchements.', den: 'Webhook URLs, secrets to give the platforms, connection status.' },
-  { href: '/settings/business', icon: Building2, perm: 'view', fr: 'Entreprise', en: 'Business', dfr: 'Succursales et marques.', den: 'Locations and brands.' },
-  { href: '/settings/clover-app', icon: Store, perm: 'admin', fr: 'App Clover', en: 'Clover app', dfr: 'Fiche App Market : textes, adresses à copier, soumission, marchands en attente.', den: 'App Market listing: texts, addresses to copy, submission, merchants waiting.' },
-  { href: '/settings/expansion', icon: Blocks, perm: 'view', fr: 'Expansion', en: 'Expansion', dfr: 'Livraison par nos coursiers, épicerie, alcool, commandes par téléphone (IA) : interrupteurs et règles.', den: 'Own-order delivery, grocery, alcohol, AI phone ordering: switches and rules.' },
-  { href: '/settings/go-live', icon: Rocket, perm: 'admin', fr: 'Mise en service', en: 'Go-live', dfr: 'La liste de ce qui reste avant d’ouvrir les vannes.', den: 'What is left before switching everything on.' },
-] as const;
-
+/**
+ * A Settings page's header: "← Réglages" back to the hub, the title, and the action on the right. From 1280 px the
+ * side-nav (settings-nav.tsx) lists every page, so the tabs of the page's own group (at most 4) only show below that.
+ * An advanced page opened by its address in the simple view still renders, with its group's tabs.
+ */
 export function SettingsHead({ title, intro, right }: { title: string; intro?: ReactNode; right?: ReactNode }) {
   const { t } = useI18n();
   const { can } = useViewer();
+  const path = usePathname();
+  const href = useScopeHref();
+  const group = settingsPageOf(path)?.group;
+  const tabs = group ? SETTINGS_PAGES.filter((p) => p.group === group && can(p.perm)) : [];
   return (
     <>
-      <PageHeader eyebrow={t('Réglages', 'Settings')} title={title} subtitle={intro} right={right} />
-      <LinkTabs tabs={SETTINGS_PAGES.filter((p) => can(p.perm)).map((p) => ({ href: p.href, label: t(p.fr, p.en) }))} />
+      <PageHeader back={{ href: href('/settings'), label: t('Réglages', 'Settings') }} title={title} subtitle={intro} right={right} />
+      {tabs.length > 1 && <LinkTabs className="xl:hidden" label={t('Pages de ce groupe', 'Pages in this group')} tabs={tabs.map((p) => ({ href: p.href, label: t(p.fr, p.en) }))} />}
     </>
   );
 }
 
-export function Section({ title, subtitle, right, children, icon }: { title: ReactNode; subtitle?: ReactNode; right?: ReactNode; children: ReactNode; icon?: ReactNode }) {
+/**
+ * A settings card. `subtitle` is one plain sentence (inline content: it sits in a <p>); `tech` folds the setting names
+ * behind it under « Détails techniques », rendered after the <p> (a <details> block may not sit inside a paragraph).
+ */
+export function Section({ title, subtitle, tech, right, children, icon }: { title: ReactNode; subtitle?: ReactNode; tech?: ReactNode; right?: ReactNode; children: ReactNode; icon?: ReactNode }) {
   return (
-    <section className="mb-5 rounded-lg border border-line bg-surface shadow-card">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-4">
+    <section className="mb-6 min-w-0 rounded-md border border-line bg-surface shadow-card">
+      <div className="flex flex-col gap-3 border-b border-line px-5 py-4 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
         <div className="flex min-w-0 items-start gap-3">
           {icon && <div className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-md bg-sunken text-ink-2">{icon}</div>}
-          <div className="min-w-0"><h2 className="text-base font-extrabold text-ink">{title}</h2>{subtitle && <p className="mt-0.5 text-[13px] leading-relaxed text-ink-3">{subtitle}</p>}</div>
+          <div className="min-w-0"><h2 className="text-heading break-words text-ink">{title}</h2>{subtitle && <p className="text-small mt-0.5 break-words text-ink-3">{subtitle}</p>}{tech && <TechDetails className="mt-1">{tech}</TechDetails>}</div>
         </div>
         {right}
       </div>
-      <div className="px-5 py-4">{children}</div>
+      <div className="min-w-0 px-5 py-5">{children}</div>
     </section>
   );
 }

@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CornerDownLeft, Search } from 'lucide-react';
 import { PlatformMark } from '@/components/ui/badge';
-import { NAV, navVisible } from './nav';
+import { allConsolePages } from './nav';
 import { useViewer } from './viewer';
 import { api, money } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
@@ -41,19 +41,9 @@ export function CommandPalette() {
     return () => clearTimeout(h);
   }, [q, open, loc]);
 
+  // Every page in both views (simple and full): the view only hides menu links, never a page.
   const pages: Hit[] = useMemo(() => {
-    const extra = [
-      { href: '/settings/team', label: t('Équipe et NIP', 'Team & PINs'), perm: 'stores:map' },
-      { href: '/settings/devices', label: t('Tablettes de cuisine', 'Kitchen tablets'), perm: 'stores:map' },
-      { href: '/settings/security', label: t('Règles NIP gérant', 'Manager PIN rules'), perm: 'admin' },
-      { href: '/settings/alerts', label: t('Règles d’alerte', 'Alert rules'), perm: 'view' },
-      { href: '/settings/channels', label: t('Canaux et branchements', 'Channels & setup'), perm: 'stores:map' },
-      { href: '/menu/86', label: t('Ruptures (86)', '86 board'), perm: 'items:toggle' },
-      { href: '/stores/hours', label: t('Heures d’ouverture', 'Store hours'), perm: 'menu:edit' },
-      { href: '/insights/reports', label: t('Rapports', 'Reports'), perm: 'analytics:view' },
-      { href: '/money/disputes', label: t('Litiges', 'Disputes'), perm: 'analytics:view' },
-    ];
-    const all = [...NAV.filter((n) => navVisible(n, can, allLocations, features)).map((n) => ({ href: n.href, label: n.label(t) })), ...extra.filter((e) => can(e.perm))];
+    const all = allConsolePages(t, can, allLocations, features);
     const s = q.trim().toLowerCase();
     return all.filter((p) => !s || p.label.toLowerCase().includes(s)).map((p) => ({ key: p.href, label: p.label, href: p.href, sub: p.href }));
   }, [q, t, can, allLocations, features]);
@@ -75,12 +65,12 @@ export function CommandPalette() {
             <li key={h.key}>
               <button type="button" onMouseEnter={() => setI(k)} onClick={() => go(h)} className={cn('flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left', k === i && 'bg-sunken')}>
                 {h.channel ? <PlatformMark channel={h.channel} size="sm" /> : <span className="size-6" />}
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-ink">{h.label}</span>{h.sub && <span className="block truncate text-xs text-ink-3">{h.sub}</span>}</span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-body font-semibold text-ink">{h.label}</span>{h.sub && <span className="block truncate text-small text-ink-3">{h.sub}</span>}</span>
                 {k === i && <CornerDownLeft className="size-4 text-ink-3" />}
               </button>
             </li>
           ))}
-          {hits.length === 0 && <li className="px-3 py-6 text-center text-sm text-ink-3">{t('Rien trouvé.', 'Nothing found.')}</li>}
+          {hits.length === 0 && <li className="px-3 py-6 text-center text-body text-ink-3">{t('Rien trouvé.', 'Nothing found.')}</li>}
         </ul>
       </div>
     </div>

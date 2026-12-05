@@ -6,7 +6,7 @@
 // hover + keyboard tooltips that never gate (every chart has a table view), text in ink colors only.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { downloadCsv } from '@/lib/ui/api';
-import { useT } from '@/lib/i18n/client';
+import { useI18n } from '@/lib/i18n/client';
 import { cn } from '@/lib/ui/cn';
 
 export const VIZ = {
@@ -15,15 +15,41 @@ export const VIZ = {
   ramp: ['#cde2fb', '#b7d3f6', '#9ec5f4', '#86b6ef', '#6da7ec', '#5598e7', '#3987e5', '#2a78d6', '#256abf', '#1c5cab', '#184f95', '#104281', '#0d366b'],
 };
 
-export function compactMoney(n: number) {
+/** Money in the UI's language, short: "1,2 k$" / "906 $" in French, "$1.2K" / "$906" in English (never mixed). */
+export function compactMoney(n: number, loc = 'fr-CA') {
+  const en = loc.startsWith('en');
   const a = Math.abs(n);
-  if (a >= 1_000_000) return `${(n / 1_000_000).toFixed(1)} M$`;
-  if (a >= 10_000) return `${Math.round(n / 1000)} k$`;
-  if (a >= 1000) return `${(n / 1000).toFixed(1)} k$`;
-  return `${Math.round(n)} $`;
+  const sign = n < 0 ? '−' : '';
+  const num = (v: number, d: number) => new Intl.NumberFormat(loc, { minimumFractionDigits: d, maximumFractionDigits: d }).format(v);
+  const [value, digits, unit] = a >= 1_000_000 ? [a / 1_000_000, 1, 'M'] : a >= 10_000 ? [a / 1000, 0, 'k'] : a >= 1000 ? [a / 1000, 1, 'k'] : [a, 0, ''];
+  if (en) return `${sign}$${num(value, digits)}${unit.toUpperCase()}`;
+  return `${sign}${num(value, digits)} ${unit}$`;
 }
-export const fmtMoney = (n: number) => new Intl.NumberFormat('fr-CA', { style: 'currency', currency: 'CAD', maximumFractionDigits: Math.abs(n) >= 1000 ? 0 : 2 }).format(n);
-export const fmtInt = (n: number) => new Intl.NumberFormat('fr-CA').format(Math.round(n));
+/** Money in the UI's language: "906,38 $" in French, "$906.38" in English; no cents from 1 000 $ up. */
+export const fmtMoney = (n: number, loc = 'fr-CA') => new Intl.NumberFormat(loc, { style: 'currency', currency: 'CAD', currencyDisplay: 'narrowSymbol', maximumFractionDigits: Math.abs(n) >= 1000 ? 0 : 2 }).format(n);
+export const fmtInt = (n: number, loc = 'fr-CA') => new Intl.NumberFormat(loc).format(Math.round(n));
+/** A percentage given in points (69.97 = 69.97 %): "69,97 %" in French, "69.97%" in English; `signed` adds "+" / "−". */
+export function fmtPct(points: number, loc = 'fr-CA', signed = false) {
+  const s = new Intl.NumberFormat(loc, { style: 'percent', maximumFractionDigits: 2, signDisplay: signed ? 'exceptZero' : 'auto' }).format(points / 100);
+  return s.replace(/^-/, '−');
+}
+/** A signed change in the UI's locale: "+4,4 %" in French, "+4.4%" in English (one format per language, never mixed). */
+export function fmtChange(change: number, loc = 'fr-CA') {
+  const s = new Intl.NumberFormat(loc, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' }).format(change / 100);
+  return s.replace(/^-/, '−');
+}
+/**
+ * How a stat compares with the previous period. `hasPrevious` is about the PERIOD (did it have any orders?), never one
+ * stat: no previous period means there is nothing to compare. A previous period that had orders but a 0 for this stat
+ * (no cancellations then, say) gives no percentage either (`fromZero`): never "+100 % vs 0,00 $".
+ */
+export function changeKind(change: number | undefined, hasPrevious: boolean | undefined, fromZero?: boolean): 'none' | 'no-previous' | 'from-zero' | 'flat' | 'up' | 'down' {
+  if (change === undefined) return 'none';
+  if (hasPrevious === false) return 'no-previous';
+  if (change === 0) return 'flat';
+  if (fromZero) return 'from-zero';
+  return change > 0 ? 'up' : 'down';
+}
 
 function niceTicks(max: number, count = 4): number[] {
   if (max <= 0) return [0, 1];
@@ -72,7 +98,7 @@ export function ChartCard({ title, subtitle, legend, table, children, loading, c
   table: { columns: string[]; rows: Array<Array<string | number>>; filename: string };
   children: ReactNode;
 }) {
-  const t = useT();
+  const { t, loc } = useI18n();
   const [view, setView] = useState<'chart' | 'table'>('chart');
   return (
     <section className={cn('rounded-lg border border-line bg-surface p-5 shadow-card transition-opacity', loading && 'opacity-55', className)}>
@@ -98,7 +124,7 @@ export function ChartCard({ title, subtitle, legend, table, children, loading, c
             <table className="w-full text-sm">
               <thead><tr>{table.columns.map((c) => <th key={c} className="sticky top-0 border-b border-line bg-raised px-3 py-2 text-left text-xs font-semibold text-ink-3">{c}</th>)}</tr></thead>
               <tbody>
-                {table.rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j} className={cn('border-b border-line px-3 py-1.5', typeof v === 'number' && 'num text-right')}>{typeof v === 'number' ? fmtInt(v) : v}</td>)}</tr>)}
+                {table.rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j} className={cn('border-b border-line px-3 py-1.5', typeof v === 'number' && 'num text-right')}>{typeof v === 'number' ? fmtInt(v, loc) : v}</td>)}</tr>)}
                 {table.rows.length === 0 && <tr><td colSpan={table.columns.length} className="px-3 py-3 text-ink-3">{t('Aucune donnée.', 'No data.')}</td></tr>}
               </tbody>
             </table>
@@ -124,7 +150,7 @@ export function CompareLine({ points, format, axisFormat, curLabel, prevLabel, h
   curLabel: string; prevLabel: string; height?: number;
 }) {
   const { ref, w } = useWidth<HTMLDivElement>();
-  const [idx, setIdx] = useState<number | null>(null);
+  const [selected, setIdx] = useState<number | null>(null);
   const m = { l: 52, r: 56, t: 12, b: 26 };
   const iw = w - m.l - m.r; const ih = height - m.t - m.b;
   const max = Math.max(1, ...points.flatMap((p) => [p.cur, p.prev]));
@@ -135,10 +161,11 @@ export function CompareLine({ points, format, axisFormat, curLabel, prevLabel, h
   const path = (key: 'cur' | 'prev') => points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join('');
   const labelEvery = Math.max(1, Math.ceil(points.length / Math.max(2, Math.floor(iw / 70))));
   const last = points.length - 1;
+  const idx = selected !== null && selected >= 0 && selected <= last ? selected : null;
 
   function pick(clientX: number, rect: DOMRect) {
-    if (!points.length) return;
-    const rel = clientX - rect.left - m.l;
+    if (!points.length || !rect.width) return;
+    const rel = ((clientX - rect.left) * w) / rect.width - m.l;
     const i = points.length <= 1 ? 0 : Math.round((rel / iw) * (points.length - 1));
     setIdx(Math.max(0, Math.min(points.length - 1, i)));
   }
@@ -149,11 +176,11 @@ export function CompareLine({ points, format, axisFormat, curLabel, prevLabel, h
 
   return (
     <div ref={ref} className="viz-wrap" style={{ height }}>
-      <svg width={w} height={height} role="img" aria-label={`${curLabel} vs ${prevLabel}`} tabIndex={0}
+      <svg width="100%" height={height} viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" role="img" aria-label={`${curLabel} vs ${prevLabel}`} tabIndex={0}
         onPointerMove={(e) => pick(e.clientX, (e.currentTarget as SVGSVGElement).getBoundingClientRect())}
         onPointerLeave={() => setIdx(null)}
         onFocus={() => setIdx(last >= 0 ? last : null)} onBlur={() => setIdx(null)}
-        onKeyDown={(e) => { if (e.key === 'ArrowLeft') setIdx((i) => Math.max(0, (i ?? last) - 1)); if (e.key === 'ArrowRight') setIdx((i) => Math.min(last, (i ?? 0) + 1)); }}>
+        onKeyDown={(e) => { if (last < 0) return; if (e.key === 'ArrowLeft') setIdx((i) => Math.max(0, (i ?? last) - 1)); if (e.key === 'ArrowRight') setIdx((i) => Math.min(last, (i ?? 0) + 1)); }}>
         {ticks.map((t) => (
           <g key={t}>
             <line x1={m.l} x2={w - m.r} y1={y(t)} y2={y(t)} stroke={t === 0 ? VIZ.base : VIZ.grid} strokeWidth={1} />
@@ -244,13 +271,14 @@ const DOW = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
 
 /** Day-of-week x hour heatmap on the sequential blue ramp (light = few orders, dark = many). */
 export function Heatmap({ grid }: { grid: number[][] }) {
+  const { loc } = useI18n();
   const [tip, setTip] = useState<Tip>(null);
   const box = useRef<HTMLDivElement>(null);
   const max = Math.max(0, ...grid.flat());
   const color = (v: number) => (v <= 0 ? VIZ.none : VIZ.ramp[Math.min(VIZ.ramp.length - 1, Math.floor((v / max) * (VIZ.ramp.length - 1)))]);
   const show = (d: number, h: number, el: HTMLElement) => {
     const b = box.current?.getBoundingClientRect(); const e = el.getBoundingClientRect();
-    setTip({ x: Math.max(0, Math.min((b ? e.left - b.left : 0) - 60, (b?.width ?? 400) - 180)), y: (b ? e.top - b.top : 0) + 22, title: `${DOW[d]} ${String(h).padStart(2, '0')}:00–${String(h).padStart(2, '0')}:59`, rows: [{ value: fmtInt(grid[d][h]), label: 'cmd' }] });
+    setTip({ x: Math.max(0, Math.min((b ? e.left - b.left : 0) - 60, (b?.width ?? 400) - 180)), y: (b ? e.top - b.top : 0) + 22, title: `${DOW[d]} ${String(h).padStart(2, '0')}:00–${String(h).padStart(2, '0')}:59`, rows: [{ value: fmtInt(grid[d][h], loc), label: 'cmd' }] });
   };
   const legend = useMemo(() => [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(f * max)), [max]);
   return (
@@ -271,30 +299,37 @@ export function Heatmap({ grid }: { grid: number[][] }) {
       <div className="viz-heat-legend small">
         <span>−</span>
         {legend.map((v, i) => <span key={i} className="viz-heat-swatch" style={{ background: color(v) }} title={`${v} orders`} />)}
-        <span>+ (max {fmtInt(max)})</span>
+        <span>+ (max {fmtInt(max, loc)})</span>
       </div>
       <Tooltip tip={tip} />
     </div>
   );
 }
 
-/** Stat tile: label · value · signed delta vs the previous period (icon + sign, never color alone). */
-export function StatTile({ label, value, change, previous, upIsGood = true, hero, note }: {
-  label: string; value: string; change?: number; previous?: string; upIsGood?: boolean; hero?: boolean; note?: string;
+/**
+ * Stat tile: label · value · signed change vs the previous period (arrow + sign, never colour alone). Same card as
+ * every other (20 px padding, 12 px radius); `hero` is the one dark card a screen may show, and `wide` spans two
+ * columns. `hasPrevious={false}` (the previous period had no orders) says "no previous period" instead of a
+ * meaningless +100 %; `fromZero` (this stat was 0 then) shows the previous value without a percentage.
+ */
+export function StatTile({ label, value, change, previous, upIsGood = true, hero, wide, note, hasPrevious, fromZero }: {
+  label: string; value: string; change?: number; previous?: string; upIsGood?: boolean; hero?: boolean; wide?: boolean; note?: string; hasPrevious?: boolean; fromZero?: boolean;
 }) {
-  const t = useT();
-  const dir = change === undefined || change === 0 ? 0 : change > 0 ? 1 : -1;
-  const good = dir === 0 ? null : (dir > 0) === upIsGood;
+  const { t, loc } = useI18n();
+  const kind = changeKind(change, hasPrevious, fromZero);
+  const good = kind === 'up' ? upIsGood : kind === 'down' ? !upIsGood : null;
   return (
-    <div className={cn('rounded-lg border border-line bg-surface p-4 shadow-card', hero && 'sm:col-span-2 bg-ink text-canvas border-ink')}>
-      <div className={cn('text-[13px] font-medium', hero ? 'text-canvas/70' : 'text-ink-3')}>{label}</div>
-      <div className={cn('num mt-1 font-extrabold tracking-tight', hero ? 'text-4xl sm:text-5xl' : 'text-[26px] text-ink')}>{value}</div>
-      {change !== undefined && (
-        <div className={cn('mt-1 text-[13px] font-bold', good === null ? (hero ? 'text-canvas/70' : 'text-ink-2') : good ? (hero ? 'text-[#5fe3a1]' : 'text-go-2') : (hero ? 'text-[#ff8a8c]' : 'text-stop-2'))}>
-          {dir > 0 ? '▲' : dir < 0 ? '▼' : '■'} {change > 0 ? '+' : ''}{change.toFixed(1)}% <span className={cn('font-normal', hero ? 'text-canvas/60' : 'text-ink-3')}>{t('vs', 'vs')} {previous ?? t('période précédente', 'previous period')}</span>
+    <div className={cn('min-w-0 rounded-md border border-line bg-surface p-5 shadow-card', wide && 'sm:col-span-2', hero && 'border-rail-2 bg-rail text-white')}>
+      <div className={cn('text-small font-semibold', hero ? 'text-white/75' : 'text-ink-3')}>{label}</div>
+      <div className={cn('num mt-1 tracking-tight', hero ? 'text-[34px] leading-none font-extrabold' : 'text-display text-ink')}>{value}</div>
+      {kind === 'no-previous' && <div className={cn('text-small mt-1', hero ? 'text-white/70' : 'text-ink-3')}>— {t('pas de période précédente', 'no previous period')}</div>}
+      {kind === 'from-zero' && <div className={cn('text-small mt-1', hero ? 'text-white/70' : 'text-ink-3')}>— {previous ?? '0'} {t('à la période précédente', 'in the previous period')}</div>}
+      {(kind === 'up' || kind === 'down' || kind === 'flat') && change !== undefined && (
+        <div className={cn('text-small mt-1 font-bold', good === null ? (hero ? 'text-white/75' : 'text-ink-2') : good ? (hero ? 'text-[#5fe3a1]' : 'text-go-2') : (hero ? 'text-[#ff9b9d]' : 'text-stop-2'))}>
+          <span aria-hidden>{kind === 'up' ? '▲' : kind === 'down' ? '▼' : '■'}</span> {fmtChange(change, loc)} <span className={cn('font-normal', hero ? 'text-white/70' : 'text-ink-3')}>{t('vs', 'vs')} {previous ?? t('période précédente', 'previous period')}</span>
         </div>
       )}
-      {note && <div className={cn('mt-1 text-xs', hero ? 'text-canvas/60' : 'text-ink-3')}>{note}</div>}
+      {note && <div className={cn('text-small mt-1', hero ? 'text-white/70' : 'text-ink-3')}>{note}</div>}
     </div>
   );
 }

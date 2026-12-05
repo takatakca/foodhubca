@@ -6,7 +6,8 @@
 //    managed once and pushed to every channel.
 import { fromCents, missingEnv, stripSlash, toCents, MARKETPLACE_LABELS } from '../config';
 import { cloverFetch } from './clover-http';
-import type { Marketplace, MasterMenu, StoredOrder } from '../types';
+import { isCloverOperatorTestPaymentRef } from './clover-test-markers';
+import type { ChannelStore, Marketplace, MasterMenu, StoredOrder } from '../types';
 import { cloverAppConfigured, cloverOAuthToken, connectedCloverMerchantIds } from './clover-oauth';
 import { buildCloverOrderCart } from './clover-order';
 import { buildMenuFromClover, cloverMenuItems, listCloverMenus, type CloverImportReport, type CloverMenuItem } from '../menu/clover-import';
@@ -61,10 +62,11 @@ export function cloverReadiness() {
 /**
  * `skipped` = Clover is deliberately not in the picture (injection off, or no merchant configured anywhere); every other
  * miss is a failure. `uncertain` = the answer was lost (time-out, 5xx): Clover may have created the order anyway.
+ * merchantId = the merchant that confirmed the order, when known.
  * totalCents = Clover's own total for the new order, when Clover returns it (taxes computed by Clover).
  */
 export type InjectResult =
-  | { ok: true; posOrderId: string; totalCents?: number; lineItems?: number; freeLines?: number; adopted?: boolean }
+  | { ok: true; posOrderId: string; merchantId?: string; totalCents?: number; lineItems?: number; freeLines?: number; adopted?: boolean }
   | { ok: false; skipped?: boolean; error: string; httpStatus?: number; uncertain?: boolean };
 
 /**
@@ -76,11 +78,17 @@ export function cloverExpected(): boolean {
   return cloverInjectionEnabled() && (knownCloverMerchants().length > 0 || cloverAppConfigured());
 }
 
+/** Resolve the configured default. An unreadable connection list is different from a list with no usable register. */
+export async function readDefaultCloverMerchant(): Promise<{ merchant: string | null; ambiguous: boolean }> {
+  if (process.env.CLOVER_MERCHANT_ID) return { merchant: process.env.CLOVER_MERCHANT_ID, ambiguous: false };
+  const connected = await connectedCloverMerchantIds();
+  return { merchant: connected.length === 1 ? connected[0] : null, ambiguous: connected.length > 1 };
+}
+
 /** The merchant to use when a store has none: CLOVER_MERCHANT_ID, else the only merchant connected through the app. */
-export async function defaultCloverMerchant(): Promise<string | null> {
-  if (process.env.CLOVER_MERCHANT_ID) return process.env.CLOVER_MERCHANT_ID;
-  const connected = await connectedCloverMerchantIds().catch(() => [] as string[]);
-  return connected.length === 1 ? connected[0] : null;
+export async function defaultCloverMerchant(opts: { requireRead?: boolean } = {}): Promise<string | null> {
+  const merchant = readDefaultCloverMerchant().then((result) => result.merchant);
+  return opts.requireRead ? merchant : merchant.catch(() => null);
 }
 
 /**
@@ -125,7 +133,7 @@ export async function injectOrder(order: StoredOrder, merchantId?: string | null
     const json = text ? JSON.parse(text) : {};
     if (!json.id) return { ok: false, error: 'Clover response did not include an order id.', uncertain: true };
     const total = Number(json.total);
-    return { ok: true, posOrderId: String(json.id), lineItems: draft.lineItems, freeLines: draft.freeLines, ...(Number.isFinite(total) ? { totalCents: total } : {}) };
+    return { ok: true, posOrderId: String(json.id), merchantId: mid, lineItems: draft.lineItems, freeLines: draft.freeLines, ...(Number.isFinite(total) ? { totalCents: total } : {}) };
   } catch (error) {
     // A time-out or a dropped connection: Clover may or may not have the order — the retry looks before sending again.
     return { ok: false, error: `Clover network error: ${error instanceof Error ? error.message : String(error)}`, uncertain: true };
@@ -153,7 +161,7 @@ async function cloverGetAll(mid: string, token: string, path: string, expand: st
  * menu): only its items, with its photos and descriptions, and its prices as platform prices (opts.platformPrices).
  * The import report rides along as `importReport` (the caller keeps it out of the saved menu).
  */
-export async function importMenuFromClover(brandName: string, merchantId?: string | null, opts: { cloverMenuId?: string | null; platformPrices?: Marketplace[]; includeArchived?: boolean } = {}): Promise<MasterMenu & { importReport?: CloverImportReport }> {
+export async function importMenuFromClover(brandName: string, merchantId?: string | null, opts: { cloverMenuId?: string | null; platformPrices?: Marketplace[]; includeArchived?: boolean; excludeCategories?: readonly string[] } = {}): Promise<MasterMenu & { importReport?: CloverImportReport }> {
   const mid = merchantId || process.env.CLOVER_MERCHANT_ID;
   if (!mid) throw new Error('No Clover merchant id. Set CLOVER_MERCHANT_ID or pass a merchant id.');
   const token = await cloverToken(mid);
@@ -173,7 +181,7 @@ export async function importMenuFromClover(brandName: string, merchantId?: strin
     menuItems = await cloverMenuItems(cloverBaseUrl(), mid, token, chosen.id);
     menuInfo = { id: chosen.id, name: chosen.name };
   }
-  const { menu, report } = buildMenuFromClover(brandName, items, groups, { menuItems, menuInfo, platformPrices: opts.platformPrices, includeArchived: opts.includeArchived });
+  const { menu, report } = buildMenuFromClover(brandName, items, groups, { menuItems, menuInfo, platformPrices: opts.platformPrices, includeArchived: opts.includeArchived, excludeCategories: opts.excludeCategories });
   return { ...menu, importReport: report };
 }
 
@@ -266,11 +274,21 @@ export async function cloverSalesSince(merchantId: string, sinceMs: number, excl
   try {
     const platformTender = (tender: any) => PLATFORM_TENDERS.has(String(tender?.label ?? '').trim().toLowerCase());
     // Voided payments keep result SUCCESS with voided:true — they are not sales.
-    const payments = (await cloverPaged(merchantId, token, 'payments', sinceMs))
-      .filter((p) => (p.result ?? 'SUCCESS') === 'SUCCESS' && !p.voided && !(p.order?.id && excludeOrderIds.has(String(p.order.id))) && !platformTender(p.tender));
+    const testPaymentIds = new Set<string>();
+    const payments = (await cloverPaged(merchantId, token, 'payments', sinceMs)).filter((p) => {
+      if (isCloverOperatorTestPaymentRef(p.externalPaymentId)) {
+        if (typeof p.id === 'string' && p.id) testPaymentIds.add(p.id);
+        return false;
+      }
+      return (p.result ?? 'SUCCESS') === 'SUCCESS' && !p.voided && !(p.order?.id && excludeOrderIds.has(String(p.order.id))) && !platformTender(p.tender);
+    });
     // Clover v3 Refund references the order as orderRef { id } (payment.order.id only when the payment is expanded).
     const refunds = (await cloverPaged(merchantId, token, 'refunds', sinceMs).catch(() => []))
-      .filter((r) => { const oid = r.orderRef?.id ?? r.payment?.order?.id; return !(oid && excludeOrderIds.has(String(oid))) && !platformTender(r.payment?.tender); });
+      .filter((r) => {
+        const oid = r.orderRef?.id ?? r.payment?.order?.id;
+        return !isCloverOperatorTestPaymentRef(r.payment?.externalPaymentId) && !testPaymentIds.has(r.payment?.id) &&
+          !(oid && excludeOrderIds.has(String(oid))) && !platformTender(r.payment?.tender);
+      });
     const sum = (rows: any[], f: string) => rows.reduce((s, r) => s + (Number(r[f]) || 0), 0);
     const gross = fromCents(sum(payments, 'amount'));
     const refundTotal = fromCents(sum(refunds, 'amount'));
@@ -296,11 +314,53 @@ export async function allCloverMerchants(storeMerchantIds: Array<string | null |
   return [...set];
 }
 
-/** Every Clover merchant Food Hub knows about: the default one, the token map, and store mappings. */
+/**
+ * Why this cannot be a Clover merchant id (null = it can; empty = the default merchant). Clover's id is the code of
+ * letters and digits in the dashboard address (clover.com/home/m/<id>, 13 characters). The all-digits "merchant
+ * number" on card statements and the terminal belongs to the payment processor: Clover's API does not know it, so an
+ * order sent there never reaches the register.
+ */
+export function cloverMerchantIdProblem(id: string | null | undefined): { en: string; fr: string } | null {
+  const v = String(id ?? '').trim();
+  if (!v) return null;
+  if (/^\d+$/.test(v)) {
+    return {
+      en: `"${v}" is the payment processor's merchant number, not the Clover merchant ID. Use the code of letters and digits in the Clover dashboard address (clover.com/home/m/<ID>), or leave it empty for the default merchant.`,
+      fr: `« ${v} » est le numéro de marchand du processeur de paiement, pas l’identifiant du marchand Clover. Utilisez le code de lettres et de chiffres dans l’adresse du tableau de bord Clover (clover.com/home/m/<ID>), ou laissez vide pour le marchand par défaut.`,
+    };
+  }
+  if (!/^[A-Za-z0-9]{1,32}$/.test(v)) {
+    return {
+      en: `"${v}" is not a Clover merchant ID: letters and digits only, as in the Clover dashboard address (clover.com/home/m/<ID>).`,
+      fr: `« ${v} » n’est pas un identifiant de marchand Clover : lettres et chiffres seulement, comme dans l’adresse du tableau de bord Clover (clover.com/home/m/<ID>).`,
+    };
+  }
+  return null;
+}
+
+/** An Uber mapping moved to another kitchen needs an explicit choice of destination register. */
+export function storeCloverMerchantIdProblem(
+  destination: Pick<ChannelStore, 'channel' | 'locationCode'> & { cloverMerchantId?: string | null },
+  existing: Pick<ChannelStore, 'locationCode'> | null,
+): ReturnType<typeof cloverMerchantIdProblem> {
+  if (destination.channel === 'uber_eats' && existing && existing.locationCode !== destination.locationCode
+    && (typeof destination.cloverMerchantId !== 'string' || !destination.cloverMerchantId.trim())) {
+    return {
+      en: 'Choose the destination Clover merchant before moving an Uber Eats store to another kitchen.',
+      fr: 'Choisissez le marchand Clover de destination avant de déplacer un magasin Uber Eats vers une autre cuisine.',
+    };
+  }
+  return cloverMerchantIdProblem(destination.cloverMerchantId);
+}
+
+/**
+ * Every Clover merchant Food Hub knows about: the default one, the token map, and store mappings. An id that cannot be a
+ * Clover merchant (cloverMerchantIdProblem) is left out, so a wrong one typed once is not offered again for other stores.
+ */
 export function knownCloverMerchants(storeMerchantIds: Array<string | null | undefined> = []): string[] {
   const set = new Set<string>();
   if (process.env.CLOVER_MERCHANT_ID) set.add(process.env.CLOVER_MERCHANT_ID);
   try { for (const k of Object.keys(JSON.parse(process.env.CLOVER_MERCHANT_TOKENS || '{}'))) set.add(k); } catch { /* ignore */ }
-  for (const m of storeMerchantIds) if (m) set.add(m);
+  for (const m of storeMerchantIds) if (m && !cloverMerchantIdProblem(m)) set.add(m);
   return [...set];
 }

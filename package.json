@@ -14,7 +14,10 @@
     "setup": "node scripts/setup-wizard.mjs",
     "sql:install": "node scripts/build-install-sql.mjs",
     "verify:foodhub": "node scripts/foodhub-e2e.mjs",
-    "demo:foodhub": "node scripts/foodhub-e2e.mjs --demo"
+    "verify:crash": "node scripts/foodhub-crash-e2e.mjs",
+    "demo:foodhub": "node scripts/foodhub-e2e.mjs --demo",
+    "verify:a11y": "node scripts/a11y-check.mjs",
+    "verify:live": "node scripts/verify-live.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.131.0",
@@ -25,24 +28,29 @@
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
     "fflate": "^0.8.3",
+    "imapflow": "2.1.2",
     "lucide-react": "^1.51.0",
-    "next": "^16.3.8",
-    "nodemailer": "^10.0.16",
+    "mailparser": "3.14.1",
+    "next": "^16.4.6",
+    "nodemailer": "^10.1.6",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "tailwind-merge": "^3.7.0",
     "tailwindcss": "^4.3.3",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@types/mailparser": "3.9.0",
     "@types/node": "^26.1.0",
     "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "eslint": "^9.39.4",
-    "eslint-config-next": "^16.3.8",
+    "eslint-config-next": "^16.4.6",
+    "playwright": "1.64.1",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9"
+    "vitest": "^4.1.12"
   },
   "engines": {
     "node": ">=22"

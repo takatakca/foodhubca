@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { parseRelayOrder, parseRelayStatus, relayStatusApplies, relayTargetStatus, verifyRelayWebhook } from '@/lib/foodhub/adapters/relay';
 import { acceptNeedsClover, applyExternalStatus } from '@/lib/foodhub/pipeline';
+import { applyTgtgEvent, tgtgEventKind } from '@/lib/foodhub/tgtg-feed';
 import { getRepo } from '@/lib/foodhub/repo';
+import { readTextOr413 } from '@/lib/foodhub/http';
 import { background, keepUnparsed, parseJson, queueOrder, retryLater } from '@/lib/foodhub/webhook-utils';
 
 export const dynamic = 'force-dynamic';
@@ -15,7 +17,9 @@ export const maxDuration = 60;
 export async function POST(req: NextRequest) {
   const url = new URL(req.url);
   if (!verifyRelayWebhook(req.headers, url)) return NextResponse.json({ ok: false, error: 'Webhook token check failed for the Food Hub relay.' }, { status: 401 });
-  const body = parseJson(await req.text());
+  const read = await readTextOr413(req);
+  if ('response' in read) return read.response;
+  const body = parseJson(read.text);
   if (body === undefined) return NextResponse.json({ ok: false }, { status: 400 });
 
   if (body?.order?.details) {
@@ -37,6 +41,11 @@ export async function POST(req: NextRequest) {
   const status = parseRelayStatus(body);
   if (status) {
     background(`relay status ${status.externalOrderId}`, async () => {
+      // Too Good To Go: "collected" / "no-show" mean the sale is done (pickup confirmed), not a courier hand-off.
+      if (status.channel === 'tgtg') {
+        const k = tgtgEventKind(status.state);
+        if (k === 'collected' || k === 'no_show') { await applyTgtgEvent({ kind: k, orderId: status.externalOrderId, word: status.state, reason: status.message }); return; }
+      }
       const order = await getRepo().findOrder(status.channel, status.externalOrderId);
       if (!order) {
         // The order may still be in the webhook inbox (server stopped before processing it): a cancel waits for it and

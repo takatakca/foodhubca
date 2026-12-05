@@ -61,7 +61,7 @@ export function safeNext(next: unknown): string {
 }
 
 export type StartResult =
-  | { ok: true; challengeId: string; channel: 'email' | 'sms'; sentTo: string; devCode?: string; devLink?: string; delivered: boolean }
+  | { ok: true; challengeId: string; channel: 'email' | 'sms'; sentTo: string; expiresAt: string; devCode?: string; devLink?: string; delivered: boolean }
   | { ok: false; status: number; error: string };
 
 export async function startChallenge(raw: string, opts: { next?: string; origin?: string; lang?: 'fr' | 'en' } = {}): Promise<StartResult> {
@@ -73,11 +73,12 @@ export async function startChallenge(raw: string, opts: { next?: string; origin?
   if (recent.length >= 5) return { ok: false, status: 429, error: 'Trop de demandes. Attendez 15 minutes. / Too many requests — wait 15 minutes.' };
 
   const id = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + TTL_MS).toISOString();
   const user = await findUserByContact(c.value);
   // Unknown contact: answer exactly like a known one (no way to probe who has access).
   if (!user) {
     await repo.putDocs(CHALLENGES, [{ id, key, at: new Date().toISOString(), data: { id, unknown: true } }]);
-    return { ok: true, challengeId: id, channel: c.kind === 'email' ? 'email' : 'sms', sentTo: maskContact(c.value), delivered: true };
+    return { ok: true, challengeId: id, channel: c.kind === 'email' ? 'email' : 'sms', sentTo: maskContact(c.value), expiresAt, delivered: true };
   }
 
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
@@ -85,7 +86,7 @@ export async function startChallenge(raw: string, opts: { next?: string; origin?
   const next = safeNext(opts.next);
   const ch: Challenge = {
     id, username: user.username, channel: c.kind === 'email' ? 'email' : 'sms', to: maskContact(c.value), codeHash: sha(`${id}|${code}`), linkHash: sha(`${id}|${token}`),
-    expiresAt: new Date(Date.now() + TTL_MS).toISOString(), attempts: 0, used: false, next, createdAt: new Date().toISOString(), ck: key,
+    expiresAt, attempts: 0, used: false, next, createdAt: new Date().toISOString(), ck: key,
   };
   await repo.putDocs(CHALLENGES, [{ id, key, at: ch.createdAt, data: ch }]);
 
@@ -113,7 +114,7 @@ export async function startChallenge(raw: string, opts: { next?: string; origin?
     const how = ch.channel === 'email' ? (emailConfigured() ? 'the email could not be sent' : 'email is not set up yet') : (smsConfigured() ? 'the SMS could not be sent' : 'SMS is not set up yet');
     return { ok: false, status: 503, error: `Impossible d'envoyer le code (${how}). Utilisez la connexion de secours du propriétaire. / Could not send the code — ${how}. Use the owner recovery sign-in.` };
   }
-  return { ok: true, challengeId: id, channel: ch.channel, sentTo: ch.to, delivered, ...(!delivered ? { devCode: code, devLink: link } : {}) };
+  return { ok: true, challengeId: id, channel: ch.channel, sentTo: ch.to, expiresAt: ch.expiresAt, delivered, ...(!delivered ? { devCode: code, devLink: link } : {}) };
 }
 
 type VerifyResult = { ok: true; user: FoodHubUser; next: string } | { ok: false; status: number; error: string };

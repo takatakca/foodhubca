@@ -1,6 +1,7 @@
 import { scopeFilter, withPerm } from '@/lib/foodhub/auth';
 import { fail, ok } from '@/lib/foodhub/http';
 import { allowedActions } from '@/lib/foodhub/pipeline';
+import { isStoredCloverOperatorTest } from '@/lib/foodhub/pos/clover-test-markers';
 import { parseLimit, parseRange } from '@/lib/foodhub/report-filter';
 import { getRepo } from '@/lib/foodhub/repo';
 import type { OrderStatus } from '@/lib/foodhub/types';
@@ -36,5 +37,9 @@ export const GET = withPerm('view', async (req, _ctx, actor) => {
   if (brands.length) orders = orders.filter((o) => o.brandName && brands.includes(o.brandName));
   if (search) orders = orders.filter((o) => [o.id, o.externalOrderId, o.displayId, o.customerName, o.posOrderId].some((v) => v && String(v).toLowerCase().includes(search)));
   // The raw platform payload stays on the server (customer data, size); the single-order route serves the timeline page.
-  return ok({ mode: repo.mode, orders: orders.map((o) => { const { raw: _raw, ...rest } = o; return { ...rest, actions: allowedActions(o) }; }) });
+  return ok({ mode: repo.mode, orders: orders.map((o) => {
+    const { raw: _raw, ...rest } = o;
+    const proof = o.viaPos === 'clover' ? { cloverOperatorTest: isStoredCloverOperatorTest(o) } : {};
+    return { ...rest, ...proof, actions: allowedActions(o) };
+  }) });
 });

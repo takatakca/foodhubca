@@ -4,12 +4,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { Banknote, Bike, Check, CreditCard, ExternalLink, Landmark, MapPin, Pencil, Phone, Printer, RefreshCw, Send, Store, TriangleAlert, Truck, Wine, X } from 'lucide-react';
 import { Badge, StatusDot } from '@/components/ui/badge';
 import { Banner } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
+import { Button, buttonClass } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/form';
 import { Drawer, Modal } from '@/components/ui/overlay';
 import { useToast } from '@/components/ui/toast';
 import { useViewer } from '@/components/shell/viewer';
 import { MevBadge, MevPanel } from '@/components/live/mev-panel';
+import { mevHandles } from '@/components/live/mev-ticket';
 import type { Delivery, DirectOrder } from '@/lib/foodhub/delivery/types';
 import { api, ApiError, money, timeOf } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
@@ -50,6 +51,7 @@ export function DirectOrderDrawer({ id, onClose, onChanged }: { id: string; onCl
   }
 
   const o = d?.order;
+  const canOpenTicket = o && o.status !== 'awaiting_payment' && !mevHandles(o.mev);
   const closed = o ? ['completed', 'cancelled'].includes(o.status) : true;
   const running = d?.running ?? null;
   const last = d?.deliveries.at(-1) ?? null;
@@ -116,7 +118,7 @@ export function DirectOrderDrawer({ id, onClose, onChanged }: { id: string; onCl
               <span className="mt-1 block text-xs">{t('Lien valide jusqu’à', 'Link valid until')} {timeOf(o.paylink.expiresAt, loc)}{o.paylink.smsAt ? ` · ${t('texté', 'texted')} ${timeOf(o.paylink.smsAt, loc)}` : o.paylink.smsError ? ` · ${t('texto non envoyé', 'text not sent')}: ${o.paylink.smsError}` : ''}{o.paylink.openedAt ? ` · ${t('page ouverte', 'page opened')}` : ''}{o.paylink.declinedAt ? ` · ${t('carte refusée une fois', 'a card was declined')}` : ''}</span>
             </Banner>
           )}
-          {o.paylink?.paidAt && <p className="text-xs text-go-2">{t('Payée en ligne (Clover)', 'Paid online (Clover)')} · {timeOf(o.paylink.paidAt, loc)}{o.paylink.printedAt ? ` · ${t('billet imprimé', 'ticket printed')}` : ''}</p>}
+          {o.paylink?.paidAt && <p className="text-xs text-go-2">{t('Payée en ligne (Clover)', 'Paid online (Clover)')} · {timeOf(o.paylink.paidAt, loc)}{o.paylink.printedAt ? ` · ${t('demande d’impression envoyée à Clover', 'print request sent to Clover')}` : ''}</p>}
           {o.interac?.receivedAt && <p className="text-xs text-go-2">{t('Virement Interac reçu', 'Interac e-Transfer received')} {o.interac.reference} · {timeOf(o.interac.receivedAt, loc)}{o.interac.receivedBy ? ` · ${o.interac.receivedBy}` : ''}</p>}
           {o.mev && o.mev.status !== 'skipped' && <MevPanel model="direct" id={o.id} mev={o.mev} onChange={load} />}
           {o.posError && !closed && <Banner tone="stop" action={act_ ? <Button size="xs" loading={busy === 'retry_clover'} icon={<Printer className="size-3.5" />} onClick={() => act('retry_clover')}>{t('Renvoyer à Clover', 'Send to Clover')}</Button> : undefined}>{t('Clover n’a pas reçu la commande : ', 'Clover did not receive the order: ')}{o.posError}</Banner>}
@@ -187,7 +189,14 @@ export function DirectOrderDrawer({ id, onClose, onChanged }: { id: string; onCl
           )}
 
           <section>
-            <div className="mb-2 text-xs font-bold tracking-wide text-ink-3 uppercase">{t('Articles', 'Items')}</div>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold tracking-wide text-ink-3 uppercase">{t('Articles', 'Items')}</div>
+              {canOpenTicket && (
+                <a className={buttonClass('ghost', 'sm')} href={`/ticket/direct/${encodeURIComponent(o.id)}`} target="_blank" rel="noreferrer">
+                  <Printer className="size-4" aria-hidden />{t('Billet 80 mm', '80 mm ticket')}
+                </a>
+              )}
+            </div>
             <div className="divide-y divide-line rounded-md border border-line">
               {o.lines.map((l, i) => (
                 <div key={i} className="flex items-start justify-between gap-3 px-3 py-2 text-sm">

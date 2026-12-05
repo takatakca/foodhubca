@@ -10,7 +10,7 @@ import { cn } from '@/lib/ui/cn';
 // own colour, else two letters on a colour that stays the same everywhere (the look before brand kits).
 // Colours avoid green, amber and red (those mean a status).
 // As many as BRAND_HUES in lib/foodhub/scope.ts.
-const HUES = ['#1565d8', '#5b4fe0', '#8b3fd9', '#0e7c86', '#0b84b8', '#475569', '#c2367a', '#7a5a3a', '#334e9e', '#a1477d'];
+const HUES = ['#1565d8', '#5b4fe0', '#8b3fd9', '#0e7c86', '#0a77a7', '#475569', '#c2367a', '#7a5a3a', '#334e9e', '#a1477d'];
 
 /** `kit`: pass one to preview a kit that is not saved yet (the brand editor); left out = the brand's saved kit. */
 export function BrandMark({ name, size = 'md', className, kit: kitProp }: { name: string; size?: 'xs' | 'sm' | 'md' | 'lg'; className?: string; kit?: BrandKit | null }) {

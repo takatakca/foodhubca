@@ -45,9 +45,15 @@ export const cloverPayments = [
   { id: 'p1', amount: 2500, tipAmount: 300, taxAmount: 326, result: 'SUCCESS', order: { id: 'INSTORE-1' } },
   { id: 'p2', amount: 1200, tipAmount: 0, taxAmount: 156, result: 'SUCCESS', order: { id: 'INSTORE-2' } },
   { id: 'p3', amount: 999, result: 'FAIL', order: { id: 'INSTORE-3' } },
-  { id: 'p4', amount: 3907, result: 'SUCCESS', order: { id: 'CLV1' } }, // a delivery order Food Hub injected → must not be counted
 ];
 const cloverRefunds = [{ id: 'r1', amount: 200, payment: { order: { id: 'INSTORE-2' } } }];
+
+function cloverReportRows(rows, url) {
+  if (Number(url.searchParams.get('offset') || 0)) return [];
+  const since = Number((url.searchParams.get('filter') || '').split('>=')[1] || 0);
+  // Untimed rows define the in-store fixture for each reporting day. Dated payments honor Clover's filter.
+  return rows.filter((row) => row.createdTime === undefined || row.createdTime >= since);
+}
 export const cloverTenders = [{ id: 'T-CASH', label: 'Cash' }];
 export const cloverOrderTypes = [{ id: 'OT-DINE', label: 'Dine In' }];
 export const cloverOrderTotals = new Map(); // Clover order id → total (cents)
@@ -89,6 +95,18 @@ function verifyDriveJwt(auth) {
   const payload = JSON.parse(b64urlDecode(p).toString());
   const expected = crypto.createHmac('sha256', Buffer.from(DRIVE_SECRET_B64, 'base64')).update(`${h}.${p}`).digest();
   return payload.iss === 'drive-dev-e2e' && payload.kid === 'drive-key-e2e' && crypto.timingSafeEqual(expected, b64urlDecode(sig));
+}
+
+// A signed notification, its order details and created-orders refer to the same fixture storefront.
+const notifiedUberStores = new Map();
+function uberStoreForOrder(orderId) {
+  if (notifiedUberStores.has(orderId)) return notifiedUberStores.get(orderId);
+  for (const [storeId, orders] of uberCreated) {
+    if (orders.some((order) => order.id === orderId)) return storeId;
+  }
+  if (orderId.includes('stl')) return 'uber-store-stl';
+  if (orderId.includes('mev')) return 'uber-store-mev';
+  return 'uber-store-uuid-1';
 }
 
 const UBER_ORDER = (id, storeId, readyInMin = 15) => ({
@@ -154,7 +172,7 @@ export const mock = http.createServer(async (req, res) => {
     const order = p.match(/^\/uber\/v2\/eats\/order\/(.+)$/);
     // "uber-flaky-…" orders: Uber refuses the fetch while mockState.uberFetchFails > 0 (webhook inbox retry checks).
     if (order && order[1].startsWith('uber-flaky') && mockState.uberFetchFails > 0) { mockState.uberFetchFails -= 1; return send(503, { message: 'temporarily unavailable' }); }
-    if (order) return send(200, UBER_ORDER(order[1], order[1].includes('stl') ? 'uber-store-stl' : order[1].includes('mev') ? 'uber-store-mev' : 'uber-store-uuid-1', order[1].includes('sched') ? 60.4 : 15));
+    if (order) return send(200, UBER_ORDER(order[1], uberStoreForOrder(order[1]), order[1].includes('sched') ? 60.4 : 15));
     if (p === '/uber/v1/eats/report' && req.method === 'POST') return send(200, { workflow_id: 'wf-report-1' });
     if (p === '/uber/v1/eats/stores') return send(200, { stores: [{ store_id: 'uber-store-uuid-1', name: 'Po Poulet NDG' }] });
     const st = p.match(/^\/uber\/v1\/eats\/store\/([^/]+)\/status$/);
@@ -229,12 +247,17 @@ export const mock = http.createServer(async (req, res) => {
       const tender = cloverTenders.find((t) => t.id === body?.tender?.id);
       if (!tender) return send(400, { message: 'unknown tender' });
       const id = `PAY-${++cloverObjSeq}`;
-      cloverPayments.push({ id, amount: body.amount, taxAmount: body.taxAmount, tipAmount: 0, result: 'SUCCESS', order: { id: pay[1] }, tender: { id: tender.id, label: tender.label }, externalPaymentId: body.externalPaymentId });
+      cloverPayments.push({ id, amount: body.amount, taxAmount: body.taxAmount, tipAmount: 0, result: 'SUCCESS', createdTime: Date.now(), order: { id: pay[1] }, tender: { id: tender.id, label: tender.label }, externalPaymentId: body.externalPaymentId });
       return send(200, { id });
     }
     if (/\/v3\/merchants\/[^/]+\/orders$/.test(p) && req.method === 'GET') {
-      const since = Number((url.searchParams.get('filter') || '').split('>=')[1] || 0);
-      return send(200, { elements: Number(url.searchParams.get('offset') || 0) ? [] : cloverNativeOrders.filter((o) => o.mid === mid && o.createdTime >= since) });
+      const filters = url.searchParams.getAll('filter');
+      const since = Number(filters.find(v => v.startsWith('createdTime>='))?.slice(13) ?? 0);
+      const until = Number(filters.find(v => v.startsWith('createdTime<'))?.slice(12) ?? Infinity);
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const rows = cloverNativeOrders.filter(o => o.mid === mid && o.createdTime >= since && o.createdTime < until)
+        .sort((a, b) => a.createdTime - b.createdTime);
+      return send(200, { elements: rows.slice(offset, offset + Number(url.searchParams.get('limit') ?? 100)) });
     }
     const ord = p.match(/\/v3\/merchants\/[^/]+\/orders\/([^/]+)$/);
     if (ord) {
@@ -256,8 +279,17 @@ export const mock = http.createServer(async (req, res) => {
     if (p.endsWith('/tag_items') && req.method === 'POST') { for (const e of body?.elements || []) cloverTagLinks.push({ item: e.item?.id, tag: e.tag?.id }); return send(200, {}); }
     if (p.endsWith('/items')) return send(200, { elements: Number(url.searchParams.get('offset') || 0) ? [] : cloverItems.map((i) => (url.searchParams.get('expand') || '').includes('tags') ? { ...i, tags: { elements: cloverTagLinks.filter((l) => l.item === i.id).map((l) => ({ id: l.tag })) } } : i) });
     if (p.endsWith('/modifier_groups')) return send(200, { elements: [{ id: 'grp-1', name: 'Sauce', minRequired: 0, maxAllowed: 1, modifiers: { elements: [{ id: 'mod-1', name: 'Piri-piri', price: 100 }] } }] });
-    if (p.endsWith('/payments')) return send(200, { elements: Number(url.searchParams.get('offset') || 0) ? [] : cloverPayments });
-    if (p.endsWith('/refunds')) return send(200, { elements: Number(url.searchParams.get('offset') || 0) ? [] : cloverRefunds });
+    if (p.endsWith('/payments') && url.searchParams.get('orderBy') === 'modifiedTime ASC') {
+      const filters = url.searchParams.getAll('filter');
+      const since = Number(filters.find(v => v.startsWith('modifiedTime>='))?.slice(14));
+      const until = Number(filters.find(v => v.startsWith('modifiedTime<'))?.slice(13));
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const rows = cloverPayments.filter(payment => (!payment.mid || payment.mid === mid) && payment.modifiedTime >= since && payment.modifiedTime < until)
+        .sort((a, b) => a.modifiedTime - b.modifiedTime);
+      return send(200, { elements: rows.slice(offset, offset + Number(url.searchParams.get('limit'))) });
+    }
+    if (p.endsWith('/payments')) return send(200, { elements: cloverReportRows(cloverPayments, url) });
+    if (p.endsWith('/refunds')) return send(200, { elements: cloverReportRows(cloverRefunds, url) });
     return send(404, {});
   }
   // ---- DoorDash Drive (own-order couriers) ----
@@ -304,7 +336,12 @@ export async function call(method, path, { body, headers = {}, auth = true, raw,
   return { status: res.status, json, text, buf, location: res.headers.get('location'), contentType: res.headers.get('content-type') || '', cookie: res.headers.get('set-cookie') };
 }
 export const TZ = 'America/Toronto';
-export const localDay = (offsetDays = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(Date.now() + offsetDays * 86400_000));
+export function localDay(offsetDays = 0, atMs = Date.now()) {
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(atMs));
+  const calendarDay = new Date(`${date}T00:00:00Z`);
+  calendarDay.setUTCDate(calendarDay.getUTCDate() + offsetDays);
+  return calendarDay.toISOString().slice(0, 10);
+}
 export const localHour = () => Number(new Intl.DateTimeFormat('en-CA', { timeZone: TZ, hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function waitFor(fn, ms = 8000) {
@@ -344,9 +381,9 @@ export const skipOrder = (id, posLocationId, tx) => ({
 export function uberSigned(raw) {
   return call('POST', '/api/foodhub/webhooks/uber-eats', { auth: false, raw, headers: { 'x-uber-signature': crypto.createHmac('sha256', UBER_SECRET).update(raw).digest('hex') } });
 }
-export async function uberWebhook(orderId) {
-  const raw = JSON.stringify({ event_type: 'orders.notification', event_id: `evt-${orderId}`, meta: { resource_id: orderId, status: 'pos', user_id: 'uber-store-uuid-1' }, resource_href: `${MOCK}/uber/v2/eats/order/${orderId}` });
-  return call('POST', '/api/foodhub/webhooks/uber-eats', { auth: false, raw, headers: { 'x-uber-signature': crypto.createHmac('sha256', UBER_SECRET).update(raw).digest('hex') } });
+export function uberWebhook(orderId, storeId = uberStoreForOrder(orderId)) {
+  if (!notifiedUberStores.has(orderId)) notifiedUberStores.set(orderId, storeId);
+  return uberSigned(JSON.stringify({ event_type: 'orders.notification', event_id: `evt-${orderId}`, meta: { resource_id: orderId, status: 'pos', user_id: storeId }, resource_href: `${MOCK}/uber/v2/eats/order/${orderId}` }));
 }
 // Food Hub Order Relay: the partner posts to ?token=<FOODHUB_RELAY_SECRET> (UrbanPiper-compatible "Order Relay" shapes).
 export const relayHook = (body, token = RELAY_SECRET) => call('POST', `/api/foodhub/webhooks/relay${token ? `?token=${encodeURIComponent(token)}` : ''}`, { auth: false, body });

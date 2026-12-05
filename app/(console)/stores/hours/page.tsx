@@ -19,7 +19,8 @@ import { api, ApiError } from '@/lib/ui/api';
 import { useAutosave } from '@/lib/ui/use-autosave';
 import { useUndo } from '@/lib/ui/use-undo';
 import { useI18n, useProduct } from '@/lib/i18n/client';
-import { countEn, countFr } from '@/lib/ui/count-label';
+import { hoursPublishNotice, type HoursPublishAttempt } from '@/lib/ui/hours-publication';
+import type { FanOutRow } from '@/lib/foodhub/ops';
 
 type Holiday = { id: string; date: string; name: string; locationCodes: string[]; closed: boolean; slots?: Slot[] };
 type Hours = { locations: Record<string, Week>; brands: Record<string, Week>; holidays: Holiday[] };
@@ -81,17 +82,30 @@ export default function HoursPage() {
     // Never publish a stale document: send what is pending first.
     if (!(await autosave.saveNow())) { toast.warn(t('Corrigez les heures avant de publier', 'Fix the hours before publishing'), autosave.problems[0] ?? autosave.error ?? undefined); return; }
     setBusy('publish');
-    const d = await api<{ summary: Array<{ brandName: string; items: number }> }>('/api/foodhub/menu').catch(() => ({ summary: [] }));
-    const withMenu = d.summary.filter((s) => s.items > 0).map((s) => s.brandName);
-    let ok = 0; const errs: string[] = [];
-    for (const b of withMenu) {
-      try { const r = await api<{ results: Array<{ result: { ok: boolean } }> }>('/api/foodhub/menu/publish', { method: 'POST', json: { brand: b } }); if (r.results.length && r.results.every((x) => x.result.ok)) ok++; else errs.push(b); }
-      catch (e) { if (e instanceof ApiError && e.status === 499) break; errs.push(`${b}: ${e instanceof Error ? e.message : e}`); }
+    try {
+      const { summary } = await api<{ summary: Array<{ brandName: string; items: number }> }>('/api/foodhub/menu');
+      const withMenu = summary.filter((entry) => entry.items > 0).map((entry) => entry.brandName);
+      if (!withMenu.length) {
+        toast.warn(t('Aucune marque n’a de menu enregistré.', 'No brand has a saved menu yet.'));
+        return;
+      }
+      const attempts: HoursPublishAttempt[] = [];
+      for (const brand of withMenu) {
+        try {
+          const { results } = await api<{ results: FanOutRow[] }>('/api/foodhub/menu/publish', { method: 'POST', json: { brand } });
+          attempts.push({ brand, results });
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 499) break;
+          attempts.push({ brand, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      const { kind, title, body } = hoursPublishNotice(t, attempts, withMenu.length);
+      toast[kind](title, body);
+    } catch (error) {
+      toast.error(t('Impossible de préparer la publication', 'Unable to prepare publication'), error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy('');
     }
-    setBusy('');
-    if (!withMenu.length) toast.warn(t('Aucune marque n’a de menu enregistré.', 'No brand has a saved menu yet.'));
-    else if (errs.length) toast.error(t(`${ok}/${withMenu.length} marques publiées`, `${ok}/${withMenu.length} brands published`), errs.slice(0, 4).join('\n'));
-    else toast.success(t(`${countFr(ok, 'marque publiée', 'marques publiées')} avec les heures`, `${countEn(ok, 'brand')} published with the hours`));
   }
 
   if (!hours) return <div><PageHeader title={t('Restaurants', 'Restaurants')} tabs={<StoresTabs className="mb-0" />} /><Card aria-busy><div className="space-y-3 p-5">{Array.from({ length: 7 }, (_, i) => <Skeleton key={i} className="h-11" />)}</div></Card></div>;

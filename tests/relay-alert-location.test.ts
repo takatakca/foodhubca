@@ -157,9 +157,25 @@ it.each(scenarios)('keeps the right phone and alert history when moving $descrip
     expect((await moveAs(ORIGINAL.manager)).status).toBe(403);
     expect(await getDevice(id)).toMatchObject({ locationCode: ORIGINAL.code });
   }
-  expect((await moveAs(OWNER.username)).status).toBe(200);
-  if (recoveredBeforeMove) await relayReport({ id, state: 'crashed' });
-  expect(await tick(movedAt)).toMatchObject({ opened: 1, resolved: recoveredBeforeMove ? 0 : 1, escalated: 0 });
+  const moved = await moveAs(OWNER.username);
+  expect(moved.status).toBe(200);
+  let destinationDetectionAt = movedAt;
+  if (platform) {
+    // A new location does not inherit the former kitchen's queue, sign-in or offline clock.
+    const { screen } = await moved.json();
+    expect(screen.bindingConfirmationId).toEqual(expect.any(String));
+    expect(await tick(movedAt)).toMatchObject({ opened: 0, resolved: recoveredBeforeMove ? 0 : 1, escalated: 0 });
+    const confirmed = await moveScreen(new Request(`${BASE}/screens/${id}`, {
+      method: 'PATCH', headers: { ...basicHeaders(OWNER.username), 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'confirm_binding', bindingConfirmationId: screen.bindingConfirmationId }),
+    }), { params: Promise.resolve({ id }) });
+    expect(confirmed.status).toBe(200);
+    advanceTo(movedAt + 0.1);
+    if (kind === 'screen_waiting') await relayReport({ id, state: 'ok', mode: 'android', waiting: 2 });
+    else await relayReport({ id, state: recoveredBeforeMove ? 'crashed' : 'ok', title: 'Orders' });
+    destinationDetectionAt += kind === 'screen_waiting' || recoveredBeforeMove ? 1.2 : 6;
+  }
+  expect(await tick(destinationDetectionAt)).toMatchObject({ opened: 1, resolved: platform || recoveredBeforeMove ? 0 : 1, escalated: 0 });
   expect(fetchMock).toHaveBeenCalledTimes(alreadyCalled ? 1 : 0);
 
   const history = await readIncidents(ORIGINAL.manager);
@@ -168,7 +184,33 @@ it.each(scenarios)('keeps the right phone and alert history when moving $descrip
   expect(current).toMatchObject([{ kind, deviceId: id, locationCode: DESTINATION.code, status: 'open' }]);
   expect(current[0].id).not.toBe(original.id);
 
-  expect(await tick(movedAt + 1)).toMatchObject({ opened: 0, escalated: 1 });
+  expect(await tick(destinationDetectionAt + 1)).toMatchObject({ opened: 0, escalated: 1 });
   expect(calls().map((call) => call.get('To'))).toEqual(alreadyCalled ? [ORIGINAL.phone, DESTINATION.phone] : [DESTINATION.phone]);
   expect(calls().at(-1)?.get('Twiml')).toContain(DESTINATION.name);
+});
+
+it('withholds an already due call if the owner moves the account between detection and dispatch', async () => {
+  const screen = await addScreen({ name: 'Test prep', platform: 'doordash', locationCode: ORIGINAL.code, viewUrl: 'https://relay.example.test/slot/' }, OWNER);
+  if ('error' in screen) throw new Error(screen.error);
+  await relayReport({ id: screen.id, state: 'ok', mode: 'android', waiting: 3 });
+  advanceTo(2);
+  await relayReport({ id: screen.id, state: 'ok', mode: 'android', waiting: 3 });
+  expect(await runCron()).toMatchObject({ opened: 1, escalated: 0 });
+
+  advanceTo(3);
+  const repo = getRepo();
+  const listUsers = repo.listUsers.bind(repo);
+  const users = vi.spyOn(repo, 'listUsers').mockImplementationOnce(async () => {
+    const response = await moveScreen(new Request(`${BASE}/screens/${screen.id}`, {
+      method: 'PATCH', headers: { ...basicHeaders(OWNER.username), 'content-type': 'application/json' },
+      body: JSON.stringify({ storeIds: ['FIXTURE-REPLACEMENT'] }),
+    }), { params: Promise.resolve({ id: screen.id }) });
+    expect(response.status).toBe(200);
+    return listUsers();
+  });
+  try {
+    expect(await runCron()).toMatchObject({ escalated: 0 });
+    expect(users).toHaveBeenCalled();
+  } finally { users.mockRestore(); }
+  expect(fetchMock).not.toHaveBeenCalled();
 });

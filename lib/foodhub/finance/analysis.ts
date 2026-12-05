@@ -17,11 +17,75 @@ export interface Params {
   asOf: string;
 }
 
-/** Drops lines that two overlapping exports both contain (same stable key), keeping the first file's copy. */
+/** A null value means the available rows identify more than one candidate. */
+function recordIdentity(index: Map<string, string | null>, key: string, identity: string) {
+  const previous = index.get(key);
+  index.set(key, previous === undefined || previous === identity ? identity : null);
+}
+
+/** Drops identical rows from overlapping exports. */
 export function dedupe<T extends { key: string }>(lines: T[]): { kept: T[]; duplicates: number } {
   const seen = new Set<string>(); const kept: T[] = [];
   for (const l of lines) { if (seen.has(l.key)) continue; seen.add(l.key); kept.push(l); }
   return { kept, duplicates: lines.length - kept.length };
+}
+
+const FULL_WORKFLOW = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+/** Join native and older Uber exports only where the order workflow identifies a single store. */
+export function dedupeFinanceLines(files: FinanceLine[][]): { kept: FinanceLine[]; duplicates: number } {
+  const lines = files.flat();
+  const byTransaction = new Map<string, string | null>();
+  const byHistoricalKey = new Map<string, string | null>();
+  const separate = new Map<string, Set<string>>();
+  for (const file of files) {
+    const scopedInFile = new Set<string>();
+    for (const l of file) {
+      if (!l.storeScopedKey || !l.storeOverlapKey) continue;
+      recordIdentity(byTransaction, l.storeOverlapKey, l.storeScopedKey);
+      recordIdentity(byHistoricalKey, l.key, l.storeScopedKey);
+      scopedInFile.add(l.storeOverlapKey);
+    }
+    // A single source can list two equal payments. Preserve rows printed separately there, including on reimport.
+    for (const l of file) {
+      if (l.storeScopedKey || !l.storeOverlapKey || !scopedInFile.has(l.storeOverlapKey)) continue;
+      const keys = separate.get(l.storeOverlapKey) ?? new Set<string>();
+      keys.add(l.key);
+      separate.set(l.storeOverlapKey, keys);
+    }
+  }
+
+  const historical = new Map<string, FinanceLine>();
+  const joined = new Map<string, string>();
+  for (const l of lines) {
+    if (l.storeScopedKey || !l.storeOverlapKey) continue;
+    const candidate = byTransaction.get(l.storeOverlapKey);
+    const otherRows = separate.get(l.storeOverlapKey);
+    if (candidate === undefined || otherRows?.has(l.key)) continue;
+    if (!candidate || otherRows || !FULL_WORKFLOW.test(l.orderRef2 || l.orderRef)) {
+      throw new Error(`Ambiguous Uber Payment Details overlap at ${l.source}, data row ${l.row}. Compare the original exports and supply Store UUIDs for the overlapping rows before rebuilding the workbook.`);
+    }
+    const prior = historical.get(candidate);
+    if (prior && prior.key !== l.key) {
+      throw new Error(`Multiple historical rows match the Uber workflow at ${l.source}, data row ${l.row}. Compare the original exports before rebuilding the workbook.`);
+    }
+    historical.set(candidate, l);
+    joined.set(l.key, candidate);
+  }
+
+  for (const l of lines) {
+    if (!l.storeScopedKey && !joined.has(l.key)) recordIdentity(byHistoricalKey, l.key, l.key);
+  }
+  const kept = new Map<string, FinanceLine>();
+  for (const l of lines) {
+    const identity = l.storeScopedKey || joined.get(l.key) || l.key;
+    const previous = kept.get(identity);
+    if (previous && (previous.storeScopedKey || !l.storeScopedKey)) continue;
+    // Disputes in an existing workbook keep their key unless that key identifies multiple stores.
+    const key = byHistoricalKey.get(l.key) === null ? identity : historical.get(identity)?.key || l.key;
+    kept.set(identity, key === l.key ? l : { ...l, key });
+  }
+  return { kept: [...kept.values()], duplicates: lines.length - kept.size };
 }
 
 /**
@@ -41,12 +105,41 @@ export function finalize(lines: FinanceLine[]): FinanceLine[] {
     }
   }
   const sorted = [...lines].sort((a, b) => a.platform.localeCompare(b.platform) || (a.orderDate ?? a.payoutDate ?? '').localeCompare(b.orderDate ?? b.payoutDate ?? '') || a.source.localeCompare(b.source) || a.row - b.row);
+  const countable = sorted.filter(l => l.inPnl && l.level === 'detail' && (l.orderRef || l.orderRef2) &&
+    (l.type === 'order' || l.type === 'cancellation' || l.type === 'refund'));
+  const uber = countable.filter(l => l.platform === 'uber_eats');
+  const storeForRef = new Map<string, string | null>();
+  for (const l of uber) {
+    if (!l.storeUuid) continue;
+    for (const ref of [l.orderRef, l.orderRef2]) {
+      if (ref) recordIdentity(storeForRef, ref.toLowerCase(), l.storeUuid);
+    }
+  }
+  const uberKeys = new Map<FinanceLine, { shortKey: string; workflowKey: string }>();
+  const workflowByShort = new Map<string, string | null>();
+  for (const l of uber) {
+    const ref = (l.orderRef || l.orderRef2).toLowerCase();
+    const full = [l.orderRef2, l.orderRef].find(id => FULL_WORKFLOW.test(id))?.toLowerCase();
+    const store = l.storeUuid || (full && storeForRef.has(full) ? storeForRef.get(full) : storeForRef.get(ref));
+    // A short ID may identify different workflows, even at one store. Keep the money and flag an uncertain count.
+    const shortKey = store === null ? '' : `uber_eats|short|${store || ''}|${ref}`;
+    const workflowKey = full && store !== null ? `uber_eats|workflow|${store || ''}|${full}` : '';
+    if (shortKey && workflowKey) recordIdentity(workflowByShort, shortKey, workflowKey);
+    uberKeys.set(l, { shortKey, workflowKey });
+  }
   const counted = new Set<string>(); const cancelled = new Set<string>();
-  for (const l of sorted) {
-    if (!l.inPnl || l.level !== 'detail') continue;
-    const ref = l.orderRef || l.orderRef2;
-    if (!ref || !['order', 'cancellation', 'refund'].includes(l.type)) continue;
-    const k = `${l.platform}|${ref.toLowerCase()}`;
+  for (const l of countable) {
+    const uberKey = uberKeys.get(l);
+    const k = uberKey
+      ? uberKey.workflowKey || (workflowByShort.has(uberKey.shortKey) ? workflowByShort.get(uberKey.shortKey) : uberKey.shortKey)
+      : `${l.platform}|${(l.orderRef || l.orderRef2).toLowerCase()}`;
+    l.orderCount = 0;
+    l.cancelledCount = 0;
+    if (!k) {
+      const note = 'Ambiguous Uber order ID: excluded from order and cancellation counts. Check the original workflow and store.';
+      if (!l.notes.includes(note)) l.notes.push(note);
+      continue;
+    }
     // A later refund / error line on the same order is not a new order.
     if (l.type !== 'refund' && !counted.has(k)) { counted.add(k); l.orderCount = 1; }
     if ((l.type === 'cancellation' || l.status === 'cancelled') && !cancelled.has(k)) { cancelled.add(k); l.cancelledCount = 1; }

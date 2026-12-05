@@ -173,8 +173,8 @@ describe('webhook inbox: never a late ticket, never a 503 copy, a person after r
 
   it('a write that landed but answered with an error: the route answers 503 and that copy is marked refused', async () => {
     const repo = getRepo();
-    const put = repo.putDocs.bind(repo);
-    vi.spyOn(repo, 'putDocs').mockImplementationOnce(async (...args: Parameters<typeof repo.putDocs>) => { await put(...args); throw new Error('statement timeout'); });
+    const insert = repo.insertDocIfNew.bind(repo);
+    vi.spyOn(repo, 'insertDocIfNew').mockImplementationOnce(async (collection, doc) => { await insert(collection, doc); throw new Error('statement timeout'); });
     expect(await saveThenProcess({ channel: 'skip', kind: 'order', body: { externalOrderId: 'skip-1' }, reference: 'skip-1' })).toBe(false);
     const all = (await repo.listDocs<InboxEntry>(INBOX, { limit: 10 })).map((d) => d.data);
     expect(all).toHaveLength(1);
@@ -616,7 +616,7 @@ describe('Watchtower', () => {
     await runWatch({ force: true });
     const silent = (await listIncidents({ status: ['open'] })).filter((i) => i.kind === 'platform_silent');
     expect(silent.map((i) => i.channel)).toEqual(['uber_eats']);
-    expect(silent[0].detailEn).toMatch(/of opening hours without an order/);
+    expect(silent[0].detailEn).toMatch(/scheduled to be open now/);
   });
 });
 

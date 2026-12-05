@@ -56,6 +56,28 @@ describe('platform screen workspaces', () => {
     expect(ring).toMatchObject({ tone: 'alert', newlyDown: ['Screen 19'] });
   });
 
+  it('keeps an ambiguous web window quiet until a confirmed reading, including outside the visible scope', () => {
+    const relay = { ...screens[53], mode: 'web' as const, status: 'online', foregroundUncertain: true, titleCount: 6 };
+    const quiet = screenWallState([relay], { ...all, channel: 'doordash' }, { [relay.id]: 'online' });
+    expect(quiet.visible).toEqual([]);
+    expect(quiet.ring).toMatchObject({ tone: null, waiting: 0, newlyDown: [], waitingOn: [] });
+    expect(screenWallState([{ ...relay, status: 'offline' }], all, quiet.ring.memory).ring.tone).toBe('alert');
+    expect(screenWallState([{ ...relay, foregroundUncertain: false }], all, quiet.ring.memory).ring.waiting).toBe(6);
+    expect(screenWallState([{ ...relay, mode: 'android' }], all, {}).ring.androidNotifications).toBe(6);
+  });
+
+  it('ignores a count from a web portal outside its orders view without silencing other kitchens', () => {
+    const portal = { ...screens[53], mode: 'web' as const, status: 'online', orderCountUncertain: true, titleCount: 93 };
+    const quiet = screenWallState([portal], all, { [portal.id]: 'online' });
+    expect(quiet.ring).toMatchObject({ tone: null, waiting: 0, waitingOn: [], newlyDown: [] });
+    const orders = { ...screens[0], titleCount: 3 };
+    expect(screenWallState([portal, orders], all, quiet.ring.memory).ring).toMatchObject({
+      tone: 'order', waiting: 3, waitingOn: [orders.name],
+    });
+    expect(screenWallState([{ ...portal, orderCountUncertain: false, titleCount: 2 }], all, quiet.ring.memory).ring.waiting).toBe(2);
+    expect(screenWallState([{ ...portal, mode: 'android', titleCount: 2 }], all, {}).ring.androidNotifications).toBe(2);
+  });
+
   it('reveals a waiting account by location and platform, clearing a prior brand safely', () => {
     expect(revealScreenScope(screens[53])).toEqual({ kitchen: 'NORTH', brand: null, channel: 'skip' });
     expect(revealScreenScope(screens[18])).toEqual({ kitchen: 'SOUTH', brand: null, channel: 'uber_eats' });

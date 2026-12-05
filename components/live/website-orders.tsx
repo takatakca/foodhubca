@@ -18,9 +18,8 @@ import { brandVars } from '@/lib/foodhub/brand-kit';
 import { cn } from '@/lib/ui/cn';
 
 /**
- * Website orders that Clover Online Ordering took (pppmtl.com's "Commander en ligne" button…). Clover accepted, printed
- * and sent them to its KDS; this screen only mirrors them. Clover stays the source of truth: refunds and cancels are
- * done in Clover and come back here by themselves.
+ * Website orders imported from Clover. This screen shows the order and the payment and print information Clover reports.
+ * Refunds and cancellations done in Clover are reflected here.
  */
 export function useWebsiteOrders(locationCode?: string | null) {
   const [orders, setOrders] = useState<DirectOrder[]>([]);
@@ -34,7 +33,7 @@ export function useWebsiteOrders(locationCode?: string | null) {
   return { orders, reload: load };
 }
 
-/** One website order on the kitchen screen: "accepted in Clover", the items, and the screen's own Seen / Ready / Done. */
+/** An imported website order and the kitchen screen's own Seen / Ready / Done controls. */
 export function WebsiteOrderCard({ o, big, onChanged }: { o: DirectOrder; big?: boolean; onChanged?: () => void }) {
   const { t, loc } = useI18n();
   const { can, locName, brandKit } = useViewer();
@@ -85,13 +84,15 @@ export function WebsiteOrderCard({ o, big, onChanged }: { o: DirectOrder; big?: 
         )}
         {o.notes && big && <p className={cn('mt-2 rounded px-2 py-1 text-small font-semibold', ALLERGY.test(o.notes) ? 'bg-stop-fill text-on-stop' : 'bg-sunken text-ink-2')}>« {o.notes} »</p>}
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-          <Badge tone="go" icon={<Check className="size-3" />} title={t('Clover a accepté, encaissé et imprimé la commande. Food Hub la suit seulement.', 'Clover accepted, charged and printed the order. Food Hub only follows it.')}>{t('Acceptée dans Clover', 'Accepted in Clover')}</Badge>
+          <Badge tone="info">{t('Importée de Clover', 'Imported from Clover')}</Badge>
           {o.posPrintedAt
-            ? <Badge tone="info" icon={<Printer className="size-3" />}>{t('Imprimée par Clover', 'Printed by Clover')}</Badge>
-            : <Badge tone="neutral" icon={<Printer className="size-3" />} title={t('Clover ne l’a pas encore marquée imprimée. Food Hub n’imprime jamais ces commandes : vérifiez l’imprimante Clover ou le KDS.', 'Clover has not marked it printed yet. Food Hub never prints these orders: check the Clover printer or KDS.')}>{t('Impression Clover en attente', 'Clover print pending')}</Badge>}
+            ? <Badge tone="info" icon={<Printer className="size-3" />} title={t('Clover a marqué au moins un article comme imprimé. Vérifiez le billet à l’imprimante.', 'Clover marked at least one item as printed. Check the ticket at the printer.')}>{t('Impression signalée par Clover', 'Print reported by Clover')}</Badge>
+            : <Badge tone="neutral" icon={<Printer className="size-3" />} title={t('Vérifiez le billet à l’imprimante Clover ou la commande sur l’écran de cuisine Clover.', 'Check for the ticket at the Clover printer or the order on the Clover kitchen display.')}>{t('Impression Clover non confirmée', 'Clover print unconfirmed')}</Badge>}
           {o.status === 'in_kitchen' && o.readyAt && <Badge tone={late ? 'stop' : 'neutral'}>{timeOf(o.readyAt, loc)} · <Countdown to={o.readyAt} className="text-inherit" /></Badge>}
           <Badge tone="neutral">{o.fulfillment === 'delivery' ? t('Livraison (Clover)', 'Delivery (Clover)') : t('Pour emporter', 'Pickup')}</Badge>
-          {o.payment !== 'paid' && <Badge tone="wait">{t('À payer au comptoir', 'Pay at the counter')}</Badge>}
+          {o.payment === 'paid'
+            ? <Badge tone="go">{t('Payée selon Clover', 'Paid according to Clover')}</Badge>
+            : <Badge tone="wait">{o.payment === 'pay_at_pickup' ? t('Vérifier le paiement au comptoir', 'Verify payment at pickup') : t('Paiement non confirmé', 'Payment unconfirmed')}</Badge>}
           {unseen && <Badge tone="brand" icon={<Eye className="size-3" />}>{t('pas vue', 'not seen')}</Badge>}
           {allergy && <Badge tone="stop" icon={<TriangleAlert className="size-3" />}>{t('allergie', 'allergy')}</Badge>}
           {o.attention && <Badge tone="wait" icon={<TriangleAlert className="size-3" />} title={o.attention}>{t('à vérifier', 'check')}</Badge>}

@@ -1,9 +1,10 @@
 // "Statut maintenant": every kitchen, every brand, every platform store — open, paused (by whom), closed by the hours —
 // and when it reopens. Read-only: pausing and resuming stay on /stores (stores-view.tsx); nothing here calls a platform.
+import { storePauseDeadline, storeStatusEvidence, type StoreStatusEvidence, type StoreStatusReport } from './status-evidence';
 import { isRelayStore } from '../adapters/relay';
 import { getCatalog } from '../catalog';
 import { effectiveHours, getHours, holidaysFor, isOpenAt, localDate } from '../hours';
-import { deviceStatus, listDevices } from '../identity/devices';
+import { deviceHeartbeatAt, deviceStatus, listDevices } from '../identity/devices';
 import { HOLIDAY_REASON } from '../ops';
 import { cloverWebsiteOrdersEnabled } from '../pos/clover-website-orders';
 import { prepFor } from '../prep';
@@ -25,6 +26,10 @@ export interface ChannelRow {
   state: ChannelState;
   pausedUntil: string | null;
   by: PausedBy | null;
+  /** No successful platform report confirms the displayed state. */
+  unverified?: true;
+  report?: StoreStatusReport;
+  savedState?: NonNullable<StoreStatusEvidence['savedState']>;
   /** ISO: end of the pause (or the next opening after it), or the next opening when closed by the hours. */
   reopensAt: string | null;
   /** Never paused or resumed by an automation ("do not touch", or a store the owner forbids). */
@@ -35,12 +40,12 @@ export interface ChannelRow {
 }
 
 export interface BrandBoard { name: string; nextOpening: NextOpening; channels: ChannelRow[] }
-export interface KitchenSummary { kind: 'open' | 'paused' | 'closed'; count: number; label: Bilingual }
+export interface KitchenSummary { kind: 'open' | 'paused' | 'closed' | 'unknown' | 'empty'; count: number; label: Bilingual }
 export interface KitchenBoard {
   code: string;
   name: string;
   prep: { normal: number; busy: number; isBusy: boolean; minutes: number };
-  devices: { online: number; total: number; lastSeenAt: string | null };
+  devices: { online: number; total: number; lastSeenAt: string | null; unverified?: true };
   nextOpening: NextOpening;
   summary: KitchenSummary;
   brands: BrandBoard[];
@@ -74,44 +79,54 @@ export function isCloverWebsiteBrand(brandName: string, locationCode: string, br
 /** One platform store's row. `opening` is the brand's opening (hours) at this kitchen. */
 export function channelRow(store: ChannelStore, opening: NextOpening, reopenAfter: (ms: number) => number, now = Date.now()): ChannelRow {
   const ps = platformStatusOf(store);
-  let state: ChannelState = ps?.state ?? (store.online ? 'online' : 'paused');
-  // Online on the platform but outside the brand's hours: closed by the hours (the platform follows the published hours).
-  if (state === 'online' && opening.known && !opening.openNow) state = 'closed';
-  const pausedUntil = state !== 'online' && !store.online && store.pausedUntil ? store.pausedUntil : null;
+  const evidence = storeStatusEvidence(store, now);
+  let state: ChannelState = evidence.savedState ?? (ps ? 'unknown' : store.online ? 'online' : 'paused');
+  const closedByHours = state === 'online' && opening.known && !opening.openNow;
+  if (closedByHours) state = 'closed';
+  const pause = state === 'paused' ? storePauseDeadline(store, evidence, now) : null;
   let by: PausedBy | null = null;
-  if (state !== 'online') {
-    if (ps?.detail === GUARD_REASON) by = 'garde';
-    else if (ps?.detail === HOLIDAY_REASON || state === 'closed') by = 'horaire';
-    else if (!ps || ps.source === 'dashboard') by = 'TAKATAK';
-    else by = 'plateforme';
+  if (closedByHours) by = 'horaire';
+  else if (state !== 'online' && state !== 'unknown') {
+    if (ps?.source === 'dashboard' && !evidence.readError) {
+      by = ps.detail === GUARD_REASON ? 'garde' : ps.detail === HOLIDAY_REASON ? 'horaire' : 'TAKATAK';
+    } else if (evidence.report) by = 'plateforme';
   }
-  let reopensAt: number | null = null;
-  if (state === 'closed') reopensAt = opening.nextOpenAt ?? null;
-  else if (state === 'paused' && pausedUntil) {
-    const until = Date.parse(pausedUntil);
-    reopensAt = Number.isFinite(until) ? Math.max(until, until > now ? reopenAfter(until) : now) : null;
-  }
+  const pauseAt = pause ? Date.parse(pause.at) : null;
+  const reopensAt = closedByHours ? opening.nextOpenAt ?? null
+    : pauseAt === null ? null : pause?.source === 'local' ? Math.max(pauseAt, reopenAfter(pauseAt)) : pauseAt;
   return {
-    storeId: store.id, channel: store.channel, state, pausedUntil, by,
-    reopensAt: reopensAt ? new Date(reopensAt).toISOString() : null,
+    storeId: store.id, channel: store.channel, state, pausedUntil: pause?.at ?? null, by,
+    reopensAt: reopensAt !== null ? new Date(reopensAt).toISOString() : null,
     locked: isLockedStore(store),
-    ...(ps?.detail ? { detail: ps.detail } : {}),
+    ...(evidence.report ? { report: evidence.report } : { unverified: true }),
+    ...(!evidence.report && evidence.savedState ? { savedState: evidence.savedState } : {}),
+    ...(evidence.detail ? { detail: evidence.detail } : {}),
   };
 }
 
-export function kitchenSummary(brands: BrandBoard[], kitchenOpening: NextOpening): KitchenSummary {
+function kitchenSummary(brands: BrandBoard[]): KitchenSummary {
   const rows = brands.flatMap((b) => b.channels).filter((r) => r.channel !== 'clover_online');
-  const known = brands.length ? brands.every((b) => b.nextOpening.known) : kitchenOpening.known;
-  const anyOpen = brands.length ? brands.some((b) => b.nextOpening.openNow) : kitchenOpening.openNow;
-  if (known && !anyOpen) return { kind: 'closed', count: 0, label: { fr: 'Fermé (heures)', en: 'Closed (hours)' } };
-  const paused = rows.filter((r) => r.state === 'paused' || r.state === 'deactivated').length;
-  if (paused) return { kind: 'paused', count: paused, label: { fr: `${paused} en pause`, en: `${paused} paused` } };
+  if (!rows.length) return { kind: 'empty', count: 0, label: { fr: 'Aucun magasin branché', en: 'No connected store' } };
+  if (brands.every((brand) => brand.nextOpening.known && !brand.nextOpening.openNow)) {
+    return { kind: 'closed', count: 0, label: { fr: 'Fermé (heures)', en: 'Closed (hours)' } };
+  }
+  const unverified = rows.filter((r) => r.unverified).length;
+  if (unverified) return { kind: 'unknown', count: unverified, label: { fr: 'Statut à vérifier', en: 'Status unverified' } };
+  const paused = rows.filter((r) => r.state === 'paused').length;
+  const deactivated = rows.filter((r) => r.state === 'deactivated').length;
+  if (paused || deactivated) {
+    const fr = [paused && `${paused} en pause`, deactivated && `${deactivated} désactivé${deactivated === 1 ? '' : 's'}`];
+    const en = [paused && `${paused} paused`, deactivated && `${deactivated} deactivated`];
+    return { kind: 'paused', count: paused + deactivated, label: { fr: fr.filter(Boolean).join(' · '), en: en.filter(Boolean).join(' · ') } };
+  }
+  const closed = rows.filter((r) => r.state === 'closed').length;
+  if (closed) return { kind: 'closed', count: closed, label: { fr: `${closed} fermé${closed === 1 ? '' : 's'}`, en: `${closed} closed` } };
   return { kind: 'open', count: 0, label: { fr: 'Tout ouvert', en: 'All open' } };
 }
 
 export async function availabilityBoard(filter: { locationCodes?: string[]; brandNames?: string[] } = {}, now = Date.now()): Promise<AvailabilityBoard> {
   const tz = foodhubTimeZone();
-  const [catalog, hours, allStores, devices] = await Promise.all([getCatalog(), getHours(), getRepo().listStores(), listDevices().catch(() => [])]);
+  const [catalog, hours, allStores, devices] = await Promise.all([getCatalog(), getHours(), getRepo().listStores(), listDevices().catch(() => null)]);
   const holidaysFrom = localDate(now - 86400_000, tz);
   const kitchens: KitchenBoard[] = [];
   for (const loc of catalog.locations.filter((l) => l.active && (!filter.locationCodes?.length || filter.locationCodes.includes(l.code)))) {
@@ -136,14 +151,15 @@ export async function availabilityBoard(filter: { locationCodes?: string[]; bran
       return { name, nextOpening: opening, channels };
     });
     const prep = await prepFor(loc.code);
-    const kitchenDevices = devices.filter((d) => d.locationCode === loc.code && !d.revoked);
-    const lastSeen = kitchenDevices.map((d) => d.lastSeenAt).filter((x): x is string => Boolean(x)).sort().pop() ?? null;
+    const kitchenDevices = devices?.filter((d) => d.locationCode === loc.code && !d.revoked) ?? [];
+    const lastSeen = kitchenDevices.map((d) => deviceHeartbeatAt(d, now)).filter((x): x is string => Boolean(x)).sort().pop() ?? null;
     kitchens.push({
       code: loc.code, name: loc.name,
       prep: { normal: prep.normal, busy: prep.busy, isBusy: prep.isBusy, minutes: prep.minutes },
-      devices: { online: kitchenDevices.filter((d) => deviceStatus(d, now) === 'online').length, total: kitchenDevices.length, lastSeenAt: lastSeen },
+      devices: { online: kitchenDevices.filter((d) => deviceStatus(d, now) === 'online').length, total: kitchenDevices.length, lastSeenAt: lastSeen,
+        ...(devices === null ? { unverified: true } : {}) },
       nextOpening: kitchenOpening,
-      summary: kitchenSummary(brands, kitchenOpening),
+      summary: kitchenSummary(brands),
       brands,
     });
   }

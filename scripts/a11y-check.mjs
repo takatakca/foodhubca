@@ -11,24 +11,29 @@
 // still be running on those pages, except the new-order alert's ring (keyframes `ring` on data-motion="alarm",
 // components/live/incoming.tsx), which must keep ringing at desktop size. Any other animation on the alert fails.
 // FOODHUB_A11Y_PAGES=alert,kitchen checks only the page states whose name holds one of those words (quicker while fixing).
+// FOODHUB_A11Y_PAGES='sign-in code' isolates the bilingual email and SMS sign-in browser checks.
 //
 // Needs a build first (`npm run build` or `npx next build --webpack`) and Chromium: `npx playwright install --only-shell chromium`.
 // FOODHUB_A11Y_CHROMIUM_EXECUTABLE may select an already installed Chromium when the browser download is unavailable.
 // Ports: FOODHUB_A11Y_MOCK_PORT / FOODHUB_A11Y_APP_PORT (default 4797 / 4798; else FOODHUB_E2E_MOCK_PORT / _APP_PORT).
 // Nothing leaves the machine: the platforms, Clover, texts and e-mails all answer from the local stand-in below.
 import { spawn } from 'node:child_process';
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import AxeBuilder from '@axe-core/playwright';
+import { checkTabletStatus } from './check-tablet-status.mjs';
+import { verifyScreensWallStatus } from './e2e/screens-wall-a11y.mjs';
 
 const MOCK_PORT = Number(process.env.FOODHUB_A11Y_MOCK_PORT || process.env.FOODHUB_E2E_MOCK_PORT) || 4797;
 const APP_PORT = Number(process.env.FOODHUB_A11Y_APP_PORT || process.env.FOODHUB_E2E_APP_PORT) || 4798;
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const MOCK = `http://127.0.0.1:${MOCK_PORT}`;
 const PASSWORD = 'a11y-dashboard-pass';
+const SCREENS_TOKEN = 'a11y-synthetic-relay-token';
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 /** Optional: also list axe's best-practice findings (landmarks, heading order…) as notes; they never fail the run. */
 const BEST_PRACTICE = process.env.FOODHUB_A11Y_BEST_PRACTICE === '1';
@@ -39,6 +44,7 @@ const picked = (pages) => (ONLY.length ? pages.filter((pg) => ONLY.some((w) => p
 const SHOTS = process.env.FOODHUB_A11Y_SCREENSHOTS ? path.resolve(process.env.FOODHUB_A11Y_SCREENSHOTS) : null;
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 const FAIL_IMPACTS = new Set(['serious', 'critical']);
+const NARROW_PHONE = { name: 'narrow', width: 320, height: 812 };
 const VIEWPORTS = [
   { name: 'phone', width: 375, height: 812 },
   { name: 'desktop', width: 1280, height: 800 },
@@ -70,9 +76,22 @@ const A11Y_MENU = {
 
 // ---------------- local stand-in for every outside service (platforms, Clover, Twilio, Resend…) ----------------
 const outside = [];
+const signInDeliveries = [];
 const mock = http.createServer(async (req, res) => {
-  for await (const _chunk of req) { /* drain */ }
   const p = new URL(req.url, MOCK).pathname;
+  const mail = req.method === 'POST' && p === '/resend/emails';
+  const sms = req.method === 'POST' && p.endsWith('/Messages.json');
+  let payload = '';
+  for await (const chunk of req) {
+    if (mail || sms) payload += chunk;
+  }
+  if (mail) {
+    const { to, subject } = JSON.parse(payload);
+    if (to?.[0] === 'signin-a11y@takatak.example') signInDeliveries.push({ channel: 'email', text: subject });
+  } else if (sms) {
+    const fields = new URLSearchParams(payload);
+    if (fields.get('To') === '+15145550142') signInDeliveries.push({ channel: 'sms', text: fields.get('Body') });
+  }
   outside.push(`${req.method} ${p}`);
   const body = p.startsWith('/clover/') ? { elements: [] } : p.startsWith('/twilio/') ? { sid: 'SM_a11y', status: 'queued' } : p.startsWith('/resend/') ? { id: 're_a11y' } : {};
   res.writeHead(200, { 'content-type': 'application/json' });
@@ -105,6 +124,8 @@ const env = {
   FOODHUB_TIMEZONE: 'America/Toronto',
   LIVE_CONNECTORS_GLOBAL_ENABLED: 'true',
   DASHBOARD_PASSWORD: PASSWORD,
+  FOODHUB_SCREENS_AGENT_TOKEN: SCREENS_TOKEN,
+  FOODHUB_SCREENS_VIEW_HOSTS: '', // the simulated relay uses HTTP loopback
   CRON_SECRET: 'cron-a11y',
   UBER_BASE_URL: `${MOCK}/uber`, UBER_AUTH_URL: `${MOCK}/uber/oauth/v2/token`, UBER_CLIENT_ID: 'uber-id', UBER_CLIENT_SECRET: 'uber-client-secret-a11y', UBER_WEBHOOK_SIGNING_KEY: 'uber-signing-key-a11y',
   DOORDASH_BASE_URL: `${MOCK}/dd`, DOORDASH_DEVELOPER_ID: 'dd-dev-a11y', DOORDASH_KEY_ID: 'dd-key-a11y', DOORDASH_SIGNING_SECRET: Buffer.from('doordash-signing-secret-a11y-32b!').toString('base64'), DOORDASH_PROVIDER_TYPE: 'takatak_a11y', DOORDASH_WEBHOOK_SECRET: 'dd-hook-a11y',
@@ -112,6 +133,7 @@ const env = {
   CLOVER_BASE_URL: `${MOCK}/clover`, CLOVER_MERCHANT_ID: 'MAINMERCHANT', CLOVER_ACCESS_TOKEN: 'clover-token-a11y',
   FOODHUB_MEDIA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'fh-a11y-media-')),
   RESEND_API_KEY: 're_a11y', REPORT_EMAIL_FROM: 'TAKATAK Reports <reports@takatak.example>', RESEND_BASE_URL: `${MOCK}/resend`,
+  SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', // Always use the loopback Resend stand-in for the sign-in fixture.
   AUTH_EMAIL_FROM: 'TAKATAK <connexion@takatak.example>',
   TWILIO_ACCOUNT_SID: 'AC_a11y', TWILIO_AUTH_TOKEN: 'tw-a11y', TWILIO_FROM: '+15140000000', TWILIO_BASE_URL: `${MOCK}/twilio`,
   ALERT_WEBHOOK_URL: `${MOCK}/chat`,
@@ -160,11 +182,60 @@ try {
     { name: 'Console overview', path: '/', who: 'owner' },
     { name: 'Orders board', path: '/orders', who: 'owner' },
     { name: 'Kitchen (dark theme)', path: '/kitchen', who: 'owner', kitchen: true },
+    { name: 'New store mapping', path: '/stores/mapping', who: 'owner', dialog: true, prepare: openNewStore },
     { name: 'Go-live', path: '/settings/go-live', who: 'owner' },
+    { name: 'Platform screens', path: '/stores/screens', who: 'owner', checkReflow: true, readyText: 'Aucun écran' },
     { name: 'Settings → Autopilot', path: '/settings/autopilot', who: 'owner' },
   ];
 
   browser = await chromium.launch({ executablePath: process.env.FOODHUB_A11Y_CHROMIUM_EXECUTABLE || undefined });
+  if (picked([{ name: 'Sign-in code' }]).length) {
+    const user = await call('POST', '/api/foodhub/users', { body: {
+      name: 'Sign-in fixture', role: 'manager', locations: ['HOCHELAGA'], email: 'signin-a11y@takatak.example', phone: '+15145550142',
+    } });
+    assert.equal(user.status, 200, 'create scoped sign-in fixture');
+
+    for (const lang of ['fr', 'en']) {
+      const fr = lang === 'fr';
+      for (const channel of ['email', 'sms']) {
+        const label = `Sign-in code · ${lang.toUpperCase()} · ${channel}`;
+        const ctx = await browser.newContext({ locale: 'fr-CA', viewport: { width: 375, height: 812 }, serviceWorkers: 'block' });
+        await ctx.route('**/*', (r) => new URL(r.request().url()).origin === APP ? r.continue() : r.abort());
+        try {
+          const page = await ctx.newPage();
+          await page.goto(`${APP}/login?next=/orders`);
+          if (!fr) await page.getByRole('button', { name: 'English', exact: true }).click();
+          const before = signInDeliveries.length;
+          await page.getByRole('textbox', { name: fr ? 'Courriel ou cellulaire' : 'Email or cell number' }).fill(channel === 'email' ? 'signin-a11y@takatak.example' : '+15145550142');
+          await page.getByRole('button', { name: fr ? 'Recevoir mon code' : 'Send me a code' }).click();
+          await page.getByRole('heading', { name: fr ? 'Entrez le code' : 'Enter the code', exact: true }).waitFor();
+          const fields = page.locator('input[inputmode="numeric"]');
+          assert.equal(await fields.count(), 6, `${label}: expected six digit fields`);
+          const names = await Promise.all(Array.from({ length: 6 }, (_, i) => page.getByRole('textbox', { name: `${fr ? 'Chiffre' : 'Digit'} ${i + 1}`, exact: true }).count()));
+          if (names.some((count) => count !== 1)) problems.push(`${label}: digit fields do not have the six localized accessible names`);
+          const delivery = signInDeliveries[before];
+          const code = /\b\d{6}\b/.exec(delivery?.text ?? '')?.[0];
+          assert.ok(delivery?.channel === channel && code, `${label}: the local ${channel} sink did not receive a code`);
+          const wrong = code === '000000' ? '111111' : '000000';
+          const denied = page.waitForResponse((r) => r.url() === `${APP}/api/foodhub/auth/verify`);
+          await fields.first().fill(wrong);
+          assert.equal((await denied).status(), 401, `${label}: wrong code must fail`);
+          await page.waitForFunction(() => {
+            const first = document.querySelector('input[autocomplete="one-time-code"]');
+            return first && first.value === '' && document.activeElement === first;
+          });
+          await fields.first().fill(code);
+          await page.waitForURL(`${APP}/orders`);
+          const me = await ctx.request.get(`${APP}/api/foodhub/auth/me`);
+          assert.equal(me.status(), 200, `${label}: expected an authenticated session`);
+          assert.equal((await me.json()).user.role, 'manager', `${label}: expected the fixture account`);
+          console.log(`  ${names.every((count) => count === 1) ? 'PASS' : 'FAIL'}  ${label} (wrong-code recovery and sign-in passed)`);
+        } finally {
+          await ctx.close();
+        }
+      }
+    }
+  }
   /**
    * A browser context: 'anon', or signed in as the owner (recovery sign-in → HttpOnly session cookie). 'owner' has
    * already met TakTak (the everyday console); 'first' is the owner's very first sign-in, with the welcome dialog open.
@@ -182,6 +253,39 @@ try {
     if (reduceMotion) await ctx.addInitScript(() => { try { localStorage.setItem('takatak.display.v1', JSON.stringify({ reduceMotion: true })); } catch { /* private mode */ } });
     return ctx;
   }
+  if (picked([{ name: 'Connection loss guidance' }]).length) {
+    for (const lang of ['fr', 'en']) {
+      const ctx = await newContext('owner', { locale: `${lang}-CA`, serviceWorkers: 'block' });
+      let resumePulse;
+      try {
+        await ctx.addCookies([{ name: 'fh_lang', value: lang, url: APP }]);
+        const page = await ctx.newPage();
+        await page.clock.install();
+        const firstPulse = page.waitForResponse((r) => r.url().includes('/api/foodhub/pulse') && r.ok());
+        await page.goto(APP);
+        await firstPulse;
+        const held = new Promise((resolve) => { resumePulse = resolve; });
+        await page.route('**/api/foodhub/pulse*', async (route) => { await held; await route.continue(); }, { times: 1 });
+        const stale = page.getByText(lang === 'fr' ? /Les données de Food Hub ne se mettent plus à jour/ : /Food Hub data has stopped refreshing/);
+        const offline = page.getByText(lang === 'fr' ? /Connexion à Food Hub interrompue/ : /Connection to Food Hub lost/);
+        const guidance = lang === 'fr' ? 'Vérifiez les commandes sur la tablette du partenaire ou dans Clover' : 'Check for orders on the partner tablet or in Clover';
+        await page.clock.fastForward(60_000);
+        await stale.filter({ hasText: guidance }).waitFor({ timeout: 5000 });
+        const recovered = page.waitForResponse((r) => r.url().includes('/api/foodhub/pulse') && r.ok());
+        resumePulse();
+        await recovered;
+        await stale.waitFor({ state: 'hidden' });
+        await ctx.setOffline(true);
+        await offline.filter({ hasText: guidance }).waitFor({ timeout: 5000 });
+        await ctx.setOffline(false);
+        await offline.waitFor({ state: 'hidden' });
+        console.log(`  PASS  Connection loss guidance · ${lang.toUpperCase()} (stale reads, offline and recovery)`);
+      } finally {
+        resumePulse?.();
+        await ctx.close();
+      }
+    }
+  }
   /** One context per kind of visitor, made on first use. */
   function contexts(opts, extra) {
     const made = {};
@@ -190,11 +294,42 @@ try {
       close: async () => { for (const c of Object.values(made)) await c.close(); },
     };
   }
+  // Exercise the manual path without submitting a store or touching a platform.
+  async function openNewStore(page) {
+    await page.getByRole('button', { name: /Ajouter un magasin|Add a store/i }).first().click();
+    const dialog = page.getByRole('dialog', { name: /Brancher un magasin|Connect a store/i });
+    const platform = dialog.getByRole('combobox', { name: /^Plateforme|^Platform/i });
+    const brand = dialog.getByRole('combobox', { name: /Marque|Brand/i });
+    const kitchen = dialog.getByRole('combobox', { name: /Cuisine|Kitchen/i });
+    const save = dialog.getByRole('button', { name: /Enregistrer|Save/i });
+    await dialog.getByRole('textbox', { name: /Identifiant du magasin|Store id/i }).fill('fixture-store');
+    if (await platform.inputValue() || await brand.inputValue() || await kitchen.inputValue() || await save.isEnabled()) {
+      throw new Error('A new store received a destination before the operator chose it');
+    }
+    await platform.selectOption('doordash');
+    await brand.selectOption({ index: 1 });
+    if (await save.isEnabled()) throw new Error('A new store can be saved without a kitchen');
+    await kitchen.selectOption({ index: 1 });
+    if (!(await save.isEnabled())) throw new Error('The explicit brand and kitchen did not enable Save');
+    const disclosure = dialog.locator('details').filter({ hasText: /protections du menu|menu protections/i });
+    const summary = disclosure.locator('summary');
+    await summary.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    const numberField = disclosure.getByRole('textbox', { name: /Numéro du magasin|Platform store number/i });
+    if (!(await numberField.evaluate(el => el === document.activeElement))) {
+      throw new Error('Keyboard navigation skipped the store protections');
+    }
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Enter');
+  }
   /** Open a page and wait until it has settled: data loaded, entrance animations over (no half-faded text for contrast). */
   async function open(ctx, pg) {
     const page = await ctx.newPage();
     const res = await page.goto(`${APP}${pg.path}`, { waitUntil: 'load', timeout: 30000 });
     await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+    if (pg.prepare) await pg.prepare(page);
+    if (pg.readyText) await page.getByText(pg.readyText, { exact: true }).waitFor();
     await page.evaluate(() => Promise.race([
       Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))),
       new Promise((r) => setTimeout(r, 3000)),
@@ -221,10 +356,19 @@ try {
   // ---------------- axe-core scans ----------------
   const results = []; // { page, viewport, counts, failing }
   async function scanAll(pages) {
-  for (const vp of VIEWPORTS) {
+  for (const vp of [...VIEWPORTS, NARROW_PHONE]) {
+    const atThisSize = vp === NARROW_PHONE ? pages.filter((pg) => pg.checkReflow) : pages;
+    if (!atThisSize.length) continue;
     const ctx = contexts({ viewport: { width: vp.width, height: vp.height } });
-    for (const pg of pages) {
+    for (const pg of atThisSize) {
       const page = await open(await ctx.for(pg.who), pg);
+      if (pg.checkReflow) {
+        const { scrollWidth, clientWidth } = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          clientWidth: document.documentElement.clientWidth,
+        }));
+        if (scrollWidth > clientWidth) problems.push(`${pg.name} at ${vp.width}px: page scrolls horizontally (${scrollWidth}px wide)`);
+      }
       if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${vp.name}-${pg.who}${pg.path.replace(/[^a-z0-9]+/gi, '_')}.png`), fullPage: true });
       const moving = (await runningAnimations(page)).length; // context for the reduced-motion pass below
       const scan = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
@@ -305,6 +449,42 @@ try {
       }
     }
   }
+  async function checkFullscreenScreenDialog() {
+    const wall = { name: 'Tablet wall fullscreen dialog', path: '/stores/screens', who: 'owner' };
+    if (!picked([wall]).length) return;
+    const ctx = await newContext('owner', { viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    let screenId;
+    try {
+      const viewUrl = 'https://wall-fixture.example.invalid/screen';
+      await ctx.route(viewUrl, (route) => route.fulfill({ contentType: 'text/html', body: '<title>Test relay</title>' }));
+      const screen = await call('POST', '/api/foodhub/screens', { body: {
+        name: 'Écran de démonstration', platform: 'doordash', locationCode: brand.locationCode, viewUrl,
+      } });
+      screenId = screen.json?.screen?.id;
+      if (!screenId) throw new Error(`Test screen not created (HTTP ${screen.status})`);
+
+      const page = await open(ctx, wall);
+      await page.getByRole('button', { name: 'Plein écran', exact: true }).click();
+      await page.waitForFunction(() => document.fullscreenElement !== null);
+      const tile = page.getByRole('region', { name: 'DoorDash — Écran de démonstration' });
+      const edit = tile.getByRole('button', { name: 'Modifier', exact: true });
+      await edit.click();
+      const dialog = page.getByRole('dialog');
+      await dialog.waitFor();
+      if (!await dialog.evaluate(panel => document.fullscreenElement?.contains(panel))) {
+        throw new Error('The screen dialog is outside the active fullscreen wall');
+      }
+      await dialog.getByRole('button', { name: 'Fermer / Close', exact: true }).click({ timeout: 5000 });
+      await dialog.waitFor({ state: 'detached' });
+      if (!await edit.evaluate(button => button === document.activeElement)) throw new Error('Focus did not return to the screen action');
+      console.log('  PASS  Tablet wall: dialog reachable by pointer in fullscreen; focus restored on close');
+    } finally {
+      await ctx.close();
+      // The screen wall check that follows counts exactly its own 16 screens.
+      if (screenId) await call('DELETE', `/api/foodhub/screens/${encodeURIComponent(screenId)}`);
+    }
+  }
+
   // ---------------- reduced motion ----------------
   // Less motion can be asked for two ways: the system setting (prefers-reduced-motion: reduce) and the console's own
   // "Moins d'animations" switch (html[data-motion="reduce"], system motion left normal). Each one is checked at phone and
@@ -458,9 +638,35 @@ try {
     }
   }
 
+  if (picked([{ name: 'Kitchen tablet status' }]).length) {
+    for (const lang of ['fr', 'en']) {
+      const ctx = await newContext('owner', { viewport: lang === 'fr' ? VIEWPORTS[0] : VIEWPORTS[1] });
+      try {
+        await ctx.addCookies([{ name: 'fh_lang', value: lang, url: APP }]);
+        const page = await ctx.newPage();
+        await checkTabletStatus(page, { url: APP + '/settings/devices', locationCode: brand.locationCode, lang, canManage: true });
+        console.log('  PASS  Kitchen tablets: failed read, late response and recovery (' + lang + ')');
+      } finally { await ctx.close(); }
+    }
+  }
+
   await scanAll(picked(PAGES));
   await motionPass(picked(PAGES), false);
   await checkPricingKeyboard();
+  await checkFullscreenScreenDialog();
+  if (picked([{ name: 'Platform screens wall' }]).length) {
+    await verifyScreensWallStatus({ call, newContext, appUrl: APP, relayUrl: MOCK, token: SCREENS_TOKEN });
+  }
+  if (picked([{ name: 'TGTG ticket after blocked popup' }]).length) {
+    const ctx = await newContext('owner', { viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+    try {
+      const { checkTgtgTicketUi } = await import('./e2e/tgtg-ticket-ui.mjs');
+      await checkTgtgTicketUi(ctx, APP);
+      console.log('  PASS  TGTG ticket after blocked popup (keyboard and one simulated handover)');
+    } finally {
+      await ctx.close();
+    }
+  }
 
   // ---------------- a new platform order: the alert pops up over the console ----------------
   // A made-up DoorDash store of the test brand (never a real store id), then one order on it. Clover is the local
@@ -494,7 +700,7 @@ New DoorDash order on a test store: ${alertUp ? 'received' : `NOT received (stor
     exitCode = 1;
     console.log(`\nAccessibility check FAILED: ${failingScans.length} page scan(s) with serious/critical violations, ${motionFails.length} reduced-motion check(s) failing, ${problems.length} page problem(s).`);
   } else {
-    console.log(`\nAccessibility check passed: ${results.length} scans (${results.length / VIEWPORTS.length} page states × ${VIEWPORTS.length} sizes), 0 serious/critical violations; reduced motion respected on ${motion.length} page checks (${MOTION_MODES.length} settings × ${VIEWPORTS.length} sizes).`);
+    console.log(`\nAccessibility check passed: ${results.length} scans (${new Set(results.map((result) => result.page)).size} distinct page states), 0 serious/critical violations; reduced motion respected on ${motion.length} page checks (${MOTION_MODES.length} settings × ${VIEWPORTS.length} sizes).`);
   }
   console.log(`(${outside.length} calls answered by the local stand-in; nothing left the machine.)`);
 } catch (e) {

@@ -230,7 +230,7 @@ describe('tokens and hosts', () => {
 // Uber webhooks live in the shared webhook inbox (lib/foodhub/inbox.ts, kind "uber"; entry id = Uber's event_id).
 describe('webhook inbox (saved before the 200, replayed if unfinished)', () => {
   it('a re-delivered event_id is a duplicate; an unfinished copy older than 2 minutes is processed again', async () => {
-    const body = { event_type: 'orders.notification', event_id: 'evt-1', meta: { resource_id: 'o1' } };
+    const body = { event_type: 'orders.notification', event_id: 'evt-1', meta: { resource_id: 'o1', user_id: 'uber-ndg' } };
     const raw = JSON.stringify(body);
     const first = await saveUberWebhook(body, raw);
     expect(first).toEqual({ id: 'evt-1', duplicate: false });
@@ -258,7 +258,11 @@ describe('webhook inbox (saved before the 200, replayed if unfinished)', () => {
     await settle();
     expect((await getRepo().getDoc<UberInboxEntry>(UBER_INBOX, 'evt-status-1'))?.data.status).toBe('done');
     expect((await getRepo().findStore('uber_eats', 'uber-ndg'))?.online).toBe(false);
-    const spy = vi.spyOn(getRepo(), 'putDocs').mockRejectedValueOnce(new Error('db down'));
+    const insert = getRepo().insertDocIfNew.bind(getRepo());
+    const spy = vi.spyOn(getRepo(), 'insertDocIfNew').mockImplementation(async (collection, doc) => {
+      if (collection === UBER_INBOX) throw new Error('db down');
+      return insert(collection, doc);
+    });
     const raw2 = raw.replace('evt-status-1', 'evt-status-2');
     const res = await POST(new Request('http://hub.local/x', { method: 'POST', headers: { 'x-uber-signature': crypto.createHmac('sha256', 'sign-key').update(raw2).digest('hex') }, body: raw2 }) as any);
     expect(res.status).toBe(503);
@@ -266,6 +270,7 @@ describe('webhook inbox (saved before the 200, replayed if unfinished)', () => {
   });
   it('a failed processing is kept and retried by itself; after the last automatic try it waits for Replay and alerts', async () => {
     mockFetch((c) => appToken(c) ?? { status: 500, body: { message: 'boom' } });
+    await getRepo().upsertStore(store());
     const body = { event_type: 'orders.notification', event_id: 'evt-fail', meta: { resource_id: 'o-fail', user_id: 'uber-ndg' }, resource_href: `${API}/v2/eats/order/o-fail` };
     const { id } = await saveUberWebhook(body, JSON.stringify(body));
     const failedNow = () => getRepo().listActivity({}).then((rows) => rows.filter((a) => a.action === 'webhook_failed'));

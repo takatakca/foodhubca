@@ -15,10 +15,10 @@ $script:DefaultPortBase = 9222
 $script:LogRotateBytes = 5MB
 $script:MaxScreens = 99 # Same slot capacity as Food Hub and the relay generator; actual capacity depends on this PC.
 $script:RequiredEnv = @('FOODHUB_URL', 'FOODHUB_SCREENS_AGENT_TOKEN')
-# Same table as deploy/screens/generate-lib.mjs (PLATFORMS): default order page per platform.
+# Operator entry points. Match only the two former defaults on the corresponding platform.
 $script:Platforms = [ordered]@{
-  uber     = @{ label = 'Uber Eats'; startUrl = 'https://merchants.ubereats.com/manager/orders' }
-  doordash = @{ label = 'DoorDash';  startUrl = 'https://order.doordash.com/' }
+  uber     = @{ label = 'Uber Eats'; startUrl = 'https://merchants.ubereats.com/orders'; legacy = '\A(?i:https://merchants\.ubereats\.com)/manager/orders/?\z' }
+  doordash = @{ label = 'DoorDash';  startUrl = 'https://merchant-portal.doordash.com/'; legacy = '\A(?i:https://order\.doordash\.com)/?\z' }
   skip     = @{ label = 'Skip';      startUrl = 'https://restaurants.skipthedishes.com/' }
 }
 # Same rule as generate-lib.mjs: a key or a value that looks like a sign-in secret refuses the whole list.
@@ -30,6 +30,40 @@ $script:EnvRefRe      = '^SCREEN_ID_[A-Z0-9_]{1,40}$'
 $script:KnownFields   = @('id', 'platform', 'name', 'mode', 'startUrl', 'package')
 
 # ---------------------------------------------------------------- paths and files
+
+function Get-LocatorPath {
+  param([string]$Path)
+  $windowsPath = [IO.Path]::DirectorySeparatorChar -eq '\'
+  if ($windowsPath) {
+    if ($Path -notmatch '^[a-z]:[\\/]') { throw 'Expected a local absolute path.' }
+    $pathBody = $Path.Substring(2)
+  } else {
+    if ($Path -notmatch '^/(?!/)') { throw 'Expected a local absolute path.' }
+    $pathBody = $Path
+  }
+  if ($pathBody -match '[\x00-\x1f<>:"|?*]') { throw 'Unsupported path.' }
+  $full = [IO.Path]::GetFullPath($Path)
+  $base = [IO.Path]::GetPathRoot($full)
+  if ($windowsPath -and [IO.DriveInfo]::new($base).DriveType -notin @('Fixed', 'Removable', 'Ram')) {
+    throw 'Expected a local drive.'
+  }
+  if ($full.Length -eq $base.Length) { return $full }
+  return $full.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+}
+
+function Get-LocatorItem {
+  # Inspect each component before entering it, so an offline share or junction is never followed.
+  param([string]$Path)
+  $full = Get-LocatorPath $Path
+  $itemPath = [IO.Path]::GetPathRoot($full)
+  $parts = @('') + @($full.Substring($itemPath.Length) -split '[\\/]' | Where-Object { $_ })
+  foreach ($part in $parts) {
+    if ($part) { $itemPath = Join-Path $itemPath $part }
+    try { $item = Get-Item -LiteralPath $itemPath -Force } catch [System.Management.Automation.ItemNotFoundException] { return $null }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected path.' }
+  }
+  return $item
+}
 
 function Get-ScreensRoot {
   # Where profiles, configs, state and logs live: -Root, else FOODHUB_SCREENS_ROOT, else %LOCALAPPDATA%\FoodHubScreens.
@@ -142,6 +176,15 @@ function Test-CarriesSecret {
   return $false
 }
 
+function Resolve-ScreenStartUrl {
+  param([string]$Platform, [string]$Url)
+  $provider = $script:Platforms[$Platform]
+  if ($null -ne $provider -and (-not $Url -or ($provider['legacy'] -and $Url -cmatch $provider['legacy']))) {
+    return $provider.startUrl
+  }
+  return $Url
+}
+
 function Test-StartUrl {
   # $null when fine, else the reason.
   param([string]$Url)
@@ -220,8 +263,7 @@ function Read-ScreensList {
       continue
     }
     if ($null -ne (Get-Prop $raw 'package')) { $result.errors += "${at}: package is only for mode android" }
-    $startUrl = ([string](Get-Prop $raw 'startUrl')).Trim()
-    if ($startUrl -eq '' -and $script:Platforms.Contains($platform)) { $startUrl = [string]$script:Platforms[$platform].startUrl }
+    $startUrl = Resolve-ScreenStartUrl $platform (([string](Get-Prop $raw 'startUrl')).Trim())
     $bad = $null
     if ($startUrl -eq '') { $bad = 'is required' } else { $bad = Test-StartUrl $startUrl }
     if ($bad) { $result.errors += "${at}: startUrl $bad" }

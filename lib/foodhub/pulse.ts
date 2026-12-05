@@ -3,7 +3,7 @@
 // a heartbeat (at most every 20 s across all screens).
 import { liveConnectorsGloballyEnabled, round2 } from './config';
 import { deadlineFor } from './deadline';
-import { deviceStatus, listDevices } from './identity/devices';
+import { DEVICE_OFFLINE_AFTER_MS, deviceHeartbeatAt, deviceSilentSince, deviceStatus, listDevices } from './identity/devices';
 import { allowedActions } from './pipeline';
 import { getPrepSettings, DEFAULT_PREP } from './prep';
 import { getRepo } from './repo';
@@ -44,7 +44,10 @@ export async function buildPulse(opts: { locationCodes?: string[]; now?: number 
   const dayStart = startOfLocalDayMs(now);
 
   const [orders, stores, incidentsDocs, devices, sync, prep] = await Promise.all([
-    repo.listOrders({ since: new Date(Math.min(dayStart, now - 6 * 3600_000)).toISOString(), limit: 1500, locationCodes: scope }),
+    repo.listOrders({
+      since: new Date(Math.min(dayStart, now - 6 * 3600_000)).toISOString(),
+      limit: 1500, locationCodes: scope, excludeCloverOperatorTests: true,
+    }),
     repo.listStores(),
     repo.listDocs<Incident>(INCIDENTS, { since: new Date(now - 3 * 86400_000).toISOString(), limit: 1000 }),
     listDevices(),
@@ -113,7 +116,8 @@ export async function buildPulse(opts: { locationCodes?: string[]; now?: number 
     devices: {
       total: myDevices.length,
       offline: myDevices.filter((d) => deviceStatus(d, now) === 'offline').length,
-      list: myDevices.map((d) => ({ id: d.id, name: d.name, locationCode: d.locationCode, status: deviceStatus(d, now), lastSeenAt: d.lastSeenAt ?? null, soundOn: d.soundOn ?? null, battery: d.battery ?? null })),
+      awaitingSignal: myDevices.filter((d) => deviceStatus(d, now) === 'never' && now - (deviceSilentSince(d, now) ?? now) > DEVICE_OFFLINE_AFTER_MS).length,
+      list: myDevices.map((d) => ({ id: d.id, name: d.name, locationCode: d.locationCode, status: deviceStatus(d, now), lastSeenAt: deviceHeartbeatAt(d, now), soundOn: d.soundOn ?? null, battery: d.battery ?? null })),
     },
     kitchen: Object.fromEntries(Object.entries(prep).map(([code, p]) => { const v = { ...DEFAULT_PREP, ...p }; return [code, { busy: v.isBusy, minutes: v.isBusy ? v.busy : v.normal }]; })),
   };

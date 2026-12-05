@@ -8,17 +8,17 @@ The “Join ON2GO / get listed” form on the static on2go.ca site (separate rep
 lead, emails the owner, auto-replies to the restaurant (FR or EN) and lists everything under **Settings → Restaurant
 leads** (owner only): status `new → contacted → won / lost` plus private notes.
 
-Les formulaires Food Hub de `/hub/inscription` et `/en/hub/signup` utilisent le même service sur leur propre domaine.
+Les formulaires Food Hub de `/hub/inscription` et `/en/hub/signup` envoient les demandes à `POST /api/public/foodhub-signup` sur leur propre domaine.
 Ils portent la source `foodhub.on2go.ca` et entrent dans la même file de demandes. En production, ces formulaires
 requièrent le stockage durable Supabase. La confirmation décrit une demande de configuration marchande en attente d’examen.
 
-Food Hub signup at `/hub/inscription` and `/en/hub/signup` uses the same endpoint on its own domain. These applications
+Food Hub signup at `/hub/inscription` and `/en/hub/signup` posts to `/api/public/foodhub-signup` on its own domain. These applications
 use the `foodhub.on2go.ca` source and enter the same lead queue. Production signup requires durable Supabase storage.
 The acknowledgment confirms receipt for merchant setup review.
 
 Lors d’une nouvelle tentative dans le même formulaire Food Hub, une demande identique réutilise son identifiant. Une seule insertion crée le dossier et déclenche les deux avis. Le statut et les notes du propriétaire sont conservés.
 
-For Food Hub signup, the browser sends an optional UUID v4 in `requestId` and reuses it for an unchanged retry. PostgreSQL records that combination of key and validated application once. The first insert triggers the notifications. A successful retry returns the same public 202 acknowledgment. The existing rate limit applies to each attempt.
+For Food Hub signup, the new endpoint requires a UUID v4 in `requestId` and reuses it for an unchanged retry. PostgreSQL records that combination of key and validated application once. The first insert triggers the notifications. A successful retry returns the same public 202 acknowledgment. The existing rate limit applies to each attempt. A cached Food Hub form receiving an error after a web rollback keeps its fields and request ID for retry. It has no fallback to the directory endpoint.
 
 | What | Detail |
 |---|---|

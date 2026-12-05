@@ -9,8 +9,9 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: Request) {
   if (!agentToken()) return fail('Screen relay is off: FOODHUB_SCREENS_AGENT_TOKEN is not set (24+ characters).', 503);
   if (!agentAuthorized(req)) return fail('Unauthorized', 401);
+  const receivedAt = new Date();
   const parsed = heartbeatSchema.safeParse(await readJson(req));
   if (!parsed.success) return fail('Invalid heartbeat', 400, { issues: parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`) });
-  const r = await recordHeartbeat(parsed.data);
+  const r = await recordHeartbeat(parsed.data, receivedAt);
   return ok({ ...r, serverTime: new Date().toISOString() });
 }

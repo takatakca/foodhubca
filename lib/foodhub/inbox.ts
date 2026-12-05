@@ -81,11 +81,14 @@ export interface InboxEntry {
   sandbox?: string | null;
   skipRoute?: SkipOrderRoute | null;
   skipViaClover?: true;
+  /** Changes on each write to a revision-backed receipt, so a stale attempt cannot overwrite it. */
   revision?: string;
   skipRedeliveryConfirmed?: true;
   /** Server-captured only, never read from a webhook payload. */
   doorDashRoute?: DoorDashOrderRoute;
   resolvedDoorDashRoute?: DoorDashOrderRoute;
+  /** The delivery that inserted this receipt: its 503 refusal applies to its own unprocessed write only. */
+  deliveryId?: string;
   requiresDoorDashRouteConfirmation?: boolean;
   confirmedLegacyReceiptId?: string;
   confirmedLegacyBody?: unknown;
@@ -302,12 +305,11 @@ async function listAcrossInboxes(filter: DocFilter) {
   return results.flat();
 }
 
-async function readInboxDocs(filter: DocFilter) {
-  const repo = getRepo();
-  const [generic, bound] = await Promise.all([repo.listDocs<InboxEntry>(INBOX, filter), repo.listDocs<InboxEntry>(DOORDASH_ORDER_INBOX, filter)]);
-  return [...generic.filter((d) => !d.id.startsWith(receiptPrefix)), ...bound.filter((d) => validBoundReceipt(d, d.id))];
-}
-
+/**
+ * Writes one receipt state. Without `expected`, a new receipt is inserted once: a second delivery of the same event cannot
+ * overwrite it. With `expected`, the write replaces exactly that state (status and revision): false means another attempt,
+ * a refusal or a person changed it first, and the caller reads the current state instead of overwriting it.
+ */
 async function save(e: InboxEntry, expected?: InboxEntry): Promise<boolean> {
   const repo = getRepo();
   const collection = inboxForKind(e.kind);
@@ -318,21 +320,25 @@ async function save(e: InboxEntry, expected?: InboxEntry): Promise<boolean> {
     const doc = { id: e.id, key: e.status, at: e.receivedAt, data: { ...e, revision: e.revision } };
     return repo.replaceDocRevision(collection, doc, expected.revision ?? null, expected.status);
   }
-  const bound = e.id.startsWith(receiptPrefix);
-  if (bound || (expected && (e.requiresDoorDashRouteConfirmation || e.legacyConfirmation))) {
-    if (!expected || (bound && !expected.revision)) return false;
-    e.revision = crypto.randomUUID();
-    const doc = { id: e.id, key: e.status, at: e.receivedAt, data: { ...e, revision: e.revision } };
-    return repo.replaceDocRevision(bound ? DOORDASH_ORDER_INBOX : INBOX, doc, expected.revision ?? null, expected.status);
+  if (isSkipNotice(e.kind)) {
+    return expected ? repo.replaceDocIfUnchanged(collection, { id: e.id, key: e.status, at: e.receivedAt, data: e }, expected) : false;
   }
-  const doc = { id: e.id, key: e.status, at: e.receivedAt, data: e };
-  if (isSkipNotice(e.kind) && expected) return repo.replaceDocIfUnchanged(collection, doc, expected);
-  await repo.putDocs<InboxEntry>(collection, [doc]);
-  return true;
+  const bound = e.id.startsWith(receiptPrefix);
+  if (!expected) {
+    if (bound) return false;
+    e.revision = crypto.randomUUID();
+    return getRepo().insertDocIfNew(INBOX, { id: e.id, key: e.status, at: e.receivedAt, data: { ...e } });
+  }
+  if (bound && !expected.revision) return false;
+  e.revision = crypto.randomUUID();
+  const doc = { id: e.id, key: e.status, at: e.receivedAt, data: { ...e, revision: e.revision } };
+  // An entry written before revisions existed has none: the first conditional write matches its absence.
+  return getRepo().replaceDocRevision(bound ? DOORDASH_ORDER_INBOX : INBOX, doc, expected.revision ?? null, expected.status);
 }
 
 export async function getInboxEntry(id: string, kind?: InboxKind): Promise<InboxEntry | null> {
-  const collection = kind ? inboxForKind(kind) : inboxForId(id);
+  // DoorDash uses the same kind for legacy and bound receipts. A bound ID determines its collection.
+  const collection = kind && !id.startsWith(receiptPrefix) ? inboxForKind(kind) : inboxForId(id);
   const doc = await getRepo().getDoc<InboxEntry>(collection, id);
   return doc && validInboxRow(collection, doc, id) && (!kind || doc.data.kind === kind) ? doc.data : null;
 }
@@ -410,11 +416,11 @@ export async function receiveDoorDashOrder(body: unknown, order: NormalizedOrder
  * Saves a webhook before the platform gets its answer. Throws when it cannot be saved: the route answers 503, after
  * refuseInboxEntry with the same id and receivedAt (the write may have landed with only its answer lost).
  */
-export async function receiveWebhook(input: { channel: ChannelKey; kind: InboxKind; body: unknown; keptPayload?: boolean; reference?: string | null; id?: string; receivedAt?: string; sandbox?: string | null }): Promise<InboxEntry> {
+export async function receiveWebhook(input: { channel: ChannelKey; kind: InboxKind; body: unknown; keptPayload?: boolean; reference?: string | null; id?: string; receivedAt?: string; sandbox?: string | null; deliveryId?: string }, replaceRefused?: InboxEntry): Promise<InboxEntry> {
   const at = input.receivedAt ?? nowIso();
   // `id`: the platform's own event id when it has one (Uber event_id — adapters/uber-inbox.ts), so a re-delivery is recognised.
   const route = input.kind === 'uber' && input.channel === 'uber_eats' ? await receiveUberOrderRoute(input.body) : null;
-  const entry: InboxEntry = { ...(route ? { uberOrderRoute: route } : {}), id: input.id || crypto.randomUUID(), channel: input.channel, kind: input.kind, reference: input.reference ? (isSkipNotice(input.kind) ? String(input.reference) : String(input.reference).slice(0, 200)) : null, status: 'received', receivedAt: at, updatedAt: at, attempts: 0, ...(input.kind === 'doordash' && input.sandbox ? { sandbox: input.sandbox } : {}), body: input.body };
+  const entry: InboxEntry = { ...(route ? { uberOrderRoute: route } : {}), id: input.id || crypto.randomUUID(), channel: input.channel, kind: input.kind, reference: input.reference ? (isSkipNotice(input.kind) ? String(input.reference) : String(input.reference).slice(0, 200)) : null, status: 'received', receivedAt: at, updatedAt: at, attempts: 0, ...(input.deliveryId ? { deliveryId: input.deliveryId } : {}), ...(input.kind === 'doordash' && input.sandbox ? { sandbox: input.sandbox } : {}), body: input.body };
   if (isSkipNotice(input.kind)) {
     const collection = inboxForKind(input.kind);
     if (inboxForId(entry.id) !== collection) throw new Error('Missing Skip notification receipt ID.');
@@ -436,8 +442,12 @@ export async function receiveWebhook(input: { channel: ChannelKey; kind: InboxKi
     if (!original || original.kind !== input.kind) throw new Error('Could not reload the Skip notification receipt.');
     return original;
   }
-  await save(entry);
-  return entry;
+  // `replaceRefused`: a re-delivery of an event whose earlier copy was refused takes that exact refused state over.
+  if (await save(entry, replaceRefused?.status === 'refused' ? replaceRefused : undefined)) return entry;
+  // Another delivery of the same event saved it first: the caller compares deliveryId to know whose receipt it is.
+  const current = await getInboxEntry(entry.id);
+  if (current) return current;
+  throw new Error('The webhook receipt could not be confirmed');
 }
 
 /** An acknowledged redelivery owns the ready receipt too. A first writer that lost its response can only revoke its own revision. */
@@ -497,13 +507,22 @@ export async function receiveSkipOrder(order: NormalizedOrder): Promise<{ entry:
  * answer lost. The platform keeps that message (it retries, or its tablet takes the order), so the entry this delivery
  * tried to write is marked refused (never swept), or removed when even that fails. Never throws.
  */
-export async function refuseInboxEntry(id: string, receivedAt: string, why: string): Promise<void> {
+export async function refuseInboxEntry(id: string, receivedAt: string, why: string, deliveryId?: string): Promise<void> {
+  // Only this delivery's own write, before any attempt started: a running or finished attempt keeps its receipt.
+  const unprocessed = (e: InboxEntry | null | undefined): e is InboxEntry => Boolean(e && e.receivedAt === receivedAt
+    && e.deliveryId === deliveryId && e.status === 'received' && e.attempts === 0);
   try {
-    const e = (await getRepo().getDoc<InboxEntry>(INBOX, id))?.data;
-    if (!e || e.receivedAt !== receivedAt || (e.status !== 'received' && e.status !== 'processing')) return;
-    await save({ ...e, status: 'refused', nextAt: null, lastError: `Food Hub answered 503 (${why.slice(0, 200)}): the platform kept this message — not processed here.`, updatedAt: nowIso() });
+    const e = await getInboxEntry(id);
+    if (!unprocessed(e)) return;
+    await save({ ...e, status: 'refused', nextAt: null, lastError: `Food Hub answered 503 (${why.slice(0, 200)}): the platform kept this message — not processed here.`, updatedAt: nowIso() }, e);
   } catch {
-    await getRepo().deleteDocs(INBOX, [id]).catch((err) => console.error(`[foodhub] inbox ${id}: answered 503 but could not mark or remove an entry that may have been saved —`, err));
+    try {
+      const collection = id.startsWith(receiptPrefix) ? DOORDASH_ORDER_INBOX : INBOX;
+      const snapshot = await getRepo().getDocSnapshot<InboxEntry>(collection, id);
+      if (snapshot && unprocessed(snapshot.doc.data)) await getRepo().deleteDocIfVersion(collection, id, snapshot.version);
+    } catch (err) {
+      console.error(`[foodhub] inbox ${id}: answered 503 but could not mark or remove an entry that may have been saved —`, err);
+    }
   }
 }
 
@@ -546,8 +565,8 @@ export async function runInboxEntry(id: string, opts: { now?: number; replayBy?:
     return handToPerson(entry, 'An older unbound DoorDash receipt exists for this order. Review that receipt before sending.');
   }
   if (terminal && (!opts.replayBy || atomicReceipt(entry.kind) || entry.doorDashRoute)) return entry;
-  if (entry.status === 'processing' && now - Date.parse(entry.updatedAt) < stuckMs()
-    && (atomicReceipt(entry.kind) || entry.doorDashRoute)) return entry;
+  // A fresh attempt owns the receipt; only one interrupted for longer than stuckMs() can be taken over.
+  if (entry.status === 'processing' && now - Date.parse(entry.updatedAt) < stuckMs()) return entry;
   if (entry.kind === 'order' && isDirectSkip(entry.body as NormalizedOrder)) {
     if (terminal || (entry.status === 'failed' && entry.lastError === SKIP_LEGACY_ROUTE)) return entry;
     return handToPerson(entry, SKIP_LEGACY_ROUTE);
@@ -653,12 +672,14 @@ export async function sweepInbox(opts: { now?: number; limit?: number } = {}): P
   for (const e of due) {
     // Interrupted again and again (e.g. a payload that stops the server each time): a person looks at it.
     if (e.status !== 'failed' && e.attempts >= MAX_RECOVERY_ATTEMPTS) {
-      await handToPerson(e, `still not processed after ${e.attempts} tries (the last one was interrupted: the server stopped)`);
-      out.failed++;
+      const held = await handToPerson(e, `still not processed after ${e.attempts} tries (the last one was interrupted: the server stopped)`);
+      if (held.status === 'failed') out.failed++;
       continue;
     }
+    // An entry another attempt took over in the meantime is counted by that attempt, not here.
     const r = await runInboxEntry(e.id, { now, kind: e.kind });
-    if (r?.status === 'done') out.processed++; else out.failed++;
+    if (r?.status === 'done') out.processed++;
+    else if (r?.status === 'failed') out.failed++;
   }
   // Housekeeping: processed and refused entries are kept two weeks (proof of what each platform sent), then removed.
   const until = new Date(now - KEEP_DONE_DAYS * 86400_000).toISOString();
@@ -677,6 +698,7 @@ export function inboxView(entry: InboxEntry, withBody = false): InboxEntry {
   delete visible.doorDashRoute;
   delete visible.resolvedDoorDashRoute;
   delete visible.revision;
+  delete visible.deliveryId;
   delete visible.confirmedLegacyReceiptId;
   delete visible.confirmedLegacyBody;
   delete visible.legacyConfirmation;

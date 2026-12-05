@@ -23,6 +23,7 @@ import { toSkipMenu } from '../menu/translate';
 import type { ChannelAdapter, NormalizedOrder, OrderLine, StoredOrder } from '../types';
 import { blockedResult, buildReadiness } from './common';
 import { localTimestamp } from '../time';
+import { neverSent } from '../env-utils';
 
 const KEY = 'skip' as const;
 
@@ -65,6 +66,28 @@ function send(method: string, path: string, body?: unknown, okStatus: 'done' | '
   return callApi(KEY, `${base()}${path}`, { method, headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) }, okStatus);
 }
 export { send as skipSend };
+
+/** The manual status endpoints acknowledge a request with 202. No response body is needed to observe that receipt. */
+export async function requestSkipStatus(store: Parameters<ChannelAdapter['setStoreOnline']>[0], online: boolean, untilMs: number | undefined, sendDeadline: number) {
+  const config = readiness();
+  if (!config.canSend) return blockedResult(KEY, config);
+  const remaining = sendDeadline - Date.now();
+  if (remaining <= 0) return result(KEY, 'blocked', 'The Skip request expired before it was sent.');
+  try {
+    const response = await fetch(`${base()}/restaurants/${encodeURIComponent(store.channelStoreId)}/${online ? 'online' : 'offline'}`, {
+      method: 'PUT', headers: headers(), signal: AbortSignal.timeout(remaining),
+      body: online ? undefined : JSON.stringify(untilMs ? { onlineAt: localTimestamp(untilMs) } : {}),
+    });
+    void response.body?.cancel().catch(() => undefined);
+    return response.status === 202
+      ? result(KEY, 'queued', 'Skip accepted the request for processing.', { httpStatus: response.status })
+      : result(KEY, 'error', `Skip returned HTTP ${response.status} for the store status request.`, { httpStatus: response.status });
+  } catch (error) {
+    return neverSent(error)
+      ? result(KEY, 'blocked', 'The Skip request could not be sent.')
+      : result(KEY, 'error', 'No conclusive response from Skip. Check its current store status before trying again.');
+  }
+}
 
 /** X-JET-Connect-Hash: "HMAC-SHA256 t=<ms>,signature=<base64 HMAC-SHA256(secret, raw body)>". */
 export function verifyJetHash(header: string | null, rawBody: string, secret: string | undefined): boolean {

@@ -22,7 +22,7 @@ import { CLOVER_STRAY_RATE, GST_RATE, QST_RATE, r2, splitQuebecTax, type BankLin
 export const normHeader = (h: string) => h.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’']/g, "'").replace(/_/g, ' ').replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ').trim();
 
 type Field =
-  | 'storeName' | 'storeId' | 'storeId2' | 'orderRef' | 'orderRef2' | 'mode' | 'status' | 'txType' | 'description' | 'payoutStatus'
+  | 'storeName' | 'storeId' | 'storeId2' | 'storeUuid' | 'orderRef' | 'orderRef2' | 'mode' | 'status' | 'txType' | 'description' | 'payoutStatus'
   | 'orderDate' | 'orderDate2' | 'payoutDate' | 'payoutRef' | 'currency' | 'printedRate' | 'tender' | 'account'
   | 'itemSales' | 'promotions' | 'tips' | 'commission' | 'marketing' | 'fees'
   | 'errorCharges' | 'refunds' | 'adjustments' | 'other' | 'otherPayments' | 'taxWithheld' | 'net'
@@ -38,6 +38,7 @@ const FEE_FIELDS: Field[] = ['commission', 'marketing', 'fees'];
 type Rule = [Field, RegExp];
 
 const UBER_RULES: Rule[] = [
+  ['storeUuid', /^store uuid$/],
   ['promotions', /^delivery offer redemptions/],
   ['ignore', /\((incl|including)\.? tax(es)?\)$|^invoice link|^order channel$|^payment mode$|membership status$|^order accept time$/],
   ['storeName', /^(store|restaurant|location) name$/], ['storeId', /^(store|restaurant|location) id$/], ['storeId2', /^external store id$/],
@@ -51,7 +52,7 @@ const UBER_RULES: Rule[] = [
   ['fees', /^(offer redemption fee|service fee \(markup\)|cost of delivery \((excl|excluding)\.? tax\))$/],
   ['commission', /^marketplace fee discount$/],
   ['other', /^(profit on delivery fee|container deposit fee|capital payments|garnishment)$/],
-  ['ignore', /^(sub-total|total order \(incl\.? tax\)|total cost of delivery \(incl\.? tax\)|order count|count of misc payment|store uuid|order completion time|currency code|retailer loyalty id|external store id)$/],
+  ['ignore', /^(sub-total|total order \(incl\.? tax\)|total cost of delivery \(incl\.? tax\)|order count|count of misc payment|order completion time|currency code|retailer loyalty id)$/],
   ['adjustments', /^price adjustments? \((excl|excluding)\.? tax(es)?\)$/],
   ['promotions', /^(promotions?|offers?) on (items|delivery)$/],
   ['commission', /^marketplace fee$/],
@@ -325,10 +326,10 @@ export function isoDay(v: string, order: 'dmy' | 'mdy' | null = null): string | 
   if (sl && order) {
     const [d, mo] = order === 'dmy' ? [sl[1], sl[2]] : [sl[2], sl[1]];
     const y = sl[3].length === 2 ? `20${sl[3]}` : sl[3];
-    return `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`;
+    return parseDate(`${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`);
   }
   const m = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})/);
-  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  if (m) return parseDate(`${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`);
   const d = parseDate(s);
   return d ? d.slice(0, 10) : null;
 }
@@ -458,15 +459,19 @@ export function parseFinanceFile(fileName: string, bytes: Uint8Array, opts: { pl
   const feeSign = out.feesFlipped ? -1 : 1;
 
   const occurrences = new Map<string, number>();
+  const uuidOccurrences = new Map<string, number>();
   rows.forEach((row, i) => {
     const storeName = txt(row, map.storeName);
+    const storeUuid = txt(row, map.storeUuid).toLowerCase();
     const storeId = txt(row, map.storeId) || txt(row, map.storeId2);
     let orderRef = txt(row, map.orderRef);
     const orderRef2 = txt(row, map.orderRef2);
     const statusText = [txt(row, map.status), txt(row, map.txType)].filter(Boolean).join(' / ');
     let description = txt(row, map.description);
-    const orderDate = day(txt(row, map.orderDate)) ?? day(txt(row, map.orderDate2));
-    let payoutDate = day(txt(row, map.payoutDate));
+    const rawOrderDate = txt(row, map.orderDate);
+    const rawPayoutDate = txt(row, map.payoutDate);
+    const orderDate = day(rawOrderDate) ?? day(txt(row, map.orderDate2));
+    let payoutDate = day(rawPayoutDate);
     let payoutRef = txt(row, map.payoutRef);
     const payoutStatus = txt(row, map.payoutStatus);
     const currency = txt(row, map.currency);
@@ -593,9 +598,29 @@ export function parseFinanceFile(fileName: string, bytes: Uint8Array, opts: { pl
     const rateText = txt(row, map.printedRate);
     const rateNum = rateText ? parseAmount(rateText) : NaN;
     if (!orderRef && orderRef2) orderRef = orderRef2;
-    const keyParts = [platform, det.format, orderRef, orderRef2, payoutRef, type, net.toFixed(2), orderDate ?? '', payoutDate ?? '', storeId || storeName, orderRef || orderRef2 ? '' : description];
+    const detail = [platform, det.format, orderRef, orderRef2, payoutRef, type, net.toFixed(2)];
+    const transaction = [...detail, orderDate ?? '', payoutDate ?? ''];
+    const extra = orderRef || orderRef2 ? '' : description;
+    // Older Uber workbooks ignored External Store ID and used the printed store name in that case.
+    const previousStore = det.format === 'uber_payment_details' ? txt(row, map.storeId) : storeId;
+    // Year-zero dates were used in prior dispute keys; retain their exact key without reporting a fictitious date.
+    const priorOrderDate = rawOrderDate.match(/^0000-\d{2}-\d{2}/)?.[0] ?? orderDate ?? '';
+    const priorPayoutDate = rawPayoutDate.match(/^0000-\d{2}-\d{2}/)?.[0] ?? payoutDate ?? '';
+    const keyParts = [...detail, priorOrderDate, priorPayoutDate, previousStore || storeName, extra];
     const base = keyParts.join('|');
     const n = occurrences.get(base) ?? 0; occurrences.set(base, n + 1);
+    let storeInfo: Pick<FinanceLine, 'storeUuid' | 'storeScopedKey' | 'storeOverlapKey'> | undefined;
+    if (det.format === 'uber_payment_details') {
+      let occurrence = n;
+      if (storeUuid) {
+        const scoped = [...transaction, `uber-store:${storeUuid}`, extra];
+        const group = scoped.join('|');
+        occurrence = uuidOccurrences.get(group) ?? 0;
+        uuidOccurrences.set(group, occurrence + 1);
+        storeInfo = { storeUuid, storeScopedKey: lineKey(scoped, occurrence) };
+      }
+      storeInfo = { ...storeInfo, storeOverlapKey: lineKey([...transaction, extra], occurrence) };
+    }
     const status = /cancel|annul/i.test(statusText) ? 'cancelled' : /refund/i.test(statusText) ? 'refunded' : statusText.toLowerCase().slice(0, 40);
     // The platform charged the customer QST only (no GST) outside the GST holiday: GST is still owed on the pre-tax price.
     const inHoliday = !!orderDate && orderDate >= GST_HOLIDAY[0] && orderDate <= GST_HOLIDAY[1];
@@ -607,7 +632,7 @@ export function parseFinanceFile(fileName: string, bytes: Uint8Array, opts: { pl
       && r2(c.salesTax) === 0 && !c.taxWithheld && !amt(row, map.infoTaxRemitted);
     const untaxedSales = untaxed ? r2(c.itemSales + c.promotions > 0 ? c.itemSales + c.promotions : c.itemSales) : 0;
     const line: FinanceLine = {
-      key: lineKey(keyParts, n), platform, level, type, status, mode, storeId, storeName,
+      key: lineKey(keyParts, n), platform, level, type, status, mode, storeId, storeName, ...storeInfo,
       brand: '', location: '', kitchen: '', mappedBy: 'none',
       orderRef, orderRef2: orderRef2 === orderRef ? '' : orderRef2, orderDate, month: (orderDate ?? payoutDate ?? '').slice(0, 7),
       payoutRef, payoutDate, payoutStatus: level === 'summary' ? statusText : payoutStatus,

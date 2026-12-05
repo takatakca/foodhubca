@@ -2,7 +2,7 @@
 // concurrent requests (5 per token) and answers 429 beyond that (docs.clover.com → API usage and rate limits).
 // A 429 means the request was NOT processed, so it is safe to send it again: wait for Retry-After when Clover gives
 // one (capped at 5 s), otherwise 1 s then 2 s, at most twice. Any other status goes straight back to the caller.
-import { timedFetch } from '../config';
+import { readTimedResponse } from '../env-utils';
 
 const MAX_RETRIES = 2;
 const MAX_WAIT_MS = 5_000;
@@ -26,13 +26,46 @@ export function cloverRetryDelayMs(retryAfter: string | null, attempt: number, b
 /** For a caller with a time budget (the live-call entitlement check): a short timeout, no 429 retry. */
 export interface CloverFetchOptions { timeoutMs?: number; retries?: number }
 
-export async function cloverFetch(url: string, init: RequestInit = {}, opts: CloverFetchOptions = {}): Promise<Response> {
+type CloverAttempt<T> = { kind: 'response'; value: T } | { kind: 'retry'; wait: number };
+
+async function requestClover<T>(
+  url: string,
+  init: RequestInit,
+  opts: CloverFetchOptions,
+  read: (response: Response, signal: AbortSignal) => T | Promise<T>,
+): Promise<T> {
   const retries = typeof opts.retries === 'number' && opts.retries >= 0 ? opts.retries : MAX_RETRIES;
   for (let attempt = 0; ; attempt++) {
-    const res = await timedFetch(url, init, { timeoutMs: opts.timeoutMs });
-    if (res.status !== 429 || attempt >= retries) return res;
-    const wait = cloverRetryDelayMs(res.headers.get('retry-after'), attempt);
-    await res.body?.cancel().catch(() => undefined);
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    const result = await readTimedResponse<CloverAttempt<T>>(url, init, opts, async (response, signal) => {
+      if (response.status !== 429 || attempt >= retries) return { kind: 'response', value: await read(response, signal) };
+      const wait = cloverRetryDelayMs(response.headers.get('retry-after'), attempt);
+      discardBody(response);
+      return { kind: 'retry', wait };
+    });
+    if (result.kind === 'response') return result.value;
+    if (result.wait > 0) await new Promise((r) => setTimeout(r, result.wait));
   }
+}
+
+function discardBody(response: Response): void {
+  // The status determines the outcome; the ignored body must not delay it.
+  void response.body?.cancel().catch(() => undefined);
+}
+
+export function cloverFetch(url: string, init: RequestInit = {}, opts: CloverFetchOptions = {}): Promise<Response> {
+  return requestClover(url, init, opts, (response) => response);
+}
+
+/** Read the full JSON response within Clover's per-attempt network deadline. */
+export function cloverFetchJson(url: string, init: RequestInit, opts: CloverFetchOptions = {}): Promise<{ status: number; json: any }> {
+  return requestClover(url, init, opts, async (response, signal) => {
+    if (!response.ok) {
+      discardBody(response);
+      return { status: response.status, json: null };
+    }
+    const json = await response.json().catch(() => null);
+    // A timed-out body is an unverified response, even when Clover sent successful headers.
+    signal.throwIfAborted();
+    return { status: response.status, json };
+  });
 }

@@ -16,29 +16,32 @@ import { useToast } from '@/components/ui/toast';
 import { StatTile, fmtInt } from '@/components/charts/charts';
 import { shortLoc, useViewer } from '@/components/shell/viewer';
 import { Hint } from '@/components/help/hint';
-import { CH_NAME, CaseBadge, MoneyHead, RECOVERABLE, cad, caseLabel, type CaseStatus } from '../money-ui';
+import { CH_NAME, CaseBadge, MoneyHead, RECOVERABLE, StatementAccess, cad, caseLabel, type CaseStatus } from '../money-ui';
 import { api, ApiError, dayOf, downloadCsv } from '@/lib/ui/api';
 import { formDraftId, useFormDraft } from '@/lib/ui/use-form-draft';
 import { useFinanceRead } from '@/lib/ui/use-finance-read';
 import { usePulse } from '@/components/live/pulse';
 import { useI18n } from '@/lib/i18n/client';
 import type { T } from '@/lib/i18n';
+import { StatementOrder, StatementStore } from './statement-details';
+import type { ReconCase as Case } from '@/lib/foodhub/recon/engine';
 
-type Case = {
-  id: string; type: string; channel: string; ref: string; orderId: string | null; brandName: string | null; locationCode: string | null; orderDate: string | null;
-  amount: number; status: CaseStatus; platformCaseId?: string; recoveredAmount?: number; notes: Array<{ at: string; by: string; text: string }>; openedAt: string; updatedAt: string; autoClosed?: boolean;
-};
-const typeLabel = (t: T, k: string) => ({ short_paid: t('Payée en moins', 'Paid less than expected'), missing: t('Absente du paiement', 'Missing from payout'), error_charge: t('Frais d’erreur', 'Error charge'), refunded: t('Remboursement / rétrofacturation', 'Refund / chargeback'), unknown_order: t('Commande payée absente de Food Hub', 'Paid order not in Food Hub'), deposit_gap: t('Dépôt différent du relevé', 'Deposit differs from statement') } as Record<string, string>)[k] ?? k;
+const typeLabel = (t: T, k: string) => ({ short_paid: t('Payée en moins', 'Paid less than expected'), missing: t('Absente du paiement', 'Missing from payout'), error_charge: t('Frais d’erreur', 'Error charge'), refunded: t('Remboursement / rétrofacturation', 'Refund / chargeback'), unknown_order: t('Ligne de relevé à vérifier', 'Unmatched statement entry'), deposit_gap: t('Dépôt différent du relevé', 'Deposit differs from statement') } as Record<string, string>)[k] ?? k;
 type Tab = 'active' | 'recovered' | 'closed' | 'all';
 const TAB_STATUSES: Record<Tab, CaseStatus[]> = { active: ['open', 'disputed'], recovered: ['recovered'], closed: ['resolved', 'written_off', 'ignored'], all: [] };
 
 export default function DisputesPage() {
+  const { t } = useI18n();
+  return <StatementAccess title={t('Litiges', 'Disputes')}><DisputesContent /></StatementAccess>;
+}
+
+function DisputesContent() {
   const { t, loc } = useI18n();
   const { can, locName } = useViewer();
   const toast = useToast();
   const [tab, setTab] = useState<Tab>('active');
   const [channel, setChannel] = useState('');
-  const [edit, setEdit] = useState<Case | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const { site } = usePulse();
   const query = new URLSearchParams();
@@ -52,6 +55,7 @@ export default function DisputesPage() {
 
   const statuses = TAB_STATUSES[tab];
   const rows = useMemo(() => cases.filter((c) => (!statuses.length || statuses.includes(c.status)) && (!(site.channel || channel) || c.channel === (site.channel || channel))).sort((a, b) => b.amount - a.amount), [cases, statuses, channel, site.channel]);
+  const edit = rows.find((c) => c.id === selectedId);
   const sum = (f: (c: Case) => boolean, v: (c: Case) => number = (c) => c.amount) => cases.filter(f).reduce((s, c) => s + v(c), 0);
   const owed = (c: Case) => RECOVERABLE.includes(c.type);
   const unknownOpen = cases.filter((c) => c.type === 'unknown_order' && c.status === 'open').length;
@@ -59,8 +63,10 @@ export default function DisputesPage() {
 
   function exportCsv() {
     downloadCsv('takatak-litiges', [
-      [t('Ouvert', 'Opened'), t('Plateforme', 'Platform'), t('Problème', 'Problem'), t('Commande', 'Order'), t('Date commande', 'Order date'), t('Marque', 'Brand'), t('Succursale', 'Location'), t('Montant', 'Amount'), t('Statut', 'Status'), t('No dossier plateforme', 'Platform case #'), t('Récupéré', 'Recovered'), t('Dernière note', 'Last note')],
-      ...rows.map((c) => [dayOf(c.openedAt, loc), CH_NAME[c.channel] ?? c.channel, typeLabel(t, c.type), c.ref, c.orderDate ?? '', c.brandName ?? '', c.locationCode ?? '', c.amount.toFixed(2), caseLabel(t, c.status), c.platformCaseId ?? '', c.recoveredAmount?.toFixed(2) ?? '', c.notes[c.notes.length - 1]?.text ?? '']),
+      [t('Ouvert', 'Opened'), t('Plateforme', 'Platform'), t('Problème', 'Problem'), t('Commande', 'Order'), t('Date commande', 'Order date'), t('Marque', 'Brand'), t('Succursale', 'Location'), t('Montant', 'Amount'), t('Statut', 'Status'), t('No dossier plateforme', 'Platform case #'), t('Récupéré', 'Recovered'), t('Dernière note', 'Last note'),
+        t('Magasin du relevé', 'Store on statement'), t('UUID du magasin sur le relevé', 'Store UUID on statement'), t('Autre référence de commande', 'Other order reference'), t('Identifiant de ligne Food Hub', 'Food Hub entry ID')],
+      ...rows.map((c) => [dayOf(c.openedAt, loc), CH_NAME[c.channel] ?? c.channel, typeLabel(t, c.type), c.ref, c.orderDate ?? '', c.brandName ?? '', c.locationCode ?? '', c.amount.toFixed(2), caseLabel(t, c.status), c.platformCaseId ?? '', c.recoveredAmount?.toFixed(2) ?? '', c.notes[c.notes.length - 1]?.text ?? '',
+        ...(c.type === 'unknown_order' ? [c.storeRef, c.storeUuid, c.alternateRef, c.statementLineId] : ['', '', '', ''])]),
     ]);
   }
 
@@ -80,7 +86,7 @@ export default function DisputesPage() {
         <StatTile label={t('Contesté, en attente', 'Disputed, waiting')} value={cad(sum((c) => owed(c) && c.status === 'disputed'), loc)} note={`${cases.filter((c) => owed(c) && c.status === 'disputed').length} ${t('dossier(s)', 'case(s)')}`} />
         <StatTile label={t('Récupéré', 'Recovered')} value={cad(sum((c) => c.status === 'recovered', (c) => c.recoveredAmount ?? c.amount), loc)} note={`${cases.filter((c) => c.status === 'recovered').length} ${t('dossier(s)', 'case(s)')} · ${cad(sum((c) => c.status === 'resolved'), loc)} ${t('réglés par des paiements', 'fixed by later payouts')}`} />
         <StatTile label={t('Radié', 'Written off')} value={cad(sum((c) => c.status === 'written_off'), loc)} />
-        <StatTile label={t('Payées mais absentes de Food Hub', 'Paid orders not in Food Hub')} value={fmtInt(unknownOpen, loc)} note={t('pas de l’argent perdu — webhook manqué ou magasin non jumelé', 'not money lost — missed webhook or unmapped store')} />
+        <StatTile label={t('Rapprochements à vérifier', 'Open matching cases')} value={fmtInt(unknownOpen, loc)} note={t('dossiers ouverts à comparer au relevé de la plateforme', 'open cases to check against the platform statement')} />
       </div>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <Hint id="disputes.tabs"><Tabs value={tab} onChange={setTab} className="flex-1" tabs={[
@@ -107,14 +113,23 @@ export default function DisputesPage() {
                 <Td className="whitespace-nowrap text-ink-3">{dayOf(c.openedAt, loc)}</Td>
                 <Td><PlatformTag channel={c.channel} /></Td>
                 <Td className="font-semibold">{typeLabel(t, c.type)}</Td>
-                <Td>{c.orderId ? <Link href={`/orders/${c.orderId}`} className="font-bold underline-offset-4 hover:underline">#{c.ref}</Link> : <span className="font-mono text-xs">{c.ref}</span>}<div className="text-xs text-ink-3">{c.orderDate ? dayOf(c.orderDate, loc) : ''}</div></Td>
-                <Td className="text-ink-2">{c.brandName || c.locationCode ? `${c.brandName ?? '—'} · ${c.locationCode ? shortLoc(locName(c.locationCode)) : '—'}` : t('Magasin non identifié', 'Store not identified')}</Td>
+                <Td className="max-w-56">
+                  {c.type === 'unknown_order' ? <StatementOrder entry={c} t={t} />
+                    : c.orderId ? <Link href={`/orders/${c.orderId}`} className="font-bold underline-offset-4 hover:underline">#{c.ref}</Link>
+                    : <span className="font-mono text-xs">{c.ref}</span>}
+                  {c.orderDate && <div className="text-xs text-ink-3">{dayOf(c.orderDate, loc)}</div>}
+                </Td>
+                <Td className="max-w-56 text-ink-2">
+                  {c.type === 'unknown_order' ? <StatementStore entry={c} t={t} />
+                    : c.brandName || c.locationCode ? `${c.brandName ?? '—'} · ${c.locationCode ? shortLoc(locName(c.locationCode)) : '—'}`
+                    : t('Magasin non identifié', 'Store not identified')}
+                </Td>
                 <Td align="right"><span className="font-bold">{cad(c.amount, loc)}</span>{c.recoveredAmount !== undefined ? <div className="text-xs font-semibold text-go-2">✓ {cad(c.recoveredAmount, loc)} {t('revenus', 'back')}</div> : null}</Td>
                 <Td><CaseBadge status={c.status} /></Td>
                 <Td className="text-ink-3">{c.platformCaseId ?? '—'}</Td>
                 <Td align="right">{can('finance:edit')
-                  ? <Hint id="disputes.update"><Button size="md" variant={c.status === 'open' ? 'primary' : 'outline'} onClick={() => setEdit(c)}>{t('Mettre à jour', 'Update')}</Button></Hint>
-                  : <Button size="md" variant="outline" onClick={() => setEdit(c)}>{t('Historique', 'History')}</Button>}</Td>
+                  ? <Hint id="disputes.update"><Button size="md" variant={c.status === 'open' ? 'primary' : 'outline'} onClick={() => setSelectedId(c.id)}>{t('Mettre à jour', 'Update')}</Button></Hint>
+                  : <Button size="md" variant="outline" onClick={() => setSelectedId(c.id)}>{t('Historique', 'History')}</Button>}</Td>
               </Tr>
             ))}
             {rows.length === 0 && (!loaded ? <TableSkeleton columns={9} label={t('Chargement…', 'Loading…')} /> : <tr><td colSpan={9} className="px-4 py-10 text-center text-sm text-ink-3">{tab === 'active' ? t('Rien à contester. Les nouveaux problèmes apparaissent ici après chaque import de relevé et chaque jour.', 'Nothing to dispute right now. New problems appear here after each statement import and every day.') : t('Aucun dossier ici.', 'No case here.')}</td></tr>)}
@@ -130,7 +145,7 @@ export default function DisputesPage() {
         <p className="mt-3 text-xs text-ink-3">{t('Contestez vite — les plateformes n’acceptent les litiges que pour un temps limité après la commande. Inscrivez le no de dossier de la plateforme ici pour que tout le monde puisse suivre.', 'Dispute quickly — platforms only accept disputes for a limited time after the order. Write the platform case number here so anyone can follow up.')}</p>
       </Card></Hint>
 
-      {edit && (!site.channel || edit.channel === site.channel) && (!site.brand || edit.brandName === site.brand) && (!site.kitchen || edit.locationCode === site.kitchen) && <CaseDialog key={edit.id} c={edit} canEdit={can('finance:edit')} onClose={() => setEdit(null)} onSaved={() => { toast.success(t(`Dossier #${edit.ref} enregistré`, `Case #${edit.ref} saved`)); setEdit(null); load(); }} />}
+      {edit && <CaseDialog key={edit.id} c={edit} canEdit={can('finance:edit')} onClose={() => setSelectedId(null)} onSaved={() => { toast.success(t(`Dossier #${edit.ref} enregistré`, `Case #${edit.ref} saved`)); setSelectedId(null); load(); }} />}
     </div>
   );
 }
@@ -177,7 +192,14 @@ function CaseDialog({ c, canEdit, onClose, onSaved }: { c: Case; canEdit: boolea
     <Modal title={`${typeLabel(t, c.type)} — ${CH_NAME[c.channel] ?? c.channel} #${c.ref}`} subtitle={`${cad(c.amount, loc)} · ${t('ouvert le', 'opened')} ${dayOf(c.openedAt, loc)}${c.orderDate ? ` · ${t('commande du', 'order of')} ${dayOf(c.orderDate, loc)}` : ''}`} onClose={close}
       footer={canEdit ? <><Button variant="ghost" size="lg" onClick={close}>{t('Annuler', 'Cancel')}</Button><Hint id="disputes.save"><Button size="lg" loading={busy} onClick={save}>{t('Enregistrer', 'Save')}</Button></Hint></> : undefined}>
       {canEdit && <FormDraftNote restored={f.restored && dirty} onDiscard={f.discard} />}
-      {c.type === 'unknown_order' && <Banner tone="info" className="mb-4">{t('Pas de l’argent perdu : la plateforme a payé une commande que Food Hub n’a jamais reçue — un webhook manqué ou un magasin non jumelé. Vérifiez Magasins → Jumelage, puis mettez ce dossier à « Ignoré ».', 'Not money lost: the platform paid an order Food Hub never received — a missed webhook or an unmapped store. Check Stores → Mapping, then set this case to “Ignored”.')}</Banner>}
+      {c.type === 'unknown_order' && <>
+        <div className="mb-3 grid gap-3 rounded-lg border border-line p-3 sm:grid-cols-2">
+          <StatementStore entry={c} t={t} />
+          <StatementOrder entry={c} t={t} />
+          {c.statementLineId && <dl className="sm:col-span-2"><dt className="text-xs text-ink-3">{t('Identifiant de ligne Food Hub', 'Food Hub entry ID')}</dt><dd className="break-all font-mono text-xs">{c.statementLineId}</dd></dl>}
+        </div>
+        <Banner tone="info" className="mb-4">{t('Comparez la date, le magasin et la référence complète de la commande avec le relevé de la plateforme. Si le magasin diffère, vérifiez son jumelage avant de clore le dossier.', 'Compare the date, store and full order reference with the platform statement. If the store differs, check its mapping before closing the case.')}</Banner>
+      </>}
       {canEdit && (
         <div className="mb-5 grid gap-3">
           <Field label={t('Statut', 'Status')}>

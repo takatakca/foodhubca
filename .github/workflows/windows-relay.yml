@@ -1,0 +1,31 @@
+name: Windows relay verification
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/screens/windows/**'
+      - 'deploy/screens/screens*.example.json'
+      - 'deploy/screens/verify-pairs.mjs'
+      - 'tests/screens-relay-windows.test.ts'
+      - 'tests/screens-relay-pairs.test.ts'
+      - '.github/workflows/windows-relay.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  relay:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Verify Windows PowerShell and the relay kit
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'Windows PowerShell 5.1 is required for this check.' }
+          npm exec -- vitest run tests/screens-relay-windows.test.ts tests/screens-relay-pairs.test.ts

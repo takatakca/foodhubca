@@ -96,6 +96,7 @@ const LINE_COLS: LineCol[] = [
   { key: 'printedRate', h: 'Printed commission rate', w: 9, s: 'pct', get: (l) => l.printedRate },
   { key: 'source', h: 'Source file', w: 30, get: (l) => l.source },
   { key: 'row', h: 'Row', w: 6, s: 'int', get: (l) => l.row },
+  { key: 'storeUuid', h: 'Uber Store UUID', w: 38, get: (l) => l.storeUuid ?? '' },
 ];
 const LC: Record<string, string> = Object.fromEntries(LINE_COLS.map((c, i) => [c.key, colName(i)]));
 const LCOL = (k: string) => { const c = LC[k]; if (!c) throw new Error(`Unknown Lines column ${k}`); return `Lines!$${c}:$${c}`; };

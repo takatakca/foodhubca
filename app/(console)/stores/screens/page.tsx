@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import {
   Bell, BellOff, Columns2, ExternalLink, Expand, GripVertical, LayoutGrid, LogIn, Maximize2, MonitorPlay, Move, Pencil, Plus, RefreshCw,
   Download, List, Minus, Receipt, RotateCcw, Save, Search, Share2, ShieldAlert, Shrink, Smartphone, Square, Trash2, Wand2, X,
@@ -18,7 +18,9 @@ import { ago, api, ApiError } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
 import { cn } from '@/lib/ui/cn';
 import { playSound, unlockAudio } from '@/lib/ui/sound';
-import { ringDecision, type RingMemory } from '@/lib/ui/screens-ring';
+import { ringDecision, screenCountLabel, wallCountLabel, type RingMemory } from '@/lib/ui/screens-ring';
+import { orderViewInstruction, webScreenIssue, type WebScreenReading } from '@/lib/foodhub/screens-reading';
+import { initialScreenObservation, observeScreens, screenAssignmentKey } from '@/lib/ui/screens-observation';
 import { missingScreenCounts, nextScreenNumber } from '@/lib/ui/screens-setup';
 import { resetVisibleScreenTiles, revealScreenScope, screenInScope, screenWallState } from '@/lib/ui/screens-scope';
 import {
@@ -34,14 +36,17 @@ import {
 // Plan: docs/ORDER_SCREENS_RESCUE.md. The layout is saved on each device.
 
 type Platform = 'ubereats' | 'doordash' | 'skip' | 'other';
-type Status = 'online' | 'login_required' | 'error' | 'offline' | 'never';
-type Screen = {
+type Status = 'online' | 'login_required' | 'error' | 'offline' | 'never' | 'unverified' | 'window_uncertain' | 'orders_unverified' | 'binding_unverified';
+type Screen = WebScreenReading & {
   id: string; name: string; platform: Platform; locationCode: string; viewUrl: string; createdBy: string; createdAt: string;
   lastSeenAt?: string | null; pageTitle?: string | null; pageHost?: string | null; titleCount?: number | null; autoReloads?: number | null;
   command?: { kind: 'reload' | 'open'; url?: string; at: string; by: string } | null; status: Status;
-  mode?: 'web' | 'android' | null; app?: string | null; waitingSince?: string | null; storeIds?: string[]; protectedStoreIds?: string[];
+  bindingRevision?: string | null; bindingConfirmationId?: string | null; bindingConfirmedAt?: string | null;
+  app?: string | null; waitingSince?: string | null; storeIds?: string[]; protectedStoreIds?: string[];
 };
+type ScreenDialogState = { kind: 'edit' | 'enter' | 'remove' | 'binding'; screen: Screen } | { kind: 'setup' | 'new' | 'changed' } | null;
 type OrderPath = { platform: Platform; mode: 'via_clover' | 'direct' | 'none'; cloverReady: boolean; lastOrderAt: string | null };
+type ScreenSnapshot = { screens: Screen[]; agentConfigured: boolean; orderPaths?: OrderPath[] };
 type Form = { name: string; platform: Platform; locationCode: string; viewUrl: string; storeIds: string };
 type T = (fr: string, en: string) => string;
 
@@ -65,21 +70,39 @@ function useNarrow() {
   return narrow;
 }
 
+function WindowsAccountDownload() {
+  const { t } = useI18n();
+  const [download, setDownload] = useState<{ url: string | null } | 'loading' | 'error' | null>(null);
+  async function load() {
+    setDownload('loading');
+    try { setDownload(await api<{ url: string | null }>('/api/foodhub/screens/windows-accounts', { reloadOnUnauthorized: false })); }
+    catch { setDownload('error'); }
+  }
+  return <details className="mb-3 rounded-lg border border-line px-4 py-2 text-sm text-ink"
+    onToggle={e => { if (e.currentTarget.open && (download === null || download === 'error')) void load(); }}>
+    <summary className="cursor-pointer py-1 font-semibold">{t('Connecter mes comptes sur un PC Windows', 'Sign in to my restaurant accounts on Windows')}</summary>
+    <p className="my-2 text-ink-2">{t('Extrayez le ZIP et ouvrez FoodHub-Comptes.exe.', 'Extract the ZIP and open FoodHub-Comptes.exe.')}</p>
+    <p className="my-2 text-ink-2">{t('Sur le PC des tablettes, choisissez « Retrouver mes écrans du relais », puis sélectionnez le restaurant et la plateforme. Sur un nouveau poste, ajoutez un profil local par compte et connectez-vous sur le site officiel de la plateforme.', 'On the tablet PC, choose “Retrouver mes écrans du relais” to find existing screens, then select the restaurant and platform. On a new PC, add a local profile for each account and sign in on the platform’s official site.')}</p>
+    {download === 'error' ? <Button size="sm" variant="outline" onClick={load}>{t('Réessayer le téléchargement', 'Check the download again')}</Button>
+      : download && typeof download === 'object' && download.url ? <a href={download.url} className="inline-flex items-center gap-2 py-2 font-semibold text-brand underline underline-offset-4"><Download className="size-4" aria-hidden="true" />{t('Télécharger FoodHub-Comptes pour Windows (ZIP)', 'Download FoodHub-Comptes for Windows (ZIP)')}</a>
+      : <p className="my-2 text-ink-2" role="status">{download && typeof download === 'object' ? t('La version Windows pour les restaurants attend sa publication.', 'The Windows release for restaurants is awaiting publication.') : t('Recherche de la version publiée…', 'Looking up the published version…')}</p>}
+  </details>;
+}
+
 export default function PlatformScreensPage() {
   const { t, lang } = useI18n();
   const { can, locations, locName } = useViewer();
   const { site, setSite } = usePulse();
   const toast = useToast();
   const narrow = useNarrow();
-  const [screens, setScreens] = useState<Screen[]>([]);
-  const [paths, setPaths] = useState<OrderPath[]>([]);
-  const [agent, setAgent] = useState(true);
-  const [loaded, setLoaded] = useState(false);
-  const [err, setErr] = useState('');
-  const [edit, setEdit] = useState<Screen | 'new' | null>(null);
-  const [setup, setSetup] = useState(false);
-  const [remove, setRemove] = useState<Screen | null>(null);
-  const [entry, setEntry] = useState<Screen | null>(null);
+  const [observation, setObservation] = useState(initialScreenObservation<ScreenSnapshot>);
+  const reader = useRef<ReturnType<typeof observeScreens<ScreenSnapshot>> | null>(null);
+  const current = observation.state === 'current';
+  const loaded = observation.data !== null;
+  const screens = observation.data?.screens ?? [];
+  const paths = current ? observation.data?.orderPaths ?? [] : [];
+  const [dialog, setDialog] = useState<ScreenDialogState>(null);
+  const [outage, setOutage] = useState(0);
   const [ring, setRing] = useState(false);
   const [wall, setWall] = useState<WallState>(DEFAULT_WALL);
   const [arrange, setArrange] = useState(false);
@@ -89,36 +112,72 @@ export default function PlatformScreensPage() {
   const memory = useRef<RingMemory>({});
   const ringRef = useRef(false);
   const restored = useRef(false);
-  const manage = can('stores:map');
-  const canAct = can('orders:act');
+  const manage = current && can('stores:map');
+  const canAct = current && can('orders:act');
 
   // This device's choices: ringing, view, order, custom board.
   // A device with no layout of its own starts from the layout shared with every device (if one was shared).
   useEffect(() => {
     let local: string | null = null;
     try {
-      setRing(localStorage.getItem(RING_KEY) === '1');
+      ringRef.current = localStorage.getItem(RING_KEY) === '1';
+      setRing(ringRef.current);
       local = localStorage.getItem(WALL_KEY);
     } catch { /* private mode: defaults */ }
     if (local) setWall(parseWall(local));
     else api<{ wall: WallState | null }>('/api/foodhub/screens/layout').then((d) => { if (d.wall) setWall(parseWall(JSON.stringify(d.wall))); }).catch(() => undefined);
     restored.current = true;
   }, []);
-  useEffect(() => { ringRef.current = ring; }, [ring]);
   useEffect(() => {
     if (!restored.current) return;
     try { localStorage.setItem(WALL_KEY, JSON.stringify(wall)); } catch { /* private mode */ }
   }, [wall]);
 
-  const load = useCallback(() => api<{ screens: Screen[]; agentConfigured: boolean; orderPaths?: OrderPath[] }>('/api/foodhub/screens')
-    .then((d) => {
-      setScreens(d.screens); setPaths(d.orderPaths ?? []); setAgent(d.agentConfigured); setLoaded(true); setErr('');
-      const r = ringDecision(d.screens, memory.current);
-      memory.current = r.memory;
-      if (ringRef.current && r.tone) playSound(r.tone);
-    })
-    .catch((e) => setErr(e instanceof Error ? e.message : String(e))), []);
-  useEffect(() => { load(); const id = setInterval(load, ring ? 10_000 : 15_000); return () => clearInterval(id); }, [load, ring]);
+  const load = useCallback(() => reader.current?.refresh(), []);
+  const poll = useCallback(() => {
+    if (navigator.onLine === false) reader.current?.offline();
+    else void load();
+  }, [load]);
+  useEffect(() => {
+    const observer = observeScreens(
+      (signal) => api<ScreenSnapshot>('/api/foodhub/screens', { signal, reloadOnUnauthorized: false }),
+      (next) => {
+        setObservation(next);
+        if (next.state === 'current' && next.data) {
+          const latest = next.data.screens;
+          setDialog((open) => {
+            if (!open || !('screen' in open)) return open;
+            const now = latest.find((s) => s.id === open.screen.id);
+            return now && screenAssignmentKey(now) === screenAssignmentKey(open.screen) ? open : { kind: 'changed' };
+          });
+          const decision = ringDecision(latest, memory.current);
+          memory.current = decision.memory;
+          if (ringRef.current && decision.tone) playSound(decision.tone);
+        } else {
+          memory.current = {};
+          if (next.state === 'stale') setOutage((n) => n + 1);
+          else setDialog(null);
+        }
+      },
+    );
+    reader.current = observer;
+    const resume = () => { if (document.visibilityState === 'visible') poll(); };
+    poll();
+    window.addEventListener('offline', observer.offline);
+    window.addEventListener('online', load);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      window.removeEventListener('offline', observer.offline);
+      window.removeEventListener('online', load);
+      document.removeEventListener('visibilitychange', resume);
+      observer.dispose();
+      reader.current = null;
+    };
+  }, [load, poll]);
+  useEffect(() => {
+    const interval = setInterval(poll, ring ? 10_000 : 15_000);
+    return () => clearInterval(interval);
+  }, [poll, ring]);
 
   // The wall stays awake while it rings (a sleeping screen is a tablet that is off).
   useEffect(() => {
@@ -141,18 +200,20 @@ export default function PlatformScreensPage() {
     return () => window.removeEventListener('resize', fit);
   }, []);
   useEffect(() => {
-    const on = () => setFull(document.fullscreenElement === wallRef.current);
+    const on = () => setFull(Boolean(wallRef.current && document.fullscreenElement === wallRef.current));
     document.addEventListener('fullscreenchange', on);
     return () => document.removeEventListener('fullscreenchange', on);
   }, []);
 
   function toggleRing() {
     const next = !ring;
-    if (next) { unlockAudio(); playSound('soft'); }
+    if (next) { unlockAudio(); if (current) playSound('soft'); }
+    ringRef.current = next;
     setRing(next);
     try { localStorage.setItem(RING_KEY, next ? '1' : '0'); } catch { /* private mode */ }
   }
   async function shareLayout() {
+    if (!canWrite()) return;
     try {
       await api('/api/foodhub/screens/layout', { method: 'PUT', body: JSON.stringify({ wall }) });
       toast.success(t('Disposition partagée', 'Layout shared'), t('Les appareils sans disposition à eux partent de celle-ci ; les autres peuvent la reprendre.', 'Devices without a layout of their own start from it; the others can take it.'));
@@ -172,6 +233,7 @@ export default function PlatformScreensPage() {
 
   const fail = (e: unknown) => { if (!(e instanceof ApiError && e.status === 499)) toast.error(e instanceof Error ? e.message : String(e)); };
   async function command(s: Screen, action: 'reload' | 'open') {
+    if (!canWrite(s)) return;
     try {
       await api(`/api/foodhub/screens/${s.id}`, { method: 'POST', body: JSON.stringify({ action }) });
       toast.success(action === 'reload' ? t('Rechargement demandé', 'Reload asked') : t('Page de connexion demandée', 'Sign-in page asked'), t('Le serveur relais s’en occupe dans 20 s au plus.', 'The relay host does it within 20 s.'));
@@ -179,14 +241,23 @@ export default function PlatformScreensPage() {
     } catch (e) { fail(e); }
   }
   async function changePlatform(s: Screen, platform: Platform) {
+    if (!canWrite(s)) return;
     try {
       await api(`/api/foodhub/screens/${s.id}`, { method: 'PATCH', body: JSON.stringify({ platform }) });
       toast.success(t('Canal changé', 'Channel changed'), `${s.name} → ${platformLabel(platform)}. ${t('L’écran ouvre la page de connexion.', 'The screen opens the sign-in page.')}`);
       await load();
     } catch (e) { fail(e); }
   }
+  function canWrite(target?: Screen) {
+    const snapshot = reader.current?.currentData();
+    if (!snapshot) return false;
+    if (!target) return true;
+    const now = snapshot.screens.find((s) => s.id === target.id);
+    return !!now && screenAssignmentKey(now) === screenAssignmentKey(target);
+  }
   async function doRemove(s: Screen) {
-    setRemove(null);
+    if (!canWrite(s)) return;
+    setDialog(null);
     try { await api(`/api/foodhub/screens/${s.id}`, { method: 'DELETE' }); toast.success(t('Écran retiré', 'Screen removed'), s.name); await load(); }
     catch (e) { fail(e); }
   }
@@ -197,11 +268,14 @@ export default function PlatformScreensPage() {
     return sa !== sb ? (sa ? -1 : 1) : sa ? a.id.localeCompare(b.id) : a.name.localeCompare(b.name);
   });
   const order = orderIds(natural.map((s) => s.id), wall.order);
-  const byId = new Map(screens.map((s) => [s.id, s]));
+  const byId = new Map(screens.map((s) => {
+    const status: Status = !current ? 'unverified' : s.bindingConfirmationId ? 'binding_unverified' : webScreenIssue(s, s.status) ?? s.status;
+    return [s.id, status === s.status ? s : { ...s, status, titleCount: null }];
+  }));
   const allOrdered = order.map((id) => byId.get(id)).filter((s): s is Screen => !!s);
   const { visible: ordered, ring: waitingNow } = screenWallState(allOrdered, site, {});
   const visibleOrder = ordered.map((s) => s.id);
-  const down = screens.filter((s) => s.status !== 'online' && s.status !== 'never').length;
+  const down = screens.filter((s) => !s.bindingConfirmationId && s.status !== 'binding_unverified' && s.status !== 'online' && s.status !== 'never').length;
 
   // A phone shows one screen at a time (with pages) or the tabs.
   const view: WallView = narrow && wall.view !== '1' && wall.view !== 'tabs' && wall.view !== 'list' ? '1' : wall.view;
@@ -227,67 +301,125 @@ export default function PlatformScreensPage() {
     else if (view === 'tabs' || !wall.custom.some((x) => x.id === id)) focus(id);
     wallRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+  const unreadableCounts = allOrdered.filter((s) => s.mode === 'android' && s.status === 'online' && s.titleCount == null);
   const waitingScreens = allOrdered.filter((s) => s.status === 'online' && (s.titleCount ?? 0) > 0);
 
+  const reviewBinding = (screen: Screen) => setDialog({ kind: 'binding', screen });
   const tileProps = (s: Screen) => ({
     s, lang, loc: shortLoc(locName(s.locationCode)), manage, canAct,
     onReload: () => command(s, 'reload'), onOpen: () => command(s, 'open'), onPlatform: (p: Platform) => changePlatform(s, p),
-    onFocus: () => focus(s.id), onEdit: () => setEdit(s), onRemove: () => setRemove(s), onEnter: () => setEntry(s),
+    onReview: () => reviewBinding(s), onFocus: () => focus(s.id), onEdit: () => setDialog({ kind: 'edit', screen: s }), onRemove: () => setDialog({ kind: 'remove', screen: s }), onEnter: () => setDialog({ kind: 'enter', screen: s }),
   });
+
+  const pageTitle = t('Écrans des plateformes', 'Platform screens');
+  const lastRead = observation.readAt === null ? null : new Date(observation.readAt);
+  if (observation.state === 'expired' || observation.state === 'forbidden') {
+    return <div>
+      <PageHeader title={pageTitle} />
+      <Banner tone="stop">
+        {observation.state === 'expired'
+          ? t('Votre session Food Hub a expiré.', 'Your Food Hub session has expired.')
+          : t('Votre compte n’a plus accès à ces écrans.', 'Your account does not have access to these screens.')}
+      </Banner>
+      {observation.state === 'expired'
+        ? <a className="mt-3 inline-block font-semibold text-brand underline" href="/stores/screens">{t('Reprendre la connexion', 'Sign in again')}</a>
+        : <Button variant="outline" className="mt-3" onClick={load}>{t('Réessayer', 'Try again')}</Button>}
+    </div>;
+  }
 
   return (
     <div>
-      <PageHeader title={t('Écrans des plateformes', 'Platform screens')}
-        subtitle={loaded && screens.length > 0 ? undefined : t('Tous les écrans de commandes DoorDash, Uber Eats et Skip de toutes les franchises, côte à côte. Ils tournent sur le serveur relais, branché et toujours allumé : plus de tablette qui perd le Wi-Fi. Vous vous connectez une seule fois, dans chaque écran — Food Hub ne voit et ne garde jamais vos mots de passe.', 'Every DoorDash, Uber Eats and Skip order screen of every franchise, side by side. They run on the relay host, wired and always on: no more tablet losing its Wi-Fi. You sign in once, inside each screen — Food Hub never sees or keeps your passwords.')}
+      <PageHeader title={pageTitle}
+        subtitle={loaded && screens.length > 0 ? undefined : t('Consultez les écrans DoorDash, Uber Eats et Skip de vos cuisines. Ouvrez un écran pour vous connecter auprès de la plateforme.', 'View the DoorDash, Uber Eats and Skip screens for your kitchens. Open a screen to sign in with the platform.')}
         right={<div className="flex flex-wrap gap-2">
           <Button variant={ring ? 'primary' : 'outline'} onClick={toggleRing} icon={ring ? <Bell className="size-4" /> : <BellOff className="size-4" />}>
             {ring ? t('Sonne sur cet appareil', 'Rings on this device') : t('Sonner sur cet appareil', 'Ring on this device')}
           </Button>
-          {manage && <Button variant="outline" onClick={() => setSetup(true)} icon={<Wand2 className="size-4" />}>{t('Préparer les écrans', 'Set up screens')}</Button>}
-          {manage && <Button onClick={() => setEdit('new')} icon={<Plus className="size-4" />}>{t('Ajouter un écran', 'Add a screen')}</Button>}
+          {manage && <Button variant="outline" onClick={() => setDialog({ kind: 'setup' })} icon={<Wand2 className="size-4" />}>{t('Préparer les écrans', 'Set up screens')}</Button>}
+          {manage && <Button onClick={() => setDialog({ kind: 'new' })} icon={<Plus className="size-4" />}>{t('Ajouter un écran', 'Add a screen')}</Button>}
         </div>} />
       <StoresTabs />
-      {err && <Banner tone="stop" className="mb-3">{err}</Banner>}
-      {loaded && !agent && manage && (
-        <Banner tone="warn" className="mb-3">{t('Le serveur relais n’est pas encore branché : réglez FOODHUB_SCREENS_AGENT_TOKEN (24 caractères ou plus) sur Food Hub et sur le serveur relais. Guide : docs/PLATFORM_SCREENS.md.', 'The relay host is not connected yet: set FOODHUB_SCREENS_AGENT_TOKEN (24+ characters) on Food Hub and on the relay host. Guide: docs/PLATFORM_SCREENS.md.')}</Banner>
+      {can('stores:map') && <WindowsAccountDownload />}
+      {can('stores:map') && (
+        <details className="mb-3 rounded-lg border border-line px-4 py-2 text-sm text-ink">
+          <summary className="cursor-pointer py-1 font-semibold">{t('Retrouver le relais Windows', 'Find the Windows relay')}</summary>
+          <p className="my-2 text-ink-2">
+            {t('Sur le PC Windows qui servait aux commandes, téléchargez le ZIP et extrayez son contenu.', 'On the Windows PC used for orders, download and extract the ZIP.')}
+          </p>
+          <ol className="ml-5 list-decimal space-y-1 text-ink-2">
+            <li>{t('Double-cliquez sur ', 'Double-click ')}<code>Find-Screens.cmd</code>{t(' pour retrouver le dossier du relais.', ' to find the relay folder.')}</li>
+            <li>{t('Pour vérifier quels écrans fonctionnent sur ce PC, lancez ', 'To check which screens are running on this PC, run ')}<code>Check-Screens.cmd</code>{t('. Le relevé est enregistré sur le PC.', '. The report is saved on the PC.')}</li>
+          </ol>
+          <a className="inline-flex items-center gap-2 py-2 font-semibold text-brand underline underline-offset-4" href="/api/foodhub/screens/windows-locator" download>
+            <Download className="size-4" aria-hidden="true" />{t('Télécharger le diagnostic du relais (ZIP)', 'Download the relay diagnostic tools (ZIP)')}
+          </a>
+        </details>
+      )}
+      {current && !observation.data?.agentConfigured && manage && (
+        <Banner tone="warn" className="mb-3 [overflow-wrap:anywhere]">{t('Le serveur relais n’est pas encore branché : réglez FOODHUB_SCREENS_AGENT_TOKEN (24 caractères ou plus) sur Food Hub et sur le serveur relais. Guide : docs/PLATFORM_SCREENS.md.', 'The relay host is not connected yet: set FOODHUB_SCREENS_AGENT_TOKEN (24+ characters) on Food Hub and on the relay host. Guide: docs/PLATFORM_SCREENS.md.')}</Banner>
       )}
       {waitingNow.waiting > 0 && (
         <Banner tone="warn" className={cn('mb-3 text-base', ring && 'animate-pulse')}>
-          <strong>{t(`${waitingNow.waiting} commande(s) en attente`, `${waitingNow.waiting} order(s) waiting`)}</strong> —{' '}
+          <strong>{wallCountLabel(waitingNow, t)}</strong> —{' '}
           {waitingScreens.map((s, i) => (
-            <span key={s.id}>{i > 0 && ' · '}<button type="button" className="font-semibold underline underline-offset-2" onClick={() => reveal(s.id)}>{s.name} ({s.titleCount})</button></span>
-          ))}. {t('Touchez un écran pour y aller, puis acceptez dans l’écran de la plateforme.', 'Tap a screen to go to it, then accept inside the platform screen.')}
+            <span key={s.id}>{i > 0 && ' · '}<button type="button" className="font-semibold underline underline-offset-2" onClick={() => reveal(s.id)}>{s.name} ({screenCountLabel(s.titleCount ?? 0, s.mode, t)})</button></span>
+          ))}. {t('Ouvrez l’écran indiqué pour vérifier les commandes dans la plateforme.', 'Open the indicated screen to check orders in the platform.')}
         </Banner>
       )}
-      {loaded && down > 0 && <Banner tone="stop" className="mb-3">{t(`${down} écran(s) à vérifier : hors ligne, déconnecté(s) ou planté(s). Rechargez, ou reconnectez-vous dans l’écran.`, `${down} screen(s) need attention: offline, signed out or crashed. Reload, or sign in again inside the screen.`)}</Banner>}
+      {unreadableCounts.length > 0 && (
+        <Banner tone="warn" className="mb-3">
+          <strong>{t('Notifications illisibles.', 'Notification count unavailable.')}</strong>{' '}
+          {t('Vérifiez les commandes dans l’appli sur ', 'Check orders in the app on ')}
+          {unreadableCounts.map((s, i) => (
+            <span key={s.id}>{i > 0 && ', '}<button type="button" className="font-semibold underline underline-offset-2" onClick={() => reveal(s.id)}>{s.name}</button></span>
+          ))}.
+        </Banner>
+      )}
+      {current && down > 0 && <Banner tone="stop" className="mb-3">{t(`${down} écran(s) à vérifier : hors ligne, déconnecté(s) ou planté(s). Rechargez, ou reconnectez-vous dans l’écran.`, `${down} screen(s) need attention: offline, signed out or crashed. Reload, or sign in again inside the screen.`)}</Banner>}
       {paths.length > 0 && <OrderPathsStrip paths={paths} t={t} lang={lang} />}
       {loaded && screens.length > 0 && (
         <p className="mb-3 text-sm text-ink-2" role="status">
-          {t(`${ordered.length} écran(s) affiché(s) sur ${screens.length}.`, `${ordered.length} of ${screens.length} screens shown.`)}{' '}
-          {t('La sonnerie surveille tous vos écrans, même ceux des autres plateformes. Un compte peut couvrir plusieurs marques.', 'Ringing monitors all your screens, including other platforms. One account can cover several brands.')}
+          {current
+            ? t(`${ordered.length} écran(s) affiché(s) sur ${screens.length}.`, `${ordered.length} of ${screens.length} screens shown.`)
+            : t(`${ordered.length} écran(s) affiché(s) sur les ${screens.length} de la dernière lecture.`, `${ordered.length} of the ${screens.length} screens from the last read are shown.`)}{' '}
+          {current && t('La sonnerie surveille tous vos écrans, même ceux des autres plateformes. Un compte peut couvrir plusieurs marques.', 'Ringing monitors all your screens, including other platforms. One account can cover several brands.')}
         </p>
       )}
 
-      <div ref={wallRef} className={cn('flex scroll-mt-[72px] flex-col gap-2', full && 'bg-canvas p-2')}>
+      <div ref={wallRef} data-dialog-host className={cn('flex scroll-mt-[72px] flex-col gap-2', full && 'h-full overflow-y-auto bg-canvas p-2')}>
+        {observation.state === 'stale' && (
+          <Banner tone="warn">
+            <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
+              <div className="min-w-0">
+                <strong className="block">{t('Connexion à Food Hub interrompue.', 'Connection to Food Hub interrupted.')}</strong>
+                <p className="mt-1">{t('Vérifiez les commandes directement dans les écrans des plateformes. Les compteurs reviendront quand le mur se reconnectera.', 'Check orders directly in the platform screens. Counts will return when the wall reconnects.')}</p>
+                {!lastRead && <p className="mt-1">{t('Aucune lecture reçue depuis l’ouverture du mur.', 'No readings received since the wall opened.')}</p>}
+              </div>
+              <Button size="sm" variant="outline" className="shrink-0" onClick={load} icon={<RefreshCw className="size-3.5" />}>{t('Réessayer', 'Try again')}</Button>
+            </div>
+          </Banner>
+        )}
+        {lastRead && <p className="text-xs text-ink-2">{t('Dernière lecture de Food Hub', 'Last read from Food Hub')} · <time dateTime={lastRead.toISOString()}>{lastRead.toLocaleString(lang === 'fr' ? 'fr-CA' : 'en-CA', { dateStyle: 'short', timeStyle: 'medium' })}</time></p>}
+        {observation.state === 'loading' && <p role="status" className="text-sm text-ink-2">{t('Lecture des écrans…', 'Loading screens…')}</p>}
         <WallToolbar t={t} wall={{ ...wall, view }} count={ordered.length} narrow={narrow} full={full} arrange={arrange} ring={ring}
           onView={setView} onPage={(page) => setWall((w) => ({ ...w, page }))} onFull={toggleFull} onArrange={() => setArrange((a) => !a)} onRing={toggleRing}
           onResetCustom={() => setWall((w) => ({ ...w, custom: resetVisibleScreenTiles(w.custom, visibleOrder) }))}
           unplaced={wall.view === 'custom' ? ordered.filter((s) => !wall.custom.some((x) => x.id === s.id)) : []}
           onPlace={(id) => setWall((w) => ({ ...w, custom: addTile(w.custom, id) }))}
           onShare={manage ? shareLayout : undefined} onUseShared={useSharedLayout} />
-        {loaded && screens.length === 0 ? (
+        {!current && screens.length === 0 ? null : current && screens.length === 0 ? (
           <Card><EmptyState icon={<MonitorPlay className="size-6" />} title={t('Aucun écran', 'No screen')}
             body={t('« Préparer les écrans » crée d’un coup les écrans numérotés (ex. 18 DoorDash, 18 Uber Eats, 18 Skip), chacun prêt à se connecter. Le serveur relais : docs/PLATFORM_SCREENS.md.', '“Set up screens” creates the numbered screens in one go (e.g. 18 DoorDash, 18 Uber Eats, 18 Skip), each ready to sign in. The relay host: docs/PLATFORM_SCREENS.md.')}
-            action={manage ? <Button onClick={() => setSetup(true)} icon={<Wand2 className="size-4" />}>{t('Préparer les écrans', 'Set up screens')}</Button> : undefined} /></Card>
+            action={manage ? <Button onClick={() => setDialog({ kind: 'setup' })} icon={<Wand2 className="size-4" />}>{t('Préparer les écrans', 'Set up screens')}</Button> : undefined} /></Card>
         ) : loaded && ordered.length === 0 ? (
           <Card><EmptyState icon={<MonitorPlay className="size-6" />} title={t('Aucun écran dans cette vue', 'No screens in this view')}
             body={t('Choisissez une autre plateforme ou succursale pour afficher ses écrans.', 'Choose another platform or location to show its screens.')}
             action={<Button variant="outline" onClick={() => setSite({ kitchen: null, brand: null, channel: undefined })}>{t('Voir tous les écrans', 'Show all screens')}</Button>} /></Card>
         ) : (
-          <div className="min-h-0" style={narrow ? undefined : { height: full ? 'calc(100vh - 64px)' : areaH ? `${areaH}px` : 'max(480px, calc(100vh - 290px))' }}>
+          <div className={cn('min-h-0', full && 'flex-1')} style={narrow || full ? undefined : { height: areaH ? `${areaH}px` : 'max(480px, calc(100vh - 290px))' }}>
             {view === 'list' ? (
               <ListWall screens={ordered} locations={locations} manage={manage} canAct={canAct} t={t} lang={lang}
-                onSaved={load} onFocus={focus} onCommand={command} />
+                canWrite={canWrite} onSaved={load} onFocus={focus} onCommand={command} onReview={reviewBinding} />
             ) : view === 'tabs' ? (
               <TabsWall screens={ordered} active={wall.tab} t={t} onTab={(id) => setWall((w) => ({ ...w, tab: id }))} onMove={reorder} tile={tileProps} />
             ) : view === 'custom' ? (
@@ -300,16 +432,38 @@ export default function PlatformScreensPage() {
         )}
       </div>
 
-      {edit && <ScreenDialog screen={edit === 'new' ? null : edit} locations={locations} onClose={() => setEdit(null)}
-        onDone={async (name) => { setEdit(null); toast.success(t('Écran enregistré', 'Screen saved'), name); await load(); }} />}
-      {setup && <SetupDialog locations={locations} existing={screens} nextSlot={nextScreenNumber(screens)} onClose={() => setSetup(false)}
-        onDone={async (n) => { setSetup(false); toast.success(t('Écrans prêts', 'Screens ready'), t(`${n} écran(s) créé(s), chacun ouvre sa page de connexion.`, `${n} screen(s) created, each opens its sign-in page.`)); await load(); }} />}
-      {entry && <EntryDialog screen={entry} onClose={() => setEntry(null)}
-        onDone={(title, body) => { setEntry(null); toast.success(title, body); }} />}
-      {remove && (
-        <Modal size="sm" title={t('Retirer cet écran ?', 'Remove this screen?')} onClose={() => setRemove(null)}
-          footer={<><Button variant="ghost" size="lg" onClick={() => setRemove(null)}>{t('Annuler', 'Cancel')}</Button><Button variant="danger" size="lg" onClick={() => doRemove(remove)}>{t('Retirer', 'Remove')}</Button></>}>
-          <p className="text-sm text-ink-2"><strong className="text-ink">{remove.name}</strong> · {platformLabel(remove.platform)}. {t('Il disparaît de Food Hub et la surveillance ne le suit plus. L’écran continue de tourner sur le serveur relais.', 'It leaves Food Hub and the watchtower stops following it. The screen keeps running on the relay host.')}</p>
+      {(dialog?.kind === 'edit' || dialog?.kind === 'new') && <ScreenDialog screen={dialog.kind === 'edit' ? dialog.screen : null} locations={locations}
+        paused={!current} canWrite={canWrite} onClose={() => setDialog(null)}
+        onDone={async (name) => { setDialog(null); toast.success(t('Écran enregistré', 'Screen saved'), name); await load(); }} />}
+      {dialog?.kind === 'setup' && <SetupDialog locations={locations} existing={screens} nextSlot={nextScreenNumber(screens)}
+        paused={!current} canWrite={canWrite} onClose={() => setDialog(null)}
+        onDone={async (n) => { setDialog(null); toast.success(t('Écrans prêts', 'Screens ready'), t(`${n} écran(s) créé(s), chacun ouvre sa page de connexion.`, `${n} screen(s) created, each opens its sign-in page.`)); await load(); }} />}
+      {dialog?.kind === 'binding' && (
+        <BindingDialog screen={dialog.screen} location={locName(dialog.screen.locationCode)} paused={!manage} canWrite={canWrite}
+          onClose={() => setDialog(null)} onConfirmed={() => {
+            setDialog(null);
+            toast.success(t('Restaurant confirmé', 'Restaurant confirmed'), t('En attente du prochain signal de la tablette.', 'Waiting for the next tablet reading.'));
+            void load();
+          }} onChanged={() => {
+            reader.current?.offline();
+            setDialog({ kind: 'changed' });
+            void load();
+          }} />
+      )}
+      {dialog?.kind === 'enter' && <EntryDialog screen={dialog.screen} paused={!current} canWrite={canWrite} outage={outage}
+        onChanged={() => { setDialog({ kind: 'changed' }); void load(); }} onClose={() => setDialog(null)}
+        onDone={(title, body) => { setDialog(null); toast.success(title, body); }} />}
+      {dialog?.kind === 'remove' && (
+        <Modal size="sm" title={t('Retirer cet écran ?', 'Remove this screen?')} onClose={() => setDialog(null)}
+          footer={<><Button variant="ghost" size="lg" onClick={() => setDialog(null)}>{t('Annuler', 'Cancel')}</Button><Button variant="danger" size="lg" disabled={!current} onClick={() => doRemove(dialog.screen)}>{t('Retirer', 'Remove')}</Button></>}>
+          {!current && <DraftPaused />}
+          <p className="text-sm text-ink-2"><strong className="text-ink">{dialog.screen.name}</strong> · {platformLabel(dialog.screen.platform)}. {t('Il disparaît de Food Hub et la surveillance ne le suit plus. L’écran continue de tourner sur le serveur relais.', 'It leaves Food Hub and the watchtower stops following it. The screen keeps running on the relay host.')}</p>
+        </Modal>
+      )}
+      {dialog?.kind === 'changed' && (
+        <Modal size="sm" title={t('Affectation de l’écran modifiée', 'Screen assignment changed')} onClose={() => setDialog(null)}
+          footer={<Button onClick={() => setDialog(null)}>{t('Fermer', 'Close')}</Button>}>
+          <p>{t('Cet écran ou son magasin a été retiré ou réaffecté. Fermez cette fenêtre et choisissez l’écran actuel avant de recommencer.', 'This screen or its store was removed or reassigned. Close this window and choose the current screen before starting again.')}</p>
         </Modal>
       )}
     </div>
@@ -323,19 +477,21 @@ function OrderPathsStrip({ paths, t, lang }: { paths: OrderPath[]; t: T; lang: '
     : p.mode === 'direct' ? (p.cloverReady ? t('commandes → Food Hub → Clover', 'orders → Food Hub → Clover') : t('commandes → Food Hub (Clover pas branché)', 'orders → Food Hub (Clover not connected)'))
     : t('écran seulement : le ticket sort de la tablette ou de l’imprimante', 'screen only: the ticket comes from the tablet or printer');
   return (
-    <div className="mb-3 flex gap-2 overflow-x-auto pb-1 text-xs sm:flex-wrap sm:overflow-visible">
+    <ul role="list" aria-label={t('Parcours des commandes par plateforme', 'Order routing by platform')} className="mb-3 flex flex-col gap-2 text-xs sm:flex-row sm:flex-wrap">
       {paths.map((p) => {
         const ok = p.mode === 'via_clover' || (p.mode === 'direct' && p.cloverReady);
         return (
-          <span key={p.platform} className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1', ok ? 'border-go/30 bg-go-soft text-go-2' : 'border-wait/30 bg-wait-soft text-wait-2')}
+          <li key={p.platform} className={cn('flex min-w-0 max-w-full items-start gap-1.5 rounded-md border px-2.5 py-1 sm:rounded-full', ok ? 'border-go/30 bg-go-soft text-go-2' : 'border-wait/30 bg-wait-soft text-wait-2')}
             title={p.lastOrderAt ? `${t('Dernière commande', 'Last order')} ${ago(p.lastOrderAt, lang)}` : undefined}>
-            <span className={cn('size-2 rounded-full', PLATFORM_DOT[p.platform])} />
-            <strong>{platformLabel(p.platform)}</strong> {text(p)}
-            {p.lastOrderAt && <span className="opacity-75">· {ago(p.lastOrderAt, lang)}</span>}
-          </span>
+            <span aria-hidden="true" className={cn('mt-1 size-2 shrink-0 rounded-full', PLATFORM_DOT[p.platform])} />
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              <strong>{platformLabel(p.platform)}</strong> {text(p)}
+              {p.lastOrderAt && <span className="opacity-75"> · {ago(p.lastOrderAt, lang)}</span>}
+            </span>
+          </li>
         );
       })}
-    </div>
+    </ul>
   );
 }
 
@@ -422,19 +578,23 @@ function GridWall({ screens, view, page, narrow, onMove, tile }: { screens: Scre
 }
 
 function TabsWall({ screens, active, t, onTab, onMove, tile }: { screens: Screen[]; active: string | null; t: T; onTab: (id: string) => void; onMove: (from: string, to: string) => void; tile: TileFor }) {
+  const descriptionPrefix = useId();
   const current = screens.find((s) => s.id === active) ?? screens[0];
   return (
     <div className="flex h-full flex-col gap-2">
       <div role="tablist" aria-label={t('Écrans', 'Screens')} className="flex gap-1 overflow-x-auto pb-1">
         {screens.map((s) => {
           const on = s.id === current?.id;
+          const { lang, loc } = tile(s);
+          const descriptionId = `${descriptionPrefix}-${s.id}`;
           return (
-            <button key={s.id} type="button" role="tab" aria-selected={on} onClick={() => onTab(s.id)} {...dragHandlers(s.id, onMove)}
+            <button key={s.id} type="button" role="tab" aria-selected={on} aria-describedby={descriptionId} onClick={() => onTab(s.id)} {...dragHandlers(s.id, onMove)}
               className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-bold', on ? 'border-ink bg-ink text-canvas' : 'border-line bg-surface text-ink-2 hover:bg-sunken')}>
               <span className={cn('size-2 rounded-full', PLATFORM_DOT[s.platform])} />
               {s.name}
               <StatusDot tone={statusTone(s.status)} />
-              {(s.titleCount ?? 0) > 0 && s.status === 'online' && <Badge tone="wait">{s.titleCount}</Badge>}
+              {(s.titleCount ?? 0) > 0 && s.status === 'online' && <Badge tone="wait"><span aria-hidden>{s.titleCount}</span><span className="sr-only">{screenCountLabel(s.titleCount ?? 0, s.mode, t)}</span></Badge>}
+              <span id={descriptionId} hidden>{screenDescription(statusText(s, t, lang), configuredKitchenText(loc, t))}</span>
             </button>
           );
         })}
@@ -515,9 +675,9 @@ function CustomWall({ screens, tiles: saved, arrange, t, tile, onTiles }: { scre
 
 // ---- List: every screen on one line (54 accounts are named and assigned here, no live view loaded) ----
 
-function ListWall({ screens, locations, manage, canAct, t, lang, onSaved, onFocus, onCommand }: {
+function ListWall({ screens, locations, manage, canAct, t, lang, canWrite, onSaved, onFocus, onCommand, onReview }: {
   screens: Screen[]; locations: Array<{ code: string; name: string }>; manage: boolean; canAct: boolean; t: T; lang: 'fr' | 'en';
-  onSaved: () => void; onFocus: (id: string) => void; onCommand: (s: Screen, action: 'reload' | 'open') => void;
+  canWrite: (s: Screen) => boolean; onSaved: () => void; onFocus: (id: string) => void; onReview: (s: Screen) => void; onCommand: (s: Screen, action: 'reload' | 'open') => void;
 }) {
   const counts = PLATFORMS.map((p) => ({ ...p, n: screens.filter((s) => s.platform === p.value).length })).filter((p) => p.n > 0);
   return (
@@ -535,16 +695,16 @@ function ListWall({ screens, locations, manage, canAct, t, lang, onSaved, onFocu
           </tr>
         </thead>
         <tbody>
-          {screens.map((s) => <ListRow key={s.id} s={s} locations={locations} manage={manage} canAct={canAct} t={t} lang={lang} onSaved={onSaved} onFocus={onFocus} onCommand={onCommand} />)}
+          {screens.map((s) => <ListRow key={screenAssignmentKey(s)} s={s} locations={locations} manage={manage} canAct={canAct} t={t} lang={lang} canWrite={canWrite} onSaved={onSaved} onFocus={onFocus} onCommand={onCommand} onReview={onReview} />)}
         </tbody>
       </table>
     </div>
   );
 }
 
-function ListRow({ s, locations, manage, canAct, t, lang, onSaved, onFocus, onCommand }: {
+function ListRow({ s, locations, manage, canAct, t, lang, canWrite, onSaved, onFocus, onCommand, onReview }: {
   s: Screen; locations: Array<{ code: string; name: string }>; manage: boolean; canAct: boolean; t: T; lang: 'fr' | 'en';
-  onSaved: () => void; onFocus: (id: string) => void; onCommand: (s: Screen, action: 'reload' | 'open') => void;
+  canWrite: (s: Screen) => boolean; onSaved: () => void; onFocus: (id: string) => void; onReview: (s: Screen) => void; onCommand: (s: Screen, action: 'reload' | 'open') => void;
 }) {
   const toast = useToast();
   const initial = { name: s.name, platform: s.platform, locationCode: s.locationCode, storeIds: (s.storeIds ?? []).join(', ') };
@@ -553,6 +713,7 @@ function ListRow({ s, locations, manage, canAct, t, lang, onSaved, onFocus, onCo
   const dirty = f.name !== initial.name || f.platform !== initial.platform || f.locationCode !== initial.locationCode || f.storeIds !== initial.storeIds;
   const waiting = s.status === 'online' && (s.titleCount ?? 0) > 0 ? s.titleCount ?? 0 : 0;
   async function save() {
+    if (!canWrite(s)) return;
     setBusy(true);
     try {
       await api(`/api/foodhub/screens/${s.id}`, { method: 'PATCH', body: JSON.stringify(f) });
@@ -586,11 +747,12 @@ function ListRow({ s, locations, manage, canAct, t, lang, onSaved, onFocus, onCo
       </td>
       <td className="px-2 py-1.5 whitespace-nowrap text-xs">
         <span className="inline-flex items-center gap-1.5"><StatusDot tone={statusTone(s.status)} />{statusText(s, t, lang)}</span>
-        {waiting > 0 && <Badge tone="wait" className="ml-1">{waiting} {t('en attente', 'waiting')}</Badge>}
+        {waiting > 0 && <Badge tone="wait" className="ml-1">{screenCountLabel(waiting, s.mode, t)}</Badge>}
       </td>
       <td className="px-2 py-1.5 whitespace-nowrap text-right">
+        {manage && s.bindingConfirmationId && <Button size="xs" variant="outline" disabled={dirty} onClick={() => onReview(s)}>{t('Vérifier le restaurant', 'Check restaurant')}</Button>}
         {manage && <Button size="xs" variant={dirty ? 'primary' : 'ghost'} disabled={!dirty} loading={busy} onClick={save} icon={<Save className="size-3.5" />}>{t('Enregistrer', 'Save')}</Button>}
-        {canAct && s.platform !== 'other' && <TileButton label={t('Page de connexion', 'Sign-in page')} onClick={() => onCommand(s, 'open')} disabled={!!s.command}><LogIn className="size-3.5" /></TileButton>}
+        {canAct && !s.bindingConfirmationId && s.status !== 'binding_unverified' && s.platform !== 'other' && <TileButton label={t('Page de connexion', 'Sign-in page')} onClick={() => onCommand(s, 'open')} disabled={!!s.command}><LogIn className="size-3.5" /></TileButton>}
         <TileButton label={t('Voir l’écran', 'See the screen')} onClick={() => onFocus(s.id)}><Maximize2 className="size-3.5" /></TileButton>
       </td>
     </tr>
@@ -599,34 +761,60 @@ function ListRow({ s, locations, manage, canAct, t, lang, onSaved, onFocus, onCo
 
 // ---- One screen ----
 
-const statusTone = (s: Status) => (s === 'online' ? 'go' : s === 'never' ? 'neutral' : s === 'login_required' ? 'wait' : 'stop') as 'go' | 'neutral' | 'wait' | 'stop';
+function statusTone(s: Status): 'go' | 'neutral' | 'wait' | 'stop' {
+  if (s === 'online') return 'go';
+  if (s === 'login_required' || s === 'binding_unverified') return 'wait';
+  return s === 'offline' || s === 'error' ? 'stop' : 'neutral';
+}
 
 function statusText(s: Screen, t: T, lang: 'fr' | 'en') {
   switch (s.status) {
-    case 'online': return t('En ligne', 'Online');
+    case 'unverified': return t('État non vérifié', 'Status unverified');
+    case 'binding_unverified': return t('Restaurant à vérifier', 'Restaurant needs verification');
+    case 'window_uncertain': return t('Fenêtre active à vérifier sur le PC', 'Check the active window on the PC');
+    case 'orders_unverified': return `${t('Compteur indisponible.', 'Order count unavailable.')} ${orderViewInstruction(s.platform, t)}`;
+    case 'online': return t('Relais en ligne', 'Relay online');
     case 'login_required': return t('Connexion requise', 'Sign-in needed');
-    case 'error': return t('Page plantée', 'Page crashed');
-    case 'offline': return `${t('Hors ligne', 'Offline')} · ${ago(s.lastSeenAt, lang)}`;
-    default: return t('Jamais vu', 'Never seen');
+    case 'error': return t('Erreur signalée', 'Reported error');
+    case 'never': return s.bindingConfirmedAt ? t('Restaurant confirmé · en attente du signal', 'Restaurant confirmed · awaiting signal') : t('En attente du relais', 'Waiting for relay');
+    case 'offline': return s.bindingConfirmedAt && !s.lastSeenAt
+      ? t('Aucun signal depuis la confirmation', 'No signal since confirmation')
+      : `${t('Relais sans signal', 'No relay signal')} · ${ago(s.lastSeenAt, lang)}`;
+    default: return t('En attente du relais', 'Waiting for relay');
   }
+}
+
+/** Status and kitchen as two sentences; a status that already ends a sentence keeps a single full stop. */
+function screenDescription(status: string, kitchen: string) {
+  return `${status.replace(/[.\s]+$/, '')}. ${kitchen}`;
+}
+
+function configuredKitchenText(loc: string, t: T) {
+  return t(`Cuisine configurée (${loc})`, `Configured kitchen (${loc})`);
 }
 
 type TileProps = {
   s: Screen; lang: 'fr' | 'en'; loc: string; manage: boolean; canAct: boolean; compact: boolean;
   header?: Record<string, unknown>;
-  onReload: () => void; onOpen: () => void; onPlatform: (p: Platform) => void; onFocus: () => void; onEdit: () => void; onRemove: () => void;
+  onReview: () => void; onReload: () => void; onOpen: () => void; onPlatform: (p: Platform) => void; onFocus: () => void; onEdit: () => void; onRemove: () => void;
   /** "Enter in Clover": type the order this screen shows → Clover order, paid with the platform tender, printed. */
   onEnter: () => void;
 };
 
-function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReload, onOpen, onPlatform, onFocus, onEdit, onRemove, onEnter }: TileProps) {
+function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReview, onReload, onOpen, onPlatform, onFocus, onEdit, onRemove, onEnter }: TileProps) {
   const { t } = useI18n();
+  const descriptionId = useId();
   const tone = statusTone(s.status);
+  const needsBinding = Boolean(s.bindingConfirmationId) || s.status === 'binding_unverified';
+  const showReadingNote = s.status === 'window_uncertain' || s.status === 'orders_unverified';
+  const status = statusText(s, t, lang);
+  const kitchen = configuredKitchenText(loc, t);
   const waiting = s.status === 'online' && (s.titleCount ?? 0) > 0 ? s.titleCount ?? 0 : 0;
   const protectedIds = s.protectedStoreIds ?? [];
   return (
-    <section aria-label={`${platformLabel(s.platform)} — ${s.name}`}
+    <section aria-label={`${platformLabel(s.platform)} — ${s.name}`} aria-describedby={descriptionId}
       className={cn('flex h-full min-h-0 flex-col overflow-hidden rounded-md border bg-surface shadow-card', waiting > 0 ? 'border-wait ring-2 ring-wait/60' : tone === 'stop' ? 'border-stop/50' : 'border-line')}>
+      <span id={descriptionId} hidden>{screenDescription(status, kitchen)}</span>
       <header {...header} onDoubleClick={onFocus} className={cn('flex items-center gap-1.5 border-b border-line', compact ? 'px-1.5 py-1' : 'px-2.5 py-1.5', header && 'cursor-grab active:cursor-grabbing')}>
         <span className={cn('size-2.5 shrink-0 rounded-full', PLATFORM_DOT[s.platform])} aria-hidden />
         {manage && !compact ? (
@@ -634,35 +822,47 @@ function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReload, o
             {PLATFORMS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
           </Select>
         ) : !compact ? <span className="shrink-0 text-xs font-bold text-ink">{platformLabel(s.platform)}</span> : null}
-        <span className={cn('min-w-0 truncate font-semibold text-ink', compact ? 'text-xs' : 'text-sm')} title={`${s.name} · ${loc}`}>{s.name}</span>
-        {waiting > 0 && <Badge tone="wait" className={cn(compact ? '' : 'text-sm')}>{waiting} {t('en attente', 'waiting')}</Badge>}
+        <span className={cn('min-w-0 truncate font-semibold text-ink', compact ? 'text-xs' : 'text-sm')} title={`${s.name} · ${kitchen}`}>{s.name}</span>
+        {waiting > 0 && <Badge tone="wait" className={cn(compact ? '' : 'text-sm')}>{screenCountLabel(waiting, s.mode, t)}</Badge>}
         {s.mode === 'android' && <Badge tone="info" icon={<Smartphone className="size-3" />} title={s.app ?? undefined}>{compact ? '' : 'Android'}</Badge>}
         {protectedIds.length > 0 && <Badge tone="stop" icon={<ShieldAlert className="size-3" />} title={t(`Magasin protégé ${protectedIds.join(', ')} : personne n’agit dessus depuis Food Hub.`, `Protected store ${protectedIds.join(', ')}: nobody acts on it from Food Hub.`)}>{compact ? '' : t('protégé', 'protected')}</Badge>}
-        <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] text-ink-3">
-          <StatusDot tone={tone} pulse={s.status === 'online'} />{!compact && <span className="whitespace-nowrap">{statusText(s, t, lang)}</span>}
+        <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] text-ink-3" title={status}>
+          <StatusDot tone={tone} pulse={s.status === 'online'} />{!compact && !showReadingNote && !needsBinding && <span className="max-w-20 truncate sm:max-w-none">{status}</span>}
         </span>
         <span className="inline-flex shrink-0">
-          {canAct && s.platform !== 'other' && (compact
+          {canAct && !needsBinding && s.platform !== 'other' && (compact
             ? <TileButton label={t('Entrer dans Clover', 'Enter in Clover')} onClick={onEnter}><Receipt className="size-3.5" /></TileButton>
             : <button type="button" onClick={onEnter} onDoubleClick={(e) => e.stopPropagation()} title={t('Taper la commande de cet écran : elle part dans Clover, payée, et s’imprime', 'Type this screen’s order: it goes to Clover, paid, and prints')}
                 className="mr-1 inline-flex h-7 items-center gap-1 rounded-sm bg-brand px-2 text-xs font-bold text-white hover:opacity-90"><Receipt className="size-3.5" />Clover</button>)}
-          {canAct && <TileButton label={t('Recharger', 'Reload')} onClick={onReload} disabled={!!s.command}><RefreshCw className="size-3.5" /></TileButton>}
-          {canAct && !compact && s.platform !== 'other' && <TileButton label={t('Page de connexion', 'Sign-in page')} onClick={onOpen} disabled={!!s.command}><LogIn className="size-3.5" /></TileButton>}
+          {canAct && !needsBinding && <TileButton label={t('Recharger', 'Reload')} onClick={onReload} disabled={!!s.command}><RefreshCw className="size-3.5" /></TileButton>}
+          {canAct && !needsBinding && !compact && s.platform !== 'other' && <TileButton label={t('Page de connexion', 'Sign-in page')} onClick={onOpen} disabled={!!s.command}><LogIn className="size-3.5" /></TileButton>}
           <TileButton label={t('Agrandir', 'Make big')} onClick={onFocus}><Maximize2 className="size-3.5" /></TileButton>
-          <a className="inline-flex size-7 items-center justify-center rounded-sm text-ink-2 hover:bg-sunken" href={s.viewUrl} target="_blank" rel="noopener noreferrer" title={t('Ouvrir seul', 'Open alone')} aria-label={t('Ouvrir seul', 'Open alone')}><ExternalLink className="size-3.5" /></a>
+          {!needsBinding && <a className="inline-flex size-7 items-center justify-center rounded-sm text-ink-2 hover:bg-sunken" href={s.viewUrl} target="_blank" rel="noopener noreferrer" title={t('Ouvrir seul', 'Open alone')} aria-label={t('Ouvrir seul', 'Open alone')}><ExternalLink className="size-3.5" /></a>}
           {manage && !compact && <TileButton label={t('Modifier', 'Edit')} onClick={onEdit}><Pencil className="size-3.5" /></TileButton>}
           {manage && !compact && <TileButton label={t('Retirer', 'Remove')} onClick={onRemove}><Trash2 className="size-3.5" /></TileButton>}
         </span>
       </header>
+      {needsBinding && (
+        <div className="flex flex-wrap items-center justify-between gap-x-2 border-b border-line bg-wait-soft px-2 py-1 text-xs text-ink">
+          <strong>{statusText(s, t, lang)}</strong>
+          {manage && s.bindingConfirmationId && <Button size="xs" variant="outline" onClick={onReview}>{t('Vérifier le restaurant', 'Check restaurant')}</Button>}
+        </div>
+      )}
+      {showReadingNote && <p className="border-b border-line bg-sunken px-2 py-1 text-xs text-ink-2">{statusText(s, t, lang)}</p>}
       <div className="relative min-h-0 flex-1 bg-black">
         {/* The relay host's own page (KasmVNC / noVNC). It needs scripts and its own storage, so it is not sandboxed;
             it is a separate origin, so it cannot read Food Hub. */}
-        <iframe title={`${platformLabel(s.platform)} — ${s.name}`} src={s.viewUrl} referrerPolicy="no-referrer" loading="lazy"
-          allow="clipboard-read; clipboard-write; fullscreen; autoplay" className="absolute inset-0 h-full w-full" />
+        {needsBinding ? (
+          <div className="absolute inset-0 grid place-content-center gap-2 bg-sunken px-3 text-center text-xs text-ink-2">
+            <ShieldAlert className="mx-auto size-5" aria-hidden />
+            {!compact && (manage ? t('Vérifiez le compte de cette tablette pour afficher sa fenêtre.', 'Check the account on this tablet to display its window.') : t('Un responsable doit vérifier le restaurant sur cette tablette.', 'A manager needs to check the restaurant on this tablet.'))}
+          </div>
+        ) : <iframe title={`${platformLabel(s.platform)} — ${s.name}`} src={s.viewUrl} referrerPolicy="no-referrer" loading="lazy"
+          allow="clipboard-read; clipboard-write; fullscreen; autoplay" className="absolute inset-0 h-full w-full" />}
         {(s.status === 'never' || s.status === 'offline') && (
           <div className="pointer-events-none absolute inset-0 grid place-items-center bg-ink/70 p-3 text-center text-xs text-canvas">
             <div><MonitorPlay className="mx-auto mb-1 size-6 opacity-80" />
-              <strong>{s.status === 'never' ? t('En attente du serveur relais', 'Waiting for the relay host') : t('Pas de signal du serveur relais', 'No signal from the relay host')}</strong>
+              <strong>{s.status === 'never' ? (s.bindingConfirmedAt ? statusText(s, t, lang) : t('En attente du serveur relais', 'Waiting for the relay host')) : t('Pas de signal du serveur relais', 'No signal from the relay host')}</strong>
               {!compact && <div className="mt-1 opacity-80">{t(`Écran ${s.id}. Dès que le serveur relais tourne, il s’affiche ici, prêt à se connecter.`, `Screen ${s.id}. As soon as the relay host runs, it shows here, ready to sign in.`)}</div>}
             </div>
           </div>
@@ -680,6 +880,50 @@ function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReload, o
   );
 }
 
+function BindingDialog({ screen, location, paused, canWrite, onClose, onConfirmed, onChanged }: {
+  screen: Screen; location: string; paused: boolean; canWrite: (s: Screen) => boolean;
+  onClose: () => void; onConfirmed: () => void; onChanged: () => void;
+}) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function confirm() {
+    if (paused || busy) return;
+    if (!screen.bindingConfirmationId || !canWrite(screen)) { onChanged(); return; }
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/api/foodhub/screens/${screen.id}`, {
+        method: 'PATCH', json: { action: 'confirm_binding', bindingConfirmationId: screen.bindingConfirmationId },
+        reloadOnUnauthorized: false,
+      });
+      onConfirmed();
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 409 || e.status === 404 || e.status === 403 || e.status === 401)) onChanged();
+      else if (!(e instanceof ApiError && e.status === 499)) setError(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  }
+  return (
+    <Modal title={t('Vérifier le restaurant', 'Check restaurant')} onClose={onClose} dismissable={!busy}
+      footer={<><Button variant="ghost" disabled={busy} onClick={onClose}>{t('Annuler', 'Cancel')}</Button>
+        <Button loading={busy} disabled={paused} onClick={confirm}>{t('Confirmer le restaurant affiché', 'Confirm the restaurant shown')}</Button></>}>
+      <div className="space-y-3 text-sm text-ink">
+        {paused && <DraftPaused />}
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+          <dt>{t('Écran', 'Screen')}</dt><dd className="font-semibold">{screen.name} · {platformLabel(screen.platform)}</dd>
+          <dt>{t('Cuisine', 'Kitchen')}</dt><dd className="font-semibold">{location}</dd>
+          <dt>{t('Magasins affectés', 'Assigned stores')}</dt><dd className="break-words font-semibold">{screen.storeIds?.length ? screen.storeIds.join(', ') : t('Aucun', 'None')}</dd>
+        </dl>
+        {!paused && <a href={screen.viewUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 font-semibold text-brand underline underline-offset-4">
+          <ExternalLink className="size-4" aria-hidden />{t('Ouvrir la fenêtre de cette tablette', 'Open this tablet’s window')}
+        </a>}
+        <p>{t('Dans le portail officiel, vérifiez le nom et l’adresse du restaurant. Confirmez ici quand ils correspondent à la cuisine et aux magasins affichés ci-dessus.', 'In the official portal, check the restaurant name and address. Confirm here when they match the kitchen and stores listed above.')}</p>
+        {error && <p role="alert" className="text-stop">{error}</p>}
+      </div>
+    </Modal>
+  );
+}
+
 function TileButton({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: ReactNode }) {
   return (
     <button type="button" aria-label={label} title={label} onClick={onClick} disabled={disabled} onDoubleClick={(e) => e.stopPropagation()}
@@ -689,9 +933,19 @@ function TileButton({ label, onClick, disabled, children }: { label: string; onC
 
 // ---- Dialogs ----
 
+type DraftAccess = { paused: boolean; canWrite: (target?: Screen) => boolean };
+
+function DraftPaused() {
+  const { t } = useI18n();
+  return <Banner tone="warn">{t(
+    'Connexion à Food Hub interrompue. Votre saisie reste dans cette fenêtre. L’envoi reprendra sur votre demande après la prochaine lecture.',
+    'Connection to Food Hub interrupted. Your draft stays in this window. You can submit it after the next successful read.',
+  )}</Banner>;
+}
+
 const MAX_SLOTS = 99;
 
-function SetupDialog({ locations, existing, nextSlot, onClose, onDone }: { locations: Array<{ code: string; name: string }>; existing: Array<{ platform: string }>; nextSlot: number; onClose: () => void; onDone: (n: number) => void }) {
+function SetupDialog({ locations, existing, nextSlot, paused, canWrite, onClose, onDone }: DraftAccess & { locations: Array<{ code: string; name: string }>; existing: Array<{ platform: string }>; nextSlot: number; onClose: () => void; onDone: (n: number) => void }) {
   const { t } = useI18n();
   const [baseUrl, setBaseUrl] = useState('');
   const [locationCode, setLocation] = useState(locations[0]?.code ?? '');
@@ -705,6 +959,7 @@ function SetupDialog({ locations, existing, nextSlot, onClose, onDone }: { locat
   const num = (v: string) => Math.max(0, Math.min(MAX_SLOTS, Math.floor(Number(v) || 0)));
   const slot = (n: number) => `s${String(n).padStart(2, '0')}`;
   async function go() {
+    if (paused || !canWrite()) return;
     setBusy(true); setErr('');
     try {
       const r = await api<{ created: number; kept: string[] }>('/api/foodhub/screens/setup', { method: 'POST', body: JSON.stringify({ baseUrl, locationCode, counts, start }) });
@@ -714,8 +969,9 @@ function SetupDialog({ locations, existing, nextSlot, onClose, onDone }: { locat
   }
   return (
     <Modal title={t('Préparer les écrans', 'Set up screens')} onClose={onClose}
-      footer={<><Button variant="ghost" size="lg" onClick={onClose}>{t('Annuler', 'Cancel')}</Button><Button size="lg" loading={busy} disabled={!total || last > MAX_SLOTS} onClick={go}>{t(`Créer ${total} écran(s)`, `Create ${total} screen(s)`)}</Button></>}>
+      footer={<><Button variant="ghost" size="lg" onClick={onClose}>{t('Annuler', 'Cancel')}</Button><Button size="lg" loading={busy} disabled={paused || !total || last > MAX_SLOTS} onClick={go}>{t(`Créer ${total} écran(s)`, `Create ${total} screen(s)`)}</Button></>}>
       <div className="space-y-3">
+        {paused && <DraftPaused />}
         {err && <Banner tone="stop">{err}</Banner>}
         <p className="text-sm text-ink-2">{t('Crée les écrans numérotés s01, s02… Chacun ouvre la page de connexion de son canal sur le serveur relais : vous vous connectez ensuite une fois dans chaque écran. Le serveur relais utilise les mêmes numéros (docs/ORDER_SCREENS_RESCUE.md).', 'Creates the numbered screens s01, s02… Each opens its channel’s sign-in page on the relay host: you then sign in once in each screen. The relay host uses the same numbers (docs/ORDER_SCREENS_RESCUE.md).')}</p>
         {existing.length > 0 && <Banner tone="info">{t(`${existing.length} écran(s) déjà enregistré(s). Les nombres ci-dessous complètent 18 comptes par plateforme ; ils peuvent être ajustés. Les écrans et connexions existants sont conservés.`, `${existing.length} screen(s) already registered. The counts below fill the gaps toward 18 accounts per platform; you can adjust them. Existing screens and sign-ins are preserved.`)}</Banner>}
@@ -743,7 +999,7 @@ function SetupDialog({ locations, existing, nextSlot, onClose, onDone }: { locat
   );
 }
 
-function ScreenDialog({ screen, locations, onClose, onDone }: { screen: Screen | null; locations: Array<{ code: string; name: string }>; onClose: () => void; onDone: (name: string) => void }) {
+function ScreenDialog({ screen, locations, paused, canWrite, onClose, onDone }: DraftAccess & { screen: Screen | null; locations: Array<{ code: string; name: string }>; onClose: () => void; onDone: (name: string) => void }) {
   const { t } = useI18n();
   const [f, setF] = useState<Form>(() => ({
     name: screen?.name ?? '', platform: screen?.platform ?? 'doordash', locationCode: screen?.locationCode ?? locations[0]?.code ?? '', viewUrl: screen?.viewUrl ?? '',
@@ -753,6 +1009,7 @@ function ScreenDialog({ screen, locations, onClose, onDone }: { screen: Screen |
   const [err, setErr] = useState('');
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
   async function go() {
+    if (paused || !canWrite(screen ?? undefined)) return;
     setBusy(true); setErr('');
     try {
       const r = await api<{ screen: Screen }>(screen ? `/api/foodhub/screens/${screen.id}` : '/api/foodhub/screens', { method: screen ? 'PATCH' : 'POST', body: JSON.stringify(f) });
@@ -762,8 +1019,9 @@ function ScreenDialog({ screen, locations, onClose, onDone }: { screen: Screen |
   }
   return (
     <Modal title={screen ? t('Modifier l’écran', 'Edit screen') : t('Ajouter un écran', 'Add a screen')} onClose={onClose}
-      footer={<><Button variant="ghost" size="lg" onClick={onClose}>{t('Annuler', 'Cancel')}</Button><Button size="lg" loading={busy} onClick={go}>{t('Enregistrer', 'Save')}</Button></>}>
+      footer={<><Button variant="ghost" size="lg" onClick={onClose}>{t('Annuler', 'Cancel')}</Button><Button size="lg" loading={busy} disabled={paused} onClick={go}>{t('Enregistrer', 'Save')}</Button></>}>
       <div className="space-y-3">
+        {paused && <DraftPaused />}
         {err && <Banner tone="stop">{err}</Banner>}
         <Field label={t('Canal', 'Channel')}>
           <Select value={f.platform} onChange={(e) => set('platform', e.target.value as Platform)}>{PLATFORMS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}</Select>
@@ -794,7 +1052,7 @@ type EntryStore = { channelStoreId: string; brandName: string; menu: Array<{ cat
 type CartLine = { key: number; ref?: string; name: string; unitPrice: number; quantity: number; note: string; options: EntryItem['options']; picked: string[] };
 const money = (n: number) => `${n.toFixed(2)} $`;
 
-function EntryDialog({ screen, onClose, onDone }: { screen: Screen; onClose: () => void; onDone: (title: string, body: string) => void }) {
+function EntryDialog({ screen, paused, canWrite, outage, onChanged, onClose, onDone }: DraftAccess & { outage: number; onChanged: () => void; screen: Screen; onClose: () => void; onDone: (title: string, body: string) => void }) {
   const { t } = useI18n();
   const [opts, setOpts] = useState<{ blocked: string | null; stores: EntryStore[] } | null>(null);
   const [storeId, setStoreId] = useState('');
@@ -811,11 +1069,28 @@ function EntryDialog({ screen, onClose, onDone }: { screen: Screen; onClose: () 
   const nextKey = useRef(1);
   const label = platformLabel(screen.platform);
 
+  const [verifiedOutage, setVerifiedOutage] = useState<number | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const acceptOptions = useEffectEvent((next: { blocked: string | null; stores: EntryStore[] }) => {
+    const previous = opts?.stores.find((s) => s.channelStoreId === storeId);
+    const updated = next.stores.find((s) => s.channelStoreId === storeId);
+    if (previous && (next.blocked || updated?.brandName !== previous.brandName)) { onChanged(); return; }
+    setOpts(next); setVerifiedOutage(outage); setErr('');
+    if (!storeId && next.stores.length === 1) setStoreId(next.stores[0].channelStoreId);
+  });
+  const changed = useEffectEvent(onChanged);
   useEffect(() => {
-    api<{ blocked: string | null; stores: EntryStore[] }>(`/api/foodhub/screens/${screen.id}/entry`)
-      .then((d) => { setOpts(d); if (d.stores.length === 1) setStoreId(d.stores[0].channelStoreId); })
-      .catch((e) => setErr(e instanceof Error ? e.message : String(e)));
-  }, [screen.id]);
+    if (paused) return;
+    const request = new AbortController();
+    api<{ blocked: string | null; stores: EntryStore[] }>(`/api/foodhub/screens/${screen.id}/entry`, { signal: request.signal })
+      .then((options) => { if (!request.signal.aborted) acceptOptions(options); })
+      .catch((e) => {
+        if (request.signal.aborted) return;
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 404 || e.body.bindingChanged === true)) changed();
+        else setErr(e instanceof Error ? e.message : String(e));
+      });
+    return () => request.abort();
+  }, [screen.id, paused, outage, attempt]);
 
   const store = opts?.stores.find((s) => s.channelStoreId === storeId) ?? null;
   const q = search.trim().toLowerCase();
@@ -833,12 +1108,13 @@ function EntryDialog({ screen, onClose, onDone }: { screen: Screen; onClose: () 
   };
 
   async function go() {
+    if (!ready || !canWrite(screen)) return;
     setBusy(true); setErr('');
     try {
       const r = await api<{ message: string; inClover: boolean; paid: boolean }>(`/api/foodhub/screens/${screen.id}/entry`, {
         method: 'POST',
         body: JSON.stringify({
-          channelStoreId: storeId || undefined, orderCode: code, customerName: customer || undefined, fulfillment, note: note || undefined,
+          bindingRevision: screen.bindingRevision ?? null, channelStoreId: storeId || undefined, orderCode: code, customerName: customer || undefined, fulfillment, note: note || undefined,
           lines: cart.map((l) => ({
             ...(l.ref ? { ref: l.ref } : { name: l.name, unitPrice: l.unitPrice }), quantity: l.quantity, note: l.note || undefined,
             modifiers: l.picked.map((ref) => ({ ref, quantity: 1 })),
@@ -846,11 +1122,13 @@ function EntryDialog({ screen, onClose, onDone }: { screen: Screen; onClose: () 
         }),
       });
       onDone(r.inClover && r.paid ? t('Dans Clover, payée', 'In Clover, paid') : t('À vérifier', 'Check it'), r.message);
-    } catch (e) { if (!(e instanceof ApiError && e.status === 499)) setErr(e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(false); }
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && e.body.bindingChanged === true) onChanged();
+      else if (!(e instanceof ApiError && e.status === 499)) setErr(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
   }
 
-  const ready = Boolean(store && code.trim().length >= 3 && cart.length);
+  const ready = !paused && verifiedOutage === outage && Boolean(store && code.trim().length >= 3 && cart.length);
   return (
     <Modal size="xl" title={`${t('Entrer dans Clover', 'Enter in Clover')} · ${label}`} subtitle={screen.name} onClose={onClose}
       footer={<>
@@ -859,11 +1137,14 @@ function EntryDialog({ screen, onClose, onDone }: { screen: Screen; onClose: () 
         <Button size="lg" loading={busy} disabled={!ready} onClick={go} icon={<Receipt className="size-4" />}>{t('Envoyer à Clover (payée)', 'Send to Clover (paid)')}</Button>
       </>}>
       <div className="space-y-3">
+        {paused && <DraftPaused />}
         <p className="text-sm text-ink-2">{t(
           `Tapez la commande que montre l’écran ${label}. Elle part dans Clover aux prix ${label}, déjà PAYÉE par « ${label} » (la caisse ne demande rien), et le billet s’imprime. ${label} n’en sait rien : acceptez, préparez et annulez dans l’écran.`,
           `Type the order the ${label} screen shows. It goes to Clover at ${label} prices, already PAID by “${label}” (the register asks for nothing), and the ticket prints. ${label} is not told: accept, prepare and cancel inside the screen.`)}</p>
         {err && <Banner tone="stop">{err}</Banner>}
-        {!opts && !err && <p className="text-sm text-ink-3">{t('Chargement…', 'Loading…')}</p>}
+        {!paused && verifiedOutage !== outage && (err
+          ? <Button variant="outline" onClick={() => { setErr(''); setAttempt((n) => n + 1); }}>{t('Revérifier le magasin', 'Check store again')}</Button>
+          : <p role="status" className="text-sm text-ink-2">{t('Vérification du magasin…', 'Checking store assignment…')}</p>)}
         {opts?.blocked && <Banner tone="warn">{opts.blocked}</Banner>}
         {opts && !opts.blocked && (
           <>

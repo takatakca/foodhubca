@@ -12,12 +12,23 @@ export function timeoutMs(): number {
 }
 
 /** fetch with a timeout: CONNECTOR_NETWORK_TIMEOUT_MS (default 15 s), or a shorter one for a caller with a time budget. */
-export async function timedFetch(url: string, init: RequestInit = {}, opts: { timeoutMs?: number } = {}) {
+export function timedFetch(url: string, init: RequestInit = {}, opts: { timeoutMs?: number } = {}) {
+  return readTimedResponse(url, init, opts, (response) => response);
+}
+
+/** Keep the request deadline while the caller reads the response. */
+export async function readTimedResponse<T>(
+  url: string,
+  init: RequestInit,
+  opts: { timeoutMs?: number },
+  read: (response: Response, signal: AbortSignal) => T | Promise<T>,
+): Promise<T> {
   const controller = new AbortController();
   const ms = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : timeoutMs();
   const timer = setTimeout(() => controller.abort(), ms);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    return await read(response, controller.signal);
   } finally {
     clearTimeout(timer);
   }

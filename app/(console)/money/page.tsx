@@ -67,7 +67,7 @@ export default function MoneyOverview() {
             <StatTile label={t('Payé par les plateformes', 'Paid by the platforms')} value={cad(data.totals.paid, loc)} />
             <StatTile label={t('Attendu pour ces commandes', 'Expected for those orders')} value={cad(data.totals.expected, loc)} />
             <Hint id="money.diff"><StatTile label={t('Écart', 'Difference')} value={signed(data.totals.diff, loc)} note={t('payé − attendu', 'paid − expected')} /></Hint>
-            <Hint id="money.unknown"><StatTile label={t('Payées mais inconnues', 'Paid but unknown')} value={fmtInt(data.totals.unknownOrders, loc)} note={t('webhook manqué ou magasin non branché', 'missed webhook or unmapped store')} /></Hint>
+            <Hint id="money.unknown"><StatTile label={t('Lignes de relevé à vérifier', 'Unmatched statement entries')} value={fmtInt(data.totals.unknownOrders, loc)} note={t('magasin et référence de commande à comparer', 'check the store and order reference')} /></Hint>
             <StatTile label={t('Autres frais et crédits', 'Other charges & credits')} value={signed(data.totals.otherCharges, loc)} note={t('pubs, tablettes, ajustements', 'ads, tablets, adjustments')} />
           </div>
           <Card className="mb-5">
@@ -90,7 +90,7 @@ export default function MoneyOverview() {
           </div>
           <Card>
             <CardHeader title={t('Plus gros problèmes', 'Biggest problems')} right={<><ButtonLink href="/money/reconciliation" variant="ghost" size="sm">{t('Toutes les commandes', 'All orders')} →</ButtonLink><ButtonLink href="/money/disputes" variant="ghost" size="sm">{t('Litiges', 'Disputes')}{cases ? ` (${cases.count})` : ''} →</ButtonLink></>} />
-            {problems.length === 0 ? <EmptyState compact icon={<CheckCircle2 className="size-6" />} title={t('Aucun problème', 'No problem')} body={t('Aucune commande absente ou payée en moins pour cette période.', 'No missing or short-paid order in this period.')} action={<ButtonLink href="/money/statements" variant="outline" icon={<FileUp className="size-4" />}>{t('Importer un relevé', 'Import a statement')}</ButtonLink>} /> : (
+            {problems.length === 0 ? <EmptyState compact icon={<CheckCircle2 className="size-6" />} title={t('Aucune commande signalée', 'No flagged orders')} body={t('Les lignes du relevé à vérifier sont visibles dans Commandes vs paiements.', 'See Orders vs payouts for statement entries that need review.')} action={<ButtonLink href="/money/statements" variant="outline" icon={<FileUp className="size-4" />}>{t('Importer un relevé', 'Import a statement')}</ButtonLink>} /> : (
               <Table>
                 <thead><tr><Th>Date</Th><Th>{t('Plateforme', 'Platform')}</Th><Th>{t('Commande', 'Order')}</Th><Th>{t('Marque · succursale', 'Brand · location')}</Th><Th align="right">{t('Attendu', 'Expected')}</Th><Th align="right">{t('Payé', 'Paid')}</Th><Th align="right">{t('À récupérer', 'To recover')}</Th><Th>{t('Statut', 'Status')}</Th><Th>{t('Litige', 'Dispute')}</Th></tr></thead>
                 <tbody>{problems.slice(0, 10).map((o) => (

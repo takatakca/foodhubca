@@ -1,5 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  outputFileTracingIncludes: {
+    '/api/foodhub/screens/windows-locator': ['./deploy/screens/windows/{Check-Screens,Find-Screens,Screens-Common,Status-Screens}.{cmd,ps1}'],
+  },
   experimental: {
     serverActions: { bodySizeLimit: '10mb' },
   },

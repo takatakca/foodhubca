@@ -29,13 +29,16 @@ export type IncidentKind =
   | 'menu_failed'        // a menu / 86 / pause did not reach a platform
   | 'payout_gap'         // money to recover from the platforms
   | 'customer_issue'     // cancelled by the customer, missing item reported…
-  | 'platform_silent'    // no order from a platform for hours while its stores are open (webhook broken?)
+  | 'platform_silent'    // no newer local order activity during scheduled hours
   | 'mev_pending';       // a sale Takatak MEV has not recorded (no invoice yet: due right after payment) or a copy waiting
 
 export type Severity = 'critical' | 'warning' | 'info';
 export type IncidentStatus = 'open' | 'acknowledged' | 'snoozed' | 'resolved';
 
+export type TabletResolution = 'heartbeat-restored' | 'reassigned' | 'revoked' | 'inactive-kitchen' | 'disabled-rule';
+
 export interface IncidentStep {
+  deviceOfflineResolution?: TabletResolution;
   at: string;
   kind: 'opened' | 'screen' | 'sms' | 'call' | 'chat' | 'email' | 'owner' | 'ack' | 'snooze' | 'resolved' | 'reopened' | 'note' | 'customer_sms' | 'ai';
   to?: string;
@@ -63,6 +66,8 @@ export interface Incident {
   orderId?: string | null;
   storeId?: string | null;
   deviceId?: string | null;
+  /** Manager-verified restaurant assignment of this relay screen when the incident opened. */
+  bindingRevision?: string | null;
   openedAt: string;
   updatedAt: string;
   /** Last time the rule saw the problem still there. */
@@ -76,6 +81,8 @@ export interface Incident {
   level: number;
   /** The first screen call is still due and has not been claimed for sending. */
   screenFirstCallPending?: true;
+  /** A kitchen call is still due after a failed phone lookup or reservation. */
+  kitchenFirstCallPending?: true;
   steps: IncidentStep[];
   /** Plain-language explanation and what to do (rule text, or Claude when ANTHROPIC_API_KEY is set). */
   explanation?: string | null;
@@ -98,9 +105,26 @@ export interface SharedScreenCallPreviewCheck {
   destination: string | null;
 }
 
+export type FirstCallRuleKind = 'device_offline' | SharedScreenCallPreviewCheck['kind'];
+
+export interface FirstCallKitchen {
+  code: string;
+  name: string;
+  route: 'shared' | 'kitchen' | 'missing' | 'invalid' | 'unknown';
+}
+
+/** Effective configuration for active kitchens. Null denotes an unavailable source. */
+export interface FirstCallCoverage {
+  watchEnabled: boolean | null;
+  rules: Record<FirstCallRuleKind, boolean> | null;
+  kitchens: FirstCallKitchen[] | null;
+  distinctDestinations: number | null;
+}
+
 export interface SharedScreenCallPreview {
   callConfigured: boolean;
   checks: SharedScreenCallPreviewCheck[];
+  coverage?: FirstCallCoverage;
 }
 
 export interface WatchSettings {
@@ -114,7 +138,7 @@ export interface WatchSettings {
   unseenAfterSec: number;
   lateAfterMin: number;
   courierWaitMin: number;
-  /** Silence alarm: no order from a platform for this many minutes while its stores are open. */
+  /** Minutes of scheduled opening time since the latest local order activity. */
   silenceAfterMin: number;
   /** Quiet hours: only critical incidents escalate (screens still beep). */
   quietFrom: string;
@@ -151,14 +175,14 @@ export const KIND_LABEL: Record<IncidentKind, { fr: string; en: string }> = {
   device_offline: { fr: 'Tablette éteinte', en: 'Tablet off' },
   device_muted: { fr: 'Tablette sans son', en: 'Tablet muted' },
   screen_down: { fr: 'Écran de plateforme déconnecté', en: 'Platform screen down' },
-  screen_waiting: { fr: 'Commande en attente sur un écran de plateforme', en: 'Order waiting on a platform screen' },
+  screen_waiting: { fr: 'Commande ou notification sur un écran de plateforme', en: 'Order or notification on a platform screen' },
   cancel_spike: { fr: 'Annulations en hausse', en: 'Cancellation spike' },
   sync_stale: { fr: 'Statuts pas à jour', en: 'Statuses not refreshed' },
   webhook_unreadable: { fr: 'Message illisible d’une plateforme', en: 'Unreadable platform message' },
   menu_failed: { fr: 'Action non reçue par une plateforme', en: 'Action not received by a platform' },
   payout_gap: { fr: 'Argent à récupérer', en: 'Money to recover' },
   customer_issue: { fr: 'Problème client', en: 'Customer issue' },
-  platform_silent: { fr: 'Plateforme silencieuse', en: 'Platform gone quiet' },
+  platform_silent: { fr: 'Réception des commandes à vérifier', en: 'Order intake needs a check' },
   mev_pending: { fr: 'Facture Revenu Québec en attente', en: 'Revenu Québec invoice waiting' },
 };
 

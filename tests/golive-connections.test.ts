@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { forViewer, serviceHealth, type ServiceHealth } from '../lib/foodhub/connections';
+import type { PlatformScreen } from '../lib/foodhub/screens';
 import { buildHealth } from '../lib/foodhub/health';
 import { hashPassword } from '../lib/foodhub/auth';
 import { getRepo } from '../lib/foodhub/repo';
@@ -65,7 +66,10 @@ describe('Connections strip: e-mail, SMS, AI from the environment', () => {
 
 describe('Connections strip: screens relay and Too Good To Go mailbox, only once set up', () => {
   const now = Date.parse('2026-10-30T15:00:00Z');
-  const screen = (lastSeenAt: string | null, state: string | null = 'ok') => ({ id: Math.random().toString(36), name: 's', platform: 'ubereats', locationCode: 'X', lastSeenAt, state }) as never;
+  const screen = (lastSeenAt: string | null, state: PlatformScreen['state'] = 'ok'): PlatformScreen => ({
+    id: 's01', name: 'Fixture', platform: 'ubereats', locationCode: 'X', lastSeenAt, state,
+    viewUrl: 'https://example.test/s01/', createdBy: 'fixture', createdAt: new Date(now).toISOString(),
+  });
 
   it('relay: too-short token, no screen yet, all reporting, silent, mixed', () => {
     env({ FOODHUB_SCREENS_AGENT_TOKEN: 'short' });
@@ -77,6 +81,23 @@ describe('Connections strip: screens relay and Too Good To Go mailbox, only once
     expect(row(serviceHealth({ now, screens: [screen(fresh), screen(fresh)] }), 'screens')?.status).toBe('ok');
     expect(row(serviceHealth({ now, screens: [screen(old), screen(null)] }), 'screens')).toMatchObject({ status: 'warn', detail: 'No heartbeat from the relay host.' });
     expect(row(serviceHealth({ now, screens: [screen(fresh), screen(fresh, 'login')] }), 'screens')?.detail).toContain('1 of 2');
+  });
+
+  it('distinguishes an order view to open from a window to locate, even with a current heartbeat', () => {
+    env({ FOODHUB_SCREENS_AGENT_TOKEN: 'relay-token-long-enough-for-tests-0001' });
+    const base = screen(new Date(now).toISOString());
+    const unknown = { ...base, orderCountUncertain: true, titleCount: 93 };
+    const service = (s: PlatformScreen) => row(serviceHealth({ now, screens: [s] }), 'screens');
+    expect(service(unknown)).toMatchObject({ status: 'warn' });
+    expect(service(unknown)?.detail).toContain('Open the orders view');
+    expect(service(unknown)?.detailFr).toContain('Ouvrez la vue des commandes');
+    expect(service({ ...unknown, platform: 'skip' })?.detailFr).toContain('application Skip Partner Live Orders');
+    expect(service({ ...unknown, foregroundUncertain: true })?.detail).toContain('active window');
+    expect(service({ ...unknown, lastSeenAt: null })?.detail).not.toContain('orders view');
+    expect(service({ ...unknown, orderCountUncertain: false })?.status).toBe('ok');
+    const moved = service({ ...unknown, bindingConfirmationId: 'fixture-pending', lastSeenAt: null });
+    expect(moved?.status).toBe('warn');
+    expect(moved?.detail).toContain('Confirm the restaurant');
   });
 
   it('mailbox: half set, read on time, failing, late, switched off, webhook only', () => {
@@ -206,6 +227,40 @@ describe('Go-live screen relay and alert routing review', () => {
     }
     const [fresh] = relayGoLiveSteps(input, fr, locName);
     expect(fresh).toMatchObject({ state: 'done', body: '1 sur 1 en ligne. DoorDash 1/1' });
+  });
+
+  it('keeps the relay online count and flags its uncertain foreground window before marking the step ready', () => {
+    const relay = { agentConfigured: true, screens: [{ ...screen('ubereats', 'NDG'), mode: 'web' as const, foregroundUncertain: true }] };
+    const [check] = steps({ relay });
+    expect(check.state).toBe('warn');
+    expect(check.body).toContain('1 of 1 online.');
+    expect(check.body).toContain('Check the active window on the PC');
+    const [frCheck] = relayGoLiveSteps({ ...input, relay }, fr, locName);
+    expect(frCheck.body).toContain('Vérifiez la fenêtre active sur le PC');
+  });
+
+  it('keeps a moved account on the go-live checklist until a manager attests the restaurant', () => {
+    const relay = { agentConfigured: true, screens: [screen('ubereats', 'NDG', 'binding_unverified')] };
+    const [check] = steps({ relay });
+    expect(check.state).toBe('warn');
+    expect(check.body).toContain('0 of 1 online.');
+    expect(check.body).toContain('Confirm the restaurant');
+    expect(relayGoLiveSteps({ ...input, relay }, fr, locName)[0].body).toContain('Vérifiez le restaurant');
+  });
+
+  it('keeps an unconfirmed portal on the go-live checklist until the orders view is qualified', () => {
+    const item = { ...screen('ubereats', 'NDG'), mode: 'web' as const, orderCountUncertain: true };
+    const relay = { agentConfigured: true, screens: [item] };
+    const [check] = steps({ relay });
+    expect(check.state).toBe('warn');
+    expect(check.body).toContain('1 of 1 online.');
+    expect(check.body).toContain('Open the orders view');
+    expect(check.body).not.toContain('active window');
+    expect(relayGoLiveSteps({ ...input, relay }, fr, locName)[0].body).toContain('Ouvrez la vue des commandes');
+    const skip = steps({ relay: { ...relay, screens: [{ ...item, platform: 'skip' }] } })[0];
+    expect(skip.body).toContain('Skip Partner Live Orders app');
+    expect(skip.body).not.toContain('orders view in the portal');
+    expect(steps({ relay: { ...relay, screens: [{ ...item, orderCountUncertain: false }] } })[0].state).toBe('done');
   });
 
   it('guides the viewer to disabled rules, missing Twilio or an unconfigured relay', () => {

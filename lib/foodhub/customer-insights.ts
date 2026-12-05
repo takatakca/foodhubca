@@ -148,7 +148,7 @@ export async function buildCustomerInsights(q: CustomerInsightsQuery, opts: Buil
   // Shared reads only (repo.listOrders + analytics.customerKey, repo.listDocs): direct orders carry no indexed kitchen
   // column, so their kitchen filter runs below, after the row cap (other kitchens' rows count toward it).
   const [platformRaw, directDocs] = await Promise.all([
-    none || mode === 'only' ? noRows<StoredOrder>() : repo.listOrders({ since, until, limit: cap, locationCodes: locs }),
+    none || mode === 'only' ? noRows<StoredOrder>() : repo.listOrders({ since, until, limit: cap, locationCodes: locs, excludeCloverOperatorTests: true }),
     none || mode === 'exclude' ? noRows<Doc<Partial<DirectOrder>>>() : repo.listDocs<Partial<DirectOrder>>(DIRECT_ORDERS, { since, until, limit: cap }),
   ]);
 

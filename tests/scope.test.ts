@@ -2,11 +2,14 @@
 // narrows the live alarms to a brand, and never touches the Po Poulet NDG DoorDash lock.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  alarmLocations, ALL_RESTAURANTS, brandHue, brandInitials, brandOpenState, brandRows, buildScopeCatalog, channelCounts, channelName, channelsOf, countStores, filterByScope, inScope,
+  alarmLocations, ALL_RESTAURANTS, brandHue, brandInitials, brandOpenState, brandRows, buildScopeCatalog, cellPresentation, channelCounts, channelName, channelsOf, countStores, filterByScope, inScope,
   inScopeLoose, isAllRestaurants, isEverything, parseScope, readRemembered, resolveScope, sameScope, scopeBrands, scopeChannels, scopeHref, scopeLocations, scopedAlerts, storesOfLocation,
   validScope, withScopeQuery,
-  type StorePoint,
+  type CellPresentation, type StorePoint,
 } from '../lib/foodhub/scope';
+import { allowedActions, runOrderAction } from '../lib/foodhub/pipeline';
+import { storedExclusion } from '../lib/foodhub/mev/map';
+import { CLOVER_OPERATOR_TEST_NOTE } from '../lib/foodhub/pos/clover-test-markers';
 import { averagePrepMinutes, buildCommandCenter, buildMatrix, requiredChannels } from '../lib/foodhub/command';
 import { ownerSeedStores } from '../lib/foodhub/owner-seed';
 import { BUILT_IN_MENU_LOCKS, isMenuLocked, menuLockOf } from '../lib/foodhub/menu/lock';
@@ -127,19 +130,23 @@ describe('filters by kitchen and brand', () => {
   });
 });
 
+function reportedCell(state: Extract<CellPresentation, { kind: 'reported' }>['state']) {
+  return { state, presentation: { kind: 'reported' as const, state, report: { source: 'sync' as const, at: '2026-11-05T12:30:00Z' } } };
+}
+
 describe('brand list', () => {
-  const cell = (state: string) => ({ state });
+  const cell = (state: Extract<CellPresentation, { kind: 'reported' }>['state'] | 'missing') => state === 'missing' ? { state } : reportedCell(state);
   const matrix = [
     { brandName: 'Po Poulet', locationCode: 'NDG_MAIN', cells: { uber_eats: cell('online'), doordash: cell('deactivated'), skip: cell('paused'), tgtg: cell('missing') } },
     { brandName: 'Pi Pita', locationCode: 'NDG_MAIN', cells: { uber_eats: cell('paused'), doordash: cell('missing'), skip: cell('missing'), tgtg: cell('missing') } },
     { brandName: 'Po Poulet', locationCode: 'SAINT_LEONARD', cells: { uber_eats: cell('closed'), doordash: cell('missing'), skip: cell('missing'), tgtg: cell('missing') } },
   ];
   it('one word per brand: open if any platform takes orders, then paused, closed, deactivated, not connected', () => {
-    expect(brandOpenState([cell('online'), cell('deactivated')] as never)).toBe('open');
-    expect(brandOpenState([cell('paused'), cell('missing')] as never)).toBe('paused');
-    expect(brandOpenState([cell('closed')] as never)).toBe('closed');
-    expect(brandOpenState([cell('deactivated'), cell('missing')] as never)).toBe('deactivated');
-    expect(brandOpenState([cell('missing')] as never)).toBe('not_connected');
+    expect(brandOpenState([cell('online'), cell('deactivated')])).toBe('open');
+    expect(brandOpenState([cell('paused'), cell('missing')])).toBe('paused');
+    expect(brandOpenState([cell('closed')])).toBe('closed');
+    expect(brandOpenState([cell('deactivated'), cell('missing')])).toBe('deactivated');
+    expect(brandOpenState([cell('missing')])).toBe('not_connected');
   });
   it('rows of the scope with today’s numbers, kitchens in order, brands alphabetical', () => {
     const stats = [{ brandName: 'Po Poulet', locationCode: 'NDG_MAIN', orders: 3, sales: 61.5, open: 1 }];
@@ -147,9 +154,19 @@ describe('brand list', () => {
     // Kitchens in the given order; inside a kitchen, open brands first.
     expect(all.map((r) => `${r.locationCode}:${r.brandName}:${r.state}`)).toEqual(['SAINT_LEONARD:Po Poulet:closed', 'NDG_MAIN:Po Poulet:open', 'NDG_MAIN:Pi Pita:paused']);
     const ndg = brandRows(matrix, stats, { kitchen: 'NDG_MAIN', brand: null });
-    expect(ndg.find((r) => r.brandName === 'Po Poulet')).toMatchObject({ orders: 3, sales: 61.5, open: 1, cells: { uber_eats: 'online', doordash: 'deactivated' } });
+    expect(ndg.find((r) => r.brandName === 'Po Poulet')).toMatchObject({ orders: 3, sales: 61.5, open: 1, cells: { uber_eats: { kind: 'reported', state: 'online' }, doordash: { kind: 'reported', state: 'deactivated' } } });
     expect(ndg.find((r) => r.brandName === 'Pi Pita')).toMatchObject({ orders: 0, sales: 0 });
     expect(brandRows(matrix, stats, { kitchen: 'NDG_MAIN', brand: 'Po Poulet' })).toHaveLength(1);
+  });
+  it('separates archived, missing and unverified platform cells instead of inferring closure or availability', () => {
+    const archive = { state: 'online', source: 'screenshot' as const };
+    expect(brandOpenState([archive, { state: 'missing' }])).toBe('archived');
+    expect(brandOpenState([{ state: 'unknown' }, { state: 'not_synced' }])).toBe('unverified');
+    expect(brandOpenState([{ state: 'online', source: 'live' }, cell('closed')])).toBe('unverified');
+    const rows = brandRows([{ brandName: 'Archive', locationCode: 'NDG_MAIN', cells: { doordash: archive } }], [],
+      { kitchen: 'NDG_MAIN', brand: null, channel: 'doordash' });
+    expect(rows).toMatchObject([{ state: 'archived', cells: { doordash: { kind: 'archive' } } }]);
+    expect(cellPresentation({ state: 'closed' })).toEqual({ kind: 'unverified' });
   });
   it('a brand keeps its mark everywhere', () => {
     expect(brandInitials('Po Poulet')).toBe('Po');
@@ -166,9 +183,12 @@ describe('brand list', () => {
   });
 });
 
+// The sample orders and their prep timelines belong to the same Montréal business day.
+const dashboardNoon = Date.parse('2026-12-02T12:00:00-05:00');
+
 describe('the dashboard for a scope', () => {
   const mem = () => (globalThis as unknown as { __foodhubMem?: { orders: Map<string, StoredOrder> } }).__foodhubMem;
-  const now = Date.now();
+  const now = dashboardNoon;
   const order = (id: string, brandName: string, locationCode: string, total: number, timeline: StoredOrder['timeline'] = {}): StoredOrder => ({
     id, channel: 'uber_eats', marketplace: 'uber_eats', externalOrderId: id, displayId: id, channelStoreId: 's', fulfillment: 'delivery',
     placedAt: new Date(now).toISOString(), currency: 'CAD', subtotal: total, tax: 0, total, deliveryFee: 0, tip: 0, discount: 0, lines: [], raw: {},
@@ -186,6 +206,30 @@ describe('the dashboard for a scope', () => {
     m.orders.set('scope-1', order('scope-1', 'Po Poulet', 'NDG_MAIN', 20, { acceptedAt: at(30), readyAt: at(18) }));
     m.orders.set('scope-2', order('scope-2', 'Pi Pita', 'NDG_MAIN', 10, { acceptedAt: at(30), readyAt: at(22) }));
     m.orders.set('scope-3', order('scope-3', 'Po Poulet', 'SAINT_LEONARD', 5));
+  });
+
+  it('keeps a historical Clover operator test out of the kitchen queue, sales and fiscal planning', async () => {
+    const imported: StoredOrder = {
+      ...order('scope-clover-test', 'Fixture', 'NDG_MAIN', 19.5),
+      viaPos: 'clover', posOrderId: 'POS123', externalOrderId: 'clover-POS123',
+      raw: { title: 'Uber Eats #TEST-4ABC' }, displayId: 'TEST-4ABC',
+      notes: CLOVER_OPERATOR_TEST_NOTE, status: 'accepted',
+    };
+    const genuine: StoredOrder = { ...imported, id: 'scope-real', posOrderId: 'POS456', externalOrderId: 'clover-POS456', notes: 'Leave utensils', total: 10 };
+    mem()!.orders.set(imported.id, imported);
+    mem()!.orders.set(genuine.id, genuine);
+
+    const dashboard = await buildCommandCenter({ now, locationCodes: ['NDG_MAIN'], brandNames: ['Fixture'] });
+    expect(dashboard.queue.map((row) => row.id)).toEqual([genuine.id]);
+    expect(dashboard.byBrand).toEqual([{ brandName: 'Fixture', orders: 1, sales: 10 }]);
+    expect(allowedActions(imported)).toEqual([]);
+    expect(allowedActions(genuine)).toContain('ready');
+    expect(storedExclusion(imported)).toBe('operator_test');
+    expect(storedExclusion(genuine)).toBeNull();
+    for (const action of ['ready', 'ack', 'delay', 'print'] as const) {
+      expect((await runOrderAction(imported.id, action)).result.ok).toBe(false);
+    }
+    expect(mem()!.orders.get(imported.id)).toEqual(imported);
   });
 
   it('a brand scope counts only that brand’s orders, and leaves Clover in-store sales out', async () => {
@@ -356,14 +400,14 @@ describe('platform scope (?channel=)', () => {
   });
 
   it('brand rows with a platform keep that one cell and drop brands that are not on it', () => {
-    const cell = (state: string) => ({ state });
+    const cell = (state: 'online' | 'paused' | 'missing') => state === 'missing' ? { state } : reportedCell(state);
     const matrix = [
       { brandName: 'Marque A', locationCode: 'LOC_1', cells: { uber_eats: cell('online'), doordash: cell('paused'), skip: cell('missing'), tgtg: cell('missing') } },
       { brandName: 'Marque B', locationCode: 'LOC_1', cells: { uber_eats: cell('online'), doordash: cell('missing'), skip: cell('missing'), tgtg: cell('missing') } },
     ];
     const rows = brandRows(matrix, [], { kitchen: 'LOC_1', brand: null, channel: 'doordash' });
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ brandName: 'Marque A', state: 'paused', cells: { doordash: 'paused' } });
+    expect(rows[0]).toMatchObject({ brandName: 'Marque A', state: 'paused', cells: { doordash: { kind: 'reported', state: 'paused' } } });
     expect(Object.keys(rows[0].cells)).toEqual(['doordash']);
     // Without a platform: every cell, state from all of them.
     expect(brandRows(matrix, [], { kitchen: 'LOC_1', brand: null }).find((r) => r.brandName === 'Marque A')).toMatchObject({ state: 'open' });
@@ -372,7 +416,7 @@ describe('platform scope (?channel=)', () => {
 
 describe('the dashboard for a platform scope', () => {
   const mem = () => (globalThis as unknown as { __foodhubMem?: { orders: Map<string, StoredOrder>; stores: Map<string, ChannelStore> } }).__foodhubMem;
-  const now = Date.now();
+  const now = dashboardNoon;
   const order = (id: string, channel: StoredOrder['channel'], brandName: string, total: number): StoredOrder => ({
     id, channel, marketplace: channel, externalOrderId: id, displayId: id, channelStoreId: 's', fulfillment: 'delivery',
     placedAt: new Date(now).toISOString(), currency: 'CAD', subtotal: total, tax: 0, total, deliveryFee: 0, tip: 0, discount: 0, lines: [], raw: {},

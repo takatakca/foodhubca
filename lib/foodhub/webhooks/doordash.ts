@@ -21,6 +21,7 @@ import { logActivity } from '../activity';
 import { parseDoorDashOrder } from '../adapters/doordash';
 import { nowIso } from '../config';
 import { applyCourierUpdate, doorDashCourierDetails, doorDashCourierStatus } from '../courier';
+import { DoorDashRouteHold, type DoorDashOrderRoute } from '../doordash/order-receipt';
 import { isProtectedDoorDashId } from '../doordash/guard';
 import { doorDashSandboxReason } from '../doordash/sandbox';
 import { mevOnOrderChange } from '../mev/hooks';
@@ -220,13 +221,16 @@ async function handleOnboarding(body: any): Promise<HandlerOutcome> {
 
 // ---------------------------------------------------------------------------------------------- the dispatcher
 
-export async function handleDoorDashWebhook(raw: any): Promise<HandlerOutcome> {
+export async function handleDoorDashWebhook(raw: any, receiptRoute?: DoorDashOrderRoute): Promise<HandlerOutcome> {
   // DoorDash SANDBOX traffic (doordash/sandbox.ts) goes to the test list only: no order row, no Clover, no ticket,
   // no kitchen ring, no alert, nothing in the reports. Checked first, for live deliveries, retries and Replays alike.
   const sandbox = await doorDashSandboxReason(raw);
   if (sandbox) return (await import('./doordash-sandbox')).handleDoorDashSandboxWebhook(raw, sandbox);
   const body = flattenDelivery(raw);
   const c = classifyDoorDash(raw);
+  if (receiptRoute && (c.kind !== 'order' || c.order?.externalOrderId !== receiptRoute.orderId || c.order.channelStoreId !== receiptRoute.channelStoreId)) {
+    throw new DoorDashRouteHold();
+  }
   const doordashId = String(body?.external_order_id || body?.order?.external_order_id || body?.order?.id || body?.order_id || body?.id || '');
   const clientOrderId = String(body?.client_order_id || body?.order?.client_order_id || '');
 
@@ -281,7 +285,7 @@ export async function handleDoorDashWebhook(raw: any): Promise<HandlerOutcome> {
     return { result: o ? 'cancellation applied' : 'cancellation kept until the order arrives', orderId: o?.id ?? null };
   }
   if (c.kind === 'order') {
-    const out = await processIncomingOrder(c.order!);
+    const out = await processIncomingOrder(c.order!, { doorDashRoute: receiptRoute });
     return { result: pipelineOutcomeText(out), orderId: out.order.id };
   }
   const looksLikeOrder = c.httpStatus === 202;

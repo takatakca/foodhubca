@@ -79,6 +79,8 @@ alter table fh_orders add column if not exists timeline jsonb not null default '
 alter table fh_orders drop constraint if exists fh_orders_status_check;
 alter table fh_orders add constraint fh_orders_status_check check (status in ('new','accepted','ready','dispatched','completed','cancelled','failed'));
 create index if not exists fh_orders_location_idx on fh_orders (location_code, created_at desc);
+create index if not exists fh_orders_pending_clover_receipt_idx on fh_orders ((timeline->>'cloverReceiptPendingFor'))
+  where timeline->>'cloverReceiptPendingFor' is not null;
 
 create table if not exists fh_activity (
   id uuid primary key default gen_random_uuid(),

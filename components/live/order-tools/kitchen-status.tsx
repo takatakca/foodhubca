@@ -15,7 +15,9 @@ import {
   kitchenStatusText, kitchenStores, PAUSE_CHOICES, PAUSE_REASONS, pauseMinutes, pauseTargets, resumeHeld, resumeTargets, stepBusyMinutes, summarizeKitchen,
   type KitchenStore, type PauseChoice, type PrepLike,
 } from '@/lib/foodhub/order-tools/kitchen-status';
-import { notChangedLines, outcomeOf, type ResultRow } from '@/lib/foodhub/order-tools/outcome';
+import type { ResultRow } from '@/lib/foodhub/order-tools/outcome';
+import { skipStatusRequestText } from '@/lib/foodhub/store-availability/skip-status-request';
+import { storeStatusFeedback } from '@/lib/foodhub/store-availability/status-action-feedback';
 import type { ChannelKey } from '@/lib/foodhub/types';
 import { cn } from '@/lib/ui/cn';
 
@@ -95,12 +97,8 @@ export function KitchenStatus({ locationCode }: { locationCode: string }) {
     try {
       const why = PAUSE_REASONS.find((r) => r.value === reason)?.text;
       const r = await api<StatusResult>('/api/foodhub/order-tools/kitchen/status', { method: 'POST', json: online ? { locationCode, storeIds: ids, online: true } : { locationCode, storeIds: ids, online: false, minutes: minutes ?? 0, reason: why } });
-      // Counted from each row's status (a skipped row is not "changed"); stores the server refused are counted too.
-      const o = outcomeOf(r.results);
-      const asked = r.results.length + (r.notSent?.length ?? 0);
-      const lines = [...notChangedLines(o), ...(r.notSent?.length ? [t(`${r.notSent.length} non envoyé(s) : verrouillé, autre cuisine ou fermé par la plateforme / un férié`, `${r.notSent.length} not sent: locked, another kitchen, or closed by the platform / a holiday`)] : [])];
-      if (o.changed.length === asked && asked > 0) toast.success(online ? t('Rouvert sur les plateformes', 'Reopened on the platforms') : t('En pause sur les plateformes', 'Paused on the platforms'), `${o.changed.length} ${t('magasin(s)', 'store(s)')}`);
-      else toast.warn(t(`${o.changed.length}/${asked} magasin(s) changé(s)`, `${o.changed.length}/${asked} store(s) changed`), lines.join('\n'));
+      const feedback = storeStatusFeedback(t, r.results, Math.max(0, ids.length - r.results.length), online);
+      toast[feedback.kind](feedback.title, feedback.detail);
       refreshEverything(); // reloads this sheet too (REFRESH_EVENT)
     } catch (e) { if (!(e instanceof ApiError && e.status === 499)) toast.error(t('Changement impossible', 'Could not change it'), e instanceof Error ? e.message : String(e)); }
     finally { setBusy(null); }
@@ -169,8 +167,10 @@ export function KitchenStatus({ locationCode }: { locationCode: string }) {
               <section>
                 <h3 className="mb-2 text-sm font-bold text-ink">{t('Magasins de cette cuisine', 'This kitchen’s stores')}</h3>
                 <ul className="divide-y divide-line rounded-lg border border-line">
-                  {k.stores.map((s) => (
-                    <li key={s.id} className={cn('flex min-h-12 items-center gap-3 px-3 py-2 text-[13px]', s.locked && 'opacity-70')}>
+                  {k.stores.map((s) => {
+                    const pending = skipStatusRequestText(t, s);
+                    return (
+                    <li key={s.id} className={cn('flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-[13px]', s.locked && 'opacity-70')}>
                       <PlatformMark channel={s.channel} size="sm" />
                       <span className="flex-1 font-semibold text-ink">{s.brandName}</span>
                       {s.locked
@@ -183,8 +183,10 @@ export function KitchenStatus({ locationCode }: { locationCode: string }) {
                             </span>
                           )
                           : <span className="text-go-2">{t('Ouvert', 'Open')}</span>}
+                      {pending && <span className="w-full text-right text-xs font-semibold text-wait-2">{pending}</span>}
                     </li>
-                  ))}
+                    );
+                  })}
                   {k.stores.length === 0 && <li className="px-3 py-4 text-ink-3">{t('Aucun magasin de plateforme relié à cette cuisine.', 'No platform store mapped to this kitchen.')}</li>}
                 </ul>
                 {locked.length > 0 && <p className="mt-2 text-xs text-ink-3">{t(`${locked.length} magasin(s) verrouillé(s) : affichés seulement, jamais inclus dans une pause ou une réouverture.`, `${locked.length} locked store(s): shown only, never included in a pause or a reopen.`)}</p>}

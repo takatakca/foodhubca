@@ -1,3 +1,13 @@
+## 5 décembre 2026 — Réconciliation de #325 après les documents #326
+
+Le commit de fusion de branche conserve les parents `652f0733fd394e8724a2d60b52c2c39c698ab1d6` et `9581fbf8cb9530a6d3ac7a139badaee5fe147c99`. Le conflit est limité aux deux ajouts en tête de WORKLOG; ils sont tous deux gardés. Les documents de #326 sont repris avec leurs blobs d'origine. Aucun fichier applicatif, test, configuration de CI ou SQL de #325 ne change.
+
+Le prérequis de #325 reste la variante à cinq arguments de `fh_apply_skip_lifecycle`. Une migration additive extraite du corps exact de cette PR a été répétée sur PostgreSQL 17.11 : 28 contrôles réussis, notamment l'ACL, les rejeux, la coexistence avec les six arguments existants et le retrait sans suppression de données. Dix contrôles HTTP PostgREST 12.2.3 ont reproduit PGRST202 avant ajout, puis la résolution distincte des cinq et six arguments après rechargement du schéma, les refus anonyme/authenticated et le repli. Aucun fournisseur réel ni aucune écriture de données de production dans ces essais. Le préflight catalogue de production en READ ONLY a réussi; la coordination consigne séparément la migration réellement appliquée dans la conversation de #325.
+
+SHA-256 de la migration préparée : `94b00ff86c42b1e61f34ba2a5d987426282a97133c2dd25b1a022965f1fe011b`. Corps PL/pgSQL à cinq arguments : MD5 `fbf5a8ff7c4fbc543148f8461959d23d`. La définition à six arguments reste inchangée, MD5 `ace17e7f51cc9312e208d2e9156c98cd`. Refaire les gates GitHub sur le nouveau commit de branche. La réception réelle sur la tablette, Clover et la ligne cuisine demeure une recette distincte dans #46.
+
+— signé : Taktak Codex (foodhub_continuation) @ Work · 2026-12-05 21:56:23 UTC
+
 ## 5 décembre 2026 — Correctif CI #325
 
 La reprise utilise le préfixe du reçu DoorDash lié pour lire la bonne collection, même lorsque le balayage transmet le type de reçu. Le test Uber injecte désormais l’annulation avant l’écriture conditionnelle réellement utilisée par le pipeline. Les deux branches partagent le même contenu résolu.

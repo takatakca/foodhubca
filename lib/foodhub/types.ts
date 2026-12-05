@@ -37,6 +37,8 @@ export interface OrderTimeline {
   skipCancelledAfterFulfillment?: 'dispatched' | 'completed';
   /** Courier receipt that first moved a direct Skip order out of its kitchen. */
   skipDriverHandoffReceipt?: string;
+  /** The native import and its source register survived a restart before receipt bookkeeping completed. */
+  cloverReceiptPendingFor?: string;
   acceptedAt?: string;
   /** 'auto' or the username who accepted. */
   acceptedBy?: string;
@@ -233,8 +235,12 @@ export function orderSourceLabel(source?: string | null): string | null {
 }
 
 export interface StoredOrder extends NormalizedOrder {
+  /** Original routing evidence for an authenticated direct DoorDash receipt. */
+  doorDashOrderRoute?: import('./doordash/order-receipt').DoorDashOrderRoute;
   id: string;
   status: OrderStatus;
+  /** Order-list projection determined by the server before removing raw Clover provenance. */
+  cloverOperatorTest?: boolean;
   locationCode?: string;
   posOrderId?: string;
   posError?: string;

@@ -594,7 +594,7 @@ function TabsWall({ screens, active, t, onTab, onMove, tile }: { screens: Screen
               {s.name}
               <StatusDot tone={statusTone(s.status)} />
               {(s.titleCount ?? 0) > 0 && s.status === 'online' && <Badge tone="wait"><span aria-hidden>{s.titleCount}</span><span className="sr-only">{screenCountLabel(s.titleCount ?? 0, s.mode, t)}</span></Badge>}
-              <span id={descriptionId} hidden>{`${statusText(s, t, lang)}. ${configuredKitchenText(loc, t)}`}</span>
+              <span id={descriptionId} hidden>{screenDescription(statusText(s, t, lang), configuredKitchenText(loc, t))}</span>
             </button>
           );
         })}
@@ -784,6 +784,11 @@ function statusText(s: Screen, t: T, lang: 'fr' | 'en') {
   }
 }
 
+/** Status and kitchen as two sentences; a status that already ends a sentence keeps a single full stop. */
+function screenDescription(status: string, kitchen: string) {
+  return `${status.replace(/[.\s]+$/, '')}. ${kitchen}`;
+}
+
 function configuredKitchenText(loc: string, t: T) {
   return t(`Cuisine configurée (${loc})`, `Configured kitchen (${loc})`);
 }
@@ -809,7 +814,7 @@ function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReview, o
   return (
     <section aria-label={`${platformLabel(s.platform)} — ${s.name}`} aria-describedby={descriptionId}
       className={cn('flex h-full min-h-0 flex-col overflow-hidden rounded-md border bg-surface shadow-card', waiting > 0 ? 'border-wait ring-2 ring-wait/60' : tone === 'stop' ? 'border-stop/50' : 'border-line')}>
-      <span id={descriptionId} hidden>{`${status}. ${kitchen}`}</span>
+      <span id={descriptionId} hidden>{screenDescription(status, kitchen)}</span>
       <header {...header} onDoubleClick={onFocus} className={cn('flex items-center gap-1.5 border-b border-line', compact ? 'px-1.5 py-1' : 'px-2.5 py-1.5', header && 'cursor-grab active:cursor-grabbing')}>
         <span className={cn('size-2.5 shrink-0 rounded-full', PLATFORM_DOT[s.platform])} aria-hidden />
         {manage && !compact ? (

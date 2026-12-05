@@ -13,6 +13,7 @@ import { listUberCanceledOrders } from './uber-api';
 import { uberPosForStore } from './uber-link';
 import { keepUnparsed, uberDeliveryStatus } from '../webhook-utils';
 import { enableUberIntegration, fetchUberOrder, fetchUberPosData, listUberCreatedOrders, parseUberOrder, uberApiBase, uberEatsAdapter } from './uber-eats';
+import { bindUberOrderRoute, hasUberFinished, rememberUberFinished, uberNotificationIds, verifyUberOrderRoute, UberOrderRouteHold, type UberOrderRoute } from './uber-order-route';
 import { isViaClover } from './via-clover';
 
 /** Routine Uber events with nothing to do in Food Hub: noted in the activity log, never an alert. */
@@ -29,7 +30,7 @@ export function uberEventResource(body: any): string {
 const ENDED = /^(CANCELED|CANCELLED|DENIED)$/i;
 
 /** What the webhook inbox remembers about the outcome (Settings → Platforms → Webhook inbox). */
-export type HandlerOutcome = { result: string; orderId?: string | null };
+export type HandlerOutcome = { result: string; orderId?: string | null; alreadyFinished?: boolean };
 
 /** Kept under Channels → Unparsed payloads (never dropped), and said so on the inbox entry. */
 async function kept(body: unknown, reason: string, reference: string | null = null): Promise<HandlerOutcome> {
@@ -37,8 +38,24 @@ async function kept(body: unknown, reason: string, reference: string | null = nu
   return { result: `kept: ${reason}` };
 }
 
+async function finishedUberOutcome(orderId: string, route?: UberOrderRoute): Promise<HandlerOutcome> {
+  const repo = getRepo();
+  const existing = await repo.findOrder('uber_eats', orderId);
+  let result = 'Order already finished on Uber.';
+  if (route?.target && existing && !existing.viaPos && !existing.viaHub && existing.channelStoreId === route.channelStoreId
+    && existing.locationCode === route.target.locationCode && existing.brandName === route.target.brandName
+    && (!existing.timeline?.posMerchantId || existing.timeline.posMerchantId === route.target.merchantId)) {
+    // Only the remote state is known. Leave payment, receipt and physical delivery timestamps to their own evidence.
+    const closed = await repo.updateOrder(existing.id, { status: 'completed' }, ['new', 'accepted', 'ready', 'dispatched']);
+    const status = closed?.status ?? (await repo.getOrder(existing.id))?.status;
+    if (status && status !== 'completed') result += ' Local status: ' + status + '.';
+    return { alreadyFinished: true, result, orderId: existing.id };
+  }
+  return { alreadyFinished: true, result };
+}
+
 /** Processes one Uber webhook body. Throws when the work failed (the inbox then retries it). */
-export async function handleUberEvent(body: any): Promise<HandlerOutcome> {
+export async function handleUberEvent(body: any, route?: UberOrderRoute): Promise<HandlerOutcome> {
   const event = String(body?.event_type || '');
   // Order events carry the order id in meta.resource_id; delivery.state_changed in meta.order_id.
   const orderId = String(body?.meta?.resource_id || body?.meta?.order_id || '');
@@ -46,14 +63,36 @@ export async function handleUberEvent(body: any): Promise<HandlerOutcome> {
   if (event === 'orders.notification' || event === 'orders.scheduled.notification') {
     const href = body.resource_href || orderId;
     if (!href) return kept(body, 'Uber order notification without resource_href or order id');
+    const expected = uberNotificationIds(body)!;
+    if (!expected.orderId) return kept(body, 'Uber order notification without a recognizable order identifier');
+    if (route) {
+      const store = await getRepo().findStore('uber_eats', route.channelStoreId);
+      await verifyUberOrderRoute(route, expected.orderId || route.orderId, expected.channelStoreId || route.channelStoreId, store, { allowFinished: true });
+      if (await hasUberFinished(route.orderId)) return finishedUberOutcome(route.orderId, route);
+    }
     // One immediate retry; after that the inbox replays the notification (Uber does not resend it).
     const details = await fetchUberOrder(href).catch(() => fetchUberOrder(href));
-    const order = parseUberOrder(details, body.meta?.user_id);
+    if ((expected.orderId && details?.id && String(details.id) !== expected.orderId)
+      || (expected.channelStoreId && details?.store?.id && String(details.store.id) !== expected.channelStoreId)) {
+      throw new UberOrderRouteHold('Uber order details disagree with the order notification.');
+    }
+    const order = parseUberOrder(details, expected.channelStoreId);
     if (!order) return kept(details, 'Uber order details could not be parsed', orderId || null);
+    // Direct callers outside the inbox still require a verified destination before processing an order.
+    if (!route && order.channelStoreId) {
+      route = await bindUberOrderRoute(order.externalOrderId, order.channelStoreId);
+    }
+    if (route && (route.orderId !== order.externalOrderId || route.channelStoreId !== order.channelStoreId)) {
+      throw new UberOrderRouteHold('Uber order details disagree with the saved order destination.');
+    }
+    if (details.current_state === 'FINISHED') {
+      await rememberUberFinished(order.externalOrderId, order.channelStoreId);
+      return finishedUberOutcome(order.externalOrderId, route);
+    }
     // Already cancelled / denied on Uber by the time Food Hub read it (a late replay): recorded as cancelled — never sent
     // to Clover, never accepted (the pipeline applies a cancel that arrived first).
     if (ENDED.test(String(details?.current_state ?? ''))) await applyExternalStatus('uber_eats', order.externalOrderId, 'cancelled', { event: `current_state ${details.current_state}`, reason: `Already ${String(details.current_state).toLowerCase()} on Uber when Food Hub read it` });
-    const out = await processIncomingOrder(order);
+    const out = await processIncomingOrder(order, { uberOrderRoute: route });
     return { result: pipelineOutcomeText(out), orderId: out.order.id };
   }
   if (event === 'orders.cancel' || event === 'orders.failure') {
@@ -211,7 +250,15 @@ export async function recoverMissedUberOrders(now = Date.now()): Promise<{ recov
       const age = o.placedAt ? now - Date.parse(o.placedAt) : null;
       if (age !== null && (age < 60_000 || age > 11.5 * 60_000)) continue;
       if (await repo.findOrder('uber_eats', o.id)) continue;
-      await handleUberEvent({ event_type: 'orders.notification', meta: { resource_id: o.id, user_id: s.channelStoreId, status: 'pos' }, resource_href: `${uberApiBase()}/v2/eats/order/${encodeURIComponent(o.id)}` });
+      try {
+        const route = await bindUberOrderRoute(o.id, s.channelStoreId, s);
+        const outcome = await handleUberEvent({ event_type: 'orders.notification', meta: { resource_id: o.id, user_id: s.channelStoreId, status: 'pos' }, resource_href: `${uberApiBase()}/v2/eats/order/${encodeURIComponent(o.id)}` }, route);
+        if (outcome.alreadyFinished) continue;
+      } catch (err) {
+        if (!(err instanceof UberOrderRouteHold)) throw err;
+        error = err.message;
+        continue;
+      }
       recovered++;
       await logActivity({ actor: 'TAKATAK automation', source: 'automation', kind: 'order', action: 'uber_order_recovered', status: 'info', channel: 'uber_eats', brandName: s.brandName, locationCode: s.locationCode,
         summary: `Uber Eats order ${o.id.slice(0, 8)} for ${s.brandName} · ${s.locationCode} never arrived by webhook — found on Uber and processed` });

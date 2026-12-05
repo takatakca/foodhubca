@@ -15,6 +15,8 @@
 // the cancellation alarm and the Watchtower (incidents, kitchen-phone call, SMS / call / chat tests, copilot).
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { unzipSync } from 'fflate';
 import { runMevScenarios } from './e2e/mev-scenarios.mjs';
 // Simulated platforms + HTTP helpers, shared with verify:crash (scripts/foodhub-crash-e2e.mjs).
 import {
@@ -126,6 +128,20 @@ try {
   ids.uberFail = await mk({ channel: 'uber_eats', channelStoreId: 'uber-store-stl', brandName: 'Po Poulet', locationCode: 'SAINT_LEONARD', cloverMerchantId: 'FAILMERCHANT' });
   ids.tgtg = await mk({ channel: 'tgtg', channelStoreId: 'tgtg-ndg', brandName: 'Po Poulet', locationCode: 'NDG_MAIN' });
   check('7 store mappings saved', Object.values(ids).every((s) => s?.id));
+  // Two tabs of the same owner. A change to how the store handles orders invalidates the first tab's removal.
+  const trialLink = { channel: 'skip', channelStoreId: 'fixture-disconnect', brandName: 'Po Poulet', locationCode: 'NDG_MAIN', autoAccept: false };
+  const trialStore = (await call('POST', '/api/foodhub/stores/create', { body: trialLink })).json?.store;
+  const listedTrial = async () => (await call('GET', '/api/foodhub/stores')).json.stores.find((s) => s.id === trialStore?.id);
+  const firstView = await listedTrial();
+  const removalPath = `/api/foodhub/stores/remove?id=${encodeURIComponent(trialStore?.id ?? '')}`;
+  const removeViewed = (view) => call('DELETE', removalPath, { headers: { 'If-Match': `"${view?.removalVersion}"` } });
+  const revised = await call('POST', '/api/foodhub/stores', { body: { ...trialLink, id: trialStore?.id, autoAccept: true } });
+  const staleRemoval = await removeViewed(firstView);
+  const latestView = await listedTrial();
+  check('changed order acceptance is preserved when the first tab disconnects its old mapping',
+    revised.status === 200 && firstView?.autoAccept === false && staleRemoval.status === 409
+      && staleRemoval.json?.code === 'mapping_changed' && latestView?.autoAccept === true);
+  check('the owner can disconnect from the updated mapping', (await removeViewed(latestView)).status === 200 && !(await listedTrial()));
   const known = (await call('GET', '/api/foodhub/stores/known')).json?.stores || [];
   check('your 7 Uber Eats store UUIDs are pre-loaded with their brand, waiting for a location', known.length === 7 && known.every((k) => k.suggestedBrand && !k.mapped) && known.find((k) => k.name === 'Nutri Shake')?.suggestedBrand === 'Nutrition Shake', JSON.stringify(known.map((k) => [k.name, k.suggestedBrand])));
   const disc = await call('POST', '/api/foodhub/stores/discover', { body: { channel: 'uber_eats' } });
@@ -219,9 +235,14 @@ try {
   const o1 = await waitFor(async () => { const o = await findOrder('uber-order-1'); return o?.status === 'accepted' ? o : null; });
   check('Uber order fetched, parsed, accepted', o1?.total === 39.07 && o1.lines[0].quantity === 2, JSON.stringify(o1 && { total: o1.total, s: o1.status }));
   const li1 = sent('POST', /\/atomic_order\/orders$/)[0]?.body?.orderCart?.lineItems?.[0];
-  check('order created in Clover with the inventory item and its real Clover modification (Piri-piri +1.00)', o1?.posOrderId?.startsWith('CLV') && li1?.item?.id === 'clv-item-1' && li1.price === 1499
+  const injectedAt = Date.parse(o1?.createdAt || '');
+  check('order created in Clover with the inventory item and its real Clover modification (Piri-piri +1.00)', Number.isFinite(injectedAt) && o1?.posOrderId?.startsWith('CLV') && li1?.item?.id === 'clv-item-1' && li1.price === 1499
     && JSON.stringify(li1.modifications) === JSON.stringify([{ modifier: { id: 'mod-1' }, name: 'Piri-piri', amount: 100 }]), JSON.stringify(li1));
   check('Uber accept carries the Clover order id', sent('POST', /^\/uber\/v1\/eats\/orders\/uber-order-1\/accept_pos_order$/)[0]?.body?.external_reference_id === o1?.posOrderId);
+  // This synthetic payment has no platform tender. Same-day sales must exclude it by the injected order ID.
+  if (o1?.posOrderId) {
+    cloverPayments.push({ id: 'p4', amount: 3907, result: 'SUCCESS', createdTime: injectedAt, order: { id: o1.posOrderId } });
+  }
   const cloverBefore = sent('POST', /\/atomic_order\/orders$/).length;
   await uberWebhook('uber-order-1');
   await sleep(800);
@@ -303,9 +324,11 @@ try {
     const order = await findOrder('tgtg-1');
     if (!order?.posOrderId || order.locationCode !== 'NDG_MAIN' || order.status !== 'accepted') return null;
     const { json } = await call('GET', `/api/foodhub/orders/${order.id}`);
-    return (json?.events ?? []).find((event) => event.type === 'accepted' && event.detail?.response?.status === 'skipped');
+    const acceptedEvent = (json?.events ?? []).find((event) => event.type === 'accepted' && event.detail?.response?.status === 'skipped');
+    return acceptedEvent ? order : null;
   });
-  check('TGTG bag order received, in Clover; accept logged as "nothing sent" (no fake API call)', Boolean(acceptedTgtg));
+  const tgtgCreatedAt = Date.parse(acceptedTgtg?.createdAt || '');
+  check('TGTG bag order received, in Clover; accept logged as "nothing sent" (no fake API call)', Number.isFinite(tgtgCreatedAt));
   await call('POST', '/api/foodhub/webhooks/tgtg', { auth: false, headers: { authorization: 'tgtg-hook-e2e' }, body: { weird: true } });
   const unparsedTgtg = await waitFor(async () => ((await call('GET', '/api/foodhub/channels')).json?.unparsed || []).find((j) => j.channel === 'tgtg'));
   check('unknown payload kept, not lost', !!unparsedTgtg && JSON.stringify(unparsedTgtg.request).includes('weird'), JSON.stringify(unparsedTgtg)?.slice(0, 160));
@@ -316,6 +339,8 @@ try {
   ddDetails.set('dd-popoulet-ndg', { merchant_supplied_id: 'dd-popoulet-ndg', current_deactivations: [{ reason: 'out_of_business', notes: 'Deactivated by DoorDash' }] });
   check('Skip "restaurant offline" notification accepted', (await skipWebhook('offline', { restaurantId: 'NDG-POPOULET', delivery: { isOffline: true }, collection: { isOffline: true } }, { hmac: false })).status === 200);
   await sleep(500);
+  const syncStartedAt = Date.now();
+  const syncLogStart = log.length;
   const sy = await call('POST', '/api/foodhub/sync', { body: { force: true } });
   const rep = sy.json?.report;
   const stState = (sid) => rep?.stores?.find((s) => s.channelStoreId === sid);
@@ -326,7 +351,17 @@ try {
   check('Skip state comes from its offline notification', stState('NDG-POPOULET')?.state === 'paused' && stState('NDG-POPOULET')?.polled === false);
   const main = rep?.clover?.find((c) => c.merchantId === 'MAINMERCHANT');
   check('Clover in-store = payments − refunds, delivery orders excluded ($35.00)', main?.ok && main.net === 35 && main.payments === 2 && main.tips === 3, JSON.stringify(main));
-  check('Clover queried from local midnight (createdTime filter)', /createdTime%3E%3D\d{13}/.test(log.find((e) => e.path.endsWith('/payments'))?.query || ''));
+  const dayStart = Date.parse(rep?.businessDayStart);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: TZ });
+  const time = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+  const readFromMidnight = log.slice(syncLogStart).some(e => {
+    const query = new URLSearchParams(e.query);
+    return e.method === 'GET' && e.path === '/clover/v3/merchants/MAINMERCHANT/payments'
+      && query.get('expand') === 'tender' && query.get('filter') === 'createdTime>=' + dayStart;
+  });
+  check('Clover in-store reconciliation reads payments from local midnight', readFromMidnight && Number.isFinite(dayStart)
+    && dayStart % 1000 === 0 && time.format(dayStart) === '00:00:00'
+    && [syncStartedAt, Date.now()].some(at => day.format(dayStart) === day.format(at)));
   check('Clover outage reported per merchant, not hidden', rep?.clover?.find((c) => c.merchantId === 'FAILMERCHANT')?.ok === false);
   const ddStore = (await call('GET', '/api/foodhub/stores')).json.stores.find((s) => s.id === ids.dd.id);
   check('DoorDash store now marked offline in Food Hub', ddStore?.online === false && ddStore.meta?.platformStatus?.state === 'deactivated');
@@ -735,7 +770,7 @@ try {
   check('DoorDash paid $4.00 less → short-paid −$4.00', st31['dd-order-1']?.status === 'short_paid' && st31['dd-order-1'].diff === -4);
   check('DoorDash order paid in full → matched', st31['dd-order-2']?.status === 'matched');
   check('Skip error charge (matched by the short order number) → flagged −$6.00', st31['skip-order-0001']?.status === 'error_charge' && st31['skip-order-0001'].diff === -6, JSON.stringify(st31['skip-order-0001']));
-  check('paid order Food Hub never received → flagged (missed webhook / unmapped store)', rc1.unmatched.some((l) => l.ref === 'dd-ghost-77'));
+  check('statement entry with no corresponding order is flagged', rc1.unmatched.some((l) => l.ref === 'dd-ghost-77'));
   check('ads and tablet fees kept apart as other charges', rc1.other.some((l) => l.kind === 'ads' && l.net === -25) && rc1.other.some((l) => l.kind === 'fee' && l.net === -5));
   check('orders not on a statement yet stay "not due yet"', st31['tgtg-1']?.status === 'pending');
   check('money to recover = $4.00 + $6.00', rc1.totals.missingMoney === 10, JSON.stringify(rc1.totals));
@@ -749,7 +784,7 @@ try {
   check('case recovered — a re-check never overwrites the owner’s decision', up2.json?.case?.status === 'recovered' && rerun.json?.opened === 0 && (await call('GET', '/api/foodhub/recon/cases')).json.cases.find((c) => c.id === sc31?.id)?.status === 'recovered');
   check('recovered money is no longer counted as "to recover" ($6.00 left)', (await call('GET', `/api/foodhub/recon?from=${today}&to=${today}`)).json?.totals?.missingMoney === 6);
   const recAlert = ((await call('GET', '/api/foodhub/command')).json?.alerts || []).find((a) => a.id === 'recon-cases');
-  check('Command Center: $6.00 to recover, unknown paid orders mentioned separately (not counted as money lost)', /^6\.00 \$ to recover/.test(recAlert?.title || '') && /never received/.test(recAlert?.detail || ''), JSON.stringify(recAlert));
+  check('Command Center: $6.00 to recover, unmatched statement cases are separate from recoverable money', /^6\.00 \$ to recover/.test(recAlert?.title || '') && /unmatched statement case/.test(recAlert?.detail || ''), JSON.stringify(recAlert));
   const pays = (await call('GET', `/api/foodhub/recon/payouts?from=${today}&to=${today}`)).json?.payouts || [];
   const ddPay = pays.find((p) => p.channel === 'doordash');
   check('payouts grouped per platform payout', pays.length === 3 && ddPay?.payoutRef === 'DD-PAY-9' && ddPay.orders === 3, JSON.stringify(pays.map((p) => [p.key, p.net, p.orders])));
@@ -775,13 +810,14 @@ try {
   check('a manager limited to one location cannot see payouts (they cover every location)', mli.status === 200 && mRecon.status === 403 && mPage.status === 200 && !mPage.text.includes('href="/money"'));
 
   console.log('\n32. Too Good To Go daily bags');
-  const yday = localDay(-1);
+  const bagDay = localDay(0, tgtgCreatedAt);
+  const yday = localDay(-1, tgtgCreatedAt);
   const bag1 = await call('POST', '/api/foodhub/tgtg', { body: { date: yday, locationCode: 'NDG_MAIN', bagsOffered: 12, bagsSold: 9, pricePerBag: 5.99 } });
   const ydayOrders = (await call('GET', `/api/foodhub/orders?limit=500&from=${yday}&to=${yday}`)).json?.orders || [];
   const logOrder = ydayOrders.find((o) => o.externalOrderId === `tgtg-log-NDG_MAIN-${yday}`);
   check('bag log → a Too Good To Go sale for that day (9 × $5.99 = $53.91)', !!bag1.json?.day?.orderId && logOrder?.status === 'completed' && logOrder.total === 53.91 && logOrder.channel === 'tgtg', JSON.stringify(logOrder && { s: logOrder.status, t: logOrder.total }));
-  const bag2 = await call('POST', '/api/foodhub/tgtg', { body: { date: today, locationCode: 'NDG_MAIN', bagsOffered: 5, bagsSold: 3, pricePerBag: 5.99 } });
-  check('TGTG orders already came by webhook today → logged, not counted twice', bag2.json?.day?.feedOrders === 1 && bag2.json.day.orderId === null);
+  const bag2 = await call('POST', '/api/foodhub/tgtg', { body: { date: bagDay, locationCode: 'NDG_MAIN', bagsOffered: 5, bagsSold: 3, pricePerBag: 5.99 } });
+  check('TGTG orders already came by webhook that day → logged, not counted twice', bag2.json?.day?.feedOrders === 1 && bag2.json.day.orderId === null);
   check('more bags sold than offered is refused', (await call('POST', '/api/foodhub/tgtg', { body: { date: yday, locationCode: 'NDG_MAIN', bagsOffered: 2, bagsSold: 9, pricePerBag: 5.99 } })).status === 400);
   check('bag days listed', ((await call('GET', `/api/foodhub/tgtg?from=${yday}`)).json?.days || []).length === 2);
 
@@ -1036,7 +1072,7 @@ try {
     lineItems: { elements: [{ id: 'L1', name: 'Poulet Grillé', price: 1599, item: { id: 'clv-item-1' }, modifications: { elements: [{ name: 'Piri-piri', amount: 100 }] } }, { id: 'L2', name: 'Frites', price: 499 }] },
     payments: { elements: [{ id: 'P-DDN', amount: 2499, taxAmount: 301, tipAmount: 0, tender: { id: 'T-DDN', label: 'DoorDash' } }] },
   });
-  cloverPayments.push({ id: 'P-DDN', amount: 2499, taxAmount: 301, tipAmount: 0, result: 'SUCCESS', order: { id: 'DDNATIVE-1' }, tender: { id: 'T-DDN', label: 'DoorDash' } });
+  cloverPayments.push({ id: 'P-DDN', amount: 2499, taxAmount: 301, tipAmount: 0, result: 'SUCCESS', createdTime: Date.now(), order: { id: 'DDNATIVE-1' }, tender: { id: 'T-DDN', label: 'DoorDash' } });
   const injectsBefore = sent('POST', /\/atomic_order\/orders$/).length;
   const sy38 = await call('POST', '/api/foodhub/sync', { body: { force: true } });
   const main38 = sy38.json?.report?.clover?.find((c) => c.merchantId === 'MAINMERCHANT');
@@ -1079,7 +1115,7 @@ try {
   check('a label without a printer cannot be used', (await call('POST', '/api/foodhub/clover-labels', { body: { merchantId: 'MAINMERCHANT', tagId: 'TAG-B', all: true } })).status === 400);
   const labAdd = await call('POST', '/api/foodhub/clover-labels', { body: { merchantId: 'MAINMERCHANT', tagId: 'TAG-K', all: true } });
   check('owner adds the kitchen label in Clover (links only)', labAdd.json?.added === 2 && cloverTagLinks.filter((l) => l.tag === 'TAG-K').length === 2, JSON.stringify(labAdd.json));
-  check('re-check: every item now prints in the kitchen', (await call('GET', '/api/foodhub/clover-labels?merchantId=MAINMERCHANT')).json?.report?.unprintedCount === 0);
+  check('re-check: every visible item has a Clover printer label', (await call('GET', '/api/foodhub/clover-labels?merchantId=MAINMERCHANT')).json?.report?.unprintedCount === 0);
   check('unknown merchant refused', (await call('GET', '/api/foodhub/clover-labels?merchantId=NOPE')).status === 404);
   check('Clover tax check flags "Sales Tax" 0.14975 % (should be 14.975 %), read-only', lab?.taxes?.ok === true && /14\.975%/.test(lab.taxes.problems?.[0] || '') && !log.some((e) => /tax_rates/.test(e.path) && e.method !== 'GET'), JSON.stringify(lab?.taxes));
 
@@ -1537,7 +1573,7 @@ try {
     check('relay heartbeat refuses a wrong token', (await agent([{ id: 's01', state: 'blank' }], 'wrong-token-wrong-token-wrong')).status === 401);
     const first = await agent([{ id: 's01', state: 'blank' }, { id: 's03', state: 'blank' }, { id: 's04', state: 'blank' }, { id: 's99', state: 'ok' }]);
     const cmd = (id) => first.json?.commands?.find((c) => c.id === id);
-    check('each new screen is sent to its platform\'s sign-in page once', cmd('s01')?.kind === 'open' && cmd('s01').url === 'https://order.doordash.com/' && cmd('s03')?.url === 'https://merchants.ubereats.com/manager/orders' && cmd('s04')?.url === 'https://restaurants.skipthedishes.com/' && first.json?.unknown?.includes('s99'), first.text.slice(0, 300));
+    check('each new screen is sent to its platform\'s sign-in page once', cmd('s01')?.kind === 'open' && cmd('s01').url === 'https://merchant-portal.doordash.com/' && cmd('s03')?.url === 'https://merchants.ubereats.com/orders' && cmd('s04')?.url === 'https://restaurants.skipthedishes.com/' && first.json?.unknown?.includes('s99'), first.text.slice(0, 300));
     check('the command is handed over once', ((await agent([{ id: 's01', state: 'login' }])).json?.commands ?? []).length === 0);
     const sw = await call('PATCH', '/api/foodhub/screens/s02', { body: { platform: 'skip' } });
     const after = await agent([{ id: 's02', state: 'ok', title: '(2) Orders' }]);
@@ -1549,6 +1585,13 @@ try {
     const got = await call('GET', '/api/foodhub/screens/layout');
     check('wall layout shared with every device', put.status === 200 && got.json?.wall?.view === '24' && got.json.wall.order[0] === 's04', got.text.slice(0, 200));
     check('sharing a layout needs a sign-in', (await call('PUT', '/api/foodhub/screens/layout', { auth: false, body: { wall: {} } })).status === 401);
+    const kitDir = new URL('../deploy/screens/windows/', import.meta.url);
+    const kitFiles = JSON.parse(await readFile(new URL('locator-files.json', kitDir), 'utf8'));
+    const kitResponse = await fetch(`${APP}/api/foodhub/screens/windows-locator`, { headers: { authorization: basic } });
+    const kit = kitResponse.ok ? unzipSync(new Uint8Array(await kitResponse.arrayBuffer())) : {};
+    const kitMatches = await Promise.all(kitFiles.map(async name => kit[name] && Buffer.from(kit[name]).equals(await readFile(new URL(name, kitDir)))));
+    check('the built server delivers the complete Windows relay kit to the authorized account',
+      kitResponse.status === 200 && Object.keys(kit).length === kitFiles.length && kitMatches.every(Boolean));
     const csp = async (path) => (await fetch(`${APP}${path}`, { headers: { authorization: basic }, redirect: 'manual' })).headers.get('content-security-policy') || '';
     check('anti-clickjacking: console pages and sign-in can only be framed by Food Hub and Clover', /frame-ancestors 'self' https:\/\/\*\.clover\.com/.test(await csp('/stores/screens')) && /frame-ancestors/.test(await csp('/login')), await csp('/stores/screens'));
     check('the storefront keeps its own framing rules (embeddable on brand sites)', !/frame-ancestors 'self' https:\/\/\*\.clover/.test(await csp('/commander/')));

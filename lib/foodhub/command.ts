@@ -159,7 +159,7 @@ export async function buildCommandCenter(opts: { now?: number; locationCodes?: s
   const sinceYesterday = new Date(yStart).toISOString();
 
   const [allOrdersRaw, allStores, jobs, sync] = await Promise.all([
-    repo.listOrders({ since: sinceYesterday, limit: 5000, locationCodes: scope }),
+    repo.listOrders({ since: sinceYesterday, limit: 5000, locationCodes: scope, excludeCloverOperatorTests: true }),
     repo.listStores(),
     repo.listJobs(200),
     lastSyncReport(),
@@ -168,10 +168,11 @@ export async function buildCommandCenter(opts: { now?: number; locationCodes?: s
   // Every platform of the scope (the store grid is built from these), then the platform scope on top.
   const scopeStores = allStores.filter((s) => (!scope || scope.includes(s.locationCode)) && brandOk(s.brandName));
   const stores = scopeStores.filter((s) => chOk(s.channel));
-  const allOrders = allOrdersRaw.filter((o) => brandOk(o.brandName) && chOk(o.channel));
+  const inOrderScope = (o: StoredOrder) => brandOk(o.brandName) && chOk(o.channel);
+  const allOrders = allOrdersRaw.filter(inOrderScope);
   const today = allOrders.filter((o) => new Date(o.createdAt).getTime() >= dayStart);
   // Open orders stay on the queue and in the alerts whatever day they arrived (an advance order can be days old).
-  const openEver = (await repo.listOrders({ statuses: OPEN, limit: 500, locationCodes: scope })).filter((o) => brandOk(o.brandName) && chOk(o.channel));
+  const openEver = (await repo.listOrders({ statuses: OPEN, limit: 500, locationCodes: scope, excludeCloverOperatorTests: true })).filter(inOrderScope);
   const todayIds = new Set(today.map((o) => o.id));
   const active = [...today, ...openEver.filter((o) => !todayIds.has(o.id))];
   const yesterday = allOrders.filter((o) => { const t = new Date(o.createdAt).getTime(); return t >= yStart && t < dayStart; });
@@ -381,9 +382,10 @@ export async function buildCommandCenter(opts: { now?: number; locationCodes?: s
     const all = await listCases({ status: ['open', 'disputed'] }).catch(() => []);
     const cases = all.filter((c) => RECOVERABLE.includes(c.type));
     const unknown = all.filter((c) => c.type === 'unknown_order').length;
+    const unmatchedCases = `${unknown} unmatched statement ${unknown === 1 ? 'case' : 'cases'}`;
     const owed = Math.round(cases.reduce((a, c) => a + c.amount, 0) * 100) / 100;
-    if (cases.length) alerts.push({ id: 'recon-cases', severity: 'warning', title: `${owed.toFixed(2)} $ to recover from the platforms (${cases.length} case${cases.length > 1 ? 's' : ''})`, detail: `Short payouts, missing orders, error charges — see Disputes.${unknown ? ` Also ${unknown} paid order(s) Food Hub never received — check the store mapping.` : ''}`, href: '/money/disputes' });
-    else if (unknown) alerts.push({ id: 'recon-unknown', severity: 'warning', title: `${unknown} paid order(s) on the statements that Food Hub never received`, detail: 'A webhook was missed or a store is not mapped — see Disputes.', href: '/money/disputes' });
+    if (cases.length) alerts.push({ id: 'recon-cases', severity: 'warning', title: `${owed.toFixed(2)} $ to recover from the platforms (${cases.length} case${cases.length > 1 ? 's' : ''})`, detail: `Short payouts, missing orders, error charges — see Disputes.${unknown ? ` Check the store and order reference for ${unmatchedCases}.` : ''}`, href: '/money/disputes' });
+    else if (unknown) alerts.push({ id: 'recon-unknown', severity: 'warning', title: unmatchedCases, detail: 'Compare the store, date and full order reference in Disputes.', href: '/money/disputes' });
   }
 
   const sevRank = { critical: 0, warning: 1, info: 2 };

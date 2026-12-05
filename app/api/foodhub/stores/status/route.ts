@@ -22,6 +22,7 @@ export const POST = withPerm('stores:toggle', async (req, _ctx, actor) => {
     untilMs: !b.online && minutes > 0 ? Date.now() + minutes * 60_000 : undefined,
     reason: b.reason ? String(b.reason) : undefined,
     actor,
+    manual: { locations: actor.locations, minutes: !b.online && minutes > 0 ? minutes : 0 },
   });
   return ok({ results });
 });

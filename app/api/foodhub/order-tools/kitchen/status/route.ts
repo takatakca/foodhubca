@@ -36,6 +36,7 @@ export const POST = withPerm('stores:toggle', async (req, _ctx, actor) => {
     untilMs: !online && body.minutes ? Date.now() + body.minutes * 60_000 : undefined,
     reason: body.reason,
     actor,
+    manual: { locations: [locationCode], minutes: online ? 0 : body.minutes ?? 0, fromKitchen: true },
   });
   return ok({ results: [...results], notSent });
 });

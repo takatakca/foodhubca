@@ -125,7 +125,7 @@ describe('status colours (green, amber, red mean a status)', () => {
   });
   it('leaves brand colours alone: the BrandMark palette, blues, teals, pinks, browns, black and white', () => {
     // components/ui/brand-mark.tsx HUES (chosen to avoid green, amber and red).
-    for (const c of ['#1565d8', '#5b4fe0', '#8b3fd9', '#0e7c86', '#0b84b8', '#475569', '#c2367a', '#7a5a3a', '#334e9e', '#a1477d']) expect(statusLookalike(c), c).toBeNull();
+    for (const c of ['#1565d8', '#5b4fe0', '#8b3fd9', '#0e7c86', '#0a77a7', '#475569', '#c2367a', '#7a5a3a', '#334e9e', '#a1477d']) expect(statusLookalike(c), c).toBeNull();
     for (const c of ['#e91e63', '#009688', '#795548', '#000000', '#ffffff']) expect(statusLookalike(c), c).toBeNull();
     expect(accentReport('#1565d8').looksLikeStatus).toBeNull();
   });

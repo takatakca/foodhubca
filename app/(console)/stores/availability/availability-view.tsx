@@ -9,6 +9,7 @@ import { Banner, Card, CardHeader, EmptyState, PageHeader, Skeleton } from '@/co
 import { Checkbox, Chips, Input, Select, Switch } from '@/components/ui/form';
 import { Table, Td, Th, Tr } from '@/components/ui/table';
 import { SectionPicker } from '@/components/stores/section-picker';
+import { savedStoreStatusText, StoreStatusCapture, storeStatusText } from '@/components/stores/store-status';
 import { statusDetailText } from '@/components/stores/status-detail';
 import { useToast } from '@/components/ui/toast';
 import { REFRESH_EVENT, useRefreshOn } from '@/components/live/pulse';
@@ -43,11 +44,11 @@ const Group = ({ label, className, children }: { label: string; className?: stri
 );
 const cancelled = (e: unknown) => e instanceof ApiError && e.status === 499;
 
-function stateText(t: T, s: ChannelRow['state']): { text: string; tone: Tone } {
-  switch (s) {
+function stateText(t: T, row: ChannelRow): { text: string; tone: Tone } {
+  switch (row.state) {
     case 'online': return { text: t('En ligne', 'Online'), tone: 'go' };
     case 'paused': return { text: t('En pause', 'Paused'), tone: 'wait' };
-    case 'closed': return { text: t('Fermé (heures)', 'Closed (hours)'), tone: 'neutral' };
+    case 'closed': return { text: row.by === 'horaire' ? t('Fermé (heures)', 'Closed (hours)') : row.report ? storeStatusText(t, 'closed') : t('Fermé', 'Closed'), tone: 'neutral' };
     case 'deactivated': return { text: t('Désactivé', 'Deactivated'), tone: 'stop' };
     case 'manuel': return { text: t('À faire dans Clover', 'Do it in Clover'), tone: 'info' };
     default: return { text: t('Inconnu', 'Unknown'), tone: 'neutral' };
@@ -125,9 +126,16 @@ function StatusNow() {
   if (!board) return failed
     ? <Banner tone="stop">{t('Impossible de lire le statut pour l’instant : on réessaie toutes les 30 secondes.', 'Cannot read the status right now: it retries every 30 seconds.')}</Banner>
     : <div className="space-y-3">{[0, 1].map((i) => <Skeleton key={i} className="h-48" />)}</div>;
-  if (!board.kitchens.length) return <Card><EmptyState icon={<Tablet />} title={t('Aucune cuisine', 'No kitchen')} body={t('Les cuisines apparaissent ici dès qu’un magasin y est branché.', 'Kitchens show up here as soon as a store is connected to them.')} action={can('stores:map') ? <ButtonLink href="/stores/mapping" variant="outline">{t('Brancher un magasin', 'Connect a store')}</ButtonLink> : undefined} /></Card>;
+  const refreshError = failed && <Banner tone="warn">{t('Actualisation impossible. Dernier relevé affiché.', 'Could not refresh. Showing the last loaded status.')}</Banner>;
+  if (!board.kitchens.length) return (
+    <div className="space-y-3">
+      {refreshError}
+      <Card><EmptyState icon={<Tablet />} title={t('Aucune cuisine', 'No kitchen')} body={t('Les cuisines apparaissent ici dès qu’un magasin y est branché.', 'Kitchens show up here as soon as a store is connected to them.')} action={can('stores:map') ? <ButtonLink href="/stores/mapping" variant="outline">{t('Brancher un magasin', 'Connect a store')}</ButtonLink> : undefined} /></Card>
+    </div>
+  );
   return (
     <div className="space-y-5">
+      {refreshError}
       <p className="text-body text-ink-3">{t('Pour mettre en pause ou rouvrir, utilisez', 'To pause or resume, use')} <Link href="/stores" className="font-semibold text-brand hover:underline">{t('Statut et pauses', 'Status & pauses')}</Link>.</p>
       {board.kitchens.map((k) => <KitchenCard key={k.code} k={k} tz={board.timeZone} />)}
     </div>
@@ -139,6 +147,9 @@ function KitchenCard({ k, tz }: { k: KitchenBoard; tz?: string }) {
   const { can } = useViewer();
   const tone: Tone = k.summary.kind === 'open' ? 'go' : k.summary.kind === 'paused' ? 'wait' : 'neutral';
   const tabletsOff = k.devices.total > 0 && k.devices.online === 0;
+  const tabletStatus = k.devices.unverified
+    ? t('Statut des tablettes à vérifier', 'Tablet status unverified')
+    : k.devices.total ? t(`Tablettes ${k.devices.online}/${k.devices.total} en ligne`, `Tablets ${k.devices.online}/${k.devices.total} online`) : t('Aucune tablette', 'No tablet');
   return (
     <Card>
       <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-4">
@@ -147,9 +158,9 @@ function KitchenCard({ k, tz }: { k: KitchenBoard; tz?: string }) {
           <h2 className="text-heading text-ink">{shortLoc(k.name)}</h2>
           <div className="text-small text-ink-3">{pick(t, k.nextOpening.label)}</div>
         </div>
-        <Badge tone={tone} className="text-body">{pick(t, k.summary.label)}</Badge>
+        {k.summary.kind !== 'empty' && <Badge tone={tone} className="text-body">{pick(t, k.summary.label)}</Badge>}
         <Badge tone={tabletsOff ? 'stop' : k.devices.total ? 'go' : 'neutral'} icon={<Tablet className="size-3.5" />}>
-          {k.devices.total ? t(`Tablettes ${k.devices.online}/${k.devices.total} en ligne`, `Tablets ${k.devices.online}/${k.devices.total} online`) : t('Aucune tablette', 'No tablet')}
+          {tabletStatus}
         </Badge>
         {k.prep.isBusy && <Badge tone="stop" icon={<Flame className="size-3.5" />}>{t(`Occupé · ${k.prep.minutes} min`, `Busy · ${k.prep.minutes} min`)}</Badge>}
       </div>
@@ -160,7 +171,8 @@ function KitchenCard({ k, tz }: { k: KitchenBoard; tz?: string }) {
               <div className="mb-2 flex flex-wrap items-baseline gap-x-3"><span className="text-body font-bold">{b.name}</span><span className="text-small text-ink-3">{pick(t, b.nextOpening.label)}</span></div>
               <div className="space-y-1.5">
                 {b.channels.map((c, i) => {
-                  const st = stateText(t, c.state);
+                  const localClosure = c.state === 'closed' && c.by === 'horaire';
+                  const st = c.unverified && !localClosure ? { text: storeStatusText(t, 'unknown'), tone: 'neutral' as const } : stateText(t, c);
                   const by = byText(t, c.by);
                   // Two stores of one brand on the same platform (e.g. two Too Good To Go stores) read « magasin 2 », not a twin row.
                   const twin = b.channels.filter((x) => x.channel === c.channel).length > 1 ? b.channels.slice(0, i + 1).filter((x) => x.channel === c.channel).length : 0;
@@ -168,11 +180,14 @@ function KitchenCard({ k, tz }: { k: KitchenBoard; tz?: string }) {
                   return (
                     <div key={c.storeId ?? `${b.name}-${c.channel}`} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-raised px-3 py-2">
                       <span className="text-body flex w-48 items-center gap-2 font-semibold">{c.channel === 'clover_online' ? CHANNEL_NAME.clover_online : <PlatformTag channel={c.channel} />}{twin > 0 && <span className="text-small font-normal text-ink-3">{t(`magasin ${twin}`, `store ${twin}`)}</span>}</span>
-                      <Badge tone={st.tone}>{st.text}</Badge>
+                      <Badge tone={c.unverified ? 'neutral' : st.tone}>{st.text}</Badge>
+                      {c.report && <StoreStatusCapture report={c.report} timeZone={tz} />}
+                      {c.unverified && c.savedState && !localClosure && <span className="text-small text-ink-3">{savedStoreStatusText(t, c.savedState)}</span>}
+                      {c.unverified && localClosure && <span className="text-small font-semibold text-wait-2">{t('Statut fournisseur à vérifier', 'Provider status unverified')}</span>}
                       {c.text && <span className="text-body font-semibold text-ink">{pick(t, c.text)}</span>}
                       {by && <span className={c.by === 'plateforme' || c.by === 'garde' ? 'text-small font-semibold text-wait-2' : 'text-small text-ink-3'}>{by}</span>}
-                      {c.reopensAt && <span className="text-body font-semibold text-ink">{t('rouvre', 'reopens')} {whenText(c.reopensAt, loc, tz)}</span>}
-                      {c.state === 'paused' && !c.reopensAt && <span className="text-small text-ink-3">{t('jusqu’à réouverture manuelle', 'until resumed by hand')}</span>}
+                      {c.reopensAt && <span className="text-body font-semibold text-ink">{c.state === 'closed' ? t('Réouverture prévue', 'Expected reopening') : c.by === 'plateforme' ? t('Pause indiquée jusqu’à', 'Pause reported until') : t('Reprise prévue', 'Scheduled resume attempt')} {whenText(c.reopensAt, loc, tz)}</span>}
+                      {c.state === 'paused' && !c.reopensAt && <span className="text-small text-ink-3">{t('Aucune heure de réouverture confirmée', 'No reopening time confirmed')}</span>}
                       {detail && <span className="truncate text-small text-ink-3" title={detail}>{detail}</span>}
                       {c.locked && <Badge tone="dark" icon={<Lock className="size-3" />} title={t('Jamais touché par les automatismes', 'Never touched by automations')}>{t('ne pas toucher', 'do not touch')}</Badge>}
                     </div>
@@ -502,7 +517,7 @@ const EVENT_TEXT: Record<string, [string, string]> = {
 /** Names the automations write under (GUARD_ACTOR / BUSY_ACTOR in store-availability/common.ts), shown in the viewer's language. */
 const ACTOR_TEXT: Record<string, [string, string]> = { 'Garde tablette': ['Garde tablette', 'Tablet guard'], 'Calendrier occupé': ['Calendrier occupé', 'Busy schedule'] };
 const RESULT_TONE: Record<HistoryResult, Tone> = {
-  ok: 'go', blocked: 'wait', failed: 'stop', pending: 'wait', unconfirmed: 'wait', superseded: 'neutral', skipped: 'neutral',
+  ok: 'go', queued: 'wait', blocked: 'wait', failed: 'stop', pending: 'wait', unconfirmed: 'wait', superseded: 'neutral', skipped: 'neutral',
 };
 
 function History() {
@@ -526,7 +541,7 @@ function History() {
     api<{ rows: HistoryRow[]; total: number; truncated?: boolean; timeZone?: string }>(`/api/foodhub/store-availability/history?${query}`).then((r) => { setRows(r.rows); setTotal(r.total); setTruncated(Boolean(r.truncated)); setTz(r.timeZone); }).catch(() => setRows([]));
   }, [query]);
   const resultText = (r: HistoryResult) => ({
-    ok: t('fait', 'done'), blocked: t('bloqué (non envoyé)', 'blocked (not sent)'), failed: t('échec', 'failed'),
+    ok: t('fait', 'done'), queued: t('En file, statut non confirmé', 'Queued, status unconfirmed'), blocked: t('bloqué (non envoyé)', 'blocked (not sent)'), failed: t('échec', 'failed'),
     pending: t('en attente', 'pending'), unconfirmed: t('à vérifier', 'unconfirmed'),
     superseded: t('cible ou pause modifiée', 'listing or pause changed'), skipped: t('ignoré', 'skipped'),
   })[r];
@@ -554,7 +569,7 @@ function History() {
                   <Td>{r.channel ? CHANNEL_NAME[r.channel] : '—'}</Td>
                   <Td className="font-semibold" title={ev ? undefined : r.event}>{ev ? t(ev[0], ev[1]) : t('Autre', 'Other')}</Td>
                   <Td className="whitespace-nowrap">{r.until ? hubTime(r.until, loc, tz, true) : '—'}</Td>
-                  <Td className="max-w-56 truncate" title={r.summary}>{r.reason ?? '—'}</Td>
+                  <Td className="max-w-56 truncate" title={r.result === 'queued' ? resultText(r.result) : r.summary}>{r.reason ?? '—'}</Td>
                   <Td>{ACTOR_TEXT[r.by] ? t(ACTOR_TEXT[r.by][0], ACTOR_TEXT[r.by][1]) : r.by}</Td>
                   <Td><Badge tone={RESULT_TONE[r.result]}>{resultText(r.result)}</Badge></Td>
                 </Tr>

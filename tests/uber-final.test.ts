@@ -258,7 +258,11 @@ describe('webhook inbox (saved before the 200, replayed if unfinished)', () => {
     await settle();
     expect((await getRepo().getDoc<UberInboxEntry>(UBER_INBOX, 'evt-status-1'))?.data.status).toBe('done');
     expect((await getRepo().findStore('uber_eats', 'uber-ndg'))?.online).toBe(false);
-    const spy = vi.spyOn(getRepo(), 'putDocs').mockRejectedValueOnce(new Error('db down'));
+    const insert = getRepo().insertDocIfNew.bind(getRepo());
+    const spy = vi.spyOn(getRepo(), 'insertDocIfNew').mockImplementation(async (collection, doc) => {
+      if (collection === UBER_INBOX) throw new Error('db down');
+      return insert(collection, doc);
+    });
     const raw2 = raw.replace('evt-status-1', 'evt-status-2');
     const res = await POST(new Request('http://hub.local/x', { method: 'POST', headers: { 'x-uber-signature': crypto.createHmac('sha256', 'sign-key').update(raw2).digest('hex') }, body: raw2 }) as any);
     expect(res.status).toBe(503);

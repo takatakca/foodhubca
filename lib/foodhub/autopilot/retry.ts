@@ -95,7 +95,7 @@ export function retryableJob(j: FoodHubJob, sinceMs: number): boolean {
   // A DoorDash « show / hide menu » (doordash/stores.ts setDoorDashMenuActive): resending it as a publish would show a
   // menu a person asked to hide. Left to the person.
   if (j.kind === 'menu_push') return typeof r.menuActive !== 'boolean';
-  if (j.kind === 'store_toggle') return r.online === false && r.reason !== GUARD_REASON && r.reason !== HOLIDAY_REASON;
+  if (j.kind === 'store_toggle') return !(j.channel === 'skip' && r.manual === true) && r.online === false && r.reason !== GUARD_REASON && r.reason !== HOLIDAY_REASON;
   if (j.kind === 'item_toggle') return refsOf(r).length > 0 && typeof r.available === 'boolean';
   return true;
 }

@@ -34,7 +34,9 @@ export async function verifyScreensWallStatus({ call, newContext, appUrl, relayU
   }
 
   async function report(screens) {
-    const pulse = await call('POST', `${SCREENS}/heartbeat`, { auth: false, headers: { authorization: `Bearer ${token}` }, body: { screens } });
+    // A healthy web relay reports its platform's orders view; without one the console says the order count is unverified.
+    const reported = screens.map((screen) => (screen.state === 'ok' ? { title: 'Orders', ...screen } : screen));
+    const pulse = await call('POST', `${SCREENS}/heartbeat`, { auth: false, headers: { authorization: `Bearer ${token}` }, body: { screens: reported } });
     assert.equal(pulse.status, 200);
     assert.deepEqual(pulse.json?.unknown, []);
   }

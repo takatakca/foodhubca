@@ -160,9 +160,9 @@ it('confirms a committed ready transition after its acknowledgement is lost and 
 
 it('creates a new bound receipt when Skip redelivers after the earlier route returned 503', async () => {
   const repo = getRepo();
-  const put = repo.putDocs.bind(repo);
-  vi.spyOn(repo, 'putDocs').mockImplementationOnce(async (collection, docs) => {
-    await put(collection, docs);
+  const insert = repo.insertDocIfNew.bind(repo);
+  vi.spyOn(repo, 'insertDocIfNew').mockImplementationOnce(async (collection, doc) => {
+    await insert(collection, doc);
     throw new Error('Fixture lost the older generic write acknowledgement');
   });
   // Earlier releases used this generic queue for direct Skip orders. Exercise its actual 503/refusal path once.

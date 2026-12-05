@@ -627,10 +627,10 @@ describe('orders already finished on Uber', () => {
     await mapStore();
     expect((await post()).status).toBe(200);
     const settle = vi.spyOn(cloverSettlement, 'settleInClover').mockImplementation(async (order) => order);
-    const update = repo.updateOrder.bind(repo);
-    vi.spyOn(repo, 'updateOrder').mockImplementation(async (id, patch, onlyInStatuses) => {
-      if (patch.status === 'accepted') await update(id, { status: 'cancelled' });
-      return update(id, patch, onlyInStatuses);
+    const patchOrder = repo.patchOrder.bind(repo);
+    vi.spyOn(repo, 'patchOrder').mockImplementation(async (id, timeline, extra, guard) => {
+      if (extra?.status === 'accepted') await repo.updateOrder(id, { status: 'cancelled' });
+      return patchOrder(id, timeline, extra, guard);
     });
     await runDeferred();
     const order = await repo.findOrder('uber_eats', ORDER);

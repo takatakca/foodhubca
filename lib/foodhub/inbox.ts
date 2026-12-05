@@ -302,12 +302,6 @@ async function listAcrossInboxes(filter: DocFilter) {
   return results.flat();
 }
 
-async function readInboxDocs(filter: DocFilter) {
-  const repo = getRepo();
-  const [generic, bound] = await Promise.all([repo.listDocs<InboxEntry>(INBOX, filter), repo.listDocs<InboxEntry>(DOORDASH_ORDER_INBOX, filter)]);
-  return [...generic.filter((d) => !d.id.startsWith(receiptPrefix)), ...bound.filter((d) => validBoundReceipt(d, d.id))];
-}
-
 async function save(e: InboxEntry, expected?: InboxEntry): Promise<boolean> {
   const repo = getRepo();
   const collection = inboxForKind(e.kind);
@@ -332,7 +326,8 @@ async function save(e: InboxEntry, expected?: InboxEntry): Promise<boolean> {
 }
 
 export async function getInboxEntry(id: string, kind?: InboxKind): Promise<InboxEntry | null> {
-  const collection = kind ? inboxForKind(kind) : inboxForId(id);
+  // DoorDash uses the same kind for legacy and bound receipts. A bound ID determines its collection.
+  const collection = kind && !id.startsWith(receiptPrefix) ? inboxForKind(kind) : inboxForId(id);
   const doc = await getRepo().getDoc<InboxEntry>(collection, id);
   return doc && validInboxRow(collection, doc, id) && (!kind || doc.data.kind === kind) ? doc.data : null;
 }

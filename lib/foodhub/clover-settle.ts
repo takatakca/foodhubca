@@ -6,6 +6,7 @@
 //   cancelled before   → removed from the Clover register (or renamed "CANCELLED" if Clover refuses)
 // Payments cannot be deleted or refunded through Clover's REST API, so they are only recorded once the
 // order can no longer be cancelled by the restaurant — that keeps Clover's sales equal to the real sales.
+import { randomUUID } from 'node:crypto';
 import { logActivity } from './activity';
 import { mevOnOrderChange } from './mev/hooks';
 import { CHANNEL_LABELS, nowIso } from './config';
@@ -16,6 +17,87 @@ import type { OrderTimeline, StoredOrder } from './types';
 
 async function patch(order: StoredOrder, t: OrderTimeline): Promise<StoredOrder> {
   return (await getRepo().patchOrder(order.id, t)) ?? { ...order, timeline: { ...(order.timeline ?? {}), ...t } };
+}
+
+interface SkipClosure {
+  state: 'sending' | 'confirmed' | 'review';
+  at: string;
+  eventId: string;
+  merchantId?: string;
+  message: string;
+}
+
+async function recordSkipClosure(order: StoredOrder, receipt: SkipClosure): Promise<StoredOrder> {
+  const repo = getRepo();
+  const confirmed = receipt.state === 'confirmed';
+  await repo.addEvent(order.id, confirmed ? 'pos_cancelled' : 'pos_cancel_failed', { message: receipt.message,
+    posOrderId: order.posOrderId, posMerchantId: receipt.merchantId }, receipt.eventId);
+  if (!confirmed) return order;
+  const updated = await repo.patchOrder(order.id, { posClosedAt: receipt.at }, {}, (o) => o.status === 'cancelled'
+    && o.posOrderId === order.posOrderId && !(receipt.merchantId && o.timeline?.posMerchantId && receipt.merchantId !== o.timeline.posMerchantId) && !o.timeline?.posClosedAt && !o.timeline?.skipCancelledAfterFulfillment);
+  return updated ?? await repo.getOrder(order.id) ?? order;
+}
+
+/** A JET worker and a POS receipt can both discover the same cancelled ticket. Only its first claimant contacts Clover. */
+async function closeDirectSkipTicket(order: StoredOrder): Promise<StoredOrder> {
+  const repo = getRepo();
+  const key = 'skip:clover-cancel:' + JSON.stringify([order.id, order.posOrderId]);
+  const claim: SkipClosure = { state: 'sending', at: nowIso(), eventId: randomUUID(),
+    message: 'Clover closure is pending. If no confirmation follows, check the original ticket on its register before taking action.' };
+  if (!await repo.claimKv(key, claim)) {
+    const prior = await repo.getKv<SkipClosure>(key);
+    const current = await repo.getOrder(order.id) ?? order;
+    if (current.posOrderId !== order.posOrderId || current.timeline?.posClosedAt || current.timeline?.skipCancelledAfterFulfillment) return current;
+    return prior && prior.state !== 'sending' ? recordSkipClosure(current, prior) : current;
+  }
+  let canRelease = true;
+  try {
+    // The first callback might have been waiting while another settlement recorded a payment, closure or handoff.
+    const current = await repo.getOrder(order.id);
+    if (!current || current.status !== 'cancelled' || current.channel !== 'skip' || current.viaHub || current.viaPos
+        || current.posOrderId !== order.posOrderId || current.timeline?.posClosedAt || current.timeline?.skipCancelledAfterFulfillment || current.timeline?.posPaymentId) {
+      canRelease = false; // A lost acknowledgement must not release a later caller's claim.
+      await repo.releaseKv(key);
+      if (current?.status === 'cancelled' && current.timeline?.posPaymentId && !current.timeline.posClosedAt
+          && !current.timeline.skipCancelledAfterFulfillment && current.posOrderId === order.posOrderId) {
+        return await settleCloverOnly(current) ?? current;
+      }
+      return current ?? order;
+    }
+    const history = await repo.listEvents(order.id);
+    const priorClosure = history.some((e) => ['pos_cancelled', 'pos_cancel_failed', 'pos_paid_then_cancelled'].includes(e.type));
+    let receipt: SkipClosure;
+    if (priorClosure) {
+      // Old releases wrote this event before saving posClosedAt, without identifying the original Clover ticket.
+      receipt = { ...claim, state: 'review', message: 'An earlier Clover cancellation has been recorded. Check the original ticket and payment on the register before taking further action.' };
+    } else {
+      const store = await repo.findStore(current.channel, current.channelStoreId);
+      if (!history.some((e) => e.type === 'pos_cancel_pending' && e.detail.posOrderId === current.posOrderId)) {
+        await repo.addEvent(current.id, 'pos_cancel_pending', { message: claim.message, posOrderId: current.posOrderId });
+      }
+      canRelease = false;
+      let result: Awaited<ReturnType<typeof closeCancelledCloverOrder>>;
+      try {
+        result = await closeCancelledCloverOrder(current, store?.cloverMerchantId);
+      } catch {
+        result = { ok: false, message: 'The Clover closure response was lost.' };
+      }
+      if (result.skipped) {
+        await repo.releaseKv(key); // The adapter confirms it issued no mutation. A later run can try again.
+        return current;
+      }
+      receipt = { ...claim, at: nowIso(), state: result.ok ? 'confirmed' : 'review',
+        merchantId: current.timeline?.posMerchantId ?? store?.cloverMerchantId ?? undefined,
+        message: result.ok ? result.message : result.message + ' Check the original ticket and payment on the register before taking further action.' };
+    }
+    // Save the outcome before its history and timeline. A retry can finish those local writes without calling Clover.
+    canRelease = false;
+    await repo.setKv(key, receipt);
+    return await recordSkipClosure(current, receipt);
+  } catch (error) {
+    if (canRelease) await repo.releaseKv(key);
+    throw error;
+  }
 }
 
 /**
@@ -32,6 +114,8 @@ async function settleCloverOnly(order: StoredOrder | null): Promise<StoredOrder 
   if (!order?.posOrderId) return order;
   // Orders that came through Clover's own platform integration are already paid / closed by that integration.
   if (order.viaPos) return order;
+  // The signed late cancellation is in its history. Keep the original ticket and payment for reconciliation.
+  if (order.channel === 'skip' && !order.viaHub && order.status === 'cancelled' && order.timeline?.skipCancelledAfterFulfillment) return order;
   const repo = getRepo();
   const tag = `${CHANNEL_LABELS[order.channel]} #${order.displayId || order.externalOrderId.slice(0, 8)}`;
   try {
@@ -56,7 +140,7 @@ async function settleCloverOnly(order: StoredOrder | null): Promise<StoredOrder 
       await repo.addEvent(order.id, 'pos_payment_failed', { error: r.error });
       return patch(order, { posPaymentError: r.error });
     }
-    // 'failed' = handed to the Skip tablet: the kitchen makes it from the tablet, so the Clover copy must go too.
+    // Preserve the existing Clover settlement policy after failure or cancellation.
     if ((order.status === 'cancelled' || order.status === 'failed') && !order.timeline?.posClosedAt) {
       if (order.timeline?.posPaymentId) {
         await repo.addEvent(order.id, 'pos_paid_then_cancelled', { message: 'Cancelled after it was recorded as paid in Clover — refund it in the Clover app if the platform did not pay you.' });
@@ -64,12 +148,13 @@ async function settleCloverOnly(order: StoredOrder | null): Promise<StoredOrder 
           summary: `${tag} was cancelled after it was recorded as paid in Clover — check the payout; refund it in Clover if the platform did not pay you.` });
         return patch(order, { posClosedAt: nowIso() });
       }
+      if (order.channel === 'skip' && !order.viaHub && order.status === 'cancelled') return await closeDirectSkipTicket(order);
       const store = await repo.findStore(order.channel, order.channelStoreId);
       const r = await closeCancelledCloverOrder(order, store?.cloverMerchantId, { flagOnly: isTgtgEmailOrder(order) });
       if (r.skipped) return order;
-      await repo.addEvent(order.id, r.ok ? 'pos_cancelled' : 'pos_cancel_failed', { message: order.status === 'failed' ? `${r.message} (order handed to the Skip tablet)` : r.message });
+      await repo.addEvent(order.id, r.ok ? 'pos_cancelled' : 'pos_cancel_failed', { message: order.status === 'failed' ? `${r.message} (order processing failed)` : r.message });
       if (!r.ok) {
-        await logActivity({ actor: 'Food Hub', source: 'automation', kind: 'order', action: 'clover_cancel_failed', status: 'failed', channel: order.channel, brandName: order.brandName, locationCode: order.locationCode, orderId: order.id, summary: `${tag} ${order.status === 'failed' ? 'moved to the Skip tablet' : 'cancelled'}, but Clover still has the order: ${r.message}` });
+        await logActivity({ actor: 'Food Hub', source: 'automation', kind: 'order', action: 'clover_cancel_failed', status: 'failed', channel: order.channel, brandName: order.brandName, locationCode: order.locationCode, orderId: order.id, summary: `${tag} ${order.status === 'failed' ? 'failed' : 'cancelled'}, but Food Hub could not confirm closure in Clover: ${r.message}` });
       }
       return r.ok ? patch(order, { posClosedAt: nowIso() }) : order;
     }

@@ -29,8 +29,8 @@ export async function askClaude(system: string, user: string, maxTokens = 500): 
 /** Built-in explanation + what to do, per incident kind (French first). */
 export const PLAYBOOK: Record<IncidentKind, { fr: string; en: string; doFr: string[]; doEn: string[] }> = {
   order_unaccepted: {
-    fr: 'La plateforme attend une réponse. Sans réponse avant l’échéance, Uber annule la commande et Skip l’envoie à la tablette Skip.',
-    en: 'The platform is waiting for an answer. Without one before the deadline, Uber cancels the order and Skip sends it to the Skip tablet.',
+    fr: 'La plateforme attend une réponse. Sans réponse avant l’échéance, Uber annule la commande et Skip peut lancer sa procédure de relève. Vérifiez la commande sur la tablette du restaurant.',
+    en: 'The platform is waiting for an answer. Without one before the deadline, Uber cancels the order and Skip may start its fallback process. Check the order on the restaurant tablet.',
     doFr: ['Ouvrir la commande et appuyer sur Accepter', 'Si la cuisine ne peut pas la faire : Refuser avec une raison (NIP gérant)'],
     doEn: ['Open the order and tap Accept', 'If the kitchen cannot make it: Reject with a reason (manager PIN)'],
   },

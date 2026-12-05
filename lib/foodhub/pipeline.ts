@@ -2,6 +2,7 @@
 //   receive → dedupe → map to store/brand → inject into Clover → print in kitchen → auto-accept → log
 // Every step is timestamped on the order (timeline) for the status-transitions report and analytics.
 import crypto from 'node:crypto';
+import { isDirectSkip, SKIP_CLOVER_INTAKE_HOLD, SKIP_LEGACY_ROUTE, SkipOrderRouteChanged, verifiedSkipStore } from './skip-order-receipt';
 import { logActivity, type Actor } from './activity';
 import { getAdapter } from './adapters';
 import { hasUberFinished, readUberOrderRoute, verifyUberOrderRoute, UBER_PRINT_ROUTE_HOLD, UBER_ROUTE_HOLD, UberOrderRouteHold, type UberOrderRoute } from './adapters/uber-order-route';
@@ -26,7 +27,10 @@ import { isWaitingScheduled, scheduledInfo } from './scheduling';
 import { DOORDASH_PRINT_ROUTE_HOLD, DoorDashRouteHold, storedDoorDashRouteMatches, verifiedDoorDashStore, type DoorDashOrderRoute } from './doordash/order-receipt';
 import { getRepo } from './repo';
 import { localTimeLabel } from './time';
-import { CANCEL_REASON_LABELS, type CancelReason, type ChannelAdapter, type ChannelKey, type ChannelResult, type ChannelStore, type NormalizedOrder, type OrderStatus, type OrderTimeline, type StoredOrder } from './types';
+import { isSkipHandoffAction } from './skip-handoff';
+import { getSkipCancellationReceipt } from './skip-cancel-receipt';
+import { applyRecordedSkipBackup, applySkipCancellation } from './webhooks/skip';
+import { CANCEL_REASON_LABELS, type CancelReason, type ChannelAdapter, type ChannelKey, type ChannelResult, type ChannelStore, type NormalizedOrder, type OrderStatus, type OrderTimeline, type SkipOrderRoute, type StoredOrder } from './types';
 
 export interface PipelineOutcome {
   order: StoredOrder;
@@ -99,6 +103,40 @@ function isDirectSkipOrder(order: Pick<NormalizedOrder, 'channel' | 'viaHub' | '
   return order.channel === 'skip' && !order.viaHub && !order.viaPos && !isViaClover('skip');
 }
 
+async function recordedSkipNotice(order: NormalizedOrder & { locationCode?: string }) {
+  if (order.channel !== 'skip' || order.viaHub || order.viaPos) return null;
+  const receipt = await getSkipCancellationReceipt(order.externalOrderId);
+  const result = receipt
+    ? await applySkipCancellation(order.externalOrderId, receipt, order)
+    : await applyRecordedSkipBackup(order);
+  if (!result) return null;
+  if (!result.order || (result.outcome !== 'cancelled' && result.outcome !== 'backed_up')) {
+    throw new Error('The saved Skip notice could not be applied to this order source and store.');
+  }
+  return { order: result.order, isNew: result.isNew };
+}
+
+function holdReason(order: StoredOrder) {
+  return order.status === 'cancelled'
+    ? 'Cancelled by the platform before processing.'
+    : 'Skip reported fallback routing. Check the Skip tablet, register and kitchen ticket.';
+}
+
+function canRecordAcceptance(current: StoredOrder) {
+  return current.status === 'new' && !current.timeline?.skipBackupReported;
+}
+
+async function orderOnHold(order: StoredOrder): Promise<StoredOrder | null> {
+  const recorded = await recordedSkipNotice(order);
+  if (recorded) return recorded.order;
+  const current = await getRepo().getOrder(order.id);
+  return current?.status === 'cancelled' ? current : null;
+}
+
+function heldBeforeClover(order: StoredOrder) {
+  return { ok: false as const, skipped: true, error: holdReason(order) };
+}
+
 async function unmappedCloverHold(order: Pick<StoredOrder, 'channelStoreId' | 'locationCode'>, store: ChannelStore | null): Promise<string | null> {
   if (store) return null;
   const merchantCount = (await allCloverMerchants()).length;
@@ -135,11 +173,21 @@ export function screenActions(channel: ChannelKey): Pick<ChannelAdapter, 'accept
  * name is not mapped): it is stored and shown on the Command Center, never sent to Clover, never printed, never
  * accepted automatically — the reason is kept as its POS error until the store is mapped (or a person sends it).
  */
-export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string; doorDashRoute?: DoorDashOrderRoute; uberOrderRoute?: UberOrderRoute } = {}): Promise<PipelineOutcome> {
+export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string; skipRoute?: SkipOrderRoute | null; resumeHeld?: boolean; doorDashRoute?: DoorDashOrderRoute; uberOrderRoute?: UberOrderRoute } = {}): Promise<PipelineOutcome> {
   const repo = getRepo();
   const route = opts.uberOrderRoute ?? await savedUberDestination(n);
   let store = opts.doorDashRoute ? await verifiedDoorDashStore(n, opts.doorDashRoute) : n.channelStoreId ? await repo.findStore(n.channel, n.channelStoreId) : null;
   if (route) store = await verifyUberOrderRoute(route, n.externalOrderId, n.channelStoreId, store);
+  if (opts.skipRoute !== undefined) {
+    // An older ticket already has its own kitchen. A signed cancellation or fallback can safely close that ticket
+    // even when the original intake had no register binding. Never create a new ticket from the new mapping here.
+    const previous = await repo.findOrder('skip', n.externalOrderId);
+    if (previous && previous.channelStoreId === n.channelStoreId) {
+      const notice = await recordedSkipNotice(previous);
+      if (notice) return { order: notice.order, duplicate: true, pos: heldBeforeClover(notice.order) };
+    }
+    store = await verifiedSkipStore(store, opts.skipRoute);
+  }
   const brandName = store?.brandName || n.brandName;
 
   // Link every line and option to the Clover inventory through the brand's master menu (or the menu it shares):
@@ -155,7 +203,12 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
     n.mappingWarnings = mapped.warnings.length ? mapped.warnings : undefined;
   }
 
-  const seed = { ...n, brandName, locationCode: store?.locationCode, doorDashOrderRoute: opts.doorDashRoute };
+  const seed = { ...n, brandName, locationCode: store?.locationCode, doorDashOrderRoute: opts.doorDashRoute, ...(opts.skipRoute !== undefined && { timeline: { skipOrderRoute: opts.skipRoute } }) };
+  const noticeOnArrival = await recordedSkipNotice(seed);
+  if (noticeOnArrival) {
+    if (noticeOnArrival.isNew) await noteLastOrder(n.channel, noticeOnArrival.order.createdAt);
+    return { order: noticeOnArrival.order, duplicate: !noticeOnArrival.isNew, pos: heldBeforeClover(noticeOnArrival.order) };
+  }
   // Menu resolution can take time. Use the original kitchen for storage, and check it again before Clover.
   if (route) await verifyUberOrderRoute(route, n.externalOrderId, n.channelStoreId, await repo.findStore(n.channel, n.channelStoreId));
   const { order, isNew } = await repo.insertOrderIfNew(seed);
@@ -165,8 +218,9 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
     if (opts.doorDashRoute && (order.viaHub || order.viaPos || order.channelStoreId !== n.channelStoreId || order.locationCode !== store?.locationCode
       || order.brandName !== store?.brandName || (order.timeline?.posMerchantId && order.timeline.posMerchantId !== store?.cloverMerchantId))) throw new DoorDashRouteHold();
     const restoredRoute = route && order.status === 'new' && !order.posOrderId && order.posError?.endsWith(UBER_ROUTE_HOLD);
-    if (restoredRoute || neverSentToClover(order)) {
+    if (restoredRoute || neverSentToClover(order, Date.now(), opts.resumeHeld)) {
       if (opts.doorDashRoute && !order.doorDashOrderRoute) throw new DoorDashRouteHold();
+      if (opts.skipRoute !== undefined && (!isDirectSkip(order) || order.timeline?.skipOrderRoute === undefined)) throw new SkipOrderRouteChanged();
       return resumeUnsentOrder(order);
     }
     await repo.addEvent(order.id, 'duplicate_delivery', { note: 'Webhook delivered again; ignored.' });
@@ -185,11 +239,12 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
 
   // A cancellation that arrived before the order was stored: do not cook it, do not put it in Clover, do not accept it.
   const pending = await readPending(n.channel, n.externalOrderId);
-  if (pending) await repo.setKv(pendingKey(n.channel, n.externalOrderId), { ...pending, consumedAt: nowIso() }).catch(() => undefined);
-  if (pending?.status && /cancel|fail/i.test(pending.status.platformState)) {
-    const why = String(pending.status.detail.reason ?? pending.status.detail.event ?? 'Cancelled on the platform');
+  const ownStatus = pending?.status?.detail.source === 'skip_direct' && (n.viaHub || n.viaPos) ? undefined : pending?.status;
+  if (pending && ownStatus === pending.status) await repo.setKv(pendingKey(n.channel, n.externalOrderId), { ...pending, consumedAt: nowIso() }).catch(() => undefined);
+  if (ownStatus && /cancel|fail/i.test(ownStatus.platformState)) {
+    const why = String(ownStatus.detail.reason ?? ownStatus.detail.event ?? 'Cancelled on the platform');
     const cancelled = await patchTimeline(order, { cancelledAt: nowIso(), cancelledBy: /customer|eater/i.test(why) ? 'customer' : 'platform', cancelStage: 'before_accept', cancelReason: why }, { status: 'cancelled' });
-    await repo.addEvent(order.id, 'platform_status', { state: pending.status.platformState, ...pending.status.detail, at: pending.status.at, note: 'Arrived before the order itself; applied on arrival — nothing sent to Clover or the platform.' });
+    await repo.addEvent(order.id, 'platform_status', { state: ownStatus.platformState, ...ownStatus.detail, at: ownStatus.at, note: 'Arrived before the order itself; applied on arrival — nothing sent to Clover or the platform.' });
     await logActivity({ actor: CHANNEL_LABELS[n.channel], source: 'platform', kind: 'order', action: 'platform_cancel', status: 'info', channel: n.channel, brandName, locationCode: store?.locationCode, orderId: order.id,
       summary: `${CHANNEL_LABELS[n.channel]} cancelled #${order.displayId || order.externalOrderId.slice(0, 8)} before it was processed — ${why}` });
     return { order: cancelled, duplicate: false, pos: { ok: false, skipped: true, error: 'Cancelled by the platform before processing.' } };
@@ -206,8 +261,8 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
   if (scheduled) await repo.addEvent(order.id, 'scheduled', { message: `Scheduled for ${localTimeLabel(scheduled.scheduledFor, { date: true })} — kitchen ticket at ${localTimeLabel(scheduled.fireAt)}` });
 
   // A platform cancel can land between the insert and this point: never cook, inject or accept a cancelled order.
-  const cancelledMeanwhile = async () => (await repo.getOrder(order.id))?.status === 'cancelled';
-  if (await cancelledMeanwhile()) return { order: (await repo.getOrder(order.id)) ?? current, duplicate: false, pos: { ok: false, skipped: true, error: 'Cancelled by the platform before processing.' } };
+  const beforeSend = await orderOnHold(current);
+  if (beforeSend) return { order: beforeSend, duplicate: false, pos: heldBeforeClover(beforeSend) };
 
   // 1) POS injection (+ order type, payment record, kitchen ticket).
   // One register may serve several kitchens. Hold an order whose route cannot be determined until it has a mapping.
@@ -248,23 +303,24 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
     current = r.order;
     accept = r.accept;
   } else if (posBlocksAccept) {
-    if (n.channel === 'skip' && !n.viaHub) {
-      // Skip/JET Connect: tell JET right away so the order falls back to the Skip tablet
-      // instead of waiting out the 5-minute timeout. 'failed' = handed back to the platform (still a sale).
-      const fallback = await getAdapter('skip').denyOrder(current, 'Clover did not receive the order');
+    if (n.channel === 'skip' && !n.viaHub && !n.viaPos) {
+      const beforeFallback = await orderOnHold(current);
+      if (beforeFallback) return { order: beforeFallback, duplicate: false, pos: posOutcome };
+      // Ask JET for fallback within the five-minute window and keep the result of that request.
+      const fallback = await getAdapter('skip').denyOrder(current, 'Food Hub could not confirm the Clover order');
       const tag = `Skip #${order.displayId || order.externalOrderId.slice(0, 8)}`;
-      if (fallback.ok) {
+      if (fallback.ok && fallback.status === 'done') {
         await repo.addEvent(order.id, 'routed_to_skip_tablet', { status: fallback.status, message: fallback.message });
-        if (!(await cancelledMeanwhile())) current = (await repo.updateOrder(order.id, { status: 'failed', channelError: 'Food Hub could not confirm the Clover order — Skip acknowledged the tablet fallback request.' })) ?? current;
+        current = (await orderOnHold(current)) ?? (await repo.patchOrder(order.id, { skipHandoffRequest: 'acknowledged' }, { status: 'failed', channelError: 'Food Hub could not confirm the Clover order — Skip acknowledged the tablet fallback request.' }, (latest) => latest.status === 'new')) ?? await repo.getOrder(order.id) ?? current;
         await logActivity({ actor: 'TAKATAK automation', source: 'automation', kind: 'order', action: 'skip_tablet_fallback', status: 'info', channel: 'skip', brandName, locationCode: store?.locationCode, orderId: order.id,
           summary: `${tag}: Skip acknowledged the tablet fallback request (Food Hub could not confirm the Clover order)` });
       } else {
-        // JET did not get sent-to-pos-failed (live switch off, key missing, HTTP error): never claim it did.
+        // The request may be blocked, queued or have an unknown outcome after a transport error.
         // The order stays "new" with Accept / Send to Skip tablet available so the operator can retry.
         await repo.addEvent(order.id, 'routed_to_skip_tablet_failed', { status: fallback.status, message: fallback.message });
-        current = (await repo.updateOrder(order.id, { channelError: `Skip tablet hand-off not sent: ${fallback.message}` })) ?? current;
+        current = (await repo.patchOrder(order.id, { skipHandoffRequest: 'unconfirmed' }, { channelError: `Skip tablet fallback request unconfirmed: ${fallback.message}` }, (latest) => latest.status === 'new')) ?? await repo.getOrder(order.id) ?? current;
         await logActivity({ actor: 'TAKATAK automation', source: 'automation', kind: 'order', action: 'skip_tablet_fallback', status: 'failed', channel: 'skip', brandName, locationCode: store?.locationCode, orderId: order.id,
-          summary: `${tag}: Clover did not receive it and the Skip tablet hand-off was NOT sent (${fallback.message}) — retry "Send to Skip tablet" or send it to Clover` });
+          summary: `${tag}: Clover receipt and the Skip fallback request are unconfirmed (${fallback.message}). Check the register and the Skip tablet before retrying.` });
       }
     } else if (!routingHold && (await scheduleCloverRetry(current, pos))) {
       current = (await repo.getOrder(order.id)) ?? current;
@@ -275,7 +331,7 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
   }
 
   // Platform events that arrived before the order (courier assigned, non-cancel status): apply them now.
-  if (pending?.status) await applyExternalStatus(n.channel, n.externalOrderId, pending.status.platformState, pending.status.detail).catch(() => null);
+  if (ownStatus) await applyExternalStatus(n.channel, n.externalOrderId, ownStatus.platformState, ownStatus.detail).catch(() => null);
   for (const c of pending?.courier ?? []) await applyCourierUpdate(n.channel, n.externalOrderId, c.update, c.source).catch(() => null);
   if (pending) current = (await repo.getOrder(order.id)) ?? current;
 
@@ -289,9 +345,9 @@ export const RESUME_AFTER_MS = 90_000;
  * Stored but never sent to Clover, and not being sent: still new, no Clover id, no Clover error, no retry planned or
  * claimed, Clover expected, and old enough that its first processing has stopped (RESUME_AFTER_MS).
  */
-export function neverSentToClover(o: StoredOrder, now = Date.now()): boolean {
+export function neverSentToClover(o: StoredOrder, now = Date.now(), processingStopped = false): boolean {
   return o.status === 'new' && !o.posOrderId && !o.posError && !o.timeline?.posRetry && !o.viaPos && cloverExpected()
-    && now - Date.parse(o.createdAt) >= RESUME_AFTER_MS;
+    && (processingStopped || now - Date.parse(o.createdAt) >= RESUME_AFTER_MS);
 }
 
 /**
@@ -338,6 +394,8 @@ async function savedUberDestination(order: NormalizedOrder): Promise<UberOrderRo
 
 /** Puts an order into Clover (the store's merchant, the right order type); its lines are already linked to the inventory. */
 export async function sendToClover(order: StoredOrder, store: ChannelStore | null, route?: UberOrderRoute | null): Promise<InjectResult> {
+  const origin = order.timeline?.skipOrderRoute;
+  if (origin !== undefined && !origin?.merchantId) return { ok: false, skipped: true, error: 'No Clover register was recorded at the first Skip delivery.' };
   if (route) store = await verifyUberOrderRoute(route, order.externalOrderId, order.channelStoreId, await getRepo().findStore(order.channel, order.channelStoreId));
   if (order.doorDashOrderRoute) {
     const verified = await verifiedDoorDashStore(order, order.doorDashOrderRoute);
@@ -347,6 +405,10 @@ export async function sendToClover(order: StoredOrder, store: ChannelStore | nul
   const mid = store?.cloverMerchantId || (await defaultCloverMerchant());
   const token = mid ? await cloverToken(mid).catch(() => null) : null;
   const orderTypeId = await cloverOrderTypeForOrder(mid, order, { token, base: cloverBaseUrl() }).catch(() => null);
+  if (origin !== undefined) {
+    if (isViaClover('skip')) throw new SkipOrderRouteChanged(SKIP_CLOVER_INTAKE_HOLD);
+    store = await verifiedSkipStore(await getRepo().findStore('skip', order.channelStoreId), origin);
+  }
   if (route) {
     await verifyUberOrderRoute(route, order.externalOrderId, order.channelStoreId, await getRepo().findStore(order.channel, order.channelStoreId));
     // injectOrder normally resolves a default register at send time. A bound order may only use the recorded register.
@@ -367,15 +429,19 @@ export async function recordCloverSuccess(order: StoredOrder, store: ChannelStor
   const repo = getRepo();
   let current = await linkCloverOrder(order, pos);
   if (current.timeline?.posRetry) current = await patchTimeline(current, { posRetry: { ...current.timeline.posRetry, nextAt: null, doneAt: nowIso() } });
+  const skipNotice = await recordedSkipNotice(current);
+  current = skipNotice?.order ?? current;
   const cancelled = current.status === 'cancelled';
   await repo.addEvent(order.id, pos.adopted ? 'pos_adopted' : 'pos_injected', {
     posOrderId: pos.posOrderId, ...extra,
     ...(pos.lineItems !== undefined ? { lineItems: pos.lineItems } : {}),
     ...(pos.freeLines ? { freeLines: pos.freeLines } : {}),
     ...(pos.adopted ? { message: 'Clover already had this order (its earlier answer was lost) — linked to it, nothing sent twice.' } : {}),
-    ...(cancelled ? { note: 'The platform cancelled the order while the Clover receipt was pending; kitchen print skipped.' } : {}),
+    ...(cancelled ? { note: 'The platform cancelled the order while the Clover receipt was pending; kitchen print skipped.' }
+      : skipNotice ? { note: 'Skip reported fallback routing while the Clover receipt was pending. Check the register and the Skip tablet before preparation.' } : {}),
   });
   if (cancelled) return (await settleInClover(current)) ?? current;
+  if (skipNotice) return current;
   if (pos.totalCents !== undefined) {
     const gap = cloverTotalGap(current, pos.totalCents, pos.lineItems ?? current.lines.length);
     if (gap.flagged) {
@@ -394,11 +460,11 @@ export async function recordCloverSuccess(order: StoredOrder, store: ChannelStor
  */
 export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: string): Promise<{ order: StoredOrder; accept?: ChannelResult }> {
   const repo = getRepo();
-  const cancelledMeanwhile = async () => (await repo.getOrder(order.id))?.status === 'cancelled';
   let current = order;
-  if (await cancelledMeanwhile()) {
-    await repo.addEvent(order.id, 'accept_skipped', { reason: 'Cancelled by the platform while it was being put in Clover — nothing sent to the platform; the Clover copy is removed.' });
-    return { order: (await settleInClover((await repo.getOrder(order.id)) ?? current)) ?? current };
+  const beforeAccept = await orderOnHold(current);
+  if (beforeAccept) {
+    await repo.addEvent(order.id, 'accept_skipped', { reason: holdReason(beforeAccept) });
+    return { order: beforeAccept.status === 'cancelled' ? (await settleInClover(beforeAccept)) ?? beforeAccept : beforeAccept };
   }
   if (isDirectSkipOrder(order) && !posOrderId?.trim() && !order.posOrderId?.trim()) {
     return { order, accept: { channel: 'skip', status: 'blocked', ok: false, message: 'Skip requires a Clover order ID for automatic confirmation.' } };
@@ -412,30 +478,37 @@ export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: str
   }
   const accept = await actionsFor(current).acceptOrder(current, posOrderId);
   if (await finishedOnUber(current)) return { order: (await repo.getOrder(order.id)) ?? current, accept };
-  if (accept.ok && (await cancelledMeanwhile())) {
+  const duringAccept = accept.ok ? await orderOnHold(current) : null;
+  if (duringAccept) {
     // Cancelled during the accept call itself: keep the cancellation, never write 'accepted' over it.
-    await repo.addEvent(order.id, 'needs_attention', { reason: 'Accepted on the platform, but the platform cancelled the order meanwhile — check the platform; the Clover copy is removed.' });
-    current = (await settleInClover((await repo.getOrder(order.id)) ?? current)) ?? current;
+    await repo.addEvent(order.id, 'needs_attention', { reason: duringAccept.status === 'cancelled' ? 'The platform accepted then cancelled this order. Check its status and the Clover cancellation.' : holdReason(duringAccept) });
+    current = duringAccept.status === 'cancelled' ? (await settleInClover(duringAccept)) ?? duringAccept : duringAccept;
   } else if (accept.ok) {
-    // Only an order still new becomes accepted. A cancellation, an Uber FINISHED or a person's action that lands after
-    // the reads above keeps its status, and neither the accepted event nor the fiscal hook runs.
-    const flipped = await repo.updateOrder(order.id, { status: 'accepted', channelError: undefined }, ['new']);
-    if (flipped) {
-      current = await patchTimeline(flipped, { acceptedAt: nowIso(), acceptedBy: 'auto' });
-      await repo.addEvent(order.id, 'accepted', { auto: true, response: summarize(accept) });
-      // Accepted = sold: the Revenu Québec invoice follows (Takatak MEV; nothing when MEV is off). An order entered by hand
-      // from a platform screen is also recorded as paid in Clover now (settleInClover runs the MEV hook itself).
-      if (current.viaHub === 'screen') current = (await settleInClover(current)) ?? current;
-      else await mevOnOrderChange(current);
-    } else {
-      current = (await repo.getOrder(order.id)) ?? current;
+    // Only an order still new, with no Skip fallback reported, becomes accepted: the guarded patch is the single
+    // conditional write (branch's canRecordAcceptance), and a lost race is reported with main's per-status handling —
+    // neither the accepted event nor the fiscal hook runs when the guard refuses.
+    const accepted = await repo.patchOrder(current.id, { acceptedAt: nowIso(), acceptedBy: 'auto' },
+      { status: 'accepted', channelError: undefined },
+      canRecordAcceptance);
+    if (!accepted) {
+      current = (await repo.getOrder(current.id)) ?? current;
       if (current.status === 'cancelled') {
         await repo.addEvent(order.id, 'needs_attention', { reason: 'Accepted on the platform, but the platform cancelled the order meanwhile — check the platform; the Clover copy is removed.' });
         current = (await settleInClover(current)) ?? current;
+      } else if (current.timeline?.skipBackupReported) {
+        await repo.addEvent(order.id, 'needs_attention', { reason: 'The platform accepted while the local order was changing. Check its latest status before preparing it.', response: summarize(accept) });
+        return { order: current, accept };
       } else {
         await repo.addEvent(order.id, 'accept_skipped', { reason: `Accepted on the platform, but the order was already ${current.status} in Food Hub; that status is kept.` });
       }
+      return { order: current, accept };
     }
+    current = accepted;
+    await repo.addEvent(order.id, 'accepted', { auto: true, response: summarize(accept) });
+    // Accepted = sold: the Revenu Québec invoice follows (Takatak MEV; nothing when MEV is off). An order entered by hand
+    // from a platform screen is also recorded as paid in Clover now (settleInClover runs the MEV hook itself).
+    if (current.viaHub === 'screen') current = (await settleInClover(current)) ?? current;
+    else await mevOnOrderChange(current);
   } else {
     current = (await repo.updateOrder(order.id, { channelError: accept.message })) ?? current;
     await repo.addEvent(order.id, 'accept_failed', { auto: true, status: accept.status, message: accept.message });
@@ -464,6 +537,8 @@ export async function resendToClover(order: StoredOrder, opts: { manual?: boolea
   if (!(await claimCloverSending(order.id))) return { order, pos: { ok: false, skipped: true, error: 'Food Hub is already sending this order to Clover — check again in a few seconds.' }, store: null };
   try {
     const current = (await getRepo().getOrder(order.id)) ?? order;
+    const notice = await recordedSkipNotice(current);
+    if (notice) return { order: notice.order, pos: heldBeforeClover(notice.order), store: null };
     return await resendNow(current, opts);
   } finally {
     await releaseCloverSending(order.id);
@@ -524,9 +599,22 @@ async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: stri
     if (!(error instanceof DoorDashRouteHold || error instanceof UberOrderRouteHold)) throw error;
     routeError = error.message;
   }
+  let skipHold: string | undefined;
+  if (isDirectSkip(order)) {
+    if (isViaClover('skip')) skipHold = SKIP_CLOVER_INTAKE_HOLD;
+    else if (order.timeline?.skipOrderRoute === undefined) skipHold = SKIP_LEGACY_ROUTE;
+    else {
+      try {
+        store = await verifiedSkipStore(store, order.timeline.skipOrderRoute);
+      } catch (error) {
+        if (!(error instanceof SkipOrderRouteChanged)) throw error;
+        skipHold = error.message;
+      }
+    }
+  }
   const tag = { ...(opts.manual ? { manual: true } : {}), ...(opts.by ? { by: opts.by } : {}), ...(opts.attempt ? { attempt: opts.attempt } : {}) };
-  if (routeError || cloverKitchenChanged(order, store)) {
-    const error = routeError || 'This store is now mapped to a different kitchen. Review the order and store mapping before using "Send to Clover".';
+  if (skipHold || routeError || cloverKitchenChanged(order, store)) {
+    const error = skipHold || routeError || 'This store is now mapped to a different kitchen. Review the order and store mapping before using "Send to Clover".';
     const previous = order.timeline?.posRetry;
     // Keep an uncertain prior attempt so recovery can look for the original Clover order after the mapping is repaired.
     const posRetry = { ...previous, attempts: previous?.attempts ?? 0, nextAt: null, lastError: error, uncertain: maybeInClover(order) };
@@ -558,7 +646,15 @@ async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: stri
       if (hit) pos = { ok: true, posOrderId: hit.id, merchantId: mid, adopted: true, ...(hit.totalCents !== undefined ? { totalCents: hit.totalCents } : {}) };
     }
   }
-  pos ??= await sendToClover(current, store, route);
+  try {
+    pos ??= await sendToClover(current, store, route);
+  } catch (error) {
+    if (!(error instanceof SkipOrderRouteChanged)) throw error;
+    const posRetry = { ...current.timeline?.posRetry, attempts: current.timeline?.posRetry?.attempts ?? 0, nextAt: null, lastError: error.message };
+    const held = await patchTimeline(current, { posRetry }, { posError: error.message });
+    await repo.addEvent(order.id, 'needs_attention', { reason: error.message, ...tag });
+    return { order: held, pos: { ok: false, error: error.message }, store, mappingChanged: true };
+  }
   if (pos.ok) {
     // Read again: another server or a person may have put it in Clover meanwhile, or the platform cancelled it.
     const latest = (await repo.getOrder(order.id)) ?? current;
@@ -657,11 +753,17 @@ export async function runOrderAction(orderId: string, action: OrderAction, opts:
   if (isStoredCloverOperatorTest(order)) return { order, result: { ok: false, message: 'This historical Clover test is read-only.' } };
   const actor = opts.actor ?? { username: 'owner', name: 'Owner', source: 'dashboard' as const };
   const tag = `${CHANNEL_LABELS[order.channel]} #${order.displayId || order.externalOrderId.slice(0, 8)}`;
+  const skipHandoff = isSkipHandoffAction(action, order);
   const log = (status: 'success' | 'failed' | 'info', message: string) => logActivity({
     actor: actor.name, source: actor.source, kind: 'order', action, status, channel: order.channel, brandName: order.brandName, locationCode: order.locationCode, orderId: order.id,
-    summary: `${ACTION_LABEL[action]}: ${tag}${opts.reasonCode ? ` — ${CANCEL_REASON_LABELS[opts.reasonCode]}` : opts.reason ? ` — ${opts.reason}` : ''}${opts.approvedBy ? ` (approved by ${opts.approvedBy})` : ''}${status === 'failed' ? ` (failed: ${message})` : ''}`,
+    summary: `${skipHandoff ? 'Skip fallback request' : ACTION_LABEL[action]}: ${tag}${opts.reasonCode ? ` — ${CANCEL_REASON_LABELS[opts.reasonCode]}` : opts.reason ? ` — ${opts.reason}` : ''}${opts.approvedBy ? ` (approved by ${opts.approvedBy})` : ''}${status === 'failed' ? ` (failed: ${message})` : ''}`,
   });
 
+  const skipAcceptance = (action === 'accept' || action === 'accept_no_pos') && order.channel === 'skip' && !order.viaHub && !order.viaPos;
+  if (skipAcceptance) {
+    const notice = await recordedSkipNotice(order);
+    if (notice) return { order: notice.order, result: { ok: false, message: holdReason(notice.order) } };
+  }
   if (action === 'accept' && order.status === 'new' && acceptNeedsClover(order)) {
     // Nothing is sent to the platform: the kitchen has no Clover order yet.
     return { order, result: { ok: false, message: 'Clover did not receive this order — use "Send to Clover" first. If you entered it in Clover by hand, use "Accept without Clover (entered by hand)".' } };
@@ -777,7 +879,7 @@ export async function runOrderAction(orderId: string, action: OrderAction, opts:
     return { order: updated, result: { ok: pos.ok, message: pos.ok ? (pos.adopted ? `Already in Clover (${pos.posOrderId}) — linked, nothing sent twice.` : `Created in Clover (${pos.posOrderId}).`) : pos.error } };
   }
 
-  const reasonText = opts.reasonCode ? `${CANCEL_REASON_LABELS[opts.reasonCode]}${opts.reason?.trim() ? ` — ${opts.reason.trim()}` : ''}` : opts.reason || 'Rejected by restaurant';
+  const reasonText = opts.reasonCode ? `${CANCEL_REASON_LABELS[opts.reasonCode]}${opts.reason?.trim() ? ` — ${opts.reason.trim()}` : ''}` : opts.reason || (skipHandoff ? 'Restaurant requested Skip tablet fallback' : 'Rejected by restaurant');
   const adapter = actionsFor(order);
   let res: ChannelResult | { ok: boolean; message: string };
   let working = order;
@@ -817,13 +919,33 @@ export async function runOrderAction(orderId: string, action: OrderAction, opts:
       Object.assign(t, { cancelledAt: now, cancelledBy: opts.reasonCode === 'customer_request' ? 'customer' : 'store', cancelStage: order.timeline?.acceptedAt ? 'after_accept' : 'before_accept', cancelReason: reasonText });
     }
   }
-  let updated = res.ok
-    ? await patchTimeline(working, t, { status: nextStatus, channelError: nextStatus === 'failed' ? 'Sent to the Skip tablet (backup flow).' : undefined })
-    : await repo.updateOrder(order.id, { channelError: res.message });
+  let updated: StoredOrder | null;
+  let applySettlement = res.ok;
+  if (skipHandoff) {
+    const acknowledged = res.ok && 'status' in res && res.status === 'done';
+    t.skipHandoffRequest = acknowledged ? 'acknowledged' : 'unconfirmed';
+    if (res.ok && !acknowledged) res = { ...res, ok: false, message: 'Skip has not acknowledged the fallback request. Check the Skip tablet.' };
+    updated = await repo.patchOrder(order.id, acknowledged ? t : { skipHandoffRequest: 'unconfirmed' },
+      { ...(acknowledged ? { status: nextStatus } : {}), channelError: res.message }, (latest) => latest.status === 'new');
+    applySettlement = acknowledged && Boolean(updated);
+    updated ??= await repo.getOrder(order.id);
+  } else if (skipAcceptance) {
+    const notice = await recordedSkipNotice(working);
+    updated = notice ? null : await repo.patchOrder(order.id, res.ok ? t : {},
+      res.ok ? { status: nextStatus, channelError: undefined } : { channelError: res.message }, canRecordAcceptance);
+    if (!updated) {
+      updated = notice?.order ?? await repo.getOrder(order.id);
+      const message = 'The order changed during the Skip acceptance request. Check Skip and the current order before preparing it.';
+      await repo.addEvent(order.id, 'needs_attention', { message, response: res.message, by: actor.name });
+      return { order: updated, result: { ok: false, message } };
+    }
+  } else {
+    updated = res.ok ? await patchTimeline(working, t, { status: nextStatus, channelError: undefined }) : await repo.updateOrder(order.id, { channelError: res.message });
+  }
   const eventType = action === 'accept_no_pos' ? 'accept_without_pos' : action;
   await repo.addEvent(order.id, res.ok ? eventType : `${eventType}_failed`, { message: res.message, reason: reasonText, by: actor.name, ...(action === 'accept_no_pos' ? { note: 'Operator confirmed the order was entered in Clover by hand.' } : {}), ...(opts.approvedBy ? { approvedBy: opts.approvedBy } : {}) });
-  // Clover follows: paid when it leaves the kitchen, removed from the register when cancelled (or handed to the Skip tablet).
-  if (res.ok) updated = await settleInClover(updated);
+  // Clover follows the saved lifecycle; a late fallback response cannot change a progressed order.
+  if (applySettlement) updated = await settleInClover(updated);
   await log(res.ok ? 'success' : 'failed', res.message);
   return { order: updated, result: res };
 }

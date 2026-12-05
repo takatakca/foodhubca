@@ -293,8 +293,13 @@ describe('destination of a signed Uber order', () => {
 
   it('preserves the destination when the inbox write fails and Uber redelivers after a transfer', async () => {
     const store = await mapStore();
-    vi.spyOn(getRepo(), 'putDocs').mockRejectedValueOnce(new Error('fixture inbox unavailable'));
+    const insert = getRepo().insertDocIfNew.bind(getRepo());
+    const inboxDown = vi.spyOn(getRepo(), 'insertDocIfNew').mockImplementation(async (collection, doc) => {
+      if (collection === INBOX) throw new Error('fixture inbox unavailable');
+      return insert(collection, doc);
+    });
     expect((await post()).status).toBe(503);
+    inboxDown.mockRestore();
     expect(deferred).toHaveLength(0);
     expect(provider).not.toHaveBeenCalled();
     const first = await getRepo().getDoc(DESTINATIONS, ORDER);

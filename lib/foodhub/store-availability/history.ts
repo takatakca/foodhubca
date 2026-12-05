@@ -8,7 +8,7 @@ import { BUSY_KEPT_ACTION, BUSY_SCHEDULE_ACTION, GUARD_ACTOR } from './common';
 
 export type HistoryEvent = 'pause' | 'resume' | `platform_${string}` | 'busy_on' | 'busy_off' | 'prep_time' | 'holiday_closure' | 'holiday'
   | 'hours' | 'guard_pause' | 'guard_resume' | 'reopen_failed' | 'busy_schedule' | 'busy_kept';
-export type HistoryResult = 'ok' | 'blocked' | 'failed' | 'pending' | 'unconfirmed' | 'superseded' | 'skipped';
+export type HistoryResult = 'ok' | 'queued' | 'blocked' | 'failed' | 'pending' | 'unconfirmed' | 'superseded' | 'skipped';
 
 export interface HistoryRow {
   at: string;
@@ -52,6 +52,8 @@ function resultOf(a: ActivityEntry, event: HistoryEvent): HistoryResult {
     if (outcome === 'retry' || a.detail?.guardRefused === true) return 'failed';
     if (outcome === 'held' || a.detail?.guardPause === false) return 'unconfirmed';
   }
+  // A manual Skip request JET accepted with HTTP 202: queued until a newer observation confirms it.
+  if (a.status === 'queued') return 'queued';
   if (a.status !== 'failed') return 'ok';
   // A switched-off live connector (or a missing key) refuses before anything is sent: shown as blocked, never as done.
   return res?.status === 'blocked' ? 'blocked' : 'failed';

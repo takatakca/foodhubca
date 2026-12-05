@@ -24,13 +24,15 @@ import { api, ApiError, dayOf, downloadCsv, ymd } from '@/lib/ui/api';
 import { formDraftId, useFormDraft } from '@/lib/ui/use-form-draft';
 import { useI18n } from '@/lib/i18n/client';
 import { MevBadge } from '@/components/live/mev-panel';
-import { printedAt } from '@/lib/foodhub/mev/printable';
+import { printableDoc, printedAt } from '@/lib/foodhub/mev/printable';
 import type { MevRecord } from '@/lib/foodhub/mev/types';
 
 type BagDay = { id: string; date: string; locationCode: string; bagsOffered: number; bagsSold: number; pricePerBag: number; note?: string; by: string; at: string; orderId: string | null; feedOrders: number; mev?: { invoicedBags: number; missingBags: number } | null };
 type BagPickup = { id: string; locationCode: string; at: string; quantity: number; total: number; code?: string; mev: MevRecord | null; existing?: 'email' | 'pickup' };
 /** Takatak MEV issued the receipt: there is a paper invoice to print. */
 const issued = (m: MevRecord | null | undefined) => m?.status === 'accepted' || m?.status === 'offline';
+const canPrint = (pickup: BagPickup) => Boolean(printableDoc(pickup.mev, 'FAC')) && !printedAt(pickup.mev, pickup.mev?.saleKey);
+const ticketHref = (id: string) => `/ticket/${encodeURIComponent(id)}`;
 const PRICE_KEY = 'takatak.tgtg.price';
 type DayFields = { bagsOffered: string; bagsSold: string; pricePerBag: string; note: string };
 /**
@@ -141,7 +143,7 @@ export default function TgtgPage() {
       )}
 
       {can('orders:act') && mevOn[pick.locationCode] && (
-        <PickupCard locationCode={pick.locationCode} locationLabel={shortLoc(locName(pick.locationCode))} usualPrice={usualPrice} codeRequired={Boolean(codeRequired[pick.locationCode])} pickups={pickups.filter((p) => p.locationCode === pick.locationCode)} onDone={load} />
+        <PickupCard key={pick.locationCode} locationCode={pick.locationCode} locationLabel={shortLoc(locName(pick.locationCode))} usualPrice={usualPrice} codeRequired={Boolean(codeRequired[pick.locationCode])} pickups={pickups.filter((p) => p.locationCode === pick.locationCode)} onDone={load} />
       )}
 
       {can('orders:act') && (
@@ -192,11 +194,18 @@ export default function TgtgPage() {
   );
 }
 
-/**
- * « Sac remis » (Takatak MEV kitchens): a Too Good To Go customer takes their bag → one sale, recorded by Takatak MEV now,
- * and its invoice prints at once for the customer's hand. With the reservation code, a reservation already read from a
- * TGTG e-mail prints that order's invoice instead (never a second sale).
- */
+function openPickupTicket(popup: Window | null, id: string): boolean {
+  if (!popup || popup.closed) return false;
+  try {
+    popup.location.href = ticketHref(id);
+    return true;
+  } catch {
+    popup.close();
+    return false;
+  }
+}
+
+/** A handover records one sale, or reuses the order already received with the same reservation code. */
 function PickupCard({ locationCode, locationLabel, usualPrice, codeRequired, pickups, onDone }: { locationCode: string; locationLabel: string; usualPrice: string; codeRequired: boolean; pickups: BagPickup[]; onDone: () => unknown }) {
   const { t, loc } = useI18n();
   const toast = useToast();
@@ -206,24 +215,31 @@ function PickupCard({ locationCode, locationLabel, usualPrice, codeRequired, pic
   const [firstName, setFirstName] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [fallbackPickup, setFallbackPickup] = useState<BagPickup | null>(null);
+  const fallback = fallbackPickup && (pickups.find((p) => p.id === fallbackPickup.id) ?? fallbackPickup);
+  const ticket = fallback && canPrint(fallback) ? fallback : null;
   const shownPrice = price ?? usualPrice;
   const time = (iso: string) => new Date(iso).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
 
   async function handOver() {
-    setBusy(true); setErr('');
+    setBusy(true); setErr(''); setFallbackPickup(null);
     // Opened during the tap (a window opened after the answer would be blocked); it shows the ticket only when Takatak
     // MEV issued the invoice, so no paper without an invoice is printed for the customer.
     const w = window.open('about:blank', '_blank');
     try {
       const r = await api<{ pickup: BagPickup }>('/api/foodhub/tgtg', { method: 'POST', json: { action: 'pickup', locationCode, pricePerBag: Number(shownPrice || 0), quantity: Number(qty || 1), code: code.trim() || undefined, firstName: firstName.trim() || undefined } });
       const p = r.pickup;
-      // The original prints once (« Modes d'impression »): a paper already printed is never printed again from here.
-      const printNow = issued(p.mev) && !printedAt(p.mev, p.mev?.saleKey);
-      if (printNow) { if (w) w.location.href = `/ticket/${encodeURIComponent(p.id)}`; } else w?.close();
+      const sameLocation = p.locationCode === locationCode;
+      const printNow = sameLocation && canPrint(p);
+      if (!printNow) w?.close();
       const already = t('Sa facture est déjà imprimée (avec le billet de cuisine) : remettez ce papier. Une autre copie est une « Reproduction », depuis la commande.', 'Its invoice is already printed (with the kitchen ticket): hand that paper over. Another copy is a “Reproduction”, from the order.');
-      if (p.existing === 'email') toast.info(t('Réservation déjà reçue par courriel', 'Reservation already received by e-mail'), printNow ? t('C’est cette commande qui fait la vente : sa facture s’imprime (une seule fois).', 'That order is the sale: its invoice prints (once).') : issued(p.mev) ? already : t('C’est cette commande qui fait la vente, mais sa facture n’est pas encore émise : ouvrez-la dans Commandes et gardez le sac.', 'That order is the sale, but its invoice is not issued yet: open it in Orders and keep the bag.'));
-      else if (p.existing === 'pickup') toast.info(t('Ce code est déjà remis', 'This code was already handed over'), printNow ? t('Même vente, pas de deuxième facture : sa facture s’imprime (une seule fois).', 'Same sale, no second invoice: its invoice prints (once).') : t('Même vente, pas de deuxième facture.', 'Same sale, no second invoice.'));
-      else if (issued(p.mev)) toast.success(t('Facture émise', 'Invoice issued'), t('Remettez la facture au client avec son sac.', 'Hand the invoice to the customer with their bag.'));
+      const opening = t('Le billet s’ouvre. Remettez la facture au client après l’impression.', 'The ticket is opening. Hand the invoice to the customer after printing.');
+      const issuedNotice = printNow ? opening : printedAt(p.mev, p.mev?.saleKey) ? already : t('Ouvrez la commande pour consulter sa facture.', 'Open the order to view its invoice.');
+      if (!sameLocation) toast.warn(t('Réservation enregistrée dans une autre succursale', 'Reservation recorded at another location'), t('Retrouvez la vente dans la succursale de la réservation.', 'Find the sale at the location of the reservation.'));
+      else if (printNow && !openPickupTicket(w, p.id)) setFallbackPickup(p);
+      else if (p.existing === 'email') toast.info(t('Réservation déjà reçue par courriel', 'Reservation already received by e-mail'), issued(p.mev) ? issuedNotice : t('C’est cette commande qui fait la vente, mais sa facture n’est pas encore émise : ouvrez-la dans Commandes et gardez le sac.', 'That order is the sale, but its invoice is not issued yet: open it in Orders and keep the bag.'));
+      else if (p.existing === 'pickup') toast.info(t('Ce code est déjà remis', 'This code was already handed over'), printNow ? opening : t('Même vente, pas de deuxième facture.', 'Same sale, no second invoice.'));
+      else if (issued(p.mev)) toast.success(t('Facture émise', 'Invoice issued'), issuedNotice);
       else if (p.mev?.status === 'shadow') toast.info(t('Essai à blanc', 'Shadow test'), t('Vente vérifiée, aucune facture (mode essai).', 'Sale checked, no invoice (test mode).'));
       else toast.error(t('Facture pas encore émise', 'Invoice not issued yet'), t('Gardez le sac : Takatak MEV n’a pas encore répondu. Imprimez la facture ci-dessous dès qu’elle sort.', 'Keep the bag: Takatak MEV has not answered yet. Print the invoice below as soon as it is out.'), { durationMs: 15000 });
       setCode(''); setFirstName(''); setQty('1');
@@ -237,7 +253,7 @@ function PickupCard({ locationCode, locationLabel, usualPrice, codeRequired, pic
   return (
     <Card className="mb-5 p-5">
       <div className="mb-1 flex items-center gap-2"><ReceiptText className="size-5 text-[#00615f]" /><h2 className="text-base font-extrabold">{t('Sac remis — facture au client', 'Bag handed over — invoice to the customer')}</h2></div>
-      <p className="mb-4 text-sm text-ink-2">{t(`À chaque client qui prend son sac à ${locationLabel} : une vente, sa facture s’imprime tout de suite.`, `For each customer who takes their bag at ${locationLabel}: one sale, its invoice prints right away.`)}{codeRequired && <> {t('Les courriels Too Good To Go sont lus pour cette cuisine : tapez le code de réservation, pour qu’une réservation déjà reçue ne fasse jamais une deuxième vente.', 'Too Good To Go e-mails are read for this kitchen: type the reservation code, so a reservation already received never makes a second sale.')}</>}</p>
+      <p className="mb-4 text-sm text-ink-2">{t(`À chaque client qui prend son sac à ${locationLabel} : enregistrez la vente et imprimez sa facture.`, `For each customer who takes their bag at ${locationLabel}: record the sale and print its invoice.`)}{codeRequired && <> {t('Les courriels Too Good To Go sont lus pour cette cuisine : tapez le code de réservation, pour qu’une réservation déjà reçue ne fasse jamais une deuxième vente.', 'Too Good To Go e-mails are read for this kitchen: type the reservation code, so a reservation already received never makes a second sale.')}</>}</p>
       {err && <Banner tone="stop" className="mb-3">{err}</Banner>}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Field label={t('Prix client / sac ($)', 'Customer price / bag ($)')}><Input type="number" inputMode="decimal" min={0} step={0.01} value={shownPrice} disabled={busy} onChange={(e) => setPrice(e.target.value)} /></Field>
@@ -249,6 +265,13 @@ function PickupCard({ locationCode, locationLabel, usualPrice, codeRequired, pic
         <Button size="lg" loading={busy} disabled={!locationCode || !(Number(shownPrice) > 0) || !(Number(qty) >= 1) || (codeRequired && !code.trim())} icon={<Printer className="size-4" />} onClick={handOver}>{t('Sac remis : imprimer la facture', 'Bag handed over: print the invoice')}</Button>
         {Number(shownPrice) > 0 && Number(qty) >= 1 && <span className="text-sm text-ink-2">= <strong className="text-ink">{cad(Number(shownPrice) * Number(qty), loc)}</strong> {t('taxes incluses', 'taxes included')}</span>}
       </div>
+      {ticket && (
+        <Banner tone="warn" className="mt-3">
+          <strong>{t('La vente est enregistrée.', 'The sale is recorded.')}</strong>{' '}
+          {t('Ouvrez son billet et remettez la facture au client après l’impression.', 'Open its ticket and hand the invoice to the customer after printing.')}{' '}
+          <a href={ticketHref(ticket.id)} target="_blank" rel="noreferrer" className="font-semibold text-[#00615f] underline">{t('Ouvrir le billet de cette vente', 'Open the ticket for this sale')}</a>
+        </Banner>
+      )}
       {pickups.length > 0 && (
         <ul className="mt-4 divide-y divide-line rounded-md border border-line">
           {pickups.map((p) => (
@@ -258,7 +281,7 @@ function PickupCard({ locationCode, locationLabel, usualPrice, codeRequired, pic
               <span className="num text-ink-2">{cad(p.total, loc)}</span>
               {p.code && <span className="text-ink-3">{p.code}</span>}
               <MevBadge mev={p.mev} />
-              {issued(p.mev) && !printedAt(p.mev, p.mev?.saleKey) && <a className="font-semibold text-[#00615f] underline" href={`/ticket/${encodeURIComponent(p.id)}`} target="_blank" rel="noreferrer">{t('Imprimer la facture', 'Print the invoice')}</a>}
+              {p.id !== ticket?.id && canPrint(p) && <a className="font-semibold text-[#00615f] underline" href={ticketHref(p.id)} target="_blank" rel="noreferrer">{t('Imprimer la facture', 'Print the invoice')}</a>}
               {issued(p.mev) && printedAt(p.mev, p.mev?.saleKey) && <span className="text-xs text-ink-3">{t('facture imprimée', 'invoice printed')}</span>}
             </li>
           ))}

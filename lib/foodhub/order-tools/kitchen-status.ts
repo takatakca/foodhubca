@@ -15,6 +15,7 @@
 // Pure (no server import): the screen, the route and the tests all use it. The forbidden ids are passed in (the server
 // sends FORBIDDEN_STORE_IDS), so this file never carries a store id itself.
 import { localParts } from '../time';
+import { pendingSkipStatus } from '../store-availability/skip-status-request';
 import type { ChannelKey, ChannelStore } from '../types';
 
 /** Same prefix as RELAY_STORE_PREFIX in adapters/relay.ts (not imported: that file is server-only). */
@@ -24,6 +25,7 @@ export const HOLIDAY_PAUSE_REASON = 'Holiday closure';
 
 export type KitchenStore = Pick<ChannelStore, 'id' | 'channel' | 'channelStoreId' | 'brandName' | 'locationCode' | 'online'> & {
   pausedUntil?: string | null;
+  cloverMerchantId?: string | null;
   meta?: Record<string, unknown>;
   menuLock?: { locked: boolean; source?: string };
 };
@@ -98,7 +100,7 @@ export function resumeHoldOf(s: Pick<KitchenStore, 'meta'>, today: string): Resu
 
 /** Store ids "Tout rouvrir" sends: unlocked paused stores of the kitchen, minus holiday and platform closures. */
 export function resumeTargets(k: KitchenStores, today = localDay()): string[] {
-  return k.stores.filter((s) => !s.locked && s.online === false && !resumeHoldOf(s, today)).map((s) => s.id);
+  return k.stores.filter((s) => !s.locked && !(pendingSkipStatus(s)?.online ?? s.online) && !resumeHoldOf(s, today)).map((s) => s.id);
 }
 
 /** Paused stores "Tout rouvrir" leaves closed, with the reason (shown in the sheet). */

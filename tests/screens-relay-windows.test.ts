@@ -13,6 +13,8 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain ESM relay module without types
 import { PLATFORMS } from '../deploy/screens/generate-lib.mjs';
+import { createServer as createNetServer, type Server as NetServer } from 'node:net';
+import { chromium, type BrowserContext } from 'playwright';
 
 const KIT = path.join(__dirname, '../deploy/screens/windows');
 const SCRIPTS = ['Screens-Common.ps1', 'Install-Screens.ps1', 'Start-Screens.ps1', 'Stop-Screens.ps1', 'Status-Screens.ps1'];
@@ -34,6 +36,66 @@ function runScript(script: string, args: string[]) {
   return { status: r.status, out: (r.stdout ?? '') + (r.stderr ?? '') };
 }
 
+function writeJson(file: string, value: unknown) {
+  writeFileSync(file, JSON.stringify(value), 'utf8');
+}
+
+function captureEvidence(root: string, ...flags: string[]) {
+  return runScript('Status-Screens.ps1', ['-EvidenceJson', '-Root', root, ...flags]);
+}
+
+type CimEvidenceRow = {
+  ProcessId: number;
+  Name: string;
+  CommandLine: string;
+  CreationDate?: string;
+  ParentProcessId?: number;
+};
+
+function captureEvidenceWithCim(root: string, rows: CimEvidenceRow[], includeProbe = true) {
+  const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
+  const command = [
+    "$ProgressPreference = 'SilentlyContinue'",
+    `$fixtureRows = ConvertFrom-Json -InputObject ${quote(JSON.stringify(rows))}`,
+    'function Get-CimInstance {',
+    '  [CmdletBinding()]',
+    '  param([string]$ClassName, [string]$Filter)',
+    ...(includeProbe ? ['  [pscustomobject]@{ ProcessId = $PID; Name = "powershell.exe"; CommandLine = "fixture probe" }'] : []),
+    '  foreach ($row in @($fixtureRows)) {',
+    '    if ($row.PSObject.Properties["CreationDate"]) { $row.CreationDate = [DateTime]::Parse([string]$row.CreationDate) }',
+    '    $row',
+    '  }',
+    '}',
+    `& ${quote(path.join(KIT, 'Status-Screens.ps1'))} -EvidenceJson -Root ${quote(root)}`,
+    'exit $LASTEXITCODE',
+  ].join('\n');
+  const script = path.join(path.dirname(root), 'Scoped CIM Fixture.ps1');
+  writeFileSync(script, Buffer.from('\ufeff' + command, 'utf16le'));
+  const r = spawnSync(ps!, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], { cwd: root, encoding: 'utf8', timeout: 60_000 });
+  return { status: r.status, out: (r.stdout ?? '') + (r.stderr ?? '') };
+}
+
+function expectRefusedEvidence(result: ReturnType<typeof captureEvidence>, label: string) {
+  expect(result.status, label).toBe(1);
+  expect(result.out.trim(), label).toBe('Could not capture installed screen evidence.');
+}
+
+async function listenAtRelayPort(server: NetServer) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+    const address = server.address();
+    if (address && typeof address === 'object' && address.port <= 65000) return address.port;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  throw new Error('No relay-compatible fixture port was allocated');
+}
+
 /** Code only: comments stripped (a line comment explaining the rule is allowed to name the forbidden words). */
 function withoutComments(source: string): string {
   return source.replace(/<#[\s\S]*?#>/g, '').split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, '')).join('\n');
@@ -42,6 +104,12 @@ function withoutComments(source: string): string {
 describe('windows kit: files and rules (always)', () => {
   it('ships the four scripts, the shared functions and the README', () => {
     for (const f of [...SCRIPTS, 'README-WINDOWS.md']) expect(existsSync(path.join(KIT, f)), f).toBe(true);
+  });
+
+  it('ships a separate opt-in evidence export on the Windows status command', () => {
+    const status = withoutComments(read('Status-Screens.ps1'));
+    expect(status).toMatch(/\[switch\]\s*\$EvidenceJson\b/i);
+    expect(status).toMatch(/\[switch\]\s*\$AsJson\b/i);
   });
 
   it('never prompts, never handles a secret: no Read-Host, ConvertTo-SecureString or "password" outside comments', () => {
@@ -481,3 +549,205 @@ function Start-ChildProcess {
     rmSync(root, { recursive: true, force: true });
   }
 }, 100_000);
+describe('windows kit: restricted installed-screen evidence (native PowerShell)', () => {
+  itPs('exports exactly the active manifest rows without private kit fields or stale screens', async () => {
+    const root = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'foodhub-evidence-'));
+    const target = path.join(root, 'Installed Fixture');
+    const manifest = path.join(root, 'local-fixture-list.json');
+    const env = path.join(root, 'local-fixture-settings.env');
+    const uber = { id: 'fixture-evidence-uber', platform: 'uber', name: 'Private fixture display A' };
+    const door = { id: 'fixture-evidence-door', platform: 'doordash', name: 'Private fixture display B' };
+    const stale = { id: 'fixture-evidence-stale', platform: 'skip', name: 'Private fixture display Stale' };
+    const agentValue = 'fixture-private-agent-value';
+    const logLine = 'fixture-private-last-log-line';
+    const listener = createNetServer((socket) => socket.end());
+    try {
+      const port = await listenAtRelayPort(listener);
+      writeFileSync(env, `FOODHUB_URL=https://fixture-owner.invalid\nFOODHUB_SCREENS_AGENT_TOKEN=${agentValue}\n`);
+      const install = () => runScript('Install-Screens.ps1', ['-NoTask', '-SkipNpm', '-Root', target, '-ScreensFile', manifest, '-EnvFile', env, '-PortBase', String(port)]);
+      writeJson(manifest, { screens: [stale, door, uber] });
+      const initial = install();
+      expect(initial.status, initial.out).toBe(0);
+      writeJson(manifest, { screens: [uber, door] });
+      const updated = install();
+      expect(updated.status, updated.out).toBe(0);
+      expect(existsSync(path.join(target, stale.id, 'screen.json'))).toBe(true);
+      writeFileSync(path.join(target, 'logs', `${uber.id}.log`), logLine);
+      const installedFiles = readdirSync(target, { recursive: true }).sort();
+      const installedKit = readFileSync(path.join(target, 'kit.json'), 'utf8');
+
+      const startedAt = Date.now();
+      const captured = captureEvidence(target);
+      expect(captured.status, captured.out).toBe(0);
+      const evidence = JSON.parse(captured.out.trim());
+      expect(Object.keys(evidence).sort()).toEqual(['capturedAt', 'screens']);
+      expect(Date.parse(evidence.capturedAt)).toBeGreaterThanOrEqual(startedAt - 1000);
+      expect(Date.parse(evidence.capturedAt)).toBeLessThanOrEqual(Date.now() + 1000);
+      expect(evidence.screens).toEqual([
+        { id: uber.id, installedPlatform: 'uber', observedPlatform: null, observedAt: null, browserRunning: false, agentRunning: false, portOpen: true },
+        { id: door.id, installedPlatform: 'doordash', observedPlatform: null, observedAt: null, browserRunning: false, agentRunning: false, portOpen: expect.any(Boolean) },
+      ]);
+      for (const privateValue of [uber.name, door.name, stale.name, stale.id, agentValue, logLine, 'fixture-owner.invalid', '127.0.0.1', 'local-fixture-list.json', 'local-fixture-settings.env', 'Installed Fixture']) {
+        expect(captured.out).not.toContain(privateValue);
+      }
+      expect(readdirSync(target, { recursive: true }).sort()).toEqual(installedFiles);
+      expect(readFileSync(path.join(target, 'kit.json'), 'utf8')).toBe(installedKit);
+    } finally {
+      if (listener.listening) await new Promise<void>((resolve) => listener.close(() => resolve()));
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  itPs('observes the single merchant page of the exact installed browser using its own loopback listener', async () => {
+    const root = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'foodhub-evidence-merchant-'));
+    const target = path.join(root, 'Installed Fixture');
+    const manifest = path.join(root, 'fixture.json');
+    const screenId = 'fixture-pc-slot';
+    let context: BrowserContext | undefined;
+    try {
+      const allocation = createNetServer();
+      const port = await listenAtRelayPort(allocation);
+      await new Promise<void>((resolve) => allocation.close(() => resolve()));
+      writeJson(manifest, { screens: [{ id: screenId, platform: 'doordash', name: 'Fixture' }] });
+      const install = runScript('Install-Screens.ps1', ['-NoTask', '-SkipNpm', '-Root', target, '-ScreensFile', manifest,
+        '-EnvFile', path.join(root, 'absent.env'), '-PortBase', String(port)]);
+      expect(install.status, install.out).toBe(0);
+      const profile = path.join(target, screenId, 'profile');
+      context = await chromium.launchPersistentContext(profile, { channel: 'chrome', headless: true,
+        args: [`--remote-debugging-port=${port}`, '--host-resolver-rules=MAP * ~NOTFOUND'] });
+      // Fulfil every page request in the native browser locally. No provider account is contacted.
+      await context.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<title>Private fixture merchant</title>' }));
+      const [page] = context.pages();
+      await page.goto('https://merchants.ubereats.com/orders?fixture-field=private');
+      const capture = () => {
+        const result = captureEvidence(target);
+        expect(result.status, result.out).toBe(0);
+        for (const privateValue of ['Private fixture merchant', 'fixture-field', '.com', '127.0.0.1']) {
+          expect(result.out).not.toContain(privateValue);
+        }
+        return JSON.parse(result.out.trim());
+      };
+      const observed = capture();
+      expect(observed.screens).toMatchObject([{ id: screenId, installedPlatform: 'doordash', observedPlatform: 'ubereats',
+        browserRunning: true, portOpen: true }]);
+      expect(observed.screens[0]).not.toHaveProperty('platform');
+      expect(Date.parse(observed.screens[0].observedAt)).toBeLessThanOrEqual(Date.parse(observed.capturedAt));
+      const nearby = captureEvidenceWithCim(target, [{ ProcessId: 881002, Name: 'chrome.exe',
+        CommandLine: `chrome.exe "--user-data-dir=${profile}" --remote-debugging-port=${port}` }]);
+      expect(nearby.status, nearby.out).toBe(0);
+      expect(JSON.parse(nearby.out).screens[0]).toMatchObject({ browserRunning: true, portOpen: true,
+        observedPlatform: null, observedAt: null }); // Matching flags but another PID owns the listening port.
+      const second = await context.newPage();
+      await second.goto('https://merchant-portal.doordash.com/');
+      expect(capture().screens[0]).toMatchObject({ observedPlatform: null, observedAt: null });
+      await second.close();
+      await page.goto('https://merchants.ubereats.com/login');
+      expect(capture().screens[0]).toMatchObject({ observedPlatform: null, observedAt: null });
+      await page.goto('https://restaurants.skipthedishes.com/');
+      expect(capture().screens[0]).toMatchObject({ observedPlatform: 'skip' });
+      await page.goto('https://merchant-portal.doordash.com.example.test/internal');
+      expect(capture().screens[0]).toMatchObject({ observedPlatform: null, observedAt: null });
+    } finally {
+      await context?.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  itPs('correlates only this kit’s browser and agent and refuses ambiguous or incomplete process scans', () => {
+    const root = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'foodhub-evidence-cim-'));
+    const target = path.join(root, 'Installed Fixture');
+    const id = 'SCREEN_ID_UBER_1';
+    try {
+      const fixture = runScript('Install-Screens.ps1', ['-NoTask', '-SkipNpm', '-Root', target, '-ScreensFile', EXAMPLE, '-EnvFile', path.join(root, 'missing.env')]);
+      expect(fixture.status, fixture.out).toBe(0);
+      const kit = JSON.parse(readFileSync(path.join(target, 'kit.json'), 'utf8'));
+      const config = JSON.parse(readFileSync(path.join(target, id, 'screen.json'), 'utf8'));
+      const startCommand = `powershell.exe -NoProfile -File "${path.join(kit.kitDir, 'Start-Screens.ps1')}"`;
+      const watchdog: CimEvidenceRow = {
+        ProcessId: 881001, Name: 'powershell.exe', CreationDate: new Date(Date.now() - 10_000).toISOString(),
+        CommandLine: `${startCommand} -Root "${target}"`,
+      };
+      writeJson(path.join(target, 'watchdog.json'), { pid: watchdog.ProcessId, root: target, startedAt: new Date(Date.now() - 1000).toISOString() });
+      const browser: CimEvidenceRow = {
+        ProcessId: 881002, Name: 'chrome.exe',
+        CommandLine: `chrome.exe "--user-data-dir=${config.profileDir}" --remote-debugging-port=${config.port}`,
+      };
+      const agent: CimEvidenceRow = {
+        ProcessId: 881003, ParentProcessId: watchdog.ProcessId, Name: 'node.exe',
+        CommandLine: `node.exe "${path.join(kit.agentDir, 'agent.mjs')}" --screen ${id}`,
+      };
+      const decoy: CimEvidenceRow = {
+        ProcessId: 881004, Name: 'msedge.exe',
+        CommandLine: `msedge.exe "--user-data-dir=${config.profileDir}-other" --remote-debugging-port=${config.port}`,
+      };
+      const tracked = [watchdog, browser, agent, decoy];
+      const capture = captureEvidenceWithCim(target, tracked);
+      expect(capture.status, capture.out).toBe(0);
+      const evidence = JSON.parse(capture.out.trim());
+      expect(evidence.screens.map((screen: { id: string; browserRunning: boolean; agentRunning: boolean }) => [screen.id, screen.browserRunning, screen.agentRunning])).toEqual([
+        [id, true, true], ['SCREEN_ID_DOORDASH_1', false, false], ['SCREEN_ID_SKIP_1', false, false],
+      ]);
+      expectRefusedEvidence(captureEvidenceWithCim(target, [...tracked, { ...browser, ProcessId: 881005 }]), 'duplicate browser attribution');
+      expectRefusedEvidence(captureEvidenceWithCim(target, [...tracked, { ...agent, ProcessId: 881006, ParentProcessId: 991001 }]), 'same agent identifier under another parent');
+      expectRefusedEvidence(captureEvidenceWithCim(target, tracked, false), 'partial scan without the probe');
+      expectRefusedEvidence(captureEvidenceWithCim(target, [...tracked, { ...decoy, CommandLine: '' }]), 'partial scan with an unreadable worker');
+      const captureWithWatchdogCommand = (CommandLine: string) => captureEvidenceWithCim(target, [{ ...watchdog, CommandLine }, browser, agent, decoy]);
+      for (const option of ['-S', '-Sc', '-ScreensF', '-ScreensFile']) {
+        expectRefusedEvidence(captureWithWatchdogCommand(`${watchdog.CommandLine} ${option} "${EXAMPLE}"`), `watchdog using a planned list via ${option}`);
+      }
+      for (const relative of ['.', `${path.parse(target).root.slice(0, 2)}.`]) {
+        expectRefusedEvidence(captureWithWatchdogCommand(`${startCommand} -Root "${relative}"`), `ambiguous watchdog root ${relative}`);
+      }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }, 90_000);
+
+  itPs('rejects absent, malformed, duplicate, and partial installed manifests without revealing their contents', () => {
+    const root = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'foodhub-evidence-'));
+    const target = path.join(root, 'Installed Fixture');
+    const kitFile = path.join(target, 'kit.json');
+    const active = 'SCREEN_ID_UBER_1';
+    try {
+      expectRefusedEvidence(captureEvidence(target), 'missing kit.json');
+      const fixture = runScript('Install-Screens.ps1', ['-NoTask', '-SkipNpm', '-Root', target, '-ScreensFile', EXAMPLE, '-EnvFile', path.join(root, 'absent.env')]);
+      expect(fixture.status, fixture.out).toBe(0);
+      const valid = JSON.parse(readFileSync(kitFile, 'utf8'));
+      writeFileSync(kitFile, '{ unreadable fixture');
+      expectRefusedEvidence(captureEvidence(target), 'invalid JSON');
+      const invalidIds = [
+        ['missing ids', undefined],
+        ['null ids', null],
+        ['scalar ids', active],
+        ['invalid ID in array', ['fixture invalid id']],
+        ['case-insensitive duplicate', [active, active.toLowerCase()]],
+        ['second installed config missing', [active, 'fixture-missing-screen']],
+      ] as const;
+      for (const [label, ids] of invalidIds) {
+        writeJson(kitFile, { ...valid, ids });
+        expectRefusedEvidence(captureEvidence(target), label);
+      }
+      writeJson(kitFile, valid);
+      const configFile = path.join(target, 'SCREEN_ID_DOORDASH_1', 'screen.json');
+      const config = JSON.parse(readFileSync(configFile, 'utf8'));
+      writeJson(configFile, { ...config, id: 'fixture-mismatched-config-id' });
+      expectRefusedEvidence(captureEvidence(target), 'manifest/config ID mismatch after one valid screen');
+      writeJson(configFile, { ...config, mode: 'android' });
+      expectRefusedEvidence(captureEvidence(target), 'invalid installed mode after one valid screen');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }, 60_000);
+
+  itPs('rejects planned or legacy output flags and accepts a genuine empty installed manifest', () => {
+    const root = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'foodhub-evidence-empty-'));
+    try {
+      writeJson(path.join(root, 'kit.json'), { ids: [] });
+      expectRefusedEvidence(captureEvidence(root, '-ScreensFile', EXAMPLE), 'alternate or planned screen list');
+      expectRefusedEvidence(captureEvidence(root, '-AsJson'), 'legacy JSON output flag');
+      const captured = captureEvidence(root);
+      expect(captured.status, captured.out).toBe(0);
+      const evidence = JSON.parse(captured.out.trim());
+      expect(evidence).toEqual({ capturedAt: expect.any(String), screens: [] });
+      expect(Number.isFinite(Date.parse(evidence.capturedAt))).toBe(true);
+      expect(readdirSync(root)).toEqual(['kit.json']);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }, 60_000);
+});
+

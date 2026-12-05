@@ -42,10 +42,15 @@ export async function saveUberWebhook(body: any, raw: string, now = Date.now()):
   if (prev && !refused && (prev.status === 'done' || now - Date.parse(prev.updatedAt) < REPLAY_AFTER_MS)) return { id, duplicate: true };
   if (!prev || refused) {
     const receivedAt = new Date(now).toISOString();
+    const deliveryId = crypto.randomUUID();
     try {
-      await receiveWebhook({ id, receivedAt, channel: 'uber_eats', kind: 'uber', body, reference: uberReference(body) });
+      const entry = await receiveWebhook({ id, receivedAt, deliveryId, channel: 'uber_eats', kind: 'uber', body, reference: uberReference(body) }, prev ?? undefined);
+      if (entry.deliveryId !== deliveryId) {
+        if (entry.status === 'refused') throw new Error('The competing webhook receipt was refused');
+        return { id, duplicate: true };
+      }
     } catch (error) {
-      await refuseInboxEntry(id, receivedAt, error instanceof Error ? error.message : String(error));
+      await refuseInboxEntry(id, receivedAt, error instanceof Error ? error.message : String(error), deliveryId);
       throw error;
     }
   }

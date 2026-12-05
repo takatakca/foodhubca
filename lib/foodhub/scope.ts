@@ -7,6 +7,8 @@
 // The scope only narrows what a screen SHOWS. It never sends anything to a platform, and the live alarms (new-order
 // pop-up, cancellation alarm, kitchen screen) are never narrowed to a brand or a platform: see `alarmLocations`.
 
+import type { StoreStatusReport } from './store-availability/status-evidence';
+
 export const KITCHEN_PARAM = 'kitchen';
 export const BRAND_PARAM = 'brand';
 /** The platform axis. Same word as the APIs and the stored rows (`channel`). */
@@ -38,6 +40,8 @@ export interface StorePoint {
   brandName: string;
   locationCode: string;
   channel: string;
+  /** Attached to one saved point per brand and kitchen. Excluded from store totals. */
+  historicalListings?: number;
 }
 
 /** What the person may pick: their kitchens, the brands each kitchen sells, and the platforms they have stores on. */
@@ -271,20 +275,39 @@ export function readRemembered(raw: string | null | undefined): Scope | null {
 // ---------- a brand's state at a glance (one row of the brand list) ----------
 
 export type CellState = 'online' | 'closed' | 'paused' | 'deactivated' | 'unknown' | 'not_synced' | 'missing';
-export type BrandOpenState = 'open' | 'paused' | 'closed' | 'deactivated' | 'not_connected';
-const OPEN_RANK: Record<BrandOpenState, number> = { open: 0, paused: 1, closed: 2, deactivated: 3, not_connected: 4 };
+type ReportedCellState = Exclude<CellState, 'unknown' | 'not_synced' | 'missing'>;
+type ReportedCell = { kind: 'reported'; state: ReportedCellState; report: StoreStatusReport };
+export type CellPresentation =
+  | ReportedCell
+  | { kind: 'archive' }
+  | { kind: 'missing' }
+  | { kind: 'unverified'; readError?: boolean; lastReported?: ReportedCell };
 
-/**
- * One word for a brand in a kitchen, from its platform cells: open if any platform takes orders, else paused if one
- * is paused, else closed (hours), else deactivated, else not connected.
- */
-export function brandOpenState(cells: ReadonlyArray<{ state: CellState | string }>): BrandOpenState {
-  const s = cells.map((c) => c.state);
-  if (s.includes('online')) return 'open';
-  if (s.includes('paused')) return 'paused';
-  if (s.includes('closed') || s.includes('not_synced') || s.includes('unknown')) return 'closed';
-  if (s.includes('deactivated')) return 'deactivated';
-  return 'not_connected';
+type BrandMatrixCell = {
+  state: string;
+  source?: 'live' | 'screenshot' | 'none';
+  presentation?: CellPresentation;
+};
+
+export type BrandOpenState = 'open' | 'paused' | 'closed' | 'deactivated' | 'unverified' | 'archived' | 'not_connected';
+const OPEN_RANK: Record<BrandOpenState, number> = { open: 0, paused: 1, closed: 2, deactivated: 3, unverified: 4, archived: 5, not_connected: 6 };
+
+export function cellPresentation(cell?: BrandMatrixCell): CellPresentation {
+  if (cell?.source === 'screenshot') return { kind: 'archive' };
+  if (!cell || cell.state === 'missing') return { kind: 'missing' };
+  return cell.presentation ?? { kind: 'unverified' };
+}
+
+/** Status from a provider's last report. Neither a local flag nor an archived listing establishes availability. */
+export function brandOpenState(cells: ReadonlyArray<BrandMatrixCell>): BrandOpenState {
+  const evidence = cells.map(cellPresentation);
+  const reports = evidence.flatMap((cell) => cell.kind === 'reported' ? [cell.state] : []);
+  if (reports.includes('online')) return 'open';
+  if (evidence.some((cell) => cell.kind === 'unverified')) return 'unverified';
+  if (reports.includes('paused')) return 'paused';
+  if (reports.includes('closed')) return 'closed';
+  if (reports.includes('deactivated')) return 'deactivated';
+  return evidence.some((cell) => cell.kind === 'archive') ? 'archived' : 'not_connected';
 }
 
 export const BRAND_HUES = 10;
@@ -313,8 +336,8 @@ export interface BrandRow {
   brandName: string;
   locationCode: string;
   state: BrandOpenState;
-  /** Platform → its state (uber_eats, doordash, skip, tgtg). */
-  cells: Record<string, CellState>;
+  /** Platform → availability evidence (uber_eats, doordash, skip, tgtg). */
+  cells: Record<string, CellPresentation>;
   orders: number;
   sales: number;
   open: number;
@@ -323,11 +346,11 @@ export interface BrandRow {
 /**
  * The brand list of a scope: every brand × kitchen line of the store grid inside the scope, with today's orders and
  * sales. Kitchens keep the given order; inside a kitchen the brands taking orders come first, then paused, closed,
- * deactivated and not connected, alphabetical within each. With a platform picked: only the lines that have a store on
- * that platform, their state is that platform's state, and `cells` holds that one platform.
+ * deactivated, unverified, archived and not connected, alphabetical within each. With a platform picked, only the lines
+ * with a mapping or archive on that platform remain, and `cells` holds that one platform.
  */
 export function brandRows(
-  matrix: ReadonlyArray<{ brandName: string; locationCode: string; cells: Record<string, { state: CellState | string }> }>,
+  matrix: ReadonlyArray<{ brandName: string; locationCode: string; cells: Record<string, BrandMatrixCell> }>,
   stats: ReadonlyArray<{ brandName: string; locationCode: string; orders: number; sales: number; open?: number }>,
   scope: Scope,
   kitchenOrder: readonly string[] = [],
@@ -339,8 +362,8 @@ export function brandRows(
     .filter((r) => inScope(r, scope) && (!ch || (r.cells[ch] !== undefined && r.cells[ch].state !== 'missing')))
     .map((r) => {
       const s = stat.get(`${r.brandName}|${r.locationCode}`);
-      const entries: Array<[string, { state: CellState | string }]> = ch ? [[ch, r.cells[ch]]] : Object.entries(r.cells);
-      const cells = Object.fromEntries(entries.map(([k, c]) => [k, c.state as CellState]));
+      const entries: Array<[string, BrandMatrixCell]> = ch ? [[ch, r.cells[ch]]] : Object.entries(r.cells);
+      const cells = Object.fromEntries(entries.map(([k, c]) => [k, cellPresentation(c)]));
       return { brandName: r.brandName, locationCode: r.locationCode, state: brandOpenState(entries.map(([, c]) => c)), cells, orders: s?.orders ?? 0, sales: s?.sales ?? 0, open: s?.open ?? 0 };
     })
     .sort((a, b) => rank(a.locationCode) - rank(b.locationCode) || OPEN_RANK[a.state] - OPEN_RANK[b.state] || byName(a.brandName, b.brandName));

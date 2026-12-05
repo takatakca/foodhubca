@@ -46,11 +46,12 @@ pas ESC/POS (étiquettes, AirPrint).
 automatiques ; l’APK est compilé et ses tests unitaires (encodage ESC/POS, son, logique de la file) passent dans GitHub
 Actions.
 
-**Mises à jour.** Sans clé de signature, chaque version est signée par une clé différente (celle de la machine de
-GitHub qui la compile) : il faut **désinstaller l’ancienne version avant d’installer la nouvelle** (et refaire les
-réglages). Après une réinstallation, la tablette **ne réimprime pas** ce que la cuisine a déjà imprimé et ne resonne
-pas pour ces commandes ; elle imprime seulement celles arrivées pendant la réinstallation. Avec les quatre secrets
-ci-dessous, les mises à jour s’installent par-dessus.
+**Mise à jour d’une tablette enregistrée.** Si Android refuse la mise à jour, conserver l’application installée.
+Une désinstallation efface son inscription locale, son identifiant d’impression et ses réglages. Dans la session
+existante de la tablette, relever son nom et sa succursale dans Réglages → Tablettes. Le responsable peut alors
+fournir une version dont Android accepte la signature ou organiser une migration approuvée. Une nouvelle clé
+stable sert aux installations signées avec cette clé. Elle ne rend pas automatiquement la mise à jour compatible
+avec une ancienne installation signée par une clé de compilation temporaire.
 
 **À faire par le propriétaire :** fusionner la PR ; publier une version (Actions → « Android kitchen tablet » → *Run
 workflow* → version `1.0.0`, ou pousser l’étiquette `tablet-v1.0.0`) pour que le lien de `/tablette` marche ; si
@@ -165,9 +166,11 @@ carries **no amount** (the SEV's invoice is the only paper with amounts — same
   `tablet-v<version>` with `foodhub-tablet.apk` (+ `.sha256`), marked latest.
 - **Signed APK:** add repository secrets `ANDROID_KEYSTORE_BASE64` (the `.jks` in base64), `ANDROID_KEYSTORE_PASSWORD`,
   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`; the release build is then signed with it. Keep the key in the password
-  manager: losing it means uninstalling on every tablet once. Without the secrets: the same release build (never
-  `android:debuggable`, checked with `aapt` in CI — no `adb run-as` copy of a tablet's cookies) signed with the
-  runner's own debug key, so each update needs an uninstall first.
+  manager. Without those secrets the CI signs the release build with the runner’s temporary debug key. CI checks
+  that the APK is non-debuggable. A new build can therefore have a different signing certificate even when its
+  version code increases. If Android refuses to update an enrolled tablet, keep the existing app and its data.
+  From that tablet’s current session, note its name and location in Settings → Tablets. Contact the person
+  responsible for the deployment for a compatible build or an approved migration.
 - `/tablette` links to the newest `tablet-v*` release asset (GitHub API, cached 10 min); fallback
   `releases/latest/download/foodhub-tablet.apk`; `FOODHUB_TABLET_APK_URL` (https) overrides both.
 

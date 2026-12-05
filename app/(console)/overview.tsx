@@ -11,7 +11,7 @@ import { Button, ButtonLink } from '@/components/ui/button';
 import { CompareLine, HBars, LineLegend, VIZ } from '@/components/charts/charts';
 import { usePulse, useRefreshOn, useScopeHref } from '@/components/live/pulse';
 import { ServicesStrip, type ServiceRow } from '@/components/live/services-strip';
-import { PLATFORM_ORDER } from '@/components/live/brand-list';
+import { PLATFORM_ORDER, PlatformLegend, PlatformStateDot } from '@/components/live/brand-list';
 import { ExpansionTiles } from '@/components/expansion/overview-tiles';
 import { GettingStarted } from '@/components/home/getting-started';
 import { BrandMark } from '@/components/ui/brand-mark';
@@ -20,14 +20,13 @@ import { plurals } from '@/components/live/words';
 import { shortLoc, useViewer } from '@/components/shell/viewer';
 import type { CommandCenter, MatrixCell } from '@/lib/foodhub/command';
 import type { OnboardingStep } from '@/lib/foodhub/onboarding';
-import { brandRows, channelName, countStores, scopedAlerts, scopeHref, type BrandRow } from '@/lib/foodhub/scope';
+import { brandRows, cellPresentation, channelName, countStores, scopedAlerts, scopeHref, type BrandRow } from '@/lib/foodhub/scope';
 import type { Incident } from '@/lib/foodhub/watch/types';
 import { api, money, moneyShort } from '@/lib/ui/api';
 import { useFinanceRead } from '@/lib/ui/use-finance-read';
 import { useI18n } from '@/lib/i18n/client';
 import { cn } from '@/lib/ui/cn';
 
-const CELL: Record<string, string> = { online: 'bg-go', closed: 'bg-ink-4', paused: 'bg-wait', deactivated: 'bg-stop', unknown: 'bg-line-2', not_synced: 'bg-info/60', missing: 'border-2 border-dashed border-line-2 bg-transparent' };
 const QUEUE_TONE: Record<string, Tone> = { new: 'brand', accepted: 'wait', ready: 'go', dispatched: 'info' };
 /** The server names orders from a store nobody linked "Unmapped store"; on screen it is said in plain words. */
 const UNMAPPED = 'Unmapped store';
@@ -517,13 +516,12 @@ function StoreHealth({ cc }: { cc: CommandCenter | null }) {
   const locs = [...new Set((cc?.byLocation ?? []).map((l) => l.locationCode))];
   const brands = [...new Set(matrix.map((r) => r.brandName))].filter((b) => !onlyIssues || matrix.some((r) => r.brandName === b && r.issues > 0));
   const issues = matrix.filter((r) => r.issues > 0).length;
-  const stateLabel = (s: string) => ({ online: t('en ligne', 'online'), closed: t('fermé (heures)', 'closed (hours)'), paused: t('en pause', 'paused'), deactivated: t('désactivé', 'deactivated'), missing: t('pas branché', 'not connected'), not_synced: t('pas encore lu', 'not read yet'), unknown: t('inconnu', 'unknown') } as Record<string, string>)[s] ?? s;
   return (
     <Card>
       <CardHeader title={t('Santé des magasins', 'Store health')} icon={<Store className="size-5" />}
         subtitle={t('Chaque marque, chaque succursale : Uber Eats · DoorDash · Skip (obligatoires) · TGTG.', 'Every brand, every location: Uber Eats · DoorDash · Skip (required) · TGTG.')}
         right={<>
-          <div className="text-small hidden flex-wrap gap-3 text-ink-3 md:flex">{[['online', t('en ligne', 'online')], ['closed', t('fermé', 'closed')], ['paused', t('pause', 'paused')], ['deactivated', t('désactivé', 'deactivated')], ['missing', t('manquant', 'missing')]].map(([k, l]) => <span key={k} className="flex items-center gap-1.5"><span className={cn('size-3 rounded-[4px]', CELL[k])} />{l}</span>)}</div>
+          <PlatformLegend />
           <button type="button" onClick={() => setOnlyIssues(!onlyIssues)} aria-pressed={onlyIssues} className={cn('text-small h-11 rounded-full border px-3 font-semibold sm:h-9', onlyIssues ? 'border-ink bg-ink text-canvas' : 'border-line-2 text-ink-2')}>{t(`À corriger (${issues})`, `To fix (${issues})`)}</button>
         </>} />
       <div className="scrollbar-thin overflow-x-auto border-t border-line">
@@ -537,7 +535,7 @@ function StoreHealth({ cc }: { cc: CommandCenter | null }) {
                   const r = matrix.find((x) => x.brandName === b && x.locationCode === l);
                   return (
                     <td key={l} className="px-3 py-2.5">
-                      {r ? <div className="flex items-center gap-1">{CH.map((c) => <span key={c} title={`${c} · ${stateLabel(r.cells[c].state)}${r.cells[c].detail ? ` · ${r.cells[c].detail}` : ''}${r.cells[c].source === 'screenshot' ? ` · ${t('selon vos captures', 'from your screenshots')}` : ''}`} className={cn('size-4 rounded-[5px]', CELL[r.cells[c].state] ?? CELL.unknown, r.cells[c].source === 'screenshot' && 'opacity-55')} />)}{r.issues > 0 && <span className="text-micro ml-1 font-bold text-stop-2">{r.issues}</span>}</div> : <span className="text-ink-4">·</span>}
+                      {r ? <div className="flex items-center gap-1.5">{CH.map((channel) => <PlatformStateDot key={channel} channel={channel} cell={cellPresentation(r.cells[channel])} />)}{r.issues > 0 && <span className="text-micro ml-1 font-bold text-stop-2">{r.issues}</span>}</div> : <span className="text-ink-4">·</span>}
                     </td>
                   );
                 })}
@@ -546,7 +544,7 @@ function StoreHealth({ cc }: { cc: CommandCenter | null }) {
           </tbody>
         </table>
         {!cc && <div className="p-5"><Skeleton className="h-40" /></div>}
-        {cc && <div className="text-small border-t border-line px-5 py-2.5 text-ink-3">{t('Ordre des carrés : Uber Eats · DoorDash · Skip · TGTG. Pâle = selon vos captures d’écran, pas encore vérifié en direct.', 'Square order: Uber Eats · DoorDash · Skip · TGTG. Faded = from your screenshots, not verified live yet.')} <Link href="/stores" className="font-semibold text-ink underline-offset-4 hover:underline">{t('Gérer les magasins', 'Manage stores')} →</Link></div>}
+        {cc && <div className="text-small border-t border-line px-5 py-2.5 text-ink-3">{t('Les archives proviennent des anciennes captures DoorDash.', 'Archived listings are from earlier DoorDash screenshots.')} <Link href="/stores" className="font-semibold text-ink underline-offset-4 hover:underline">{t('Gérer les magasins', 'Manage stores')} →</Link></div>}
       </div>
     </Card>
   );

@@ -4,7 +4,7 @@
 // so the screen can refresh every few seconds without touching any API limits.
 import rawLocations from '../../data/actual/locations.json';
 import { CHANNEL_KEYS, getAdapter } from './adapters';
-import { ownerSeedStores, type OwnerSeedStore } from './owner-seed';
+import { groupDoorDashArchives, ownerSeedStores, type OwnerSeedStore } from './owner-seed';
 import { isOwnerTenant } from './tenant';
 import { CHANNEL_LABELS, liveConnectorsGloballyEnabled, round2 } from './config';
 import { getCatalog } from './catalog';
@@ -15,6 +15,8 @@ import { listCases, RECOVERABLE } from './recon/engine';
 import { isWaitingScheduled } from './scheduling';
 import { getPrepSettings, DEFAULT_PREP } from './prep';
 import { getRepo } from './repo';
+import type { CellPresentation } from './scope';
+import { storeStatusEvidence } from './store-availability/status-evidence';
 import { lastSyncReport, type SyncReport } from './sync';
 import { foodhubTimeZone, localDateLabel, localHour, startOfLocalDayMs } from './time';
 import type { ChannelKey, ChannelStore, PlatformState, PlatformStatus, StoredOrder } from './types';
@@ -41,9 +43,13 @@ export interface MatrixCell {
   source: 'live' | 'screenshot' | 'none';
   stores: number;
   storeIds: string[];
+  /** Archived listings of this mapped DoorDash group still awaiting an individual match. */
+  historicalListings?: number;
   detail?: string;
   until?: string | null;
   checkedAt?: string;
+  /** Display evidence, separate from the operational state used for counts and alerts. */
+  presentation?: CellPresentation;
 }
 
 export interface MatrixRow {
@@ -86,9 +92,43 @@ function seedState(rows: SeedStore[]): CellState {
   return states.sort((a, b) => STATE_RANK[b] - STATE_RANK[a])[0] ?? 'missing';
 }
 
-export function buildMatrix(stores: ChannelStore[], locOrder: string[] = LOCATIONS.map((l) => l.code), scope?: string[], required: ChannelKey[] = REQUIRED_CHANNELS): MatrixRow[] {
+function mappingKey(id: string, store: Pick<ChannelStore, 'channel' | 'channelStoreId' | 'brandName' | 'locationCode'>): string {
+  return JSON.stringify([id, store.channel, store.channelStoreId, store.brandName, store.locationCode]);
+}
+
+function mappedCellPresentation(stores: ChannelStore[], now: number, failedReads: ReadonlyMap<string, number>): CellPresentation {
+  const snapshots = stores.map((store): CellPresentation => {
+    const { report, savedState, readError } = storeStatusEvidence(store, now);
+    const lastReported = report && savedState ? { kind: 'reported' as const, state: savedState, report } : undefined;
+    const failedAt = failedReads.get(mappingKey(store.id, store));
+    // The sync report is stamped after the poll. An equal-time report does not establish success after the failure.
+    if (failedAt !== undefined && (!lastReported || failedAt >= Date.parse(lastReported.report.at))) {
+      return { kind: 'unverified', readError: true, lastReported };
+    }
+    return lastReported ?? { kind: 'unverified', readError };
+  });
+  const reports = snapshots.filter((cell) => cell.kind === 'reported')
+    .sort((a, b) => STATE_RANK[b.state] - STATE_RANK[a.state] || Date.parse(b.report.at) - Date.parse(a.report.at));
+  if (reports[0]?.state === 'online') return reports[0];
+  const unverified = snapshots.filter((cell) => cell.kind === 'unverified');
+  return unverified.find((cell) => cell.readError) ?? unverified[0] ?? reports[0] ?? { kind: 'unverified' };
+}
+
+export function buildMatrix(
+  stores: ChannelStore[],
+  locOrder: string[] = LOCATIONS.map((l) => l.code),
+  scope?: string[],
+  required: ChannelKey[] = REQUIRED_CHANNELS,
+  now = Date.now(),
+  sync?: { at: string; stores?: SyncReport['stores'] } | null,
+): MatrixRow[] {
+  const syncAt = sync ? Date.parse(sync.at) : NaN;
+  const failedReads = new Map(Array.isArray(sync?.stores) && syncAt <= now
+    ? sync.stores.filter((store) => store.polled && !store.ok).map((store) => [mappingKey(store.storeId, store), syncAt])
+    : []);
   // The owner's DoorDash list only on the owner's own instance (never another merchant's brands).
   const SEED_DD = ownerSeedStores();
+  const archives = groupDoorDashArchives(SEED_DD);
   const keys = new Map<string, { brandName: string; locationCode: string }>();
   const add = (brandName: string, locationCode: string) => keys.set(`${brandName}|${locationCode}`, { brandName, locationCode });
   for (const s of SEED_DD) if (!scope?.length || scope.includes(s.location_code)) add(s.brand_name, s.location_code);
@@ -100,16 +140,18 @@ export function buildMatrix(stores: ChannelStore[], locOrder: string[] = LOCATIO
     let issues = 0;
     for (const ch of CHANNEL_KEYS) {
       const mapped = stores.filter((s) => s.channel === ch && s.brandName === brandName && s.locationCode === locationCode);
+      const archive = ch === 'doordash' ? archives.get(JSON.stringify([brandName, locationCode])) : undefined;
       if (mapped.length) {
         const best = mapped.map((s) => ({ s, ...storeState(s) })).sort((a, b) => STATE_RANK[b.state] - STATE_RANK[a.state])[0];
-        cells[ch] = { state: best.state, source: 'live', stores: mapped.length, storeIds: mapped.map((s) => s.id), detail: best.detail, until: best.until, checkedAt: best.checkedAt };
-      } else if (ch === 'doordash') {
-        const seed = SEED_DD.filter((s) => s.brand_name === brandName && s.location_code === locationCode);
-        cells[ch] = seed.length
-          ? { state: seedState(seed), source: 'screenshot', stores: seed.length, storeIds: [], detail: seed.map((s) => s.store_name).join(' · ') }
-          : { state: 'missing', source: 'none', stores: 0, storeIds: [] };
+        cells[ch] = {
+          state: best.state, source: 'live', stores: mapped.length, storeIds: mapped.map((s) => s.id),
+          detail: best.detail, until: best.until, checkedAt: best.checkedAt, presentation: mappedCellPresentation(mapped, now, failedReads),
+          ...(archive && archive.length > 1 ? { historicalListings: archive.length } : {}),
+        };
+      } else if (archive) {
+        cells[ch] = { state: seedState(archive), source: 'screenshot', stores: archive.length, storeIds: [], detail: archive.map((s) => s.store_name).join(' · '), presentation: { kind: 'archive' } };
       } else {
-        cells[ch] = { state: 'missing', source: 'none', stores: 0, storeIds: [] };
+        cells[ch] = { state: 'missing', source: 'none', stores: 0, storeIds: [], presentation: { kind: 'missing' } };
       }
       if (required.includes(ch) && ['missing', 'deactivated', 'paused', 'unknown'].includes(cells[ch].state)) issues++;
     }
@@ -282,7 +324,7 @@ export async function buildCommandCenter(opts: { now?: number; locationCodes?: s
 
   // ---------- Matrix ----------
   // Built from every platform of the scope, then (platform scope) only the lines that have a store on that platform.
-  const fullMatrix = buildMatrix(scopeStores, LOCATIONS.map((l) => l.code), scope, required).filter((r) => brandOk(r.brandName));
+  const fullMatrix = buildMatrix(scopeStores, LOCATIONS.map((l) => l.code), scope, required, now, sync).filter((r) => brandOk(r.brandName));
   const matrix = fullMatrix
     .filter((r) => !channelScope || [...channelScope].some((ch) => r.cells[ch as ChannelKey] && r.cells[ch as ChannelKey].state !== 'missing'));
 

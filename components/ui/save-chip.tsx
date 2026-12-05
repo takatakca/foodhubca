@@ -37,7 +37,7 @@ export function SaveChip({ autosave, undo, className }: { autosave: Pick<Autosav
     case 'saved':
       chip = <span className={cn(base, 'text-go-2')} role="status"><Check className="size-4" />{t('Enregistré', 'Saved')}{at ? ` · ${at}` : ''}</span>; break;
     default:
-      chip = <span className={cn(base, 'text-ink-4')} role="status"><Check className="size-4" />{t('À jour — enregistrement automatique', 'Up to date — saves automatically')}</span>;
+      chip = <span className={cn(base, 'text-ink-3')} role="status"><Check className="size-4" />{t('À jour — enregistrement automatique', 'Up to date — saves automatically')}</span>;
   }
   return (
     <div className={cn('flex flex-wrap items-center gap-1', className)} data-help="autosave.chip">

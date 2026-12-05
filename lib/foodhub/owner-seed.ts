@@ -19,3 +19,15 @@ export function ownerSeedStores(env: NodeJS.ProcessEnv = process.env): OwnerSeed
   // Fails closed: a mistyped FOODHUB_TENANT_ID is not the owner (lib/foodhub/tenant.ts isOwnerTenant).
   return isOwnerTenant(env) ? SEED : [];
 }
+
+/** The screenshots have no provider store IDs. A group can be compared with its saved mappings only as a whole. */
+export function groupDoorDashArchives(seed: OwnerSeedStore[]) {
+  const groups = new Map<string, OwnerSeedStore[]>();
+  for (const row of seed) {
+    const key = JSON.stringify([row.brand_name, row.location_code]);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  return groups;
+}

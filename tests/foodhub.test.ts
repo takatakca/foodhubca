@@ -7,7 +7,7 @@ import { parseGenericOrder } from '../lib/foodhub/adapters/partner';
 import { localTimestamp, parseSkipOrder, skipAdapter, verifyJetHash } from '../lib/foodhub/adapters/skip';
 import { normalizeUberStatus, parseUberOrder, uberEatsAdapter } from '../lib/foodhub/adapters/uber-eats';
 import { toDoorDashMenu, toSkipMenu, toUberMenu } from '../lib/foodhub/menu/translate';
-import type { MasterMenu } from '../lib/foodhub/types';
+import type { ChannelStore, MasterMenu } from '../lib/foodhub/types';
 
 const menu: MasterMenu = {
   brandName: 'Po Poulet',
@@ -137,12 +137,38 @@ describe('business day + command center matrix', () => {
       { id: 's1', channel: 'uber_eats', channelStoreId: 'u1', brandName: 'Po Poulet', locationCode: 'NDG_MAIN', autoAccept: true, online: true, meta: { platformStatus: { state: 'online', checkedAt: '2026-10-01T00:00:00Z', source: 'sync' } } },
     ]);
     const po = rows.find((r) => r.brandName === 'Po Poulet' && r.locationCode === 'NDG_MAIN')!;
-    expect(po.cells.uber_eats).toMatchObject({ state: 'online', source: 'live' });
-    expect(po.cells.skip).toMatchObject({ state: 'missing', source: 'none' });
+    expect(po.cells.uber_eats).toMatchObject({
+      state: 'online', source: 'live', presentation: { kind: 'reported', state: 'online', report: { source: 'sync', at: '2026-10-01T00:00:00Z' } },
+    });
+    expect(po.cells.skip).toMatchObject({ state: 'missing', source: 'none', presentation: { kind: 'missing' } });
     const nut = rows.find((r) => r.brandName === 'Nutrition Shake' && r.locationCode === 'NDG_6284')!;
-    expect(nut.cells.doordash).toMatchObject({ state: 'closed', source: 'screenshot' });
+    expect(nut.cells.doordash).toMatchObject({ state: 'closed', source: 'screenshot', presentation: { kind: 'archive' } });
     const nutMain = rows.find((r) => r.brandName === 'Nutrition Shake' && r.locationCode === 'NDG_MAIN')!;
     expect(nutMain.cells.doordash.state).toBe('deactivated');
+  });
+
+  it('suppresses a failed current read without losing an earlier dated report, and keeps operational flags', () => {
+    const ts = '2026-11-05T12:30:00Z';
+    const now = Date.parse(ts) + 60_000;
+    const binding = { id: 'fixture-store', channel: 'uber_eats' as const, channelStoreId: 'fixture-platform', brandName: 'Synthetic brand', locationCode: 'NDG_MAIN', autoAccept: true, online: true };
+    const store: ChannelStore = { ...binding, meta: { platformStatus: { state: 'online', checkedAt: ts, source: 'sync' } } };
+    const failure = { ...binding, storeId: binding.id, polled: true, ok: false, changed: false, state: 'online' as const };
+    const matrixCell = (mapped: ChannelStore, failed = failure, failedAt = ts) =>
+      buildMatrix([mapped], [], [], undefined, now, { at: failedAt, stores: [failed] })
+        .find((row) => row.brandName === binding.brandName)!.cells.uber_eats;
+
+    const legacy = buildMatrix([store], [], [], undefined, now, { at: ts });
+    expect(legacy.find((row) => row.brandName === binding.brandName)?.cells.uber_eats.presentation?.kind).toBe('reported');
+    expect(matrixCell(store)).toMatchObject({
+      state: 'online', presentation: { kind: 'unverified', readError: true, lastReported: { kind: 'reported', state: 'online', report: { at: ts } } },
+    });
+    expect(matrixCell(store, { ...failure, locationCode: 'OLD_KITCHEN' }).presentation?.kind).toBe('reported');
+    expect(matrixCell(store, { ...failure, channelStoreId: 'prior-platform-key' }).presentation?.kind).toBe('reported');
+    expect(matrixCell(store, { ...failure, brandName: 'Prior brand' }).presentation?.kind).toBe('reported');
+    expect(matrixCell(store, failure, '2026-11-05T12:29:59Z').presentation?.kind).toBe('reported');
+
+    const local = { ...store, online: false, meta: { platformStatus: { state: 'paused', source: 'dashboard', checkedAt: ts } } };
+    expect(matrixCell(local, { ...failure, locationCode: 'OLD_KITCHEN' })).toMatchObject({ state: 'paused', presentation: { kind: 'unverified' } });
   });
 });
 

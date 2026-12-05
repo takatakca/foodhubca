@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Flame, Pause, Play, Snowflake, Store as StoreIcon } from 'lucide-react';
-import { Badge, PlatformTag, type Tone } from '@/components/ui/badge';
+import { Badge, PlatformTag } from '@/components/ui/badge';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { Banner, Card, EmptyState, PageHeader, Skeleton } from '@/components/ui/card';
 import { BrandMark } from '@/components/ui/brand-mark';
@@ -14,7 +14,7 @@ import { DraftRestoredBanner, SaveChip } from '@/components/ui/save-chip';
 import { Hint } from '@/components/help/hint';
 import { refreshEverything, usePulse, useRefreshOn } from '@/components/live/pulse';
 import { shortLoc, useViewer } from '@/components/shell/viewer';
-import { statusDetailText } from '@/components/stores/status-detail';
+import { StoreStatus } from '@/components/stores/store-status';
 import { StoresTabs } from './stores-tabs';
 import { api, ApiError, timeOf } from '@/lib/ui/api';
 import { sameValue } from '@/lib/ui/autosave-core';
@@ -22,8 +22,8 @@ import { useAutosave } from '@/lib/ui/use-autosave';
 import { useUndo } from '@/lib/ui/use-undo';
 import { useI18n, useProduct } from '@/lib/i18n/client';
 import { countEn, countFr } from '@/lib/ui/count-label';
-import type { T } from '@/lib/i18n';
 import type { ChannelStore, PlatformStatus } from '@/lib/foodhub/types';
+import { storePauseDeadline, storeStatusEvidence } from '@/lib/foodhub/store-availability/status-evidence';
 import type { CommandCenter } from '@/lib/foodhub/command';
 import { brandRows, channelName, storesOfLocation } from '@/lib/foodhub/scope';
 import { pendingSkipStatus, skipStatusRequestText } from '@/lib/foodhub/store-availability/skip-status-request';
@@ -40,14 +40,9 @@ const PREP_MAX = 120;
 const minutesOf = (raw: string) => (raw.trim() === '' ? null : Number(raw));
 type Result = { channel: string; brandName: string; locationCode: string; result: { ok: boolean; status: string; message: string } };
 
-export function stateOf(s: ChannelStore): { state: string; tone: Tone; ps?: PlatformStatus } {
-  const ps = s.meta?.platformStatus as PlatformStatus | undefined;
-  const state = ps?.state ?? (s.online ? 'online' : 'paused');
-  const tone: Tone = state === 'online' ? 'go' : state === 'paused' ? 'wait' : state === 'deactivated' ? 'stop' : 'neutral';
-  return { state, tone, ps };
-}
-export function stateText(t: T, state: string) {
-  return ({ online: t('En ligne', 'Online'), paused: t('En pause', 'Paused'), closed: t('Fermé selon l’horaire', 'Closed (outside hours)'), deactivated: t('Désactivé', 'Deactivated'), unknown: t('Inconnu', 'Unknown') } as Record<string, string>)[state] ?? state;
+// These controls keep the existing local/saved-state targets, independent of provider evidence displayed to the operator.
+function storeControlState(store: ChannelStore) {
+  return (store.meta?.platformStatus as PlatformStatus | undefined)?.state ?? (store.online ? 'online' : 'paused');
 }
 
 export function StoresView() {
@@ -121,7 +116,7 @@ export function StoresView() {
 
   const pauseButtons = (list: ChannelStore[], label: string) => {
     if (!list.length || !can('stores:toggle')) return null;
-    const online = list.filter((s) => pendingSkipStatus(s)?.online ?? (stateOf(s).state === 'online'));
+    const online = list.filter((s) => pendingSkipStatus(s)?.online ?? (storeControlState(s) === 'online'));
     // Phone: the two buttons share one row under the title (never a 90 px title column beside two full-width buttons).
     return <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
       <Button variant="outline" className="w-full sm:w-auto" onClick={() => setPauseFor({ ids: online.map((s) => s.id), label, channel: site.channel })} icon={<Pause className="size-4" />} disabled={!online.length}><span className="sm:hidden">{t('Pause', 'Pause')}</span><span className="hidden sm:inline">{platform ? t(`Tout mettre en pause sur ${platform}`, `Pause all on ${platform}`) : t('Tout mettre en pause', 'Pause all')}</span></Button>
@@ -133,25 +128,24 @@ export function StoresView() {
 
   /** One platform store: its state and its Pause / Resume button. */
   const storeRow = (s: ChannelStore, showBrand: boolean) => {
-    const st = stateOf(s);
+    const controlState = storeControlState(s);
+    const status = storeStatusEvidence(s);
+    const pause = storePauseDeadline(s, status);
+    // A queued manual Skip request decides the next action; the badge says it is not confirmed yet.
     const pending = skipStatusRequestText(t, s);
-    const canPause = pendingSkipStatus(s)?.online ?? (st.state === 'online');
+    const canPause = pendingSkipStatus(s)?.online ?? (controlState === 'online');
     return (
       <div key={s.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
         <div className="w-48 min-w-0">{showBrand && <div className="truncate text-body font-bold">{s.brandName}</div>}<PlatformTag channel={s.channel} className={showBrand ? 'text-small font-medium text-ink-3' : 'text-body font-bold'} /></div>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-          <Badge tone={st.tone}>{stateText(t, st.state)}</Badge>
+          <StoreStatus status={status} details />
           {pending && <Badge tone="wait">{pending}</Badge>}
-          {st.ps?.source === 'dashboard' && st.state !== 'online' && <span className="text-small text-ink-3">{t(`par ${product.shortName}`, `from ${product.shortName}`)}</span>}
-          {st.ps?.source && st.ps.source !== 'dashboard' && st.state !== 'online' && <span className="text-small font-semibold text-wait-2">{t('par la plateforme', 'by the platform')}</span>}
-          {s.pausedUntil && !s.online && <span className="text-small text-ink-3">{t('jusqu’à', 'until')} {timeOf(s.pausedUntil, loc)}</span>}
-          {(() => { const d = statusDetailText(t, st.ps?.detail); return d ? <span className="truncate text-small text-ink-3" title={d}>{d}</span> : null; })()}
-          {st.ps?.error && <Badge tone="stop" title={st.ps.error}>{t('lecture impossible', 'cannot read')}</Badge>}
+          {pause && <span className="text-small text-ink-3">{pause.source === 'provider' ? t('Pause indiquée jusqu’à', 'Pause reported until') : t('Fin de pause enregistrée', 'Saved pause end')} {timeOf(pause.at, loc, true)}</span>}
           {!s.autoAccept && <Badge tone="neutral">{t('acceptation manuelle', 'manual accept')}</Badge>}
         </div>
         {can('stores:toggle') && (canPause
           ? <Button variant="outline" onClick={() => setPauseFor({ ids: [s.id], label: `${s.brandName} · ${channelName(s.channel)}`, channel: s.channel })} icon={<Pause className="size-4" />}>{t('Pause', 'Pause')}</Button>
-          : st.state !== 'deactivated' && <Hint id="stores.resume"><Button variant="go" loading={busy === s.id} onClick={() => setOnline([s.id], true)} icon={<Play className="size-4" />}>{t('Rouvrir', 'Resume')}</Button></Hint>)}
+          : controlState !== 'deactivated' && <Hint id="stores.resume"><Button variant="go" loading={busy === s.id} onClick={() => setOnline([s.id], true)} icon={<Play className="size-4" />}>{t('Rouvrir', 'Resume')}</Button></Hint>)}
       </div>
     );
   };
@@ -179,12 +173,18 @@ export function StoresView() {
             const list = storesOfLocation(stores ?? [], l.code, site).sort((a, b) => a.channel.localeCompare(b.channel));
             const sold = (cc?.matrix ?? []).some((r) => r.locationCode === l.code && r.brandName === site.brand && (!site.channel || ((r.cells as Record<string, { state: string } | undefined>)[site.channel]?.state ?? 'missing') !== 'missing'));
             if (!loading && !list.length && !sold) return null;
-            const online = list.filter((s) => stateOf(s).state === 'online').length;
+            const statuses = list.map((s) => storeStatusEvidence(s).state);
+            const online = statuses.filter((state) => state === 'online').length;
+            const unverified = statuses.filter((state) => state === 'unknown').length;
+            const statusSummary = [
+              online ? t(`${countFr(online, 'magasin')} en ligne au dernier relevé`, `${countEn(online, 'store')} last reported online`) : null,
+              unverified ? t(`${unverified} à vérifier`, `${unverified} unverified`) : null,
+            ].filter(Boolean).join(' · ');
             return (
               <Card key={l.code}>
                 <div className={cardHead}>
                   <div className="flex min-w-0 flex-1 items-center gap-3"><BrandMark name={site.brand!} size="lg" />
-                  <div className="min-w-0 flex-1"><h2 className="text-heading text-ink">{site.brand}</h2><div className="text-small text-ink-3">{shortLoc(l.name)} · {l.address}{list.length ? ` · ${online}/${list.length} ${t('en ligne', 'online')}` : ''}</div></div></div>
+                  <div className="min-w-0 flex-1"><h2 className="text-heading text-ink">{site.brand}</h2><div className="text-small text-ink-3">{shortLoc(l.name)} · {l.address}{statusSummary && ` · ${statusSummary}`}</div></div></div>
                   {pauseButtons(list, `${site.brand} · ${shortLoc(l.name)}`)}
                 </div>
                 {loading ? <div className="space-y-2 p-5"><Skeleton className="h-12" /><Skeleton className="h-12" /></div>
@@ -203,10 +203,15 @@ export function StoresView() {
             if (loading) return <Card key={l.code} aria-busy><div className="space-y-2 p-5"><Skeleton className="h-6 w-48" /><Skeleton className="h-4 w-72" /></div><div className="space-y-2 border-t border-line p-5">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-14" />)}</div></Card>;
             const rows = cc ? brandRows(cc.matrix, cc.byBrandLocation, site.channel ? { kitchen: l.code, brand: null, channel: site.channel } : { kitchen: l.code, brand: null }) : [];
             const open = rows.filter((r) => r.state === 'open').length;
+            const needsReview = rows.some((r) => r.state === 'unverified' || r.state === 'archived');
+            const statusSummary = [
+              open ? t(`${countFr(open, 'marque')} en ligne au dernier relevé`, `${countEn(open, 'brand')} last reported online`) : null,
+              needsReview ? t('Statuts à vérifier', 'Statuses unverified') : null,
+            ].filter(Boolean).join(' · ');
             return (
               <Card key={l.code}>
                 <div className={cardHead}>
-                  <div className="min-w-0 flex-1"><h2 className="text-heading text-ink">{shortLoc(l.name)}</h2><div className="text-small text-ink-3">{l.address}{rows.length ? ` · ${t(`${open}/${rows.length} marques ouvertes`, `${open}/${rows.length} brands open`)}` : ''}</div></div>
+                  <div className="min-w-0 flex-1"><h2 className="text-heading text-ink">{shortLoc(l.name)}</h2><div className="text-small text-ink-3">{l.address}{statusSummary && ` · ${statusSummary}`}</div></div>
                   {pauseButtons(list, shortLoc(l.name))}
                 </div>
                 <PrepRow code={l.code} p={p} editable={can('stores:toggle')} send={sendPrep} onBusyMode={setBusyMode} />
@@ -324,7 +329,7 @@ function PauseDialog({ label, count, channel, busy, onClose, onPause }: { label:
       <div className="space-y-5">
         <div><div className="mb-2 text-small font-semibold text-ink-2">{t('Combien de temps ?', 'How long?')}</div><Chips size="lg" value={minutes} onChange={setMinutes} options={[{ value: 15, label: '15 min' }, { value: 30, label: '30 min' }, { value: 60, label: '1 h' }, { value: 120, label: '2 h' }, { value: 0, label: t('Jusqu’à réouverture', 'Until resumed') }]} /></div>
         <div><div className="mb-2 text-small font-semibold text-ink-2">{t('Pourquoi ?', 'Why?')}</div><Chips value={reason} onChange={setReason} options={reasons.map((r) => ({ value: r.value, label: r.label }))} /></div>
-        <p className="text-small text-ink-3">{t('Chaque minute en pause = des ventes perdues. Les pauses minutées rouvrent toutes seules. Un gérant peut devoir approuver.', 'Every minute paused is lost sales. Timed pauses reopen by themselves. A manager may need to approve.')}</p>
+        <p className="text-small text-ink-3">{t('Chaque minute en pause = des ventes perdues. Une pause minutée enregistre une reprise prévue. Un gérant peut devoir approuver.', 'Every minute paused is lost sales. A timed pause schedules a resume attempt. A manager may need to approve.')}</p>
       </div>
     </Modal>
   );

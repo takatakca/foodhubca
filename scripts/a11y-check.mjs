@@ -11,12 +11,14 @@
 // still be running on those pages, except the new-order alert's ring (keyframes `ring` on data-motion="alarm",
 // components/live/incoming.tsx), which must keep ringing at desktop size. Any other animation on the alert fails.
 // FOODHUB_A11Y_PAGES=alert,kitchen checks only the page states whose name holds one of those words (quicker while fixing).
+// FOODHUB_A11Y_PAGES='sign-in code' isolates the bilingual email and SMS sign-in browser checks.
 //
 // Needs a build first (`npm run build` or `npx next build --webpack`) and Chromium: `npx playwright install --only-shell chromium`.
 // FOODHUB_A11Y_CHROMIUM_EXECUTABLE may select an already installed Chromium when the browser download is unavailable.
 // Ports: FOODHUB_A11Y_MOCK_PORT / FOODHUB_A11Y_APP_PORT (default 4797 / 4798; else FOODHUB_E2E_MOCK_PORT / _APP_PORT).
 // Nothing leaves the machine: the platforms, Clover, texts and e-mails all answer from the local stand-in below.
 import { spawn } from 'node:child_process';
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -74,9 +76,22 @@ const A11Y_MENU = {
 
 // ---------------- local stand-in for every outside service (platforms, Clover, Twilio, Resend…) ----------------
 const outside = [];
+const signInDeliveries = [];
 const mock = http.createServer(async (req, res) => {
-  for await (const _chunk of req) { /* drain */ }
   const p = new URL(req.url, MOCK).pathname;
+  const mail = req.method === 'POST' && p === '/resend/emails';
+  const sms = req.method === 'POST' && p.endsWith('/Messages.json');
+  let payload = '';
+  for await (const chunk of req) {
+    if (mail || sms) payload += chunk;
+  }
+  if (mail) {
+    const { to, subject } = JSON.parse(payload);
+    if (to?.[0] === 'signin-a11y@takatak.example') signInDeliveries.push({ channel: 'email', text: subject });
+  } else if (sms) {
+    const fields = new URLSearchParams(payload);
+    if (fields.get('To') === '+15145550142') signInDeliveries.push({ channel: 'sms', text: fields.get('Body') });
+  }
   outside.push(`${req.method} ${p}`);
   const body = p.startsWith('/clover/') ? { elements: [] } : p.startsWith('/twilio/') ? { sid: 'SM_a11y', status: 'queued' } : p.startsWith('/resend/') ? { id: 're_a11y' } : {};
   res.writeHead(200, { 'content-type': 'application/json' });
@@ -118,6 +133,7 @@ const env = {
   CLOVER_BASE_URL: `${MOCK}/clover`, CLOVER_MERCHANT_ID: 'MAINMERCHANT', CLOVER_ACCESS_TOKEN: 'clover-token-a11y',
   FOODHUB_MEDIA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'fh-a11y-media-')),
   RESEND_API_KEY: 're_a11y', REPORT_EMAIL_FROM: 'TAKATAK Reports <reports@takatak.example>', RESEND_BASE_URL: `${MOCK}/resend`,
+  SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', // Always use the loopback Resend stand-in for the sign-in fixture.
   AUTH_EMAIL_FROM: 'TAKATAK <connexion@takatak.example>',
   TWILIO_ACCOUNT_SID: 'AC_a11y', TWILIO_AUTH_TOKEN: 'tw-a11y', TWILIO_FROM: '+15140000000', TWILIO_BASE_URL: `${MOCK}/twilio`,
   ALERT_WEBHOOK_URL: `${MOCK}/chat`,
@@ -173,6 +189,53 @@ try {
   ];
 
   browser = await chromium.launch({ executablePath: process.env.FOODHUB_A11Y_CHROMIUM_EXECUTABLE || undefined });
+  if (picked([{ name: 'Sign-in code' }]).length) {
+    const user = await call('POST', '/api/foodhub/users', { body: {
+      name: 'Sign-in fixture', role: 'manager', locations: ['HOCHELAGA'], email: 'signin-a11y@takatak.example', phone: '+15145550142',
+    } });
+    assert.equal(user.status, 200, 'create scoped sign-in fixture');
+
+    for (const lang of ['fr', 'en']) {
+      const fr = lang === 'fr';
+      for (const channel of ['email', 'sms']) {
+        const label = `Sign-in code · ${lang.toUpperCase()} · ${channel}`;
+        const ctx = await browser.newContext({ locale: 'fr-CA', viewport: { width: 375, height: 812 }, serviceWorkers: 'block' });
+        await ctx.route('**/*', (r) => new URL(r.request().url()).origin === APP ? r.continue() : r.abort());
+        try {
+          const page = await ctx.newPage();
+          await page.goto(`${APP}/login?next=/orders`);
+          if (!fr) await page.getByRole('button', { name: 'English', exact: true }).click();
+          const before = signInDeliveries.length;
+          await page.getByRole('textbox', { name: fr ? 'Courriel ou cellulaire' : 'Email or cell number' }).fill(channel === 'email' ? 'signin-a11y@takatak.example' : '+15145550142');
+          await page.getByRole('button', { name: fr ? 'Recevoir mon code' : 'Send me a code' }).click();
+          await page.getByRole('heading', { name: fr ? 'Entrez le code' : 'Enter the code', exact: true }).waitFor();
+          const fields = page.locator('input[inputmode="numeric"]');
+          assert.equal(await fields.count(), 6, `${label}: expected six digit fields`);
+          const names = await Promise.all(Array.from({ length: 6 }, (_, i) => page.getByRole('textbox', { name: `${fr ? 'Chiffre' : 'Digit'} ${i + 1}`, exact: true }).count()));
+          if (names.some((count) => count !== 1)) problems.push(`${label}: digit fields do not have the six localized accessible names`);
+          const delivery = signInDeliveries[before];
+          const code = /\b\d{6}\b/.exec(delivery?.text ?? '')?.[0];
+          assert.ok(delivery?.channel === channel && code, `${label}: the local ${channel} sink did not receive a code`);
+          const wrong = code === '000000' ? '111111' : '000000';
+          const denied = page.waitForResponse((r) => r.url() === `${APP}/api/foodhub/auth/verify`);
+          await fields.first().fill(wrong);
+          assert.equal((await denied).status(), 401, `${label}: wrong code must fail`);
+          await page.waitForFunction(() => {
+            const first = document.querySelector('input[autocomplete="one-time-code"]');
+            return first && first.value === '' && document.activeElement === first;
+          });
+          await fields.first().fill(code);
+          await page.waitForURL(`${APP}/orders`);
+          const me = await ctx.request.get(`${APP}/api/foodhub/auth/me`);
+          assert.equal(me.status(), 200, `${label}: expected an authenticated session`);
+          assert.equal((await me.json()).user.role, 'manager', `${label}: expected the fixture account`);
+          console.log(`  ${names.every((count) => count === 1) ? 'PASS' : 'FAIL'}  ${label} (wrong-code recovery and sign-in passed)`);
+        } finally {
+          await ctx.close();
+        }
+      }
+    }
+  }
   /**
    * A browser context: 'anon', or signed in as the owner (recovery sign-in → HttpOnly session cookie). 'owner' has
    * already met TakTak (the everyday console); 'first' is the owner's very first sign-in, with the welcome dialog open.

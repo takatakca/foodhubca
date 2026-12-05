@@ -1,3 +1,7 @@
+## 5 décembre 2026 — Correctif CI #325
+
+La reprise utilise le préfixe du reçu DoorDash lié pour lire la bonne collection, même lorsque le balayage transmet le type de reçu. Le test Uber injecte désormais l’annulation avant l’écriture conditionnelle réellement utilisée par le pipeline. Les deux branches partagent le même contenu résolu.
+
 ## 3 décembre 2026 — La relève Skip précède la commande
 
 Au premier avis signé de commande ou de relève JET, les deux chemins réservent la même destination pour le couple restaurant/commande dans `fh_docs.skip_intake_routes`. Le reçu de relève dans `skip_lifecycle_inbox` conserve le restaurant, la marque, la cuisine et la caisse dans `skipRoute`. Une affectation absente est enregistrée comme telle. Un avis historique peut être rattaché à une vente ou à un reçu ordinaire antérieur documentant sa cuisine. Un avis en conflit ou sans preuve exploitable attend une revue à l’échelle du compte. Un identifiant de caisse explicitement différent empêche le rapprochement.

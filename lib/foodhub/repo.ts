@@ -3,6 +3,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { createServiceClient, hasSupabaseEnv } from '../supabase/server';
 import { uberNotificationIds } from './adapters/uber-notification';
 import { nowIso } from './config';
+import type { PendingPlatformEvents } from './courier';
+import { skipHandoffEvent } from './skip-handoff';
 import { isStoredCloverOperatorTest } from './pos/clover-test-markers';
 import type { ActivityEntry, ActivityKind, ChannelKey, ChannelStore, FoodHubJob, FoodHubUser, MasterMenu, NormalizedOrder, OrderEvent, OrderStatus, OrderTimeline, StoredOrder } from './types';
 
@@ -16,6 +18,18 @@ export interface DocFilter { reference?: string; since?: string; until?: string;
 type StoreSnapshot = Pick<ChannelStore, 'channel' | 'channelStoreId' | 'locationCode' | 'updatedAt' | 'meta' | 'cloverMerchantId'>
   & Partial<Pick<ChannelStore, 'brandName'>>;
 
+type SkipOrderSeed = NormalizedOrder & { locationCode?: string };
+export type SkipLifecycleInput =
+  | { kind: 'backup'; order: SkipOrderSeed; message: string; detail: Record<string, unknown> }
+  | { kind: 'cancel'; externalOrderId: string; order?: SkipOrderSeed; detail: Record<string, unknown> };
+
+export interface SkipLifecycleResult {
+  order: StoredOrder | null;
+  isNew: boolean;
+  outcome: 'conflicting_store' | 'ignored' | 'cancelled' | 'parked' | 'backed_up';
+  transitioned?: true;
+}
+
 export interface StoreRemovalSnapshot { store: ChannelStore; version: string }
 type InitialOrderState = Pick<StoredOrder, 'status' | 'posOrderId' | 'timeline'>;
 type UserScopeSnapshot = Pick<FoodHubUser, 'id' | 'role' | 'locations'>;
@@ -26,6 +40,7 @@ export class UserScopeChangedError extends Error {
 
 export interface FoodHubRepo {
   mode: 'supabase' | 'memory';
+  applySkipLifecycle(input: SkipLifecycleInput): Promise<SkipLifecycleResult>;
   insertOrderIfNew(order: NormalizedOrder & { locationCode?: string; createdAt?: string }, initialState?: InitialOrderState): Promise<{ order: StoredOrder; isNew: boolean }>;
   getOrder(id: string): Promise<StoredOrder | null>;
   findOrder(channel: ChannelKey, externalOrderId: string): Promise<StoredOrder | null>;
@@ -35,12 +50,15 @@ export interface FoodHubRepo {
    * (courier webhook + operator click, auto-complete + cancel) do not overwrite each other's timeline fields.
    * Supabase: optimistic concurrency on updated_at with one retry; memory: read-merge-write.
    */
-  patchOrder(id: string, timeline: OrderTimeline, extra?: Partial<StoredOrder>): Promise<StoredOrder | null>;
+  patchOrder(id: string, timeline: OrderTimeline, extra?: Partial<StoredOrder>, guard?: (order: StoredOrder) => boolean): Promise<StoredOrder | null>;
   listOrders(filter?: OrderFilter): Promise<StoredOrder[]>;
   listDueCloverRetries(now: number, limit: number): Promise<StoredOrder[]>;
-  /** A stable event ID keeps the first write when a receipt is replayed. */
-  addEvent(orderId: string, type: string, detail?: Record<string, unknown>, receipt?: { id: string; at?: string }): Promise<void>;
+  /** A stable event id records the first receipt once across retries and processes: callers pass either the id
+   * alone (Skip lifecycle) or a receipt { id, at } (native Clover receipts); both dedupe on the same id. */
+  addEvent(orderId: string, type: string, detail?: Record<string, unknown>, eventId?: string | { id: string; at?: string }): Promise<void>;
   listEvents(orderId: string): Promise<OrderEvent[]>;
+  /** First signed (or legacy signed) Skip fallback receipt from this order's history. */
+  findReportedSkipBackup(order: StoredOrder): Promise<OrderEvent | null>;
   /** Clear a completed native receipt only if its timeline has not changed since the read. */
   finishNativeReceipt(order: StoredOrder): Promise<void>;
   listStores(channel?: ChannelKey, channelStoreId?: string): Promise<ChannelStore[]>;
@@ -133,6 +151,91 @@ function memState(): MemState {
   return g.__foodhubMem;
 }
 
+function skipReference(input: SkipLifecycleInput): string {
+  const ref = input.kind === 'cancel' ? input.externalOrderId : input.order.externalOrderId;
+  if (!ref || (input.order && (input.order.channel !== 'skip' || input.order.externalOrderId !== ref))) {
+    throw new Error('Invalid Skip lifecycle reference');
+  }
+  return ref;
+}
+
+function storedSkipCancellation(state: MemState, ref: string): PendingPlatformEvents['status'] {
+  const doc = state.docs.get('skip_lifecycle_inbox')?.get('skip-cancel:' + ref);
+  if (!doc) return;
+  const entry = doc.data;
+  if (!entry || entry.id !== doc.id || entry.channel !== 'skip' || entry.kind !== 'skip_cancel' || entry.reference !== ref
+      || entry.body?.orderID !== ref || !['received', 'processing', 'failed', 'done'].includes(doc.key ?? '') || entry.status !== doc.key) {
+    throw new Error('The saved Skip cancellation could not be matched with its provider order.');
+  }
+  return { platformState: 'cancelled', at: entry.receivedAt, detail: {
+    reason: entry.body.reason?.code, happenedAt: entry.body.happenedAt, source: 'skip_direct',
+  } };
+}
+
+// One synchronous decision/write in memory mirrors the database transaction for a direct Skip reference.
+function applySkipLifecycleInMemory(input: SkipLifecycleInput): SkipLifecycleResult {
+  const ref = skipReference(input);
+  const state = memState();
+  const seed = input.order;
+  const existing = [...state.orders.values()].find((o) => o.channel === 'skip' && o.externalOrderId === ref);
+  const done = (outcome: SkipLifecycleResult['outcome'], order: StoredOrder | null = null): SkipLifecycleResult => ({ order, isNew: false, outcome });
+  if (seed?.viaHub || seed?.viaPos || existing?.viaHub || existing?.viaPos) return done('ignored');
+  if (seed && (!seed.channelStoreId || (existing && existing.channelStoreId !== seed.channelStoreId))) return done('conflicting_store');
+
+  const at = nowIso();
+  const key = 'pending:skip:' + ref;
+  const pending = state.kv.get(key) as PendingPlatformEvents | undefined;
+  const parked = !pending?.consumedAt && pending?.status && /cancel|fail/i.test(pending.status.platformState) ? pending.status : undefined;
+  const cancellation = parked ?? storedSkipCancellation(state, ref) ?? (input.kind === 'cancel'
+    ? { platformState: 'cancelled', detail: { ...input.detail, source: 'skip_direct' }, at } : undefined);
+  if (!existing && !seed) {
+    if (!parked) {
+      const { consumedAt: _prior, ...rest } = pending ?? {};
+      state.kv.set(key, { ...rest, status: cancellation });
+    }
+    return done('parked');
+  }
+  const order: StoredOrder = existing ?? {
+    ...seed!, id: crypto.randomUUID(), status: cancellation ? 'cancelled' : 'failed', timeline: {}, createdAt: at, updatedAt: at,
+  };
+  const cancel = Boolean(cancellation) && (!existing || (existing.status !== 'cancelled'
+    && (input.kind === 'cancel' || ['new', 'failed', 'accepted', 'ready'].includes(existing.status))));
+  const previousFulfillment = cancel && input.kind === 'cancel' && (existing?.status === 'dispatched' || existing?.status === 'completed')
+    ? existing.status : undefined;
+  const route = input.kind === 'backup';
+  const evidenceMissing = route && !state.events.some((e) => e.orderId === order.id && skipHandoffEvent(order, e) === 'reported');
+  if (evidenceMissing && state.events.some((e) => e.id === order.id)) throw new Error('Skip backup receipt key is occupied');
+
+  let next = order;
+  if (cancel && cancellation) {
+    const reason = String(cancellation.detail.reason ?? cancellation.detail.event ?? 'Cancelled on the platform');
+    next = { ...order, status: 'cancelled', updatedAt: at, timeline: {
+      ...order.timeline, cancelledAt: at, cancelReason: reason, cancelledBy: /customer|eater/i.test(reason) ? 'customer' : 'platform',
+      ...(order.timeline?.acceptedAt ? { cancelStage: 'after_accept' as const } : !previousFulfillment ? { cancelStage: 'before_accept' as const } : {}),
+      ...(previousFulfillment ? { skipCancelledAfterFulfillment: previousFulfillment } : {}),
+    } };
+  }
+  const setFailed = route && !cancel && !order.timeline?.skipBackupReported && ['new', 'failed'].includes(next.status);
+  if (input.kind === 'backup' && !next.timeline?.skipBackupReported) {
+    next = { ...next, ...(setFailed ? { status: 'failed' as const, channelError: order.status === 'failed' && order.channelError ? order.channelError : input.message } : {}),
+      updatedAt: at, timeline: { ...next.timeline, skipBackupReported: true } };
+  }
+  // The provider notice is distinct from a previous request accepted by Skip, and from physical delivery.
+  if (input.kind === 'backup' && evidenceMissing) state.events.push({ id: order.id, orderId: order.id, type: 'routed_to_skip_tablet',
+    detail: { ...input.detail, source: 'provider_notice', message: input.message }, at });
+  if (cancel && cancellation) state.events.push({ id: crypto.randomUUID(), orderId: order.id, type: 'platform_status',
+    detail: { ...cancellation.detail, state: cancellation.platformState, at: cancellation.at,
+      ...(previousFulfillment ? { previousStatus: previousFulfillment,
+        message: 'Skip cancelled after handoff. Compare the Clover ticket, handoff record and Skip payout before closing or refunding the order.',
+        messageFr: 'Skip a annulé la commande après sa remise. Comparez le billet Clover, la preuve de remise et le versement Skip avant toute clôture ou tout remboursement.',
+      } : {}),
+    }, at });
+  if (parked && (cancel || next.status === 'cancelled')) state.kv.set(key, { ...pending, consumedAt: at });
+  if (!existing || next !== existing) state.orders.set(next.id, next);
+  return { order: next, isNew: !existing, outcome: next.status === 'cancelled' ? 'cancelled' : 'backed_up',
+    ...(cancel || setFailed ? { transitioned: true } : {}) };
+}
+
 // Every write replaces the stored object. Keep revisions outside the public document shape.
 const memoryDocVersions = new WeakMap<Doc<unknown>, string>();
 
@@ -157,6 +260,7 @@ export function cloverRetryDate(date: unknown): string | null {
 
 const memoryRepo: FoodHubRepo = {
   mode: 'memory',
+  async applySkipLifecycle(input) { return applySkipLifecycleInMemory(input); },
   async insertOrderIfNew(order, initialState = { status: 'new' }) {
     const s = memState();
     for (const o of s.orders.values()) {
@@ -179,9 +283,9 @@ const memoryRepo: FoodHubRepo = {
     s.orders.set(id, next);
     return next;
   },
-  async patchOrder(id, timeline, extra = {}) {
+  async patchOrder(id, timeline, extra = {}, guard) {
     const cur = memState().orders.get(id);
-    if (!cur) return null;
+    if (!cur || (guard && !guard(cur))) return null;
     return memoryRepo.updateOrder(id, { ...extra, timeline: { ...(cur.timeline ?? {}), ...timeline } });
   },
   async listOrders(filter = {}) {
@@ -206,7 +310,8 @@ const memoryRepo: FoodHubRepo = {
     return due.sort((a, b) => a.date.localeCompare(b.date) || a.order.createdAt.localeCompare(b.order.createdAt) || a.order.id.localeCompare(b.order.id))
       .slice(0, limit).map(({ order }) => order);
   },
-  async addEvent(orderId, type, detail = {}, receipt) {
+  async addEvent(orderId, type, detail = {}, eventId) {
+    const receipt = typeof eventId === 'string' ? { id: eventId } : eventId;
     const events = memState().events;
     if (receipt && events.some((event) => event.id === receipt.id)) return;
     events.push({ id: receipt?.id ?? crypto.randomUUID(), orderId, type, detail, at: receipt?.at ?? nowIso() });
@@ -219,6 +324,9 @@ const memoryRepo: FoodHubRepo = {
     memState().orders.set(order.id, { ...current, timeline, updatedAt: nowIso() });
   },
   async listEvents(orderId) { return memState().events.filter((e) => e.orderId === orderId); },
+  async findReportedSkipBackup(order) {
+    return memState().events.find((e) => e.orderId === order.id && skipHandoffEvent(order, e) === 'reported') ?? null;
+  },
   async listStores(channel, channelStoreId) {
     const list = [...memState().stores.values()];
     return list.filter((s) => (!channel || s.channel === channel) && (channelStoreId === undefined || s.channelStoreId === channelStoreId)).sort((a, b) => (a.brandName + a.locationCode).localeCompare(b.brandName + b.locationCode));
@@ -405,6 +513,7 @@ const memoryRepo: FoodHubRepo = {
     if (filter.reference !== undefined) list = list.filter((d) => (d.data as { reference?: string })?.reference === filter.reference);
     if (filter.since) list = list.filter((d) => (d.at ?? '') >= filter.since!);
     if (filter.until) list = list.filter((d) => (d.at ?? '') < filter.until!);
+    if (filter.reference !== undefined) list = list.filter((d) => (d.data as { reference?: string })?.reference === filter.reference);
     if (filter.keys?.length) list = list.filter((d) => d.key && filter.keys!.includes(d.key));
     if (filter.ids) list = list.filter((d) => filter.ids!.includes(d.id));
     if (filter.kinds?.length) list = list.filter((d) => filter.kinds!.includes((d.data as { kind: string }).kind));
@@ -540,6 +649,15 @@ function supabaseRepo(): FoodHubRepo {
   const db = createServiceClient();
   const repo: FoodHubRepo = {
     mode: 'supabase',
+    async applySkipLifecycle(input) {
+      const seed = input.order;
+      const result = must(await db.rpc('fh_apply_skip_lifecycle', {
+        p_kind: input.kind, p_external_id: skipReference(input),
+        p_order: seed ? { ...orderToRow(seed), data: seed } : null,
+        p_message: input.kind === 'backup' ? input.message : null, p_detail: input.detail,
+      })) as Omit<SkipLifecycleResult, 'order'> & { order: Row | null };
+      return { ...result, order: result.order ? rowToOrder(result.order) : null };
+    },
     async insertOrderIfNew(order, initialState = { status: 'new' }) {
       const existing = await repo.findOrder(order.channel, order.externalOrderId);
       if (existing) return { order: existing, isNew: false };
@@ -582,16 +700,20 @@ function supabaseRepo(): FoodHubRepo {
       const data = must(res);
       return data ? rowToOrder(data) : null;
     },
-    async patchOrder(id, timeline, extra = {}) {
+    async patchOrder(id, timeline, extra = {}, guard) {
       // Optimistic concurrency: write only if nobody changed the row since we read it; re-read and retry once.
       for (let attempt = 0; attempt < 2; attempt++) {
         const cur = await repo.getOrder(id);
-        if (!cur) return null;
+        if (!cur || (guard && !guard(cur))) return null;
         const row: Row = { ...orderToRow({ ...extra, timeline: { ...(cur.timeline ?? {}), ...timeline } }), updated_at: nowIso() };
-        const res = await db.from('fh_orders').update(row).eq('id', id).eq('updated_at', cur.updatedAt).select('*').maybeSingle();
+        let update = db.from('fh_orders').update(row).eq('id', id).eq('updated_at', cur.updatedAt);
+        // A new order and its cancellation can have the same millisecond timestamp.
+        if (guard) update = update.eq('status', cur.status).eq('timeline', JSON.stringify(cur.timeline ?? {}));
+        const res = await update.select('*').maybeSingle();
         const data = must(res);
         if (data) return rowToOrder(data);
       }
+      if (guard) return null;
       // Still racing after a retry: last writer wins (same as before), never lose the patch itself.
       const cur = await repo.getOrder(id);
       return cur ? repo.updateOrder(id, { ...extra, timeline: { ...(cur.timeline ?? {}), ...timeline } }) : null;
@@ -634,7 +756,8 @@ function supabaseRepo(): FoodHubRepo {
       }
       return due.slice(0, limit);
     },
-    async addEvent(orderId, type, detail = {}, receipt) {
+    async addEvent(orderId, type, detail = {}, eventId) {
+      const receipt = typeof eventId === 'string' ? { id: eventId } : eventId;
       const events = db.from('fh_order_events');
       const row = { order_id: orderId, type, detail };
       must(await (receipt
@@ -652,6 +775,15 @@ function supabaseRepo(): FoodHubRepo {
     async listEvents(orderId) {
       const data = must(await db.from('fh_order_events').select('*').eq('order_id', orderId).order('created_at'));
       return (data ?? []).map((r: Row) => ({ id: r.id, orderId: r.order_id, type: r.type, detail: r.detail, at: r.created_at }));
+    },
+    async findReportedSkipBackup(order) {
+      if (order.channel !== 'skip' || order.viaHub || order.viaPos) return null;
+      // A JET request acknowledgement can use the same event type. Apply the historical classifier before LIMIT.
+      const row = must(await db.from('fh_order_events').select('*').eq('order_id', order.id).eq('type', 'routed_to_skip_tablet')
+        .or('detail->>status.is.null,detail->>status.neq.done')
+        .or('detail->>source.eq.provider_notice,detail->>message.like."Skip sent this order to the tablet: *"')
+        .order('created_at').order('id').limit(1).maybeSingle());
+      return row ? { id: row.id, orderId: row.order_id, type: row.type, detail: row.detail, at: row.created_at } : null;
     },
     async listStores(channel, channelStoreId) {
       let q = db.from('fh_channel_stores').select('*').order('brand_name').order('location_code');
@@ -892,6 +1024,7 @@ function supabaseRepo(): FoodHubRepo {
         if (filter.since) q = q.gte('at', filter.since);
         if (filter.until) q = q.lt('at', filter.until);
         if (keys) q = q.in('key', keys.slice(0, 500));
+        if (filter.reference !== undefined) q = q.eq('data->>reference', filter.reference);
         if (filter.ids) q = q.in('id', filter.ids);
         if (filter.kinds?.length) q = q.in('data->>kind', filter.kinds);
         if (filter.statuses?.length) q = q.in('data->>status', filter.statuses);

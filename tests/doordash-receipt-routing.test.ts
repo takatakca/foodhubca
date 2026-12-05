@@ -154,7 +154,8 @@ describe('DoorDash order-create receipt and kitchen assignment', () => {
     const { entries } = await inboxSummary({ withBodies: true });
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({ id: receipt.id, receivedAt: receipt.receivedAt, body: receipt.body });
-    expect((await runInboxEntry(receipt.id))?.status).toBe('failed');
+    await sweepInbox({ now: Date.parse(receipt.updatedAt) + 125_000 });
+    expect(await getInboxEntry(receipt.id)).toMatchObject({ status: 'failed', nextAt: null, attempts: 1 });
     await finishResponseWork();
     expect(await getRepo().findOrder('doordash', order().order.id)).toBeNull();
     expect(calls).toEqual([]);

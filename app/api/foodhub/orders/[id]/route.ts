@@ -1,3 +1,4 @@
+import { isSkipHandoffAction, SKIP_HANDOFF_ACTION } from '@/lib/foodhub/skip-handoff';
 import { UBER_ADJUST_REASONS, type UberAdjustReason } from '@/lib/foodhub/adapters/uber-api';
 import { approvalGate, inScope, withPerm } from '@/lib/foodhub/auth';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
@@ -31,7 +32,7 @@ export const POST = withPerm<Ctx>('orders:act', async (req, context, actor) => {
   if (!existing || !inScope(actor, existing.locationCode)) return fail('Order not found', 404);
   const policy = GATED[action];
   if (policy && (allowedActions(existing).includes(action) || action === 'delay')) {
-    const gate = await approvalGate(req, actor, policy, existing.locationCode, `#${existing.displayId || existing.externalOrderId.slice(0, 8)}`);
+    const gate = await approvalGate(req, actor, policy, existing.locationCode, `#${existing.displayId || existing.externalOrderId.slice(0, 8)}`, isSkipHandoffAction(action, existing) ? SKIP_HANDOFF_ACTION : undefined);
     if (gate) return gate;
   }
   const reasonCode = body.reasonCode && body.reasonCode in CANCEL_REASON_LABELS ? (body.reasonCode as CancelReason) : undefined;

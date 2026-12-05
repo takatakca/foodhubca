@@ -336,7 +336,7 @@ function History({ onOpen }: { onOpen: (id: string) => void }) {
                         <Td>{o.brandName ?? '—'}</Td>
                         <Td className="text-ink-2">{o.locationCode ? shortLoc(locName(o.locationCode)) : '—'}</Td>
                         <Td className={o.customerName ? 'text-ink-2' : 'text-ink-3'}>{o.customerName || t('Client inconnu', 'Unknown customer')}</Td>
-                        <Td><span className="flex flex-wrap items-center gap-1"><Badge tone={STATUS_TONE[o.status]}>{statusLabel(t, o.status, o.viaPos)}</Badge><MevBadge mev={o.timeline?.mev} /></span></Td>
+                        <Td><span className="flex flex-wrap items-center gap-1"><Badge tone={STATUS_TONE[o.status]}>{statusLabel(t, o.status, o)}</Badge><MevBadge mev={o.timeline?.mev} /></span></Td>
                         <Td align="right" className={cn('font-semibold', o.status === 'cancelled' && 'text-ink-3 line-through')}>{money(o.total, loc)}</Td>
                       </Tr>
                     ))}
@@ -356,7 +356,7 @@ function History({ onOpen }: { onOpen: (id: string) => void }) {
                       </span>
                       <span className="text-right">
                         <span className={cn('num text-body block font-bold', o.status === 'cancelled' && 'text-ink-3 line-through')}>{money(o.total, loc)}</span>
-                        <Badge tone={STATUS_TONE[o.status]}>{statusLabel(t, o.status, o.viaPos)}</Badge>
+                        <Badge tone={STATUS_TONE[o.status]}>{statusLabel(t, o.status, o)}</Badge>
                         <MevBadge mev={o.timeline?.mev} />
                       </span>
                     </button>

@@ -11,6 +11,9 @@ import {
   assertBmoOrder, bmoMayRelease, bmoMessageId, bmoPaymentLink,
   bmoStatus, type BmoOrderFingerprint, type BmoStatusObservation,
 } from './bmo-gateway';
+import { getDirectOrder } from './store';
+import type { DirectOrder } from './types';
+import type { PaymentLaneStore } from './payment-lane';
 
 export type BmoFlowState =
   | 'reserved' | 'link_ready' | 'sms_sending' | 'sms_sent' | 'sms_uncertain'
@@ -40,6 +43,10 @@ export interface BmoFlowSms {
 export interface BmoFlowDependencies {
   store: BmoFlowStore; bank: BmoFlowBank;
   sms: BmoFlowSms; allowedPaymentHosts: readonly string[];
+  /** Same fh_kv reservation store used by manual Interac; must be backed by PostgreSQL for BMO. */
+  paymentLanes: PaymentLaneStore;
+  /** Defaults to the real Food Hub DirectOrder repository; injectable only for isolated tests. */
+  findDirectOrder?: (orderId: string) => Promise<DirectOrder | null>;
 }
 const keyFor = (r: BmoOrderFingerprint) => [r.tenantKey, r.merchantKey, r.orderId] as const;
 
@@ -51,18 +58,45 @@ export async function beginBmoCheckout(
   order: BmoOrderFingerprint, deps: BmoFlowDependencies,
 ): Promise<BmoFlowRecord> {
   assertBmoOrder(order);
-  // Refuse the checkout before touching BMO if no trusted delivery destination exists.
-  if (!Array.isArray(deps.allowedPaymentHosts) || deps.allowedPaymentHosts.length === 0)
-    throw new Error('Approved BMO payment hostnames required before checkout');
+  // BMO is allowed only for a real held Food Hub order, never an arbitrary/provider-only reference.
+  // orderId is the internal DirectOrder.id shared with manual Interac, not the customer-facing number.
+  if (deps.paymentLanes.mode !== 'supabase')
+    throw new Error('BMO requires the shared PostgreSQL payment lane reservation');
+  const directOrder = await (deps.findDirectOrder ?? getDirectOrder)(order.orderId);
+  if (!directOrder || directOrder.id !== order.orderId)
+    throw new Error('BMO requires an existing Food Hub DirectOrder.id');
+  if (directOrder.status !== 'awaiting_payment' || directOrder.payment !== 'unpaid' ||
+      directOrder.interac || directOrder.paylink)
+    throw new Error('Food Hub order already has another payment lane or is not held for payment');
+  const directCents = Math.round(directOrder.total * 100);
+  if (directOrder.currency !== 'CAD' || !Number.isSafeInteger(directCents) ||
+      directCents !== order.amountCents)
+    throw new Error('BMO amount must exactly match the held Food Hub order total in CAD');
+
+  // One unique fh_kv INSERT arbitrates manual Interac vs BMO across processes/containers.
+  // Claim before any bank adapter call. Never release it after an uncertain result.
+  const lane = await deps.paymentLanes.reserve({
+    orderId: order.orderId, lane: 'bmo_request_money',
+    amountCents: order.amountCents, currency: 'CAD',
+    tenantKey: order.tenantKey, merchantKey: order.merchantKey,
+    settlementBindingId: order.settlementBindingId,
+  });
   const messageId = bmoMessageId(order);
   const record: BmoFlowRecord = { ...order, messageId, state: 'reserved' };
+  if (!lane.created) {
+    const previous = await deps.store.read(...keyFor(order));
+    if (!previous) throw new Error('BMO payment lane is reserved but its bank record is missing; manual reconciliation required');
+    if (previous.amountCents !== order.amountCents || previous.messageId !== messageId)
+      throw new Error('BMO order already exists with different payment details');
+    return previous; // existing BMO lane: never submit a second request
+  }
   const reserved = await deps.store.insertIfAbsent(record);
   if (!reserved) {
     const previous = await deps.store.read(...keyFor(order));
     if (!previous) throw new Error('BMO reservation contention: verify database');
     if (previous.amountCents !== order.amountCents || previous.messageId !== messageId)
       throw new Error('BMO order already exists with different payment details');
-    return previous; // never submit a second payment for the same order
+    return previous; // a pre-existing BMO record also blocks a second bank request
   }
   try {
     const bank = await deps.bank.requestMoney(order, messageId);
@@ -162,3 +196,5 @@ export async function reconcileBmoCheckout(
   }
   return { verifiedPaid: verified, record: updated };
 }
+
+// — signé : INTER-ACT (GPT-6 / ChatGPT) @ TAKATAK · 2026-12-06

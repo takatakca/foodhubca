@@ -4,7 +4,7 @@ import {
   type BmoOrderFingerprint, type BmoStatusObservation,
 } from '../lib/foodhub/delivery/bmo-gateway';
 
-const order: BmoOrderFingerprint = { merchantKey: 'restaurant-A', orderId: 'ORDER-1048', amountCents: 3875 };
+const order: BmoOrderFingerprint = { tenantKey: 'tenant-A', merchantKey: 'restaurant-A', orderId: 'ORDER-1048', amountCents: 3875 };
 const msg = bmoMessageId(order);
 const complete: BmoStatusObservation = {
   messageId: msg, orderReference: order.orderId, amountCents: 3875,
@@ -32,10 +32,12 @@ describe('BMO Request Money settlement guard', () => {
   it('uses a stable, per-merchant payment message ID of <=35 characters', () => {
     expect(msg).toMatch(/^FH[a-f0-9]{33}$/);
     expect(bmoMessageId(order)).toBe(msg);
+    expect(bmoMessageId({ ...order, tenantKey: 'tenant-B' })).not.toBe(msg);
     expect(bmoMessageId({ ...order, merchantKey: 'restaurant-B' })).not.toBe(msg);
     expect(bmoMessageId({ ...order, orderId: 'ORDER-1049' })).not.toBe(msg);
   });
   it('rejects invalid CAD cents before asking the bank', () => {
+    expect(() => bmoMessageId({ ...order, tenantKey: '../unsafe' })).toThrow();
     for (const amountCents of [0, -1, 10.5, NaN, Infinity]) {
       expect(() => bmoMessageId({ ...order, amountCents })).toThrow();
     }

@@ -18,7 +18,10 @@ const config = {
 
 describe('BMO Request Money settlement guard', () => {
   it('accepts only ACCC as a terminal successful Interac status', () => {
-    expect(bmoStatus(' ACCC ')).toBe('completed');
+    expect(bmoStatus('ACCC')).toBe('completed');
+    expect(bmoStatus(' ACCC ')).toBe('unknown');
+    expect(bmoStatus('accc')).toBe('unknown');
+    expect(bmoStatus('ACCC\n')).toBe('unknown');
     expect(bmoStatus('ACTC')).toBe('processing');
     expect(bmoStatus('ACSP')).toBe('processing');
     expect(bmoStatus('ACSC')).toBe('processing');
@@ -44,6 +47,9 @@ describe('BMO Request Money settlement guard', () => {
       { statusCode: 'CANC' }, { statusCode: 'unknown' },
       { messageId: 'another' }, { orderReference: 'other-order' },
       { amountCents: 3874 }, { currency: 'USD' }, { providerPaymentId: '' },
+      { statusCode: 'ACCC ' }, { statusCode: 'accc' }, { statusCode: 'ACCC\r\n' },
+      { providerPaymentId: ' BANK-TXN-1' }, { providerPaymentId: 'BANK-TXN-1\n' },
+      { providerPaymentId: 'BANK-\u0000-1' }, { providerPaymentId: 'X'.repeat(257) },
     ];
     for (const update of changes) expect(bmoMayRelease(order, msg, { ...complete, ...update })).toBe(false);
     expect(bmoMayRelease(order, 'wrong-message', complete)).toBe(false);

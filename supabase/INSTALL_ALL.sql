@@ -149,8 +149,10 @@ alter table fh_docs enable row level security;
 
 -- A direct Skip cancellation and a signed provider fallback notice may arrive in either order.
 -- Lock even an absent order. Store the order, attribution and original event together.
+-- Keep this notice-only RPC under a distinct name: some deployed databases already expose
+-- a broader six-argument public.fh_apply_skip_lifecycle RPC.
 begin;
-create or replace function public.fh_apply_skip_lifecycle(
+create or replace function public.fh_apply_skip_notice(
   p_kind text, p_external_id text, p_order jsonb, p_message text, p_detail jsonb
 ) returns jsonb
 language plpgsql security invoker set search_path = pg_catalog
@@ -307,12 +309,12 @@ begin
 end;
 $skip_lifecycle$;
 
-revoke all on function public.fh_apply_skip_lifecycle(text, text, jsonb, text, jsonb) from public;
+revoke all on function public.fh_apply_skip_notice(text, text, jsonb, text, jsonb) from public;
 do $skip_lifecycle_permissions$
 declare role_name text;
 begin
   for role_name in select rolname from pg_roles where rolname in ('anon', 'authenticated', 'service_role') loop
-    execute format('%s on function public.fh_apply_skip_lifecycle(text, text, jsonb, text, jsonb) %s %I',
+    execute format('%s on function public.fh_apply_skip_notice(text, text, jsonb, text, jsonb) %s %I',
       case when role_name = 'service_role' then 'grant execute' else 'revoke all' end,
       case when role_name = 'service_role' then 'to' else 'from' end, role_name);
   end loop;

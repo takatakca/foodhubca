@@ -651,7 +651,7 @@ function supabaseRepo(): FoodHubRepo {
     mode: 'supabase',
     async applySkipLifecycle(input) {
       const seed = input.order;
-      const result = must(await db.rpc('fh_apply_skip_lifecycle', {
+      const result = must(await db.rpc('fh_apply_skip_notice', {
         p_kind: input.kind, p_external_id: skipReference(input),
         p_order: seed ? { ...orderToRow(seed), data: seed } : null,
         p_message: input.kind === 'backup' ? input.message : null, p_detail: input.detail,

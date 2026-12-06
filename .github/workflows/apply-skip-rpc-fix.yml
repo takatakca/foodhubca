@@ -1,0 +1,110 @@
+name: Apply verified Skip RPC name fix
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/apply-skip-rpc-fix.yml
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Apply patch to both historical branches and a clean live branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "Taktak automation"
+          git config user.email "noreply@takatak.ca"
+          git fetch origin '+refs/heads/*:refs/remotes/origin/*'
+
+          cat > /tmp/apply-skip-rpc-fix.py <<'PY'
+          from pathlib import Path
+
+          WORKFLOW = Path('.github/workflows/apply-skip-rpc-fix.yml')
+          WORKFLOW.unlink(missing_ok=True)
+
+          def replace_once(path: str, old: str, new: str) -> None:
+              p = Path(path)
+              text = p.read_text(encoding='utf-8')
+              count = text.count(old)
+              if count == 1:
+                  p.write_text(text.replace(old, new, 1), encoding='utf-8')
+                  return
+              if count == 0 and new in text:
+                  return
+              raise SystemExit(f'{path}: expected one old match or an existing new value; old={count}')
+
+          replace_once(
+              'lib/foodhub/repo.ts',
+              "db.rpc('fh_apply_skip_lifecycle', {",
+              "db.rpc('fh_apply_skip_notice', {",
+          )
+
+          replace_once(
+              'supabase/foodhub.sql',
+              "-- A direct Skip cancellation and a signed provider fallback notice may arrive in either order.\n"
+              "-- Lock even an absent order. Store the order, attribution and original event together.\n"
+              "begin;\n"
+              "create or replace function public.fh_apply_skip_lifecycle(\n",
+              "-- A direct Skip cancellation and a signed provider fallback notice may arrive in either order.\n"
+              "-- Lock even an absent order. Store the order, attribution and original event together.\n"
+              "-- Keep this notice-only RPC under a distinct name: some deployed databases already expose\n"
+              "-- a broader six-argument public.fh_apply_skip_lifecycle RPC.\n"
+              "begin;\n"
+              "create or replace function public.fh_apply_skip_notice(\n",
+          )
+          replace_once(
+              'supabase/foodhub.sql',
+              'revoke all on function public.fh_apply_skip_lifecycle(text, text, jsonb, text, jsonb) from public;',
+              'revoke all on function public.fh_apply_skip_notice(text, text, jsonb, text, jsonb) from public;',
+          )
+          replace_once(
+              'supabase/foodhub.sql',
+              "execute format('%s on function public.fh_apply_skip_lifecycle(text, text, jsonb, text, jsonb) %s %I',",
+              "execute format('%s on function public.fh_apply_skip_notice(text, text, jsonb, text, jsonb) %s %I',",
+          )
+
+          old_doc = "**Installation et retour arrière par le propriétaire.** Appliquer d’abord la fonction `public.fh_apply_skip_lifecycle` de `supabase/foodhub.sql` (également incluse dans `supabase/INSTALL_ALL.sql`) et vérifier sa disponibilité pour `service_role` sur PostgREST."
+          new_doc = "**Installation et retour arrière par le propriétaire.** Appliquer d’abord la fonction dédiée `public.fh_apply_skip_notice` de `supabase/foodhub.sql` (également incluse dans `supabase/INSTALL_ALL.sql`) et vérifier sa disponibilité pour `service_role` sur PostgREST. Son nom reste volontairement distinct de la RPC plus large `public.fh_apply_skip_lifecycle` déjà présente sur certaines bases."
+          replace_once('docs/AGENT_HANDOFF.md', old_doc, new_doc)
+          PY
+
+          patch_branch() {
+            local target="$1"
+            local source="$2"
+            git reset --hard
+            git clean -fdx
+            git switch --force-create "$target" "origin/$source"
+            python /tmp/apply-skip-rpc-fix.py
+            node scripts/build-install-sql.mjs
+            git diff --check
+            test "$(grep -c "db.rpc('fh_apply_skip_notice'" lib/foodhub/repo.ts)" -eq 1
+            test "$(grep -c 'create or replace function public.fh_apply_skip_notice' supabase/foodhub.sql)" -eq 1
+            test "$(grep -c 'create or replace function public.fh_apply_skip_notice' supabase/INSTALL_ALL.sql)" -eq 1
+            test "$(grep -c 'create or replace function public.fh_apply_skip_lifecycle' supabase/foodhub.sql || true)" -eq 0
+            git add -A
+            git commit -m "Avoid Skip lifecycle RPC name collision" \
+              -m "Apply patch SHA-256 18037e857968e538fe737c09bc7708f7a104ab9b4e2d61f822f9cb220ba0f1a4. Keep the deployed six-argument fh_apply_skip_lifecycle contract separate and route the five-argument notice worker through fh_apply_skip_notice."
+            git push origin "HEAD:refs/heads/$target"
+          }
+
+          patch_branch merge/pr-310-union merge/pr-310-union
+          patch_branch fix/show-skip-tablet-handoff-evidence fix/show-skip-tablet-handoff-evidence
+          patch_branch fix/skip-rpc-name-collision-live main
+
+          git reset --hard
+          git clean -fdx
+          git switch --force-create main origin/main
+          git rm .github/workflows/apply-skip-rpc-fix.yml
+          git commit -m "Remove completed temporary RPC patch workflow"
+          git push origin HEAD:main

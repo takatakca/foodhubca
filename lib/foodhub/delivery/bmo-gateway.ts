@@ -9,7 +9,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 export type BmoEnvironment = 'sandbox' | 'preproduction' | 'production';
 export type BmoPaymentState = 'completed' | 'rejected' | 'cancelled' | 'processing' | 'unknown';
-export interface BmoOrderFingerprint { merchantKey: string; orderId: string; amountCents: number }
+export interface BmoOrderFingerprint { tenantKey: string; merchantKey: string; orderId: string; amountCents: number }
 export interface BmoStatusObservation {
   messageId: string; orderReference: string; amountCents: number;
   currency: string; statusCode: string; providerPaymentId?: string;
@@ -51,6 +51,7 @@ function credential(value: string, name: string): string {
 }
 export function assertBmoOrder(order: BmoOrderFingerprint): void {
   if (!order || typeof order !== 'object') throw new Error('BMO order required');
+  identifier(order.tenantKey, 'tenantKey');
   identifier(order.merchantKey, 'merchantKey');
   identifier(order.orderId, 'orderId');
   if (!Number.isSafeInteger(order.amountCents) || order.amountCents <= 0) {
@@ -58,13 +59,13 @@ export function assertBmoOrder(order: BmoOrderFingerprint): void {
   }
 }
 /**
- * Stable per merchant, order AND fixed amount. A change of charge amount is a
+ * Stable per tenant, merchant, order AND fixed amount. A change of charge amount is a
  * different payment fingerprint and cannot reuse an in-flight bank request.
  */
 export function bmoMessageId(order: BmoOrderFingerprint): string {
   assertBmoOrder(order);
   return 'FH' + createHash('sha256')
-    .update(JSON.stringify([order.merchantKey, order.orderId, order.amountCents]))
+    .update(JSON.stringify([order.tenantKey, order.merchantKey, order.orderId, order.amountCents]))
     .digest('hex').slice(0, 33);
 }
 /** Proof predicate only. Additional entitlement/account mapping is required in the BMO adapter. */

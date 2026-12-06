@@ -2,6 +2,29 @@
 
 Signed: Taktak. Read-only audit plus documentation-only competitive review. No production deployment, provider mutation, order, payment, refund, external email/SMS, purchase, subscription, secret change or database write was performed.
 
+## Update 2026-12-06 19:33 UTC — supersedes the stale statements below (read-only)
+
+Read-only reconciliation requested by the owner. Nothing was merged, migrated, deployed, switched or configured, and no secret was read or written.
+
+**GitHub (verified by API at this time)**
+- `main` is `d8029393` (merge of #330 at 2026-12-06 19:06:56 UTC), after `cb41f1c1`, `5520dd15` (#329 one-shot workflow removed) and `d8a4c448` (#329).
+- #325 is MERGED (2026-12-05 22:12:53 UTC). #329 is MERGED (18:20:27 UTC). **#330 is MERGED** (19:06:56 UTC); the "#330 is open" and "main is 5520dd15" statements below are out of date. #310 is closed, not merged.
+- Open PRs: #328 (draft, BMO sandbox gates, NO DEPLOY) and #331 (documentation only). Nothing else is open.
+- Food Hub CI and image are green on `d8029393`. The "Deploy Food Hub to Coolify" workflow runs are `skipped` for the recent `main` pushes, which matches the deliberately disabled job; the Coolify GitHub App remains the sole production writer and its journal is not readable from this session.
+- #329's one-shot workflow only edited code, install SQL and the handoff on branches; it never touched a database.
+
+**Database gate (FoodHub cloud project `takatak-foodhub`, catalogue reads only, no function called)**
+- Migration `foodhub_skip_lifecycle_five_arguments_20261205` (version 20261205215908) is registered. `public.fh_apply_skip_lifecycle(text,text,jsonb,text,jsonb)` (five arguments, definition md5 `33b2f1783573b7783882447a871a6f0e`) now exists next to the untouched six-argument variant (md5 `ace17e7f51cc9312e208d2e9156c98cd`). Both: `security invoker`, `search_path=pg_catalog`, EXECUTE for `service_role` only (`anon` and `authenticated` false).
+- **Open gate:** `main` (`d8029393`) now calls `db.rpc('fh_apply_skip_notice', ...)` (`lib/foodhub/repo.ts`), and its SQL defines `public.fh_apply_skip_notice(text,text,jsonb,text,jsonb)`. That function is **not installed** in the production database at this time (no `fh_apply_skip_notice` in `pg_proc`; latest migration is the one above). The five-argument `fh_apply_skip_lifecycle` that exists is no longer what the code calls.
+- Consequence: any build of `main` at or after `d8029393` that serves Skip cancellation or provider-fallback notices before `fh_apply_skip_notice` is installed would fail those RPC calls. Install it (owner, from `supabase/foodhub.sql` @ `d8029393`, additive, six-argument function untouched) and run the `service_role` test **before** the deploy of this commit. The `service_role` call test has not been done by an agent: it writes to the database and needs the key.
+- Not verified: which release production serves now. `foodhub.on2go.ca` was not reachable from this session, so no release SHA or health was read. Do not claim `d8029393` is live.
+
+**Owner decisions still needed:** install `fh_apply_skip_notice` and run the `service_role` test before deploying `d8029393`; decide whether the now-unused five-argument `fh_apply_skip_lifecycle` stays or is dropped (not dropped here); the #277/#278 merge-policy conflict listed below; all owner-only dependencies below.
+
+— signé : Claude (epic-tesla, session 01Hdrs2W) @ Claude Code cloud · 2026-12-06 19:33 UTC
+
+---
+
 ## Current GitHub state observed
 
 - Repository: `takatakca/foodhubca`; default branch `main`.

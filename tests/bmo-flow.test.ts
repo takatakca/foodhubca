@@ -1,17 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
-import { bmoMessageId, type BmoStatusObservation } from '../lib/foodhub/delivery/bmo-gateway';
+import { bmoMessageId, type BmoOrderFingerprint, type BmoStatusObservation } from '../lib/foodhub/delivery/bmo-gateway';
 import {
   beginBmoCheckout, reconcileBmoCheckout, sendBmoCheckoutSms,
   type BmoFlowDependencies, type BmoFlowRecord,
 } from '../lib/foodhub/delivery/bmo-flow';
 
-const order = { merchantKey: 'test-restaurant', orderId: 'PHONE-1001', amountCents: 2575 };
+const order = { tenantKey: 'tenant-A', merchantKey: 'test-restaurant', orderId: 'PHONE-1001', amountCents: 2575 };
 const msg = bmoMessageId(order);
 function harness() {
   const rows = new Map<string, BmoFlowRecord>();
-  const key = (merchant: string, id: string) => merchant + '|' + id;
-  const requestMoney = vi.fn(async () => ({
-    messageId: msg, bankPaymentId: 'bank-tx-1',
+  const key = (tenant: string, merchant: string, id: string) => tenant + '|' + merchant + '|' + id;
+  const requestMoney = vi.fn(async (_order: BmoOrderFingerprint, messageId: string) => ({
+    messageId, bankPaymentId: 'bank-tx-1',
     fulfillmentUrl: 'https://bmo-approved.test/request/one',
   }));
   const observation: BmoStatusObservation = {
@@ -23,14 +23,14 @@ function harness() {
   const deps: BmoFlowDependencies = {
     store: {
       async insertIfAbsent(record) {
-        const k = key(record.merchantKey, record.orderId);
+        const k = key(record.tenantKey, record.merchantKey, record.orderId);
         if (rows.has(k)) return false;
         rows.set(k, record);
         return true;
       },
-      async read(merchant, id) { return rows.get(key(merchant, id)) ?? null; },
+      async read(tenant, merchant, id) { return rows.get(key(tenant, merchant, id)) ?? null; },
       async compareAndSwap(previous, next) {
-        const k = key(previous.merchantKey, previous.orderId);
+        const k = key(previous.tenantKey, previous.merchantKey, previous.orderId);
         if (rows.get(k) !== previous) return false;
         rows.set(k, next);
         return true;
@@ -44,6 +44,17 @@ function harness() {
 }
 
 describe('BMO sandbox order/SMS flow', () => {
+  it('keeps equal merchant/order references independent across tenants', async () => {
+    const h = harness();
+    const tenantTwo = { ...order, tenantKey: 'tenant-B' };
+    const a = await beginBmoCheckout(order, h.deps);
+    const b = await beginBmoCheckout(tenantTwo, h.deps);
+    expect(a.messageId).not.toBe(b.messageId);
+    expect(h.rows.size).toBe(2);
+    expect(h.requestMoney).toHaveBeenCalledTimes(2);
+    expect((await h.deps.store.read('tenant-A', order.merchantKey, order.orderId))?.messageId).toBe(a.messageId);
+    expect((await h.deps.store.read('tenant-B', order.merchantKey, order.orderId))?.messageId).toBe(b.messageId);
+  });
   it('reserves before bank call, never creates a second request, and sends one bilingual SMS', async () => {
     const h = harness();
     const created = await beginBmoCheckout(order, h.deps);
@@ -91,14 +102,14 @@ describe('BMO sandbox order/SMS flow', () => {
     const h = harness();
     h.requestMoney.mockRejectedValue(new Error('provider error possibly after acceptance'));
     await expect(beginBmoCheckout(order, h.deps)).rejects.toThrow('outcome uncertain');
-    expect((await h.deps.store.read(order.merchantKey, order.orderId))?.state).toBe('submission_uncertain');
+    expect((await h.deps.store.read(order.tenantKey, order.merchantKey, order.orderId))?.state).toBe('submission_uncertain');
     await beginBmoCheckout(order, h.deps);
     expect(h.requestMoney).toHaveBeenCalledTimes(1);
   });
   it('refuses a poisoned stored fulfillment URL before Twilio sends any text', async () => {
     const h = harness();
     await beginBmoCheckout(order, h.deps);
-    const k = order.merchantKey + '|' + order.orderId;
+    const k = order.tenantKey + '|' + order.merchantKey + '|' + order.orderId;
     const original = h.rows.get(k)!;
     h.rows.set(k, { ...original, paymentUrl: 'https://attacker.test/pay' });
     await expect(sendBmoCheckoutSms(order, '+15145550000', 'fr', h.deps)).rejects.toThrow('Unapproved');
@@ -110,7 +121,7 @@ describe('BMO sandbox order/SMS flow', () => {
     h.send.mockRejectedValue(new Error('Twilio timeout'));
     await expect(sendBmoCheckoutSms(order, '+15145550000', 'en', h.deps))
       .rejects.toThrow('SMS outcome uncertain');
-    expect((await h.deps.store.read(order.merchantKey, order.orderId))?.state).toBe('sms_uncertain');
+    expect((await h.deps.store.read(order.tenantKey, order.merchantKey, order.orderId))?.state).toBe('sms_uncertain');
     await expect(sendBmoCheckoutSms(order, '+15145550000', 'en', h.deps)).rejects.toThrow();
     expect(h.send).toHaveBeenCalledTimes(1);
   });
@@ -130,14 +141,14 @@ describe('BMO sandbox order/SMS flow', () => {
     }
     await expect(sendBmoCheckoutSms(order, '+15145550000', 'xx' as 'en', h.deps))
       .rejects.toThrow('language');
-    expect((await h.deps.store.read(order.merchantKey, order.orderId))?.state).toBe('link_ready');
+    expect((await h.deps.store.read(order.tenantKey, order.merchantKey, order.orderId))?.state).toBe('link_ready');
     expect(h.send).not.toHaveBeenCalled();
   });
   it('never automatically marks an already cancelled order paid on late ACCC', async () => {
     const h = harness();
     const reserved = await beginBmoCheckout(order, h.deps);
     const cancelled: BmoFlowRecord = { ...reserved, state: 'cancelled' };
-    h.rows.set(order.merchantKey + '|' + order.orderId, cancelled);
+    h.rows.set(order.tenantKey + '|' + order.merchantKey + '|' + order.orderId, cancelled);
     h.getRequestStatus.mockResolvedValue({
       messageId: msg, orderReference: order.orderId, amountCents: order.amountCents,
       currency: 'CAD', statusCode: 'ACCC', providerPaymentId: 'bank-tx-1',
@@ -157,7 +168,7 @@ describe('BMO sandbox order/SMS flow', () => {
     const original = h.deps.store.compareAndSwap;
     h.deps.store.compareAndSwap = async (previous, next) => {
       if (next.state === 'paid_verified') {
-        h.rows.set(order.merchantKey + '|' + order.orderId, { ...previous, state: 'cancelled' });
+        h.rows.set(order.tenantKey + '|' + order.merchantKey + '|' + order.orderId, { ...previous, state: 'cancelled' });
         return false;
       }
       return original(previous, next);

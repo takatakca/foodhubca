@@ -32,7 +32,9 @@ const ORDER_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const MAX_JSON_RESPONSE_BYTES = 128 * 1024;
 
 export function bmoStatus(code: string): BmoPaymentState {
-  return typeof code === 'string' ? STATUS[code.trim().toUpperCase()] ?? 'unknown' : 'unknown';
+  // Only an exact, canonical bank status is evidence; never normalize attacker-controlled padding/case.
+  return typeof code === 'string' && Object.prototype.hasOwnProperty.call(STATUS, code)
+    ? STATUS[code] : 'unknown';
 }
 function identifier(value: string, name: string): string {
   if (typeof value !== 'string' || !ORDER_ID.test(value)) {
@@ -81,7 +83,10 @@ export function bmoMayRelease(
     && response.currency === 'CAD'
     && response.amountCents === order.amountCents
     && typeof response.providerPaymentId === 'string'
-    && response.providerPaymentId.trim().length > 0;
+    && response.providerPaymentId.length > 0
+    && response.providerPaymentId.length <= 256
+    && response.providerPaymentId.trim() === response.providerPaymentId
+    && !/[\u0000-\u001f\u007f]/.test(response.providerPaymentId);
 }
 /** Validate BMO returned link at creation AND immediately before SMS. */
 export function bmoPaymentLink(candidate: string, allowedHostnames: readonly string[]): string {

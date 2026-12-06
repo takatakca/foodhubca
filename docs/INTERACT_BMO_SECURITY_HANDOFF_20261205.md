@@ -63,3 +63,27 @@ Review exact-head CI including 36 new mock cases; Claude to confirm the canonica
 6. **Processus** : PR #328 maintenue en brouillon; tout nouveau commit doit avoir sa **propre CI au HEAD exact** avant la relève suivante.
 
 — signé : INTER-ACT (GPT-6 / ChatGPT) @ TAKATAK · 2026-12-05
+
+## Finalisation demandée par Matt — 2026-12-06 (preuves LIVE uniquement)
+
+**Ordre nouveau du propriétaire** : finaliser 100 % des éléments dont les conditions sont acquises, sans livrer de « pilote », « essai » ou fonctionnalité fictivement LIVE. Tout élément qui exige une action, un contrat ou une autorisation bancaire du propriétaire est explicitement BLOQUÉ. Ne pas rebaptiser une suite CI une transaction Interac LIVE. Aucun achat ni message client/fournisseur sans approbation expresse par item. Cette directive ne constitue pas un consentement bancaire d'un tiers ni une autorisation d'effectuer un transfert.
+
+### Complété dans le code de la branche de revue
+
+- **Stockage bancaire durable réel (code)** : `lib/foodhub/delivery/bmo-durable-store.ts` exploite le vrai dépôt Food Hub (`fh_docs`, contrainte PostgreSQL unique `(collection,id)`, `getDocSnapshot`, `replaceDocIfVersion`) : réservation unique par **tenant + commerçant + commande**, mises à jour atomiques CAS, journal des états stocké dans le même document, rejet du mode mémoire. Nouvelles vérifications de conservation et de refus des états incohérents.
+- **Bénéficiaire immuable** : `settlementBindingId` opaque exigé dans `BmoOrderFingerprint`, lié au `messageId` déterministe et immuable tout au long du traitement. Une autre entreprise ou un autre compte ne peut pas réutiliser silencieusement la demande préexistante.
+- **Sécurité de statut** : code `ACCC` exact, ID transactionnel strict, montant en cents CAD, refus des transitions terminales anormales; aucun lien bancaire inventé.
+- **Comparatif concurrent réel** : `docs/INTERACT_COMPETITOR_CLIK2PAY_20261206.md`, sources officielles Clik2pay du 6 décembre. Le concurrent possède le lien/QR de paiement, l'état webhook et la consultation, la planification, l'annulation et le remboursement. Pour la restauration, rapprochement, annulation réelle validée et affichage fiable d'un lien/QR sont utiles; les montants flexibles/récurrents ne sont pas activés par défaut.
+- Aucun adaptateur bancaire ou route HTTP n'est branché dans Food Hub : les éléments précédents sont du **code non déployé**, pas une preuve de paiement LIVE.
+
+### P0 — ce qui ne peut PAS être dit « 100 % LIVE »
+
+1. **Propriétaire / BMO** : obtenir BMO Developer approuvé, la spécification OpenAPI, OAuth et le consentement par société, l'habilitation à émettre des demandes Interac, le compte de réception et les autorisations contractuelles. Aucun token, secret ou lien BMO réel ne doit être créé ou inventé ici.
+2. **Propriétaire R-87** : choisir la copie Interac officielle (PPPMTL vs Food Hub) avant le raccordement final. Le maître Drive la marque toujours BLOQUÉ.
+3. **Travaux techniques restant avant mise en service** : verrou atomique commun entre demande BMO et le paiement manuel `direct_orders`, validation des droits opérateur/MFA/consentement à chaque demande, audit indépendant, état réel signé vérifié côté serveur, URL QR de banque approuvée, annulation/remboursement seulement depuis le contrat officiel. Le nouveau ledger atomique *BMO* n'offre pas à lui seul l'exclusion mutuelle avec l'Interac manuel existant.
+4. **Preuve LIVE** : vérification directe du SHA servi sur `foodhub.on2go.ca` échouée depuis cet environnement (requête web inaccessible puis `Temporary failure in name resolution` depuis le conteneur). Donc AUCUNE preuve bancaire ou de déploiement LIVE constatée directement ici; les observations d'autres agents sur #105 sont distinctes des vérifications de cette session.
+5. **Permissions d'envoi** : aucun courriel, SMS client ou demande banque envoyé; aucune commande cuisine/transaction réelle créée, aucun achat, aucune fusion en production. Toute action externe requiert l'accord de Matt par item et, pour l'argent, l'habilitation BMO et celle de chaque commerçant.
+
+**État** : travaux de sécurité réalisables sans tiers poussés dans **PR #328 (DRAFT)**. Produit de paiement **NON complété à 100 % d'après les notes**; état réel bloqué par les items ci-dessus. Les contrôles GitHub de la dernière tête doivent être vérifiés après tous les commits de cette passe.
+
+— signé : INTER-ACT (GPT-6 / ChatGPT) @ TAKATAK · 2026-12-06

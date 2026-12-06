@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const outbound = vi.hoisted(() => ({ sms: vi.fn(async () => ({ ok: true, channel: 'sms', message: 'mocked' })) }));
+const outbound = vi.hoisted(() => ({ sms: vi.fn(async (_message: any, _meta: any) => ({ ok: true, channel: 'sms', message: 'mocked' })) }));
 vi.mock('../lib/foodhub/notify', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/foodhub/notify')>()),
   smsConfigured: () => true,
@@ -132,7 +132,6 @@ describe('shared manual Interac / BMO payment lane', () => {
   });
 
   it('concurrent starts across separate lane-store instances have exactly one winner', async () => {
-    const firstStore = sharedLanes();
     // Two store objects sharing one backing unique-key table simulate separate app processes.
     const backing = new Map<string, unknown>();
     const makeStore = () => createPaymentLaneStore({
@@ -146,7 +145,6 @@ describe('shared manual Interac / BMO payment lane', () => {
         return (backing.get(key) as T | undefined) ?? null;
       },
     });
-    void firstStore;
     const manualStore = makeStore();
     const bmoStore = makeStore();
     const manual = directOrder('dir_race_1003', true);

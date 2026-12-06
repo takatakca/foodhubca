@@ -5,7 +5,7 @@ import {
   type BmoFlowDependencies, type BmoFlowRecord,
 } from '../lib/foodhub/delivery/bmo-flow';
 
-const order = { tenantKey: 'tenant-A', merchantKey: 'test-restaurant', orderId: 'PHONE-1001', amountCents: 2575 };
+const order = { tenantKey: 'tenant-A', merchantKey: 'test-restaurant', settlementBindingId: 'BANK_BIND_A', orderId: 'PHONE-1001', amountCents: 2575 };
 const msg = bmoMessageId(order);
 function harness() {
   const rows = new Map<string, BmoFlowRecord>();

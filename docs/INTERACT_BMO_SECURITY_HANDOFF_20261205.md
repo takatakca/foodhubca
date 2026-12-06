@@ -43,3 +43,22 @@ This branch restores the **disconnected** bank-gateway and flow safety modules, 
 Review exact-head CI including 36 new mock cases; Claude to confirm the canonical manual path and test atomic, multi-process release in an independent reviewed PR. When BMO issues the actual signed/approved API information, build a typed, server-only adapter and test bank sandbox statuses, retries, cancellations, idempotency, multiple merchant accounts and expiry before requesting an independent security review and owner deployment approval.
 
 — signé : INTER-ACT (GPT-6 / ChatGPT) @ TAKATAK · 2026-12-05
+
+## Reprise du 5 décembre, 22 h 48 HNE — preuves CI et statut LIVE
+
+- **État source vérifié** : GitHub `main` a avancé à `64d328fb84d2b4bf557090f3d8a3e63a5df4a2fb` avec une autre PR; notre PR #328 est toujours DRAFT et non fusionnée. Ce lot n'est **pas en production**. Le code manual Interac actuel de `main` reste indépendant.
+- **CI vraie sur ancien HEAD** `da23bdbe8eb43ddbd11d4735a6ae3595bfe9810a` : Food Hub CI [47593356556](https://github.com/takatakca/foodhubca/actions/runs/47593356556) **SUCCESS** (verify + PostgreSQL crash replay); Docker/image [47593356544](https://github.com/takatakca/foodhubca/actions/runs/47593356544) **SUCCESS**. Ce sont des **tests sur GitHub**, pas une transaction bancaire LIVE.
+- **Contrôle du statut LIVE** : tentative de lecture seule de `https://foodhub.on2go.ca/api/release` et `/api/health` depuis cet environnement; navigateur/web inaccessible, puis DNS du conteneur indisponible. **Aucune preuve LIVE directe obtenue dans cette session** et aucune opération client/banque envoyée. Ne pas déduire le SHA réellement servi à partir du `main` GitHub.
+- **Correctif bancaire supplémentaire** : un code de statut complété n'est maintenant reconnu que sous le littéral exact `ACCC` (pas `accc`, espaces ou retour ligne); l'identifiant transactionnel de banque est borné, sans caractères de contrôle ni espace marginal. Ajout de cas de refus adversariaux. Ce contrôle n'authentifie pas à lui seul la banque et ne remplace pas le consentement de chaque société.
+- **Consigne actualisée du propriétaire** : aucun achat; **aucun envoi externe sans approbation explicite de Matt pour chaque item**; sources GitHub + Drive; **preuves LIVE uniquement pour les revendications de production**. Aucun message email sortant, aucune requête fournisseur BMO/Twilio/Clover, aucune activation, aucune fusion ni déploiement dans cette reprise.
+
+### Blocages à maintenir ouverts (P0)
+
+1. **BMO** : pas de preuve d'inscription approuvée, OAuth/consentement validés pour chaque entité, documentation OpenAPI et URL de production autorisées. Ne pas inventer une passerelle « LIVE ».
+2. **Identité marchande/tenancy** : l'identifiant bancaire actuel contient `merchantKey` et `orderId`, mais **pas de `tenantKey` dans le fingerprint ni dans la clé de stockage**. Avant toute intégration multi-entreprise, le serveur et la base doivent lier les trois éléments et le compte bénéficiaire approuvé. Risque de collision entre tenants si un même marchand logique réutilise sa clé.
+3. **Autorisation et persistance** : le contrôle `evaluateBmoCheckout` demeure une fonction pure de simulation; aucune route d'activation n'existe. Les éléments `featureEnabled`, `approvedByBank`, `atomicStoreReady` et les identifiants marchands ne sont PAS des preuves autorisées tant qu'ils ne proviennent pas du serveur avec IAM/RBAC, transaction SQL atomique, audit immuable et validation du consentement. Le verrou manual `lock.ts` n'est exact qu'en mono-processus.
+4. **R-87** : le maître Drive n'a pas encore reçu le choix propriétaire de la copie officielle Interac (PPP vs Food Hub). Cette PR n'effectue pas ce choix.
+5. **LIVE et assurance** : relire le vrai SHA de production et l'état de l'API **en lecture seule**, avec un accès réseau autorisé; faire la revue indépendante et les essais sur BMO officiel sous autorisation séparée de Matt. Les CI GitHub ne valent ni certification bancaire ni preuve LIVE.
+6. **Processus** : PR #328 maintenue en brouillon; tout nouveau commit doit avoir sa **propre CI au HEAD exact** avant la relève suivante.
+
+— signé : INTER-ACT (GPT-6 / ChatGPT) @ TAKATAK · 2026-12-05

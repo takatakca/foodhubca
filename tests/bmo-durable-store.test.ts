@@ -47,7 +47,7 @@ describe('INTER-ACT durable bank reservation and reconciliation ledger', () => {
   });
   it('atomically reserves a single request per merchant/order/tenant', async () => {
     const { repo, docs } = repository();
-    const store = createBmoDurableStore(repo, date);
+    const store = createBmoDurableStore(repo, date, ['bank-approved.example']);
     const [first, second] = await Promise.all([
       store.insertIfAbsent(reserved()), store.insertIfAbsent(reserved()),
     ]);
@@ -60,7 +60,7 @@ describe('INTER-ACT durable bank reservation and reconciliation ledger', () => {
   });
   it('cannot mix separate tenants even with the same merchant and order reference', async () => {
     const { repo, docs } = repository();
-    const store = createBmoDurableStore(repo, date);
+    const store = createBmoDurableStore(repo, date, ['bank-approved.example']);
     const second = { ...order, tenantKey: 'tenant-B' };
     expect(bmoRecordId(second)).not.toBe(bmoRecordId(order));
     expect(await store.insertIfAbsent(reserved())).toBe(true);
@@ -71,7 +71,7 @@ describe('INTER-ACT durable bank reservation and reconciliation ledger', () => {
   });
   it('audits each successful state transition atomically with its database revision', async () => {
     const { repo, docs } = repository();
-    const store = createBmoDurableStore(repo, date);
+    const store = createBmoDurableStore(repo, date, ['bank-approved.example']);
     const original = reserved();
     expect(await store.insertIfAbsent(original)).toBe(true);
     const linkReady: BmoFlowRecord = {
@@ -90,7 +90,7 @@ describe('INTER-ACT durable bank reservation and reconciliation ledger', () => {
   });
   it('refuses stale revisions, duplicate sends, terminal reopening and changed bank identifiers', async () => {
     const { repo } = repository();
-    const store = createBmoDurableStore(repo, date);
+    const store = createBmoDurableStore(repo, date, ['bank-approved.example']);
     const initial = reserved();
     await store.insertIfAbsent(initial);
     const ready: BmoFlowRecord = { ...initial, state: 'link_ready', bankPaymentId: 'BANK-1' };
@@ -106,7 +106,7 @@ describe('INTER-ACT durable bank reservation and reconciliation ledger', () => {
   });
   it('requires authenticated, exact bank settlement evidence and never reopens a paid record', async () => {
     const { repo } = repository();
-    const store = createBmoDurableStore(repo, date);
+    const store = createBmoDurableStore(repo, date, ['bank-approved.example']);
     const initial = reserved();
     await store.insertIfAbsent(initial);
     const ready: BmoFlowRecord = { ...initial, state: 'link_ready', bankPaymentId: 'BANK-1' };
@@ -124,9 +124,25 @@ describe('INTER-ACT durable bank reservation and reconciliation ledger', () => {
     expect(await store.compareAndSwap(paid, paid)).toBe(false);
     expect((await store.read(order.tenantKey, order.merchantKey, order.orderId))?.state).toBe('paid_verified');
   });
+  it('fails closed on an unapproved fulfillment link during write or read', async () => {
+    const { repo, docs } = repository();
+    const store = createBmoDurableStore(repo, date, ['bank-approved.example']);
+    const initial = reserved();
+    await store.insertIfAbsent(initial);
+    const unsafe: BmoFlowRecord = {
+      ...initial, state: 'link_ready', bankPaymentId: 'BANK-1',
+      paymentUrl: 'https://bank-approved.example.evil.test/pay',
+    };
+    await expect(store.compareAndSwap(initial, unsafe)).rejects.toThrow('Unapproved BMO payment hostname');
+    const key = BMO_PAYMENT_COLLECTION + '|' + bmoRecordId(order);
+    const raw = docs.get(key)!;
+    docs.set(key, { ...raw, doc: { ...raw.doc, data: { ...initial, paymentUrl: 'https://evil.example/pay', auditTrail: [] } } });
+    await expect(store.read(order.tenantKey, order.merchantKey, order.orderId))
+      .rejects.toThrow('Unapproved BMO payment hostname');
+  });
   it('never permits tampering with amount, message identity or unsubmitted bank details', async () => {
     const { repo } = repository();
-    const store = createBmoDurableStore(repo, date);
+    const store = createBmoDurableStore(repo, date, ['bank-approved.example']);
     const initial = reserved();
     await expect(store.insertIfAbsent({ ...initial, state: 'link_ready' })).rejects.toThrow('unsubmitted');
     await expect(store.insertIfAbsent({ ...initial, bankPaymentId: 'BANK-1' })).rejects.toThrow('unsubmitted');

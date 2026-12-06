@@ -45,8 +45,10 @@ const TRANSITIONS: Record<BmoFlowState, readonly BmoFlowState[]> = {
 };
 
 /** Stable, opaque, tenant-scoped document key. Never includes account data. */
-export function bmoRecordId(order: BmoOrderFingerprint): string {
-  assertBmoOrder(order);
+export function bmoRecordId(order: Pick<BmoOrderFingerprint, 'tenantKey' | 'merchantKey' | 'orderId'>): string {
+  const id = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+  if (!order || !id.test(order.tenantKey) || !id.test(order.merchantKey) || !id.test(order.orderId))
+    throw new Error('Invalid tenant-scoped BMO order key');
   return 'bmo_' + createHash('sha256')
     .update(JSON.stringify([order.tenantKey, order.merchantKey, order.orderId]))
     .digest('hex');
@@ -81,6 +83,7 @@ function businessRecord(raw: BmoStoredDocument): BmoFlowRecord {
 function assertSameIdentity(previous: BmoFlowRecord, next: BmoFlowRecord): void {
   if (previous.tenantKey !== next.tenantKey ||
     previous.merchantKey !== next.merchantKey ||
+    previous.settlementBindingId !== next.settlementBindingId ||
     previous.orderId !== next.orderId ||
     previous.amountCents !== next.amountCents ||
     previous.messageId !== next.messageId)
@@ -103,7 +106,7 @@ export function createBmoDurableStore(
     throw new Error('BMO settlement persistence requires PostgreSQL; memory mode disabled');
 
   const validScope = (tenantKey: string, merchantKey: string, orderId: string) =>
-    bmoRecordId({ tenantKey, merchantKey, orderId, amountCents: 1 });
+    bmoRecordId({ tenantKey, merchantKey, orderId });
 
   return {
     async insertIfAbsent(record) {

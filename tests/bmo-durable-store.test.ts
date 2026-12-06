@@ -6,7 +6,7 @@ import { bmoMessageId, type BmoStatusObservation } from '../lib/foodhub/delivery
 import type { BmoFlowRecord } from '../lib/foodhub/delivery/bmo-flow';
 import type { Doc, DocSnapshot, FoodHubRepo } from '../lib/foodhub/repo';
 
-const order = { tenantKey: 'tenant-A', merchantKey: 'merchant-A', orderId: 'ORDER-1234', amountCents: 3275 };
+const order = { tenantKey: 'tenant-A', merchantKey: 'merchant-A', settlementBindingId: 'BANK_BIND_A', orderId: 'ORDER-1234', amountCents: 3275 };
 const reserved = (changes: Partial<BmoFlowRecord> = {}): BmoFlowRecord => ({
   ...order, messageId: bmoMessageId(order), state: 'reserved', ...changes,
 });
@@ -96,6 +96,8 @@ describe('INTER-ACT durable bank reservation and reconciliation ledger', () => {
     const ready: BmoFlowRecord = { ...initial, state: 'link_ready', bankPaymentId: 'BANK-1' };
     expect(await store.compareAndSwap(initial, ready)).toBe(true);
     expect(await store.compareAndSwap(initial, { ...initial, state: 'submission_uncertain' })).toBe(false);
+    await expect(store.compareAndSwap(ready, { ...ready, settlementBindingId: 'BANK_BIND_B', messageId: bmoMessageId({ ...ready, settlementBindingId: 'BANK_BIND_B' }), state: 'sms_sending' }))
+      .rejects.toThrow('immutable');
     await expect(store.compareAndSwap(ready, { ...ready, bankPaymentId: 'BANK-2', state: 'sms_sending' }))
       .rejects.toThrow('reassigned');
     const sending = { ...ready, state: 'sms_sending' as const };

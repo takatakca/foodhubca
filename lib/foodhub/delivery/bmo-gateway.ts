@@ -9,7 +9,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 export type BmoEnvironment = 'sandbox' | 'preproduction' | 'production';
 export type BmoPaymentState = 'completed' | 'rejected' | 'cancelled' | 'processing' | 'unknown';
-export interface BmoOrderFingerprint { tenantKey: string; merchantKey: string; orderId: string; amountCents: number }
+export interface BmoOrderFingerprint { tenantKey: string; merchantKey: string; settlementBindingId: string; orderId: string; amountCents: number }
 export interface BmoStatusObservation {
   messageId: string; orderReference: string; amountCents: number;
   currency: string; statusCode: string; providerPaymentId?: string;
@@ -53,6 +53,7 @@ export function assertBmoOrder(order: BmoOrderFingerprint): void {
   if (!order || typeof order !== 'object') throw new Error('BMO order required');
   identifier(order.tenantKey, 'tenantKey');
   identifier(order.merchantKey, 'merchantKey');
+  identifier(order.settlementBindingId, 'settlementBindingId');
   identifier(order.orderId, 'orderId');
   if (!Number.isSafeInteger(order.amountCents) || order.amountCents <= 0) {
     throw new Error('amountCents must be positive integer CAD cents');
@@ -65,7 +66,7 @@ export function assertBmoOrder(order: BmoOrderFingerprint): void {
 export function bmoMessageId(order: BmoOrderFingerprint): string {
   assertBmoOrder(order);
   return 'FH' + createHash('sha256')
-    .update(JSON.stringify([order.tenantKey, order.merchantKey, order.orderId, order.amountCents]))
+    .update(JSON.stringify([order.tenantKey, order.merchantKey, order.settlementBindingId, order.orderId, order.amountCents]))
     .digest('hex').slice(0, 33);
 }
 /** Proof predicate only. Additional entitlement/account mapping is required in the BMO adapter. */

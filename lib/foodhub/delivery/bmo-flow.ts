@@ -58,6 +58,9 @@ export async function beginBmoCheckout(
   order: BmoOrderFingerprint, deps: BmoFlowDependencies,
 ): Promise<BmoFlowRecord> {
   assertBmoOrder(order);
+  // Refuse checkout before reserving a lane or touching the bank if no trusted delivery destination exists.
+  if (!Array.isArray(deps.allowedPaymentHosts) || deps.allowedPaymentHosts.length === 0)
+    throw new Error('Approved BMO payment hostnames required before checkout');
   // BMO is allowed only for a real held Food Hub order, never an arbitrary/provider-only reference.
   // orderId is the internal DirectOrder.id shared with manual Interac, not the customer-facing number.
   if (deps.paymentLanes.mode !== 'supabase')

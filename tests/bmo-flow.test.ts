@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { bmoMessageId, type BmoOrderFingerprint, type BmoStatusObservation } from '../lib/foodhub/delivery/bmo-gateway';
+import { createPaymentLaneStore } from '../lib/foodhub/delivery/payment-lane';
+import type { DirectOrder } from '../lib/foodhub/delivery/types';
 import {
   beginBmoCheckout, reconcileBmoCheckout, sendBmoCheckoutSms,
   type BmoFlowDependencies, type BmoFlowRecord,
@@ -7,8 +9,35 @@ import {
 
 const order = { tenantKey: 'tenant-A', merchantKey: 'test-restaurant', settlementBindingId: 'BANK_BIND_A', orderId: 'PHONE-1001', amountCents: 2575 };
 const msg = bmoMessageId(order);
+function directOrderFor(id: string, amountCents = 2575): DirectOrder {
+  const at = '2026-12-06T16:00:00.000Z';
+  return {
+    id, number: 'PHONE-1001', source: 'phone', brandName: 'Test Restaurant',
+    locationCode: 'TEST', customer: {}, fulfillment: 'pickup', lines: [],
+    subtotal: amountCents / 100, tax: 0, deliveryFee: 0, tip: 0,
+    total: amountCents / 100, currency: 'CAD', payment: 'unpaid',
+    status: 'awaiting_payment', containsAlcohol: false, placedAt: at,
+    events: [], createdAt: at, updatedAt: at,
+  };
+}
+function paymentLanes() {
+  const kv = new Map<string, unknown>();
+  return createPaymentLaneStore({
+    mode: 'supabase',
+    async claimKv(key, value) {
+      if (kv.has(key)) return false;
+      kv.set(key, structuredClone(value));
+      return true;
+    },
+    async getKv<T>(key: string): Promise<T | null> {
+      return (kv.get(key) as T | undefined) ?? null;
+    },
+  });
+}
 function harness() {
   const rows = new Map<string, BmoFlowRecord>();
+  const orders = new Map<string, DirectOrder>([[order.orderId, directOrderFor(order.orderId)]]);
+  const lanes = paymentLanes();
   const key = (tenant: string, merchant: string, id: string) => tenant + '|' + merchant + '|' + id;
   const requestMoney = vi.fn(async (_order: BmoOrderFingerprint, messageId: string) => ({
     messageId, bankPaymentId: 'bank-tx-1',
@@ -25,28 +54,35 @@ function harness() {
       async insertIfAbsent(record) {
         const k = key(record.tenantKey, record.merchantKey, record.orderId);
         if (rows.has(k)) return false;
-        rows.set(k, record);
+        rows.set(k, structuredClone(record));
         return true;
       },
-      async read(tenant, merchant, id) { return rows.get(key(tenant, merchant, id)) ?? null; },
+      async read(tenant, merchant, id) {
+        const found = rows.get(key(tenant, merchant, id));
+        return found ? structuredClone(found) : null;
+      },
       async compareAndSwap(previous, next) {
         const k = key(previous.tenantKey, previous.merchantKey, previous.orderId);
-        if (rows.get(k) !== previous) return false;
-        rows.set(k, next);
+        const current = rows.get(k);
+        if (!current || JSON.stringify(current) !== JSON.stringify(previous)) return false;
+        rows.set(k, structuredClone(next));
         return true;
       },
     },
     bank: { requestMoney, getRequestStatus },
     sms: { send },
     allowedPaymentHosts: ['bmo-approved.test'],
+    paymentLanes: lanes,
+    findDirectOrder: async (id) => orders.get(id) ?? null,
   };
-  return { deps, requestMoney, getRequestStatus, send, rows };
+  return { deps, requestMoney, getRequestStatus, send, rows, orders, lanes };
 }
 
 describe('BMO sandbox order/SMS flow', () => {
   it('keeps equal merchant/order references independent across tenants', async () => {
     const h = harness();
-    const tenantTwo = { ...order, tenantKey: 'tenant-B' };
+    const tenantTwo = { ...order, tenantKey: 'tenant-B', orderId: 'PHONE-1002' };
+    h.orders.set(tenantTwo.orderId, directOrderFor(tenantTwo.orderId));
     const a = await beginBmoCheckout(order, h.deps);
     const b = await beginBmoCheckout(tenantTwo, h.deps);
     expect(a.messageId).not.toBe(b.messageId);
@@ -54,6 +90,27 @@ describe('BMO sandbox order/SMS flow', () => {
     expect(h.requestMoney).toHaveBeenCalledTimes(2);
     expect((await h.deps.store.read('tenant-A', order.merchantKey, order.orderId))?.messageId).toBe(a.messageId);
     expect((await h.deps.store.read('tenant-B', order.merchantKey, order.orderId))?.messageId).toBe(b.messageId);
+  });
+  it('refuses an existing manual Interac order before reserving or calling BMO', async () => {
+    const h = harness();
+    h.orders.set(order.orderId, {
+      ...directOrderFor(order.orderId),
+      interac: {
+        reference: 'PPP-TEST', amount: 25.75, recipient: 'payments@example.test',
+        autoDeposit: true, lang: 'fr', createdAt: '2026-12-06T12:00:00Z',
+        expiresAt: '2026-12-06T12:45:00Z', reminderMin: 20,
+      },
+    });
+    await expect(beginBmoCheckout(order, h.deps)).rejects.toThrow('another payment lane');
+    expect(h.requestMoney).not.toHaveBeenCalled();
+    expect(h.rows.size).toBe(0);
+  });
+  it('cannot reuse one internal DirectOrder.id under a second tenant or bank beneficiary', async () => {
+    const h = harness();
+    await beginBmoCheckout(order, h.deps);
+    const other = { ...order, tenantKey: 'tenant-B', settlementBindingId: 'BANK_BIND_B' };
+    await expect(beginBmoCheckout(other, h.deps)).rejects.toThrow(/different payment method/);
+    expect(h.requestMoney).toHaveBeenCalledTimes(1);
   });
   it('reserves before bank call, never creates a second request, and sends one bilingual SMS', async () => {
     const h = harness();

@@ -1,3 +1,7 @@
+## INTER-ACT — BMO security successor to closed PR #141 — 2026-12-05
+
+No payment integration was deployed or merged. Archived BMO PR #141 was **closed unmerged** on November 29. A new isolated current-main branch `security/interact-bmo-sandbox-gates-20261205` ports its disconnected backend/test modules and adds `lib/foodhub/delivery/bmo-launch-gate.ts` plus 12 new bank-isolation tests. This is a security review gate only; no bank route, SMS or kitchen release is wired. Existing manual checkout belongs to Claude and remains unchanged. See `docs/INTERACT_BMO_SECURITY_HANDOFF_20261205.md`; BMO consent/contract and master decision R-87 remain unresolved. Owner instruction: **no merge, no deployment, no live banking**. Claude should review the interface and preserve single-order release in the existing system. — signé : INTER-ACT @ ChatGPT · 2026-12-05
+
 ## 5 décembre 2026 — Réconciliation de #325 après les documents #326
 
 Le commit de fusion de branche conserve les parents `652f0733fd394e8724a2d60b52c2c39c698ab1d6` et `9581fbf8cb9530a6d3ac7a139badaee5fe147c99`. Le conflit est limité aux deux ajouts en tête de WORKLOG; ils sont tous deux gardés. Les documents de #326 sont repris avec leurs blobs d'origine. Aucun fichier applicatif, test, configuration de CI ou SQL de #325 ne change.

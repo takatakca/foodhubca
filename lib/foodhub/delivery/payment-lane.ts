@@ -59,7 +59,7 @@ export class PaymentLaneConflictError extends Error {
   readonly requestedLane: PaymentLane;
 
   constructor(orderId: string, existingLane: PaymentLane, requestedLane: PaymentLane) {
-    super('This Food Hub order already has a different payment lane reserved; do not request or accept another payment.');
+    super('This Food Hub order already has a different payment method/lane reserved; do not request or accept another payment.');
     this.name = 'PaymentLaneConflictError';
     this.orderId = orderId;
     this.existingLane = existingLane;

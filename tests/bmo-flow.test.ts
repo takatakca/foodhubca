@@ -89,7 +89,7 @@ describe('BMO sandbox order/SMS flow', () => {
     expect(h.rows.size).toBe(2);
     expect(h.requestMoney).toHaveBeenCalledTimes(2);
     expect((await h.deps.store.read('tenant-A', order.merchantKey, order.orderId))?.messageId).toBe(a.messageId);
-    expect((await h.deps.store.read('tenant-B', order.merchantKey, order.orderId))?.messageId).toBe(b.messageId);
+    expect((await h.deps.store.read('tenant-B', order.merchantKey, tenantTwo.orderId))?.messageId).toBe(b.messageId);
   });
   it('refuses an existing manual Interac order before reserving or calling BMO', async () => {
     const h = harness();

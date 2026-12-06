@@ -24,8 +24,8 @@ export interface BmoFlowRecord extends BmoOrderFingerprint {
   settlementEvidence?: BmoStatusObservation;
 }
 export interface BmoFlowStore {
-  insertIfAbsent(record: BmoFlowRecord): Promise<boolean>; // atomic unique (merchantKey, orderId)
-  read(merchantKey: string, orderId: string): Promise<BmoFlowRecord | null>;
+  insertIfAbsent(record: BmoFlowRecord): Promise<boolean>; // atomic unique (tenantKey, merchantKey, orderId)
+  read(tenantKey: string, merchantKey: string, orderId: string): Promise<BmoFlowRecord | null>;
   compareAndSwap(previous: BmoFlowRecord, next: BmoFlowRecord): Promise<boolean>;
 }
 export interface BmoFlowBank {
@@ -41,7 +41,7 @@ export interface BmoFlowDependencies {
   store: BmoFlowStore; bank: BmoFlowBank;
   sms: BmoFlowSms; allowedPaymentHosts: readonly string[];
 }
-const keyFor = (r: BmoOrderFingerprint) => [r.merchantKey, r.orderId] as const;
+const keyFor = (r: BmoOrderFingerprint) => [r.tenantKey, r.merchantKey, r.orderId] as const;
 
 /**
  * First step of an Interac-by-SMS order; does NOT send the text.

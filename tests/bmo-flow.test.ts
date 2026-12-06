@@ -79,7 +79,7 @@ function harness() {
 }
 
 describe('BMO sandbox order/SMS flow', () => {
-  it('keeps equal merchant/order references independent across tenants', async () => {
+  it('keeps distinct internal DirectOrder IDs independent across tenants', async () => {
     const h = harness();
     const tenantTwo = { ...order, tenantKey: 'tenant-B', orderId: 'PHONE-1002' };
     h.orders.set(tenantTwo.orderId, directOrderFor(tenantTwo.orderId));

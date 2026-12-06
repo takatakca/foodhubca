@@ -9,6 +9,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 export type BmoEnvironment = 'sandbox' | 'preproduction' | 'production';
 export type BmoPaymentState = 'completed' | 'rejected' | 'cancelled' | 'processing' | 'unknown';
+/** orderId is the internal Food Hub DirectOrder.id, never the customer-facing order number. */
 export interface BmoOrderFingerprint { tenantKey: string; merchantKey: string; settlementBindingId: string; orderId: string; amountCents: number }
 export interface BmoStatusObservation {
   messageId: string; orderReference: string; amountCents: number;

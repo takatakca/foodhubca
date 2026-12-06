@@ -18,7 +18,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { getRepo, type FoodHubRepo } from '../repo';
-import { assertBmoOrder, bmoMayRelease, bmoMessageId, type BmoOrderFingerprint } from './bmo-gateway';
+import { assertBmoOrder, bmoMayRelease, bmoMessageId, bmoPaymentLink, type BmoOrderFingerprint } from './bmo-gateway';
 import type { BmoFlowRecord, BmoFlowState, BmoFlowStore } from './bmo-flow';
 
 export const BMO_PAYMENT_COLLECTION = 'bmo_payment_requests_v1';
@@ -103,16 +103,22 @@ function assertSameIdentity(previous: BmoFlowRecord, next: BmoFlowRecord): void 
 export function createBmoDurableStore(
   repo: BmoRepo = getRepo(),
   now: () => Date = () => new Date(),
+  allowedPaymentHosts: readonly string[] = [],
 ): BmoFlowStore {
   if (repo.mode !== 'supabase')
     throw new Error('BMO settlement persistence requires PostgreSQL; memory mode disabled');
 
+  const validStoredLink = (record: BmoFlowRecord): void => {
+    if (record.paymentUrl !== undefined)
+      bmoPaymentLink(record.paymentUrl, allowedPaymentHosts); // bank-issued HTTPS hosts only
+  };
   const validScope = (tenantKey: string, merchantKey: string, orderId: string) =>
     bmoRecordId({ tenantKey, merchantKey, orderId });
 
   return {
     async insertIfAbsent(record) {
       validateRecord(record);
+      validStoredLink(record);
       if (record.state !== 'reserved' || record.bankPaymentId ||
         record.paymentUrl || record.settlementEvidence)
         throw new Error('BMO reservation must begin in an unsubmitted state');
@@ -131,6 +137,7 @@ export function createBmoDurableStore(
       if (!snapshot) return null;
       const record = businessRecord(snapshot.doc.data);
       validateRecord(record);
+      validStoredLink(record);
       if (record.tenantKey !== tenantKey || record.merchantKey !== merchantKey ||
         record.orderId !== orderId) throw new Error('BMO bank record tenant mismatch');
       return record;
@@ -138,6 +145,8 @@ export function createBmoDurableStore(
     async compareAndSwap(previous, next) {
       validateRecord(previous);
       validateRecord(next);
+      validStoredLink(previous);
+      validStoredLink(next);
       assertSameIdentity(previous, next);
       if (!TRANSITIONS[previous.state].includes(next.state))
         return false; // terminal states never reopen and duplicate writes never proceed

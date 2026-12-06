@@ -4,7 +4,7 @@ import {
   type BmoOrderFingerprint, type BmoStatusObservation,
 } from '../lib/foodhub/delivery/bmo-gateway';
 
-const order: BmoOrderFingerprint = { tenantKey: 'tenant-A', merchantKey: 'restaurant-A', orderId: 'ORDER-1048', amountCents: 3875 };
+const order: BmoOrderFingerprint = { tenantKey: 'tenant-A', merchantKey: 'restaurant-A', settlementBindingId: 'BANK_BIND_A', orderId: 'ORDER-1048', amountCents: 3875 };
 const msg = bmoMessageId(order);
 const complete: BmoStatusObservation = {
   messageId: msg, orderReference: order.orderId, amountCents: 3875,
@@ -33,6 +33,7 @@ describe('BMO Request Money settlement guard', () => {
     expect(msg).toMatch(/^FH[a-f0-9]{33}$/);
     expect(bmoMessageId(order)).toBe(msg);
     expect(bmoMessageId({ ...order, tenantKey: 'tenant-B' })).not.toBe(msg);
+    expect(bmoMessageId({ ...order, settlementBindingId: 'BANK_BIND_B' })).not.toBe(msg);
     expect(bmoMessageId({ ...order, merchantKey: 'restaurant-B' })).not.toBe(msg);
     expect(bmoMessageId({ ...order, orderId: 'ORDER-1049' })).not.toBe(msg);
   });

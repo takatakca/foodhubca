@@ -306,8 +306,6 @@ export const mock = http.createServer(async (req, res) => {
     if (cnl && req.method === 'PUT') return send(200, { external_delivery_id: cnl[1], delivery_status: 'cancelled' });
     return send(404, {});
   }
-  // ---- Resend (report + sign-in emails) ----
-  if (p === '/resend/emails') return req.headers.authorization === 'Bearer re_e2e' ? send(200, { id: 'email-1' }) : send(401, {});
   // ---- Twilio (SMS + voice) ----
   if (p.startsWith('/twilio/2010-04-01/Accounts/AC_e2e/')) {
     if (req.headers.authorization !== `Basic ${Buffer.from('AC_e2e:tw-e2e').toString('base64')}`) return send(401, { message: 'auth' });
@@ -424,7 +422,7 @@ export function appEnv() {
     CLOVER_MERCHANT_TOKENS: JSON.stringify({ FAILMERCHANT: 'x' }), CLOVER_WEBHOOK_AUTH: 'clover-auth-e2e',
     CLOVER_CLIENT_ID: 'CLVAPPE2E', CLOVER_CLIENT_SECRET: 'clover-app-secret-e2e', CLOVER_WEB_URL: 'https://www.clover.com',
     FOODHUB_MEDIA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'fh-e2e-media-')),
-    RESEND_API_KEY: 're_e2e', REPORT_EMAIL_FROM: 'TAKATAK Reports <reports@takatak.example>', RESEND_BASE_URL: `${MOCK}/resend`,
+    REPORT_EMAIL_FROM: 'TAKATAK Reports <reports@takatak.example>',
     AUTH_EMAIL_FROM: 'TAKATAK <connexion@takatak.example>',
     TWILIO_ACCOUNT_SID: 'AC_e2e', TWILIO_AUTH_TOKEN: 'tw-e2e', TWILIO_FROM: '+15140000000', TWILIO_BASE_URL: `${MOCK}/twilio`,
     ALERT_WEBHOOK_URL: `${MOCK}/chat`,

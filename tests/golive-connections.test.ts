@@ -53,13 +53,13 @@ describe('Connections strip: e-mail, SMS, AI from the environment', () => {
     for (const v of [...Object.values(SECRETS), 'smtp.example.test', 'codes@example.test', '+15550000000']) expect(text).not.toContain(v);
   });
 
-  it('half set up is "warn" with only what is left: Resend without a sender, texts without a calling number', () => {
-    env({ RESEND_API_KEY: 'resend-test', TWILIO_ACCOUNT_SID: 'AC-test', TWILIO_AUTH_TOKEN: 'tok', TWILIO_MESSAGING_SERVICE_SID: 'MG-test' });
+  it('half set up is "warn" with only what is left: SMTP without a sender, texts without a calling number', () => {
+    env({ SMTP_HOST: 'smtp.example.test', SMTP_USER: 'test', SMTP_PASS: 'test', TWILIO_ACCOUNT_SID: 'AC-test', TWILIO_AUTH_TOKEN: 'tok', TWILIO_MESSAGING_SERVICE_SID: 'MG-test' });
     const rows = serviceHealth();
     expect(row(rows, 'email')).toMatchObject({ status: 'warn', missing: ['AUTH_EMAIL_FROM'] });
     expect(row(rows, 'sms')).toMatchObject({ status: 'warn', missing: ['TWILIO_FROM'] });
     // An SMTP mailbox started: only its missing parts.
-    env({ RESEND_API_KEY: undefined, SMTP_HOST: 'smtp.example.test', AUTH_EMAIL_FROM: 'codes@example.test' });
+    env({ SMTP_USER: undefined, SMTP_PASS: undefined, SMTP_HOST: 'smtp.example.test', AUTH_EMAIL_FROM: 'codes@example.test' });
     expect(row(serviceHealth(), 'email')).toMatchObject({ status: 'off', missing: ['SMTP_USER', 'SMTP_PASS'] });
   });
 });

@@ -964,3 +964,22 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 1. Vérifier les exécutions CI + image de la [PR #49](https://github.com/takatakca/foodhubca/pull/49) et corriger tout échec sur cette branche, sans reprendre les tâches déjà attribuées aux PR #43/#45/#48.
 2. Après approbation/fusion propriétaire, réparer DNS/HTTPS et activer le pipeline Coolify selon `docs/DEPLOYMENT.md`, sans double consommateur webhooks.
 3. Exécuter `verify:live` avec le SHA de `main` effectivement déployé et coller uniquement le résultat PASS/FAIL, URL et SHA dans l'issue #46 ; entreprendre ensuite la première tâche NEXT de `TASK_QUEUE.md` non attribuée.
+
+
+## 2026-12-07 — Reprise Chat / verrou partagé manuel Interac + BMO terminé sur PR #328
+
+**État GitHub relu :** dépôt `takatakca/foodhubca`; PR #328 DRAFT, non fusionnée, branche `security/interact-bmo-sandbox-gates-20261205`, HEAD exact `84e69e6ac1c88984be58a7be273278db8d95601d`, base SHA historique `64d328fb84d2b4bf557090f3d8a3e63a5df4a2fb`. Le main est maintenant rapporté à `d8029393d552469619b7f08502518dfb06886abd`; la branche PR n'a pas été réconciliée avec ce main courant.
+
+**Travail achevé sur la branche de PR uniquement :** `lib/foodhub/delivery/payment-lane.ts` réserve une clé opaque dérivée de `DirectOrder.id`, commune aux deux voies. `FoodHubRepo.claimKv` réalise un INSERT unique dans `fh_kv`; PostgreSQL retourne unique_violation (23505) au perdant, et `getKv` relit la réservation. La voie manuelle réserve avant ses instructions SMS; la voie BMO exige une commande Food Hub existante, retenue, impayée, total CAD exact, sans Interac/paylink manuel, puis réserve la même clé avant l'adaptateur bancaire. La réservation lie lane, order ID, montant, devise et, pour BMO, tenant, merchant et settlementBindingId. Pas de libération automatique après expiration/annulation; une nouvelle tentative nécessite une nouvelle commande.
+
+**Régressions ajoutées :** tests `tests/payment-lane.test.ts` et `tests/payment-lane-cross-path.test.ts` couvrent conflit des voies, ordre manuel→BMO, BMO→manuel et concurrence entre deux instances/store objects. Les appels SMS sont mockés dans ces tests; aucun client réel contacté.
+
+**Preuves exactes HEAD :** Food Hub CI run [#47705177256](https://github.com/takatakca/foodhubca/actions/runs/47705177256) COMPLETED/SUCCESS; étapes TypeScript, ESLint, unit tests, build, accessibility axe-core, Food Hub verification et crash replay PostgreSQL réel SUCCESS. Docker/image run [#47705177335](https://github.com/takatakca/foodhubca/actions/runs/47705177335) COMPLETED/SUCCESS, build + smoke test; publication/push registry explicitement SKIPPED. Ces preuves valident le code et l'image testée, pas une transaction bancaire ou un déploiement.
+
+**Concurrent :** Clik2pay officiel documenté dans `docs/INTERACT_COMPETITOR_CLIK2PAY_20261206.md`: liens/QR, webhooks + interrogation de statut, références de rapprochement, annulation non payée et remboursement. Aucune API BMO officielle ou fonction fournisseur équivalente n'est encore activée; QR, webhook/statut, annulation/remboursement restent conditionnés au contrat BMO approuvé.
+
+**Toujours BLOQUÉ avant LIVE :** décision propriétaire R-87 (voie Interac canonique), approbation BMO Developer et OpenAPI/OAuth exacts, consentement + compte de règlement de chaque personne morale, K1/K2/K3 selon registre, RBAC/MFA et audit inviolable, revue indépendante, validation banque réelle autorisée et preuve runtime LIVE. La PR a pour base un SHA ancien (64d328fb) alors que main est signalé d8029393; revue/réconciliation du diff requise avant fusion. Aucune fusion ni déploiement demandé ou exécuté.
+
+**Directives globales du 2026-12-06 :** cette passe ne touche pas aux pages UI/checkout. Loi 25, politique FR/EN avec Pierre Lévesque, consentement cookies/tracking, droits des personnes, sélecteur FR/EN/ES, pop-up nouveau client et aide mobile ne sont donc PAS certifiés par cette PR et nécessitent un audit du site en direct. SMTP only / no Resend et PostgreSQL only / no MongoDB restent des contraintes; aucun service mail ou base additionnelle n'a été ajouté ici. Le courriel « TERMINÉ » ne doit pas partir tant que les blocages P0 et la preuve LIVE ne sont pas levés.
+
+— signé : INTER-ACT (GPT-6.2 / ChatGPT) @ TAKATAK · 2026-12-07

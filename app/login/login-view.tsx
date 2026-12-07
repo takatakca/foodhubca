@@ -122,7 +122,7 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
   const publicHome = lang === 'fr' ? HUB_HOME : `/en${HUB_HOME}`;
   const back = (to: Step) => (
     <button type="button" disabled={busy} onClick={() => { forgetChallenge(); setSent(null); setStep(to); setErr(null); }} className={styles.back}>
-      <ArrowLeft size={17} aria-hidden />{t('Retour', 'Back')}
+      <ArrowLeft size={17} aria-hidden />{t('Retour', 'Back', 'Volver')}
     </button>
   );
 
@@ -133,9 +133,7 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
           <TakatakMark size="sm" />
           <span>{product.fullName}</span>
         </a>
-        <button type="button" onClick={() => setLang(lang === 'fr' ? 'en' : lang === 'en' ? 'es' : 'fr')} className={styles.language} lang={lang === 'fr' ? 'en-CA' : 'fr-CA'}>
-          <Globe size={17} aria-hidden />{lang === 'fr' ? 'English' : 'Français'}
-        </button>
+        <label className={styles.language}><Globe size={17} aria-hidden /><select aria-label={t('Langue', 'Language', 'Idioma')} value={lang} onChange={e => { const v = e.target.value; if (v === 'fr' || v === 'en' || v === 'es') setLang(v); }}><option value="fr" lang="fr">Français</option><option value="en" lang="en">English</option><option value="es" lang="es">Español</option></select></label>
       </header>
 
       <div className={styles.layout}>
@@ -144,7 +142,7 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
           <main className={styles.main}>
             {step === 'start' && (
               <div>
-                <h1 className={styles.title}>{t('Connexion', 'Sign in')}</h1>
+                <h1 className={styles.title}>{t('Connexion', 'Sign in', 'Iniciar sesión')}</h1>
                 <p className={styles.intro}>{t('Utilisez le courriel ou le cellulaire associé à votre compte pour accéder à la console de votre restaurant.', 'Use the email or cell number on your account to access your restaurant dashboard.')}</p>
 
                 {google === 'not_on_team' && (
@@ -171,24 +169,24 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
                 {googleEnabled && (
                   <>
                     <a href={googleHref} className={buttonClass('outline', 'lg', styles.google)} data-testid="google-signin">
-                      <GoogleMark />{t('Continuer avec Google', 'Continue with Google')}
+                      <GoogleMark />{t('Continuer avec Google', 'Continue with Google', 'Continuar con Google')}
                     </a>
                     <div className="my-6 flex items-center gap-3 text-xs font-semibold tracking-wide text-ink-3 uppercase" aria-hidden><span className="h-px flex-1 bg-line" />{t('ou par code', 'or with a code')}<span className="h-px flex-1 bg-line" /></div>
                   </>
                 )}
 
                 <form onSubmit={(e) => { e.preventDefault(); start(); }} className={googleEnabled ? '' : styles.form}>
-                  <Field label={t('Courriel ou cellulaire', 'Email or cell number')} hint={t('On vous envoie un code à 6 chiffres.', 'We send you a 6-digit code.')}>
+                  <Field label={t('Courriel ou cellulaire', 'Email or cell number', 'Correo electrónico o celular')} hint={t('On vous envoie un code à 6 chiffres.', 'We send you a 6-digit code.', 'Te enviamos un código de 6 dígitos.')}>
                     <div className="relative">
                       <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" aria-hidden>{isPhone ? <Smartphone size={19} /> : <Mail size={19} />}</span>
                       <Input inputSize="lg" className={cn(styles.input, 'pl-11')} autoFocus={!googleEnabled} autoComplete="username" inputMode={isPhone ? 'tel' : 'email'} value={contact} onChange={(e) => setContact(e.target.value)} required />
                     </div>
                   </Field>
-                  <Button type="submit" variant="brand" size="lg" className={styles.submit} loading={busy} disabled={contact.trim().length < 5}>{t('Recevoir mon code', 'Send me a code')}<ArrowRight size={17} aria-hidden /></Button>
+                  <Button type="submit" variant="brand" size="lg" className={styles.submit} loading={busy} disabled={contact.trim().length < 5}>{t('Recevoir mon code', 'Send me a code', 'Recibir mi código')}<ArrowRight size={17} aria-hidden /></Button>
                 </form>
                 {recovery && <button type="button" onClick={() => { setErr(null); setStep('recovery'); }} className={styles.recovery}><KeyRound size={16} aria-hidden />{t('Connexion de secours du propriétaire', 'Owner recovery sign-in')}</button>}
                 <div className={styles.enrol}>
-                  <a href={PUBLIC_MERCHANT_SIGNUP_PATHS[lang === 'es' ? 'fr' : lang]}>{t('Inscrire un restaurant', 'Register a restaurant')}<ArrowRight size={17} aria-hidden /></a>
+                  <a href={PUBLIC_MERCHANT_SIGNUP_PATHS[lang === 'es' ? 'fr' : lang]}>{t('Inscrire un restaurant', 'Register a restaurant', 'Registrar un restaurante')}<ArrowRight size={17} aria-hidden /></a>
                 </div>
               </div>
             )}
@@ -196,7 +194,7 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
             {step === 'code' && sent && (
               <div>
                 {back('start')}
-                <h1 className={styles.title}>{t('Entrez le code', 'Enter the code')}</h1>
+                <h1 className={styles.title}>{t('Entrez le code', 'Enter the code', 'Introduce el código')}</h1>
                 <p className={styles.intro} id="login-code-instructions">
                   {sent.sentTo ? <>{sent.channel === 'sms' ? t('Envoyé par texto à', 'Texted to') : t('Envoyé par courriel à', 'Emailed to')}{' '}<strong>{sent.sentTo}</strong>.</>
                     : sent.channel === 'sms' ? t('Entrez les six chiffres reçus par texto.', 'Enter the six digits from your text message.')
@@ -211,7 +209,7 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
                 )}
                 <div className={styles.codeActions}>
                   {contact
-                    ? <button type="button" disabled={resendIn > 0 || busy} onClick={() => start(contact)}>{resendIn > 0 ? t(`Renvoyer dans ${resendIn} s`, `Resend in ${resendIn}s`) : t('Renvoyer le code', 'Resend the code')}</button>
+                    ? <button type="button" disabled={resendIn > 0 || busy} onClick={() => start(contact)}>{resendIn > 0 ? t(`Renvoyer dans ${resendIn} s`, `Resend in ${resendIn}s`) : t('Renvoyer le code', 'Resend the code', 'Reenviar el código')}</button>
                     : <button type="button" disabled={busy} onClick={() => requestNewCode()}>{t('Demander un nouveau code', 'Request a new code')}</button>}
                   {sent.expiresAt && <span>{t('Valide jusqu’à', 'Valid until')} {new Date(sent.expiresAt).toLocaleTimeString(lang === 'fr' ? 'fr-CA' : 'en-CA', { hour: '2-digit', minute: '2-digit' })}</span>}
                 </div>
@@ -223,7 +221,7 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
                 {back('start')}
                 <h1 className={styles.title}>{t('Connexion de secours', 'Recovery sign-in')}</h1>
                 <p className={styles.intro}>{t('Utilisez le mot de passe du propriétaire si le code de connexion ou Google ne fonctionne pas.', 'Use the owner password if the sign-in code or Google isn’t working.')}</p>
-                <Field label={t('Mot de passe', 'Password')} className={styles.form}><Input inputSize="lg" className={styles.input} type="password" autoFocus autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+                <Field label={t('Mot de passe', 'Password', 'Contraseña')} className={styles.form}><Input inputSize="lg" className={styles.input} type="password" autoFocus autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
                 {errorText && <Banner tone="stop" className="mt-3">{errorText}</Banner>}
                 <Button type="submit" variant="brand" size="lg" className={styles.submit} loading={busy} disabled={!password}>{t('Entrer', 'Sign in')}</Button>
               </form>
@@ -235,7 +233,7 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
                 <p className={styles.intro}>{t('Vous pourrez inviter vos gérants et employés depuis les réglages de l’équipe.', 'You can invite managers and staff from your team settings.')}</p>
                 <div className={cn(styles.form, 'space-y-4')}>
                   <Field label={t('Votre nom', 'Your name')}><Input inputSize="lg" className={styles.input} autoFocus autoComplete="name" value={setup.name} onChange={(e) => setSetup({ ...setup, name: e.target.value })} /></Field>
-                  <Field label={t('Courriel ou cellulaire', 'Email or cell number')} hint={t('Pour recevoir vos codes de connexion et les alertes.', 'For your sign-in codes and alerts.')}><Input inputSize="lg" className={styles.input} autoComplete="email" value={setup.contact} onChange={(e) => setSetup({ ...setup, contact: e.target.value })} /></Field>
+                  <Field label={t('Courriel ou cellulaire', 'Email or cell number', 'Correo electrónico o celular')} hint={t('Pour recevoir vos codes de connexion et les alertes.', 'For your sign-in codes and alerts.')}><Input inputSize="lg" className={styles.input} autoComplete="email" value={setup.contact} onChange={(e) => setSetup({ ...setup, contact: e.target.value })} /></Field>
                   {needsKey && <Field label={t('Clé de configuration', 'Setup key')} hint={t('La valeur de DASHBOARD_PASSWORD sur le serveur.', 'The DASHBOARD_PASSWORD value on the server.')}><Input inputSize="lg" className={styles.input} type="password" value={setup.setupKey} onChange={(e) => setSetup({ ...setup, setupKey: e.target.value })} /></Field>}
                 </div>
                 {errorText && <Banner tone="stop" className="mt-3">{errorText}</Banner>}
@@ -252,8 +250,8 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
             </p>
             {legalLinks && (
               <div className={styles.footerLinks}>
-                <a href={legalLinks.support}>{t('Assistance', 'Support')}</a>
-                <a href={legalLinks.privacy}>{t('Confidentialité', 'Privacy')}</a>
+                <a href={legalLinks.support}>{t('Assistance', 'Support', 'Asistencia')}</a>
+                <a href={legalLinks.privacy}>{t('Confidentialité', 'Privacy', 'Privacidad')}</a>
               </div>
             )}
             <CloverAppBadges apps={cloverApps} lang={lang === 'es' ? 'fr' : lang} variant="compact" />

@@ -14,7 +14,7 @@ export function I18nProvider({ lang: initial, product = DEFAULT_PRODUCT, childre
   const setLang = useCallback((l: Lang) => {
     set(l);
     document.cookie = `${LANG_COOKIE}=${l}; Path=/; Max-Age=${365 * 86400}; SameSite=Lax`;
-    document.documentElement.lang = l === 'fr' ? 'fr-CA' : 'en-CA';
+    document.documentElement.lang = locale(l);
   }, []);
   const value = useMemo(() => ({ lang, t: translator(lang, product), setLang, loc: locale(lang), product }), [lang, setLang, product]);
   return <I18n.Provider value={value}>{children}</I18n.Provider>;

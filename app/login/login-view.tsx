@@ -133,7 +133,7 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
           <TakatakMark size="sm" />
           <span>{product.fullName}</span>
         </a>
-        <button type="button" onClick={() => setLang(lang === 'fr' ? 'en' : 'fr')} className={styles.language} lang={lang === 'fr' ? 'en-CA' : 'fr-CA'}>
+        <button type="button" onClick={() => setLang(lang === 'fr' ? 'en' : lang === 'en' ? 'es' : 'fr')} className={styles.language} lang={lang === 'fr' ? 'en-CA' : 'fr-CA'}>
           <Globe size={17} aria-hidden />{lang === 'fr' ? 'English' : 'Français'}
         </button>
       </header>
@@ -188,7 +188,7 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
                 </form>
                 {recovery && <button type="button" onClick={() => { setErr(null); setStep('recovery'); }} className={styles.recovery}><KeyRound size={16} aria-hidden />{t('Connexion de secours du propriétaire', 'Owner recovery sign-in')}</button>}
                 <div className={styles.enrol}>
-                  <a href={PUBLIC_MERCHANT_SIGNUP_PATHS[lang]}>{t('Inscrire un restaurant', 'Register a restaurant')}<ArrowRight size={17} aria-hidden /></a>
+                  <a href={PUBLIC_MERCHANT_SIGNUP_PATHS[lang === 'es' ? 'fr' : lang]}>{t('Inscrire un restaurant', 'Register a restaurant')}<ArrowRight size={17} aria-hidden /></a>
                 </div>
               </div>
             )}
@@ -256,7 +256,7 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
                 <a href={legalLinks.privacy}>{t('Confidentialité', 'Privacy')}</a>
               </div>
             )}
-            <CloverAppBadges apps={cloverApps} lang={lang} variant="compact" />
+            <CloverAppBadges apps={cloverApps} lang={lang === 'es' ? 'fr' : lang} variant="compact" />
           </footer>
         </div>
       </div>

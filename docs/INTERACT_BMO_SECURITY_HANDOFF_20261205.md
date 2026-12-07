@@ -87,3 +87,19 @@ Review exact-head CI including 36 new mock cases; Claude to confirm the canonica
 **État** : travaux de sécurité réalisables sans tiers poussés dans **PR #328 (DRAFT)**. Produit de paiement **NON complété à 100 % d'après les notes**; état réel bloqué par les items ci-dessus. Les contrôles GitHub de la dernière tête doivent être vérifiés après tous les commits de cette passe.
 
 — signé : INTER-ACT (GPT-6 / ChatGPT) @ TAKATAK · 2026-12-06
+
+
+## Correction vérifiée — 2026-12-07 — verrou atomique partagé livré sur PR #328
+
+La mention précédente « verrou atomique commun restant à construire » est maintenant dépassée pour le code de la branche PR #328. Le commit exact `84e69e6ac1c88984be58a7be273278db8d95601d` ajoute `lib/foodhub/delivery/payment-lane.ts` et `tests/payment-lane.test.ts` + `tests/payment-lane-cross-path.test.ts`.
+
+- Une clé hashée sur l'ID interne `DirectOrder.id` est partagée entre `manual_interac` et `bmo_request_money`.
+- `FoodHubRepo.claimKv` utilise un INSERT dans `fh_kv`; la contrainte primaire unique tranche atomiquement entre processus/containers. Le perdant reçoit un conflit et aucune instruction/SMS ni requête BMO n'est envoyée.
+- Le paiement manuel réclame la voie avant ses instructions; BMO valide la commande existante et réclame la même voie avant l'adaptateur. Les identités lane/commande/montant/devise et le bénéficiaire BMO sont immuables.
+- Tests: les deux ordres de réservation et une course entre deux instances sont couverts; SMS et banque sont simulés dans les tests.
+
+**CI exacte du HEAD 84e69e6 :** Food Hub #47705177256 SUCCESS (TypeScript, ESLint, unit tests, build, accessibilité, verify:foodhub, crash replay PostgreSQL réel); image #47705177335 SUCCESS (build + smoke; push registry SKIPPED). Cette validation est une preuve de code/CI, non une preuve bancaire ou LIVE.
+
+**Reste BLOQUÉ :** décision propriétaire R-87; approbation BMO + contrat OpenAPI/OAuth + consentement/compte de règlement par entité; RBAC/MFA, audit inviolable, revue indépendante; vérification authentifiée du statut bancaire/webhook; QR, annulation/remboursement uniquement après contrat officiel; validation LIVE autorisée. Main est signalé à d8029393, tandis que la base PR est encore 64d328fb; réconciliation et revue propriétaire nécessaires. Pas de merge, deploy, SMS, courriel ou opération bancaire.
+
+— INTER-ACT · 2026-12-07

@@ -28,7 +28,7 @@ export function Welcome({ name }: { name: string }) {
         <p className="mt-2 max-w-md text-[15px] leading-relaxed text-ink-2">{t('Je vous montre chaque bouton la première fois que vous le touchez, et je suis toujours en bas à droite si vous avez une question. Rien ne part vers les plateformes sans que vous le sachiez.', 'I explain each button the first time you tap it, and I’m always at the bottom right if you have a question. Nothing goes to the platforms without you knowing.')}</p>
         <div className="mt-5 grid w-full max-w-sm gap-3 text-left">
           <div className="flex items-center justify-between gap-3"><span className="text-sm font-bold text-ink-2">{t('Langue', 'Language')}</span>
-            <Segmented<'fr' | 'en'> value={lang} onChange={setLang} options={[{ key: 'fr', label: 'Français' }, { key: 'en', label: 'English' }]} />
+            <Segmented<'fr' | 'en' | 'es'> value={lang} onChange={setLang} options={[{ key: 'fr', label: 'Français' }, { key: 'en', label: 'English' }, { key: 'es', label: 'Español' }]} />
           </div>
           <div className="flex items-center justify-between gap-3"><span className="text-sm font-bold text-ink-2">{t('Taille du texte', 'Text size')}</span>
             <Segmented<TextSize> value={display.text} onChange={(v) => setDisplay({ text: v })} options={[{ key: 'md', label: 'A' }, { key: 'lg', label: 'A+' }, { key: 'xl', label: 'A++' }]} />

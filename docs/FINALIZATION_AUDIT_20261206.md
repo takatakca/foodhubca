@@ -2,6 +2,21 @@
 
 Signed: Taktak. Read-only audit plus documentation-only competitive review. No production deployment, provider mutation, order, payment, refund, external email/SMS, purchase, subscription, secret change or database write was performed.
 
+## Update 2026-12-07 01:55 UTC — `fh_apply_skip_notice` is now installed; deployment still pending (read-only)
+
+Supersedes the "open gate" paragraph of the update below. Nothing was merged, migrated, deployed or switched by this agent, and no secret was read or written.
+
+- **Installed.** Migration `install_fh_apply_skip_notice_d8029393` (version 20261206200055) is registered in the FoodHub cloud project `takatak-foodhub`, installed by the owner. `public.fh_apply_skip_notice(text,text,jsonb,text,jsonb)` exists: `security invoker`, `search_path=pg_catalog`, EXECUTE for `service_role` only (`anon`, `authenticated` and `public` false).
+- **Same code as the repo.** The installed function body, whitespace-normalised, has md5 `ae054a5f9dc183614644c9a323c305b5` (8904 characters), identical to the body in `supabase/foodhub.sql` and `supabase/INSTALL_ALL.sql` on `main` `d8029393`. The five-argument and six-argument `fh_apply_skip_lifecycle` remain untouched (md5 `33b2f178…` and `ace17e7f…`).
+- **Still not proven:** an actual call with `service_role` (it writes, and needs the key; an agent did not do it). The owner should run it once on a fictional Skip order before the deploy.
+- **Deployment:** production is reported to serve `64d328fb` (PR #327 merge, 2026-12-05 22:31 -0500), which is an ancestor of `main`; `main` is six commits ahead (#329, #330 and the workflow add/remove). `foodhub.on2go.ca`, `on2go.ca` and `takatak.ca` were unreachable from this session (no HTTP status), so the served release could not be read here. Do not claim `d8029393` is live.
+- **PR #160** ("Appeler la cuisine pour les alertes des écrans de plateformes") merged 2026-11-26 05:34 UTC, merge commit `39871ee9`; that commit is an ancestor of `64d328fb` and of `main`. If production serves `64d328fb`, it contains #160; this follows from git history and the reported release SHA, not from a live read.
+- **Open PRs:** #328 (draft, BMO, NO DEPLOY) and #331 (documentation). Nothing else. #277 and #278 remain an owner decision.
+
+— signé : Claude (epic-tesla, session 01Hdrs2W) @ Claude Code cloud · 2026-12-07 01:55 UTC
+
+---
+
 ## Update 2026-12-06 19:33 UTC — supersedes the stale statements below (read-only)
 
 Read-only reconciliation requested by the owner. Nothing was merged, migrated, deployed, switched or configured, and no secret was read or written.

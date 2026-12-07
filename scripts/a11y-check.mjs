@@ -1,3 +1,4 @@
+import { startSmtpSink } from './e2e/smtp-sink.mjs';
 // Automated accessibility check (docs/ACCESSIBILITY.md) — MASTER PLAN Phase 3 "Lighthouse accessibility >= 95".
 //
 // Starts the BUILT app the way scripts/foodhub-e2e.mjs does (`next start`, memory mode, every platform pointed at a
@@ -77,6 +78,7 @@ const A11Y_MENU = {
 // ---------------- local stand-in for every outside service (platforms, Clover, Twilio, Resend…) ----------------
 const outside = [];
 const signInDeliveries = [];
+const smtp = await startSmtpSink(m => { if(m.to.includes('signin-a11y@takatak.example')) signInDeliveries.push({channel:'email',text:m.subject}); });
 const mock = http.createServer(async (req, res) => {
   const p = new URL(req.url, MOCK).pathname;
   const mail = req.method === 'POST' && p === '/resend/emails';
@@ -132,8 +134,7 @@ const env = {
   SKIP_JET_BASE_URL: `${MOCK}/skip`, SKIP_JET_API_KEY: 'jet-api-key-a11y', SKIP_WEBHOOK_HMAC_SECRET: 'skip-hmac-a11y', SKIP_WEBHOOK_API_KEY: 'skip-notify-a11y',
   CLOVER_BASE_URL: `${MOCK}/clover`, CLOVER_MERCHANT_ID: 'MAINMERCHANT', CLOVER_ACCESS_TOKEN: 'clover-token-a11y',
   FOODHUB_MEDIA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'fh-a11y-media-')),
-  RESEND_API_KEY: 're_a11y', REPORT_EMAIL_FROM: 'TAKATAK Reports <reports@takatak.example>', RESEND_BASE_URL: `${MOCK}/resend`,
-  SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', // Always use the loopback Resend stand-in for the sign-in fixture.
+  REPORT_EMAIL_FROM: 'TAKATAK Reports <reports@takatak.example>', ...smtp.env,
   AUTH_EMAIL_FROM: 'TAKATAK <connexion@takatak.example>',
   TWILIO_ACCOUNT_SID: 'AC_a11y', TWILIO_AUTH_TOKEN: 'tw-a11y', TWILIO_FROM: '+15140000000', TWILIO_BASE_URL: `${MOCK}/twilio`,
   ALERT_WEBHOOK_URL: `${MOCK}/chat`,
@@ -144,7 +145,7 @@ for (const k of ['NEXT_PUBLIC_SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'UBER_
 
 if (!fs.existsSync(path.join('.next', 'BUILD_ID'))) {
   console.error('No build found: run `npm run build` (or `npx next build --webpack`) first.');
-  mock.close();
+  smtp.close(); mock.close();
   process.exit(1);
 }
 const app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', String(APP_PORT), '-H', '127.0.0.1'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -152,7 +153,7 @@ let appLog = '';
 app.stdout.on('data', (d) => { appLog += d; });
 app.stderr.on('data', (d) => { appLog += d; });
 const up = await waitFor(async () => { try { return (await fetch(`${APP}/api/foodhub/channels`)).status > 0; } catch { return false; } }, 30000);
-if (!up) { console.error('App did not start.\n', appLog); app.kill('SIGTERM'); mock.close(); process.exit(1); }
+if (!up) { console.error('App did not start.\n', appLog); app.kill('SIGTERM'); smtp.close(); mock.close(); process.exit(1); }
 
 let browser;
 let exitCode = 0;
@@ -204,7 +205,7 @@ try {
         try {
           const page = await ctx.newPage();
           await page.goto(`${APP}/login?next=/orders`);
-          if (!fr) await page.getByRole('button', { name: 'English', exact: true }).click();
+          if (!fr) await page.getByRole('combobox', { name: 'Langue' }).selectOption('en');
           const before = signInDeliveries.length;
           await page.getByRole('textbox', { name: fr ? 'Courriel ou cellulaire' : 'Email or cell number' }).fill(channel === 'email' ? 'signin-a11y@takatak.example' : '+15145550142');
           await page.getByRole('button', { name: fr ? 'Recevoir mon code' : 'Send me a code' }).click();
@@ -710,6 +711,6 @@ New DoorDash order on a test store: ${alertUp ? 'received' : `NOT received (stor
 } finally {
   await browser?.close().catch(() => {});
   app.kill('SIGTERM');
-  mock.close();
+  smtp.close(); mock.close();
 }
 process.exit(exitCode);

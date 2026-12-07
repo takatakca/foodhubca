@@ -8,6 +8,7 @@ import { locale } from '@/lib/i18n';
 import { productInfo } from '@/lib/foodhub/product';
 import { DISPLAY_BOOT_SCRIPT } from '@/lib/ui/display';
 import { RouteTheme } from '@/components/ui/route-theme';
+import { GlobalLanguageSelector } from '@/components/ui/global-language-selector';
 
 export const viewport: Viewport = { themeColor: '#060D1F', width: 'device-width', initialScale: 1, viewportFit: 'cover' };
 
@@ -32,7 +33,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       </head>
       <body>
         <RouteTheme />
-        <I18nProvider lang={lang} product={productInfo()}>{children}</I18nProvider>
+        <I18nProvider lang={lang} product={productInfo()}><GlobalLanguageSelector />{children}</I18nProvider>
       </body>
     </html>
   );

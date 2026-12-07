@@ -2,6 +2,26 @@
 
 Signed: Taktak. Read-only audit plus documentation-only competitive review. No production deployment, provider mutation, order, payment, refund, external email/SMS, purchase, subscription, secret change or database write was performed.
 
+## Update 2026-12-07 (third pass) — inventory re-verified; owner blockers restated (read-only)
+
+Read-only. Nothing was merged, migrated, deployed or switched by this agent, and no secret was read or written.
+
+- **`main`** is still `d8029393`. CI on that commit: Crash replay ×2, image and verify green; "Deploy and verify Food Hub live" skipped ×14 (workflow deliberately disabled; Coolify is the sole production writer).
+- **Open PRs (3):** #331 (documentation, base `main`, head `49ab8684`); #332 (this file's update, base = #331 branch, so the diff is only this update); #328 (draft, BMO sandbox gates, head `353dac4f`, NO DEPLOY). #277 and #278 are not open; they are already recorded as merged on GitHub, and no revert or history rewrite is authorised.
+- **Production database (catalogue only):** three Skip functions in `public`, each EXECUTE for `service_role` only (`anon`, `authenticated` false). `fh_apply_skip_lifecycle(text,text,jsonb,boolean,text,jsonb)` body md5 `806681f4…`; `fh_apply_skip_lifecycle(text,text,jsonb,text,jsonb)` and `fh_apply_skip_notice(text,text,jsonb,text,jsonb)` both `ae054a5f9dc183614644c9a323c305b5`, the latter equal to `main`. (The md5 values in the section below used a different normalisation and are not comparable.)
+- **Served version:** `foodhub.on2go.ca/api/release` and `/api/health` still return no HTTP status from this sandbox. Reported as `64d328fb`, which contains #160 (merge commit `39871ee9`) by git history. `d8029393` is not claimed live.
+
+**Still blocked on the owner**
+1. One `service_role` call of `fh_apply_skip_notice` on a fictional Skip order, before deploying `d8029393`.
+2. Confirm the served version (release endpoint or Coolify panel).
+3. Decision on the #277/#278 merge policy.
+4. Review #331, #332 and #328; retarget #332 to `main` after #331 merges.
+5. The TAKATAK skills and their index are not present in this cloud container; provide them if they must be applied.
+
+— signé : Claude (epic-tesla, session 01Hdrs2W) @ Claude Code cloud · 2026-12-07
+
+---
+
 ## Update 2026-12-07 01:55 UTC — `fh_apply_skip_notice` is now installed; deployment still pending (read-only)
 
 Supersedes the "open gate" paragraph of the update below. Nothing was merged, migrated, deployed or switched by this agent, and no secret was read or written.

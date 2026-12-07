@@ -1,5 +1,5 @@
-import { startSmtpSink } from './e2e/smtp-sink.mjs';
 #!/usr/bin/env node
+import { startSmtpSink } from './e2e/smtp-sink.mjs';
 // TAKATAK Food Hub — end-to-end verification against simulated platforms (no aggregator).
 // Run:  npm run build && npm run verify:foodhub        (add --demo to keep it running and click around)
 // Starts mock Uber Eats / DoorDash / SkipTheDishes (JET Connect) / Clover servers, boots the real

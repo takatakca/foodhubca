@@ -16,6 +16,7 @@ const BIN = '+15145550102';
 const MAIN = '+15145559000';
 const CALLER = '+15145558888';
 let emails: Array<{ to: string[]; subject: string; text: string }> = [];
+vi.mock('nodemailer', () => ({ createTransport: () => ({ sendMail: async (m: { to: string[]; subject: string; text: string }) => { emails.push(m); return { messageId: 'em_1', accepted: m.to }; }, close: () => {} }) }));
 let twilioGets: Array<{ url: string; auth: string | null }> = [];
 let chats: string[] = [];
 
@@ -35,7 +36,7 @@ beforeEach(() => {
   process.env.FOODHUB_FORCE_MEMORY = 'true';
   (globalThis as any).__foodhubMem = undefined;
   Object.assign(process.env, {
-    FOODHUB_PUBLIC_URL: BASE, TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 'tw-token', RESEND_API_KEY: 're_test', AUTH_EMAIL_FROM: 'Food Hub <codes@hub.test>',
+    FOODHUB_PUBLIC_URL: BASE, TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 'tw-token', SMTP_HOST: 'smtp.example.test', SMTP_USER: 'test', SMTP_PASS: 'test', AUTH_EMAIL_FROM: 'Food Hub <codes@hub.test>',
     FOODHUB_MAIN_PHONE: '514 555-9000', FOODHUB_VOICEMAIL_EMAIL: 'owner@hub.test',
     FOODHUB_BRAND_PHONES: JSON.stringify({ [OOEUF]: 'OOeuf', [BIN]: { brand: 'Bin molle & Bin Dure', kitchen: 'NDG', say: 'Bine mol et Bine dure' } }),
   });
@@ -43,7 +44,6 @@ beforeEach(() => {
   emails = []; twilioGets = []; chats = [];
   globalThis.fetch = vi.fn(async (url: any, init: RequestInit = {}) => {
     const u = String(url);
-    if (u.includes('api.resend.com/emails')) { emails.push(JSON.parse(String(init.body))); return new Response('{"id":"em_1"}', { status: 200, headers: { 'content-type': 'application/json' } }); }
     if (u.includes('/Recordings/')) { twilioGets.push({ url: u, auth: new Headers(init.headers as HeadersInit).get('authorization') }); return new Response(new Uint8Array([1, 2, 3]), { status: 200 }); }
     if (u.startsWith('https://chat.test')) { chats.push(String(init.body)); return new Response('ok', { status: 200 }); }
     return new Response('{}', { status: 200 });
@@ -193,7 +193,7 @@ describe('voicemail email', () => {
   it('sends nothing for a hang-up without a message, and falls back to the team chat when email cannot be sent', async () => {
     await call('voicemail', { From: CALLER, RecordingSid: sid, RecordingDuration: '0' }, q);
     expect(emails).toHaveLength(0);
-    delete process.env.RESEND_API_KEY;
+    delete process.env.SMTP_PASS;
     process.env.ALERT_WEBHOOK_URL = 'https://chat.test/hook';
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     await call('voicemail', { From: CALLER, RecordingSid: sid, RecordingDuration: '9' }, q);

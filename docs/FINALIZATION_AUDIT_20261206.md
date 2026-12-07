@@ -2,6 +2,21 @@
 
 Signed: Taktak. Read-only audit plus documentation-only competitive review. No production deployment, provider mutation, order, payment, refund, external email/SMS, purchase, subscription, secret change or database write was performed.
 
+## Update 2026-12-07 (fourth pass, owner-authorised single SQL read) — read-only
+
+Matt authorised one read-only Supabase SQL read. One catalogue query was run on `takatak-foodhub`; no write, merge, migration, secret or switch. GitHub notes (board #105) and Drive folder « 00 — Opérations TAKATAK » were re-read first; the Drive rules (LIVE only, no purchase, no external send, a SHA is announced only with proof it is served) were applied.
+
+- **`main`** still `d8029393`; CI green (Crash replay, image, verify); "Deploy and verify Food Hub live" skipped (deliberately disabled).
+- **Open PRs (4):** #331 (docs, base `main`), #332 (this file, base = #331 branch), #328 (draft BMO, head `35cb8ac3`, NO DEPLOY), **#333** (draft, "SMTP-only and FR/EN/ES locale foundation", head `72919920`; owned by other agents on board #105, not reviewed or touched here).
+- **Production DB, the one read:** the three Skip functions are unchanged. `fh_apply_skip_lifecycle` 6-arg md5 `806681f4…`; 5-arg and `fh_apply_skip_notice` md5 `ae054a5f9dc183614644c9a323c305b5` (equal to `main`); EXECUTE `service_role` only. **New fact:** the latest registered migration version is `20261207035410`, newer than `20261206200055` (`install_fh_apply_skip_notice_d8029393`). Its name and content were not read (only one read was authorised); it did not change the Skip functions. Owner: confirm what it is.
+- **Served version:** `foodhub.on2go.ca/api/release` and `/api/health` still no HTTP status from this sandbox; still the reported `64d328fb` (contains #160 by git history). `d8029393` is not claimed live.
+
+**Still blocked on the owner:** (1) `service_role` test call of `fh_apply_skip_notice` on a fictional Skip order before deploying `d8029393`; (2) confirm the served version; (3) #277/#278 decision; (4) retarget #332 to `main` after #331; (5) identify migration `20261207035410`; (6) review #333 and #328; (7) TAKATAK skills/index absent from this container.
+
+— signé : Claude (epic-tesla, session 01Hdrs2W) @ Claude Code cloud · 2026-12-07
+
+---
+
 ## Update 2026-12-07 (third pass) — inventory re-verified; owner blockers restated (read-only)
 
 Read-only. Nothing was merged, migrated, deployed or switched by this agent, and no secret was read or written.

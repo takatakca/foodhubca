@@ -81,21 +81,17 @@ const signInDeliveries = [];
 const smtp = await startSmtpSink(m => { if(m.to.includes('signin-a11y@takatak.example')) signInDeliveries.push({channel:'email',text:m.subject}); });
 const mock = http.createServer(async (req, res) => {
   const p = new URL(req.url, MOCK).pathname;
-  const mail = req.method === 'POST' && p === '/resend/emails';
   const sms = req.method === 'POST' && p.endsWith('/Messages.json');
   let payload = '';
   for await (const chunk of req) {
-    if (mail || sms) payload += chunk;
+    if (sms) payload += chunk;
   }
-  if (mail) {
-    const { to, subject } = JSON.parse(payload);
-    if (to?.[0] === 'signin-a11y@takatak.example') signInDeliveries.push({ channel: 'email', text: subject });
-  } else if (sms) {
+  if (sms) {
     const fields = new URLSearchParams(payload);
     if (fields.get('To') === '+15145550142') signInDeliveries.push({ channel: 'sms', text: fields.get('Body') });
   }
   outside.push(`${req.method} ${p}`);
-  const body = p.startsWith('/clover/') ? { elements: [] } : p.startsWith('/twilio/') ? { sid: 'SM_a11y', status: 'queued' } : p.startsWith('/resend/') ? { id: 're_a11y' } : {};
+  const body = p.startsWith('/clover/') ? { elements: [] } : p.startsWith('/twilio/') ? { sid: 'SM_a11y', status: 'queued' } : {};
   res.writeHead(200, { 'content-type': 'application/json' });
   res.end(JSON.stringify(body));
 });

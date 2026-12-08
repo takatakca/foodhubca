@@ -168,20 +168,20 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
                 )}
                 {errorText && <Banner tone="stop" className="mt-6">{errorText}</Banner>}
 
-                {googleEnabled && (
-                  <>
-                    <a href={googleHref} className={buttonClass('outline', 'lg', styles.google)} data-testid="google-signin">
-                      <GoogleMark />{t('Continuer avec Google', 'Continue with Google')}
-                    </a>
-                    <div className="my-6 flex items-center gap-3 text-xs font-semibold tracking-wide text-ink-3 uppercase" aria-hidden><span className="h-px flex-1 bg-line" />{t('ou par code', 'or with a code')}<span className="h-px flex-1 bg-line" /></div>
-                  </>
+                {/* Always visible: the owner's rule is Google sign-in everywhere. Until GOOGLE_OAUTH_CLIENT_ID is set on the server the button says so instead of vanishing. */}
+                <a href={googleHref} className={buttonClass('outline', 'lg', styles.google)} data-testid="google-signin" data-configured={googleEnabled ? 'yes' : 'no'}>
+                  <GoogleMark />{t('Continuer avec Google', 'Continue with Google')}
+                </a>
+                {!googleEnabled && (
+                  <p className="mt-2 text-center text-xs text-ink-3" data-testid="google-signin-pending">{t('Google : en attente de la clé du propriétaire (GOOGLE_OAUTH_CLIENT_ID).', 'Google: waiting for the owner’s key (GOOGLE_OAUTH_CLIENT_ID).')}</p>
                 )}
+                <div className="my-6 flex items-center gap-3 text-xs font-semibold tracking-wide text-ink-3 uppercase" aria-hidden><span className="h-px flex-1 bg-line" />{t('ou par code', 'or with a code')}<span className="h-px flex-1 bg-line" /></div>
 
-                <form onSubmit={(e) => { e.preventDefault(); start(); }} className={googleEnabled ? '' : styles.form}>
+                <form onSubmit={(e) => { e.preventDefault(); start(); }} className="">
                   <Field label={t('Courriel ou cellulaire', 'Email or cell number')} hint={t('On vous envoie un code à 6 chiffres.', 'We send you a 6-digit code.')}>
                     <div className="relative">
                       <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" aria-hidden>{isPhone ? <Smartphone size={19} /> : <Mail size={19} />}</span>
-                      <Input inputSize="lg" className={cn(styles.input, 'pl-11')} autoFocus={!googleEnabled} autoComplete="username" inputMode={isPhone ? 'tel' : 'email'} value={contact} onChange={(e) => setContact(e.target.value)} required />
+                      <Input inputSize="lg" className={cn(styles.input, 'pl-11')} autoComplete="username" inputMode={isPhone ? 'tel' : 'email'} value={contact} onChange={(e) => setContact(e.target.value)} required />
                     </div>
                   </Field>
                   <Button type="submit" variant="brand" size="lg" className={styles.submit} loading={busy} disabled={contact.trim().length < 5}>{t('Recevoir mon code', 'Send me a code')}<ArrowRight size={17} aria-hidden /></Button>

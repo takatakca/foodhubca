@@ -17,6 +17,28 @@
   were both sent.
 - Not done, needs a signed-in screen: no rule is shipped, and no real platform page was read.
 
+## 2026-12-08 — Platform connections told from facts; built-in brand logos (`feature/connections-and-logos`)
+
+- **Settings → Platforms & Clover.** Each platform card now reads from facts (`lib/foodhub/channel-connection.ts`): API
+  keys, webhook secret, live switch, stores linked to a kitchen, last order. A checklist shows each one, and one
+  **next step** names the setting or the screen. Defects fixed:
+  - "Live" was shown as soon as the keys and the live switch were set, with no store linked and no order ever received.
+    Now: "Keys ready · no store linked", "Ready · no order received yet", "Live · no order in 7 days", "Live".
+  - A platform listed in `FOODHUB_VIA_CLOVER` read "Linked through Clover" even with Clover not connected. Now a red
+    "Through Clover · Clover not connected" with "Connect Clover first".
+  - Keys set but no webhook secret: was "Live"; now "Cannot receive orders" (every webhook would be refused).
+  - A missing value to give the platform said "Not generated — run npm run setup", also for
+    `SKIP_ONBOARDING_HMAC_SECRET`, which setup never creates, and on a hosted server where setup does not exist. Now the
+    card names the setting and says whether Food Hub creates it at start-up or the host must set it.
+  - Order Relay with no `FOODHUB_RELAY_SECRET`: the page showed `?token=••••••••` as if a token existed (the relay
+    refuses every order). Now a red banner and the address without a token.
+  - The store list failing to load no longer reads as "no store": the card says the status could not be read.
+- **Brand logos.** Eight of the owner's logo files ship in `public/brand-logos/` and show wherever a brand mark shows,
+  for a brand with no logo saved in Look (`docs/BRAND_KIT.md` "Built-in logos"). A saved logo still wins. Business →
+  Brands lists the active brands with no logo, one click to upload.
+- Tests: `tests/channel-connection.test.ts`, `tests/brand-logos.test.ts`.
+
+— signé : Claude (epic-tesla/connections) @ Claude Code cloud · 2026-12-08
 ## 2026-12-08 — Automatic order capture from a platform screen (`feat/screen-order-bypass`)
 
 - Owner's directive 2026-12-07: an order that lands on a platform screen goes to Food Hub, then Clover.

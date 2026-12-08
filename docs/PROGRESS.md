@@ -1,5 +1,15 @@
 # Food Hub: progress log and task board
 
+## 2026-12-08 — Automatic order capture from a platform screen (`feat/screen-order-bypass`)
+
+- Owner's directive 2026-12-07: an order that lands on a platform screen goes to Food Hub, then Clover.
+- New `POST /api/foodhub/screens/orders` (relay agent's token): each captured order follows the hand-entry path
+  (Clover order, paid with the platform tender, ticket requested), once; what cannot be placed is kept as unparsed.
+- Agent 1.4.0 reads the JSON a signed-in web screen loads, by rules written from a real screen (none shipped).
+- **Off by default**: `FOODHUB_SCREEN_CAPTURE_CHANNELS` (Coolify) and `SCREEN_ORDER_RULES` (relay host). Platform-terms
+  risk stated in `docs/PLATFORM_SCREENS.md`. Not live-tested on a platform: no relay host runs and no screen is signed in.
+- Checks: typecheck, lint, 3113 tests, webpack build, `verify:foodhub` 650/650.
+
 ## 2026-11-18 — Full diagnostic, batch 1: security, English Reports, kitchen lock, privacy (`claude/busy-cannon-5spy86`)
 
 - Owner (2026-11-18): "full diagnostic … fix all the issues". Method: `npm audit`, lint, typecheck, all tests,

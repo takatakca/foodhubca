@@ -2,6 +2,58 @@
 
 Signed: Taktak. Read-only audit plus documentation-only competitive review. No production deployment, provider mutation, order, payment, refund, external email/SMS, purchase, subscription, secret change or database write was performed.
 
+## Update 2026-12-08 — R16: production serves main; public deployment checks verified
+
+**PROJECT NOT FINALIZED. The served-version blocker is resolved at the R16 observations.** This section supersedes R15's current-state statement that production still serves `ee67a133`; R15 and every older observation remain below as dated history. No deployment, merge, migration, installation, secret operation, routing change, order, payment or owner follow-up was performed by R16.
+
+### Direct production evidence
+
+- `GET https://foodhub.on2go.ca/api/release`: HTTP 200, `cache-control: no-store`, exact SHA **`7aaee938f88cbe80bec84d81681bc35288ff971f`** at **2026-12-08T13:27:33.281Z** and again at **13:29:15.559Z** (08:27:33 and 08:29:15 HNE). The effective GitHub `main` was independently reread and is the same SHA. The former six-merge / 21-commit gap is no longer present at these observations.
+- `GET /api/health`: HTTP 200, **7/7**, `at=2026-12-08T13:28:30.527Z`: database, sync, watchtower, recovery, inbox, clover and console all `ok`.
+- SQL in an explicit **READ ONLY** transaction at **13:28:36.820474Z** found `health:ping:1` with exactly the same `at`. Counts in the active `public.fh_docs` collections are **`platform_screens=0/18`**, **`devices=1`**. These are collection counts, not separate tables. A first SQL observation had a newer health signal than the first HTTP check; the immediate second HTTP/SQL sequence established the exact correspondence.
+- `GET https://ecrans.on2go.ca/`: **HTTP 503**, response Date **13:27:31Z**. No DNS, proxy or infrastructure root cause is inferred.
+- Aggregates from `public.fh_orders`: **2 DoorDash and 2 Uber Eats historical rows, 0 Skip**; no row created or updated since **12:55:08Z**. No customer payload or secret was read. Historical rows do not certify current merchant origin, physical register or kitchen receipt; activity outside those records was not measured.
+
+The five public checks specified in [scripts/verify-live.mjs at the served SHA](https://github.com/takatakca/foodhubca/blob/7aaee938f88cbe80bec84d81681bc35288ff971f/scripts/verify-live.mjs) were evaluated using direct GET responses, without installing dependencies or rerunning certified tests:
+
+| Public check | Direct result |
+| --- | --- |
+| Release marker | Exact 40-character SHA matches effective main, HTTP 200 |
+| Public directory with `Origin: https://on2go.ca` | HTTP 200; `Access-Control-Allow-Origin: https://on2go.ca` exactly; `version=1`, 17 brands and 2 kitchens; response Date 13:30:11Z |
+| Health | HTTP 200, 7/7, correlated to the active database as above |
+| Login page | HTTP 200; response Date 13:30:11Z |
+| Orders without a session | HTTP 401; response Date 13:30:12Z |
+
+**Public deployment checks: 5/5 satisfied.** This certifies these public predicates, not an authenticated journey, Google login, application SMTP delivery, merchant sessions or kitchen operations. The CLI script itself was read and its conditions applied to the direct responses; it was not executed as an npm command.
+
+### Deployment receipt and chronology
+
+The [daily Drive archive](https://drive.google.com/file/d/1dHtMJxe9ec33Uwc3mXg5KWjVH4AUiHK9/view), modified **13:13:29.555Z**, now contains “Suivi sessions dev — passe 08:05 EST”: the operator reports `7aaee938` at **13:07:16Z** and health 7/7 at **13:08:10Z**. Referenced raw HTTP files are local to that operator and were not independently fetched. R16's two direct release responses above provide independent confirmation that the expected version is served.
+The later-written “Flush mémoire 08:11” quotes an **older 08:04 measurement** of `ee67a133`; it is not an 08:11 probe or proof of oscillation. The earlier owner-reported 07:42 queue receipt is historical. No current Coolify status, final internal job log or exact causal association to that queued job was inspected; do not invent one.
+
+### GitHub state and independent work
+
+Before this documentation update, the complete inventory contained four open PRs; main had no new commit since 12:55:07Z:
+
+- [#333](https://github.com/takatakca/foodhubca/pull/333): DRAFT, unmerged, head `2f2ccccf16fd6ae6b90613355c9fa6a4b9eba8bd`, clean; three existing check-runs remain SUCCESS (Crash replay, image, verify). No rerun.
+- [#332](https://github.com/takatakca/foodhubca/pull/332): existing documentation branch `docs/finalization-update-20261206`; base remains `docs/competitive-review-deliverect-20261206`. R15 parent head `4c4c48aa0d0feb7436f87725116b668e509b2f62`; this R16 change only adds this section to this audit. No retarget or merge.
+- [#331](https://github.com/takatakca/foodhubca/pull/331): open, head `49ab868499edea9ac733814b469e82b110ac1619`; Deliverect analysis preserved, owner review.
+- [#328](https://github.com/takatakca/foodhubca/pull/328): DRAFT, head `35cb8ac33ceeab764e576fd58acb65960aa74603`, dirty / not mergeable; NO MERGE / NO DEPLOY.
+- #277/#278 were already merged historically; no action or reinterpretation of owner policy. Closed issue status is not project completion.
+
+New [Interac follow-up in #105](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7518064241) at 13:12–13:13Z and its BMO Drive note still report K3 uncertified, R-87 awaiting owner decision and BMO disabled. This independent lot is not resumed. The archive's report of a locally prepared Po Poulet logo is not a published asset or LIVE acceptance.
+
+### Receipt coverage, remaining work and handoff
+
+Search start **12:55:08Z / 07:55:08 HNE**, overlap **12:55:07Z**, fixed cutoff **13:26:23Z / 08:26:23 HNE**. Gmail: **29 results**, no further page; four coordination messages read for relevant sections, own R15 notice deduplicated, 21 unrelated GitHub notifications and three promotions triaged by metadata. Drive: **14 results**, general/document searches concordant, no further page, zero images; five own R15 updates deduplicated. Relevant new archive and BMO sections were read. Long quoted histories and unrelated files were not claimed as fully re-audited. KLEAN Notes metadata is unchanged (10:10:50.798Z, 45,716,411 bytes); no redundant large download.
+
+No new proof was found in that coverage for Linux `/dev/kvm`, agent-token configuration (attestation only, never its value), owner connections or the **18 merchant sessions (8 DoorDash, 6 Uber Eats, 4 Skip)** through the correct physical register to kitchen receipt. Also still open: JET/`posLocationId`, certified December 4 Skip activation, tablet delivery/reception/activation, DoorDash supplier reference → original Clover receipt → correct kitchen → ticket/human confirmation.
+**NDG_6284 → SAINT_LEONARD remains unchanged and blocked on Matt's exact Clover establishment name or photo of the register at 5839 Jean-Talon Est; no follow-up.** Google/application SMTP, persistent media and backup/restore, UI/ES/logos/privacy and remaining plan acceptances stay open. Certified tests, installed Skip RPC and Deliverect analysis are preserved, not redone.
+
+R16 progress was recorded in #105 (comment 7518471341) and the ON2GO NOTEPAD; final report and authorized email receipt are to be recorded and reread in both GitHub and the five existing Drive notes. Only documentation writes are authorized in this pass. **Next search starts at 2026-12-08T13:26:23Z / 08:26:23 HNE**, with overlap and deduplication, not at the email time. Preserve the resolved version finding; next operational priority is the relay and merchant-to-kitchen evidence. **PROJECT NOT FINALIZED.**
+
+Signed: Taktak @ ChatGPT, 2026-12-08 13:31:49 UTC.
+
 ## Update 2026-12-08 — R15 LIVE deployment follow-up (verified through 12:58 UTC)
 
 **PROJECT NOT FINALIZED.** This is the current R15 status. It supersedes the older served-version, PR-head, CI and mergeability observations below; those entries and the existing Deliverect analysis remain intact as dated history. The original signed statement describes its own audit, not all later follow-up sessions.

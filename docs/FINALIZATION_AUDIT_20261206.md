@@ -2,6 +2,53 @@
 
 Signed: Taktak. Read-only audit plus documentation-only competitive review. No production deployment, provider mutation, order, payment, refund, external email/SMS, purchase, subscription, secret change or database write was performed.
 
+## Update 2026-12-08 — R18: current LIVE checks and receipt follow-up
+
+**PROJECT NOT FINALIZED.** The R18 direct release still matches effective main; the version blocker resolved in R16 remains resolved. Relay and merchant-to-kitchen acceptance remain unverified. Only requested GETs, read-only aggregates and documentation were performed; no deployment, merge, migration, installation, secret operation, order, payment, routing change or owner follow-up.
+
+### Direct evidence — 2026-12-08
+
+| Check | R18 result |
+| --- | --- |
+| `/api/release` | HTTP 200, no-store, SHA `7aaee938f88cbe80bec84d81681bc35288ff971f`, `at=14:21:22.317Z` (09:21:22 HNE), equal to independently reread main |
+| `/api/health` | HTTP 200, **7/7**, `at=14:21:40.729Z`; all seven checks `ok` |
+| Active database | READ ONLY query at `14:21:42.092387Z`; `health:ping:1.at` exactly matches the HTTP health timestamp |
+| Relay collections | `public.fh_docs`, collection `platform_screens` **0/18**; `devices` collection **1** (collection counts, not separate tables) |
+| Public directory | HTTP 200, version 1, **17 brands / 2 kitchens**, CORS exactly `https://on2go.ca`; Date 14:21:22Z |
+| Login | HTTP 200; Date 14:21:21Z |
+| Orders without session | HTTP **401**; Date 14:21:23Z |
+| `ecrans.on2go.ca` | HTTP **503**; Date 14:21:22Z |
+
+The five conditions of [the existing public verification protocol](https://github.com/takatakca/foodhubca/blob/7aaee938f88cbe80bec84d81681bc35288ff971f/scripts/verify-live.mjs) are satisfied by these GETs. No npm command, CI or certified test suite was rerun. Public checks are not Google sign-in, application SMTP, merchant-session or kitchen certification.
+
+`public.fh_orders` still contains **2 historical DoorDash rows, 2 historical Uber Eats rows and 0 Skip**; no row created or updated since **13:58:15Z**. No customer payload or secret was read. Activity outside these records was not measured; historical rows do not establish current merchant origin or physical kitchen receipt.
+
+### GitHub and new coordination
+
+The complete inventory before this documentation update has four open PRs: [#333](https://github.com/takatakca/foodhubca/pull/333) DRAFT/unmerged `2f2ccccf16fd6ae6b90613355c9fa6a4b9eba8bd`, clean, three existing SUCCESS checks; [#332](https://github.com/takatakca/foodhubca/pull/332) documentation at parent `f0290c22099780c8e336a8759eb5fbf09744a18e`; [#331](https://github.com/takatakca/foodhubca/pull/331) `49ab868499edea9ac733814b469e82b110ac1619`, Deliverect preserved; [#328](https://github.com/takatakca/foodhubca/pull/328) DRAFT `35cb8ac33ceeab764e576fd58acb65960aa74603`, dirty, NO MERGE / NO DEPLOY. No new main commit or #333 comment since 13:58:14Z before R18 writes. Historical #277/#278 mergers require no new action; closed issue status is not completion.
+
+A [separate post-R17 follow-up](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7519573512), PAUSED at **14:09:42Z**, and its Release plan note report **curl6 / HTTP000 / DNS unavailable in that observer's container** for its HTTP attempt. That does not certify a global DNS incident, a successful new LIVE probe or a version regression. R18's direct successful Food Hub responses remain separately recorded above. Preserve the prior Boucle **rc52 / empty-response** reports for `ecrans.on2go.ca` alongside the R18 HTTP 503, and the distinct historical `foodhub.takatak.ca` alias discrepancy; do not combine hosts, methods or times.
+
+### Receipt window and outcome
+
+Fixed window **13:58:15Z–14:19:41Z** (08:58:15–09:19:41 HNE), with overlap from **13:58:14Z**. Gmail returned **17 messages**, no further page: own R17 notice deduplicated, three coordination notices examined for their new relevant portions, and 13 out-of-scope messages triaged by metadata. SUP806e reports `7aaee938` at **14:02:20Z** but supplies no relay-installation or merchant-to-kitchen receipt; repeated KLEAN material is not a new certification.
+
+Drive returned **13 files**, general/document searches concordant, no further page, **zero images**. The five Food Hub documents were reread; four contain only own R17 additions, while the Release plan also has the post-R17 follow-up (modified **14:09:41.262Z**). Relevant new portions of two PPP notes and three neighboring restaurant notes were examined for shared-infrastructure evidence; they concern their own CI, acceptance or staging work and contain no shared relay receipt. Three other-project documents were triaged by metadata.
+
+The daily archive is **unchanged** from R17 (13:53:28.683Z, 2,259,843 bytes), outside the new window; KLEAN Notes is likewise unchanged (10:10:50.798Z, 45,716,411 bytes). No redundant large download or claimed full re-audit of quoted histories. No new primary receipt was found in this bounded coverage for Linux/KVM, token configuration, owner connections, the 18 sessions, JET/Skip activation/tablets, DoorDash→Clover→kitchen, Matt's register evidence or K3/R-87.
+
+### Remaining evidence and handoff
+
+Still required: Linux `/dev/kvm` receipt; configured agent-token attestation without its value; owner connections and **18 sessions (8 DoorDash, 6 Uber Eats, 4 Skip)** tied to the correct merchant, physical register and kitchen; JET/`posLocationId`, certified December 4 Skip activation and tablet reception/activation; DoorDash supplier reference → original Clover receipt → correct kitchen → ticket/human confirmation.
+
+**NDG_6284 → SAINT_LEONARD remains unchanged and blocked on Matt's exact Clover establishment name or register photo at 5839 Jean-Talon Est, without follow-up.** Google/application SMTP, persistent media/backup/restore, UI/ES/logos/privacy and remaining plan acceptances stay open; K3/R-87/BMO remains an independent blocked lot. Deliverect, certified tests and installed Skip RPC are preserved without rework.
+
+This section is the only file change on the existing `docs/finalization-update-20261206` branch; #332's base remains `docs/competitive-review-deliverect-20261206`. Preserve all history. R17 changed only this audit (+49/0); relevant workflow filters remain unchanged and do not publish this Markdown change on the current branch/base. No retarget or manual workflow trigger.
+
+R18 progress was recorded in #105 comment 7519919876 and the ON2GO NOTEPAD. Final report and authorized email receipt are to be recorded and reread in #46/#155/#105 and the five existing Drive notes. **Next receipt-search boundary: 2026-12-08T14:19:41Z / 09:19:41 HNE**, with overlap and deduplication, not the email time. Priority remains relay and merchant-to-kitchen evidence. **PROJECT NOT FINALIZED.**
+
+Signed: Taktak @ ChatGPT, 2026-12-08 14:24:22 UTC.
+
 ## Update 2026-12-08 — R17: LIVE recheck and relay evidence follow-up
 
 **PROJECT NOT FINALIZED. Production still serves the expected main SHA; the version blocker resolved in R16 remains resolved at the R17 observation.** Work is limited to the requested public GETs, read-only database aggregates, receipt review and documentation. No deployment, merge, migration, installation, secret operation, routing change, order, payment or owner follow-up.

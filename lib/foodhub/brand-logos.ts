@@ -7,10 +7,13 @@
 // before adding the line. Add a logo with `node scripts/add-brand-logo.mjs <source image> <slug>`.
 export const BUILT_IN_BRAND_LOGOS: Readonly<Record<string, string>> = {
   'Cafe Bolon': 'cafe-bolon',
+  'Nutrition Shake': 'nutrition-shake',
   'OCRÊPE': 'ocrepe',
   'OOeuf': 'ooeuf',
   'PPP Pizzeria': 'ppp-pizzeria',
   'Pi Pita': 'pi-pita',
+  'Place Afrique': 'place-afrique',
+  'Taco Mexican': 'taco-mexican',
 };
 
 /** The only form a built-in logo path takes. */

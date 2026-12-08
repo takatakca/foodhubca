@@ -62,13 +62,21 @@ The owner's existing logo files ship with Food Hub, so a brand shows its logo be
 | Brand (exact name) | File | Source (owner's Drive, 2026-12-08) |
 |---|---|---|
 | Cafe Bolon | `cafe-bolon.png` | « Logo Café Bolon.png », empty border trimmed |
+| Nutrition Shake | `nutrition-shake.png` | « Logo Nutrition Shake.png » |
 | OCRÊPE | `ocrepe.png` | « Logo O'Crêpe.png » |
 | OOeuf | `ooeuf.png` | « Logo O'Oeuf.png », empty border trimmed |
 | PPP Pizzeria | `ppp-pizzeria.png` | « OFFICIEL — PPP — logo (Matt, 2026-10-31).png » |
 | Pi Pita | `pi-pita.png` | « Logo Pi Pita.png », cropped to the logo's ring (the export has a wide decorative background) |
+| Place Afrique | `place-afrique.png` | « Logo Place Afrique.png » (reads « Place d'Afrique ») |
+| Taco Mexican | `taco-mexican.png` | « Logo Taco Montréal.png » (reads « Montreal-Taco Mexicano »; the brand's site is tacomontreal.ca) |
 
-Waiting: Po Poulet (the Drive file is titled a *suggestion*: the owner picks first) and the brands with no logo file
-found yet.
+Not shipped, the owner decides (upload in Look, or say which file is right):
+
+- **Po Poulet:** the Drive file is titled a *suggestion*.
+- **Pizza Inntime:** the file found reads « INNTIME.CA, Montreal #1 birthday cake delivery », not a pizza brand's mark.
+- **Mythos 2 Go:** the file found reads « Mythos The Greek », a different name from the brand's.
+- **No file found yet:** Bin molle & Bin Dure, Crèmerie Bin Molle Bin Dure, Dejeuner & Dinner, Gateau Montreal,
+  Pita Libanais, Poulet Poulet. (« Logo La Viennoise.png » exists, but no brand of that name is in the catalog.)
 
 ## How it works
 

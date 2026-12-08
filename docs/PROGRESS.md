@@ -16,7 +16,7 @@
   - Order Relay with no `FOODHUB_RELAY_SECRET`: the page showed `?token=••••••••` as if a token existed (the relay
     refuses every order). Now a red banner and the address without a token.
   - The store list failing to load no longer reads as "no store": the card says the status could not be read.
-- **Brand logos.** Five of the owner's logo files ship in `public/brand-logos/` and show wherever a brand mark shows,
+- **Brand logos.** Eight of the owner's logo files ship in `public/brand-logos/` and show wherever a brand mark shows,
   for a brand with no logo saved in Look (`docs/BRAND_KIT.md` "Built-in logos"). A saved logo still wins. Business →
   Brands lists the active brands with no logo, one click to upload.
 - Tests: `tests/channel-connection.test.ts`, `tests/brand-logos.test.ts`.

@@ -2,6 +2,38 @@
 
 Signed: Taktak. Read-only audit plus documentation-only competitive review. No production deployment, provider mutation, order, payment, refund, external email/SMS, purchase, subscription, secret change or database write was performed.
 
+## Reprise 23 — LIVE, reçus bornés et relève — 8 décembre 2026
+
+**Reprise contrôlée, projet NON FINALISÉ.** Départ 10:41:13 HNE (15:41:13Z), chevauchement 15:41:12Z ; fin de fenêtre figée 11:02:00 HNE (16:02:00Z). Ni les écritures R23 ni le courriel ne déplacent cette borne.
+
+### Vérifications de production R23
+
+- /api/release: HTTP 200, SHA exact 7aaee938f88cbe80bec84d81681bc35288ff971f, at=2026-12-08T16:04:33.278Z. GitHub main relu: SHA strictement identique. Pas de nouveau déploiement.
+- /api/health: HTTP 200, 7/7 checks OK (database, sync, watchtower, recovery, inbox, clover, console), at=2026-12-08T16:04:33.260Z. SQL BEGIN READ ONLY à 16:04:49.386304Z: public.fh_kv health:ping:1 value.at = même timestamp exact. SQL: public.fh_docs platform_screens 0/18, devices 1.
+- SQL fh_orders: deux lignes historiques DoorDash, deux Uber Eats, zéro Skip ; aucune création/mise à jour depuis 15:41:13Z dans ces enregistrements. Aucun contenu client ni secret lu ; pas de preuve de session marchande ni de cuisine.
+- /api/public/directory: HTTP 200, generatedAt 16:05:12.208Z, catégories, marques et cuisines présentes ; total 17 marques / 2 cuisines selon vérification précédente. En-tête Access-Control-Allow-Origin NON revérifiable avec cet outil ; ne pas prétendre que les cinq conditions du script sont toutes certifiées en R23. Première tentative /api/foodhub/directory HTTP 401 car chemin erroné, corrigé après lecture du script vérifié.
+- /login HTTP 200 ; /api/foodhub/orders sans session HTTP 401 attendu. Aucune connexion ou action propriétaire.
+- ecrans.on2go.ca: échec de résolution DNS depuis ce chemin R23. Pas de nouveau code HTTP confirmé ; le 503 de R22 à 15:44:54Z reste historique. Alias distinct non contrôlé. L'épisode historique Watchtower 503 à 15:08:17Z puis 200/7 à 15:08:55Z reste noté séparément, sans diagnostic inventé.
+
+### GitHub et reçus
+
+- Avant écriture, #332 tête 162c561ce8c28ecb0fcfe9a0cba861febedf5fd1 ; base documentaire de #331 inchangée. #333 brouillon non fusionné tête 2f2ccccf16fd6ae6b90613355c9fa6a4b9eba8bd, CI existante 3/3 SUCCESS (Crash replay, image, verify) ; aucune relance. #331 et analyse Deliverect conservées ; #328 BMO brouillon NO MERGE / NO DEPLOY.
+- Delta des commentaires GitHub après 15:41:12Z: seulement nos trois notes R22 sur #105, #46, #155, dédupliquées, sans nouveau reçu externe.
+- Gmail dans la fenêtre: TWILO 1183e à 15:50:41Z (production 7aaee938 rapportée), KLEAN 10:51 à 15:52:17Z, propre avis R22 SENT à 15:52:57Z (dédupliqué), SUPERVISION 810e à 15:58:04Z (coordination). Autres notifications techniques ou comptes étrangers au reçu du relais ; aucune preuve primaire. Heures de réception conservées distinctes des intitulés et heures des mesures.
+- Drive, recherche modifié après 15:41:12Z: cinq Docs propres de clôture R22 dédupliqués, archive quotidienne modifiée 15:59:37.006Z, note KLEAN 15:48:52Z et note FLEXS 15:54:26Z ; document PPP modifié 16:04:08Z HORS borne. Le nouvel extrait de l'archive quotidienne rapporte /api/release 7aaee938 et /api/health 7/7 à 15:57:26Z et la réception du courriel R22, distinct des GET directs R23. Aucun nouveau reçu du relais ni de cuisine.
+- Trois lectures Google Docs initiales HTTP 429 (quota projet), puis relectures abouties sur les notes réessayées. Écriture Drive uniquement avec indices et révisions relus ; préserver l'historique, ne jamais écraser en cas de conflit.
+
+### À faire / sécurités
+
+- Relais Linux /dev/kvm et attestation du jeton FOODHUB_SCREENS_AGENT_TOKEN configuré sans divulgation ; 18 sessions (8 DoorDash, 6 Uber Eats, 4 Skip) reliées aux marchands, caisses et cuisines exactes, signaux et preuves de réception ; portail des écrans toujours non certifié.
+- Skip JET/posLocationId et résultat de l'activation du 4 décembre, réception/activation tablettes ; DoorDash fournisseur -> Clover original -> cuisine -> ticket/humain. Aucun reçu réel nouveau.
+- NDG_6284 -> SAINT_LEONARD inchangé : nom exact de l'établissement Clover ou photo du registre au 5839 Jean-Talon Est nécessaire de Matt ; pas de relance. K3/R-87/BMO indépendant bloqué. SMTP/Google, médias persistants, sauvegardes/restauration, UI/ES/logos/confidentialité et autres acceptations restent ouverts.
+- Aucun déploiement, fusion, migration, installation, code applicatif, achat, secret, paiement, commande, bascule de base, impression ou routage modifié dans R23.
+
+**Prochaine borne de recherche 16:02:00Z / 11:02:00 HNE**, chevauchement 16:01:59Z, déduplication. Priorité aux reçus primaires, sans défaire les validations existantes. PROJET NON FINALISÉ.
+
+Signé : Taktak @ ChatGPT — R23, 8 décembre 2026.
+
 ## Update 2026-12-08 — R22: current LIVE checks and bounded receipt follow-up
 
 **PROJECT NOT FINALIZED.** Production still matches effective main; the version blocker resolved in R16 remains resolved. The relay and merchant-to-kitchen evidence remain outstanding. The earlier reported Watchtower event remains visible alongside the new healthy measurements.

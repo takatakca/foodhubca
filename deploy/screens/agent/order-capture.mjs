@@ -84,14 +84,149 @@ export function extractOrders(payload, rule) {
   return out;
 }
 
+/** The Food Hub channel of a screen's platform, as the kit names it (uber / ubereats, doordash, skip), or null. */
+export const captureChannel = (platform) => ({ doordash: 'doordash', uber: 'uber_eats', ubereats: 'uber_eats', uber_eats: 'uber_eats', skip: 'skip' })[String(platform ?? '').toLowerCase()] ?? null;
+/** The name a rule uses for a platform ("ubereats" in Food Hub = "uber" in the kit and in the rules). */
+export const rulePlatform = (platform) => ({ doordash: 'doordash', uber_eats: 'uber', skip: 'skip' })[captureChannel(platform)] ?? null;
+
+/**
+ * What this screen's agent may do now. Pure. `allowed` is Food Hub's answer (the owner's switch), null when it was never
+ * read: nothing is read from the page then.
+ *   capture   — hand orders over: the owner's switch AND a rule for the platform;
+ *   calibrate — print the SHAPE of the page's JSON (never a value): the owner's switch AND SCREEN_CALIBRATE on this host.
+ */
+export function captureMode({ platform, rules = [], allowed = null, calibrate = false }) {
+  const channel = captureChannel(platform);
+  const on = Boolean(channel && Array.isArray(allowed) && allowed.includes(channel));
+  const name = rulePlatform(platform);
+  return { platform: on ? name : null, capture: on && rules.some((r) => r.platform === name), calibrate: on && Boolean(calibrate) };
+}
+
 /** Remembers the order numbers already handed to Food Hub (it refuses a second copy anyway): fewer calls. */
 export function seenStore(max = 500) {
   const seen = new Set();
+  const sending = new Set();
+  const key = (o) => `${o.storeId ?? o.storeName ?? ''}|${o.code}`;
   return {
-    fresh(orders) { return orders.filter((o) => !seen.has(`${o.storeId ?? o.storeName ?? ''}|${o.code}`)); },
+    fresh(orders) { return orders.filter((o) => !seen.has(key(o))); },
+    /** The orders neither handed over nor being handed over right now (two answers of one page often carry the same
+     *  order): each is reserved until mark() or release(). */
+    claim(orders) {
+      const out = [];
+      for (const o of orders) {
+        const k = key(o);
+        if (seen.has(k) || sending.has(k)) continue;
+        sending.add(k);
+        out.push(o);
+      }
+      return out;
+    },
+    /** Food Hub did not take them: they are sent again the next time the page loads them. */
+    release(orders) { for (const o of orders) sending.delete(key(o)); },
     mark(orders) {
-      for (const o of orders) seen.add(`${o.storeId ?? o.storeName ?? ''}|${o.code}`);
+      for (const o of orders) { sending.delete(key(o)); seen.add(key(o)); }
       while (seen.size > max) seen.delete(seen.values().next().value);
+    },
+  };
+}
+
+// ---- Calibration: what a rule is written from, without a single customer value ----
+// With SCREEN_CALIBRATE=1 the agent prints, for the merchant page only, each JSON answer's address and the SHAPE of its
+// payload: key names, value types, list lengths. Never a value: no name, phone, address, amount, order number or text.
+// Someone reads that log once the owner has signed in, finds where the orders are, and writes the rule.
+
+const PLAIN_KEY = /^[A-Za-z_$][A-Za-z0-9_$-]{0,47}$/;
+const ID_LIKE = /\d{4,}|^[0-9a-f]{12,}$|^[0-9a-f]{8}-[0-9a-f]{4}-/i;
+/** A key that is a field name is kept; a key that is data (an id, an email, a number, a sentence) becomes "*". */
+const keyName = (k) => (PLAIN_KEY.test(k) && !ID_LIKE.test(k) ? k : '*');
+
+function scalarType(v) {
+  if (v === null || v === undefined) return 'null';
+  if (typeof v === 'boolean') return 'boolean';
+  if (typeof v === 'number') return Number.isInteger(v) ? 'integer' : 'number';
+  if (typeof v !== 'string') return typeof v;
+  if (v === '') return 'string:empty';
+  if (/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}|$)/.test(v)) return 'string:date';
+  return /^-?\d+([.,]\d+)?$/.test(v) ? 'string:number' : 'string';
+}
+
+// A node gathers every form one place of the payload takes: scalar types, object keys, list lengths.
+const node = () => ({ types: new Set(), keys: null, objects: 0, list: null });
+function add(n, v, depth, budget) {
+  if (Array.isArray(v)) {
+    n.list ??= { min: v.length, max: v.length, item: node() };
+    n.list.min = Math.min(n.list.min, v.length);
+    n.list.max = Math.max(n.list.max, v.length);
+    if (depth > 0) for (const x of v.slice(0, budget.items)) add(n.list.item, x, depth - 1, budget);
+  } else if (v && typeof v === 'object') {
+    n.keys ??= new Map();
+    n.objects++;
+    if (depth <= 0) return;
+    const names = Object.keys(v);
+    // Many keys, or keys that are data: a map (orders by id…). Its names say nothing a rule can use and may be personal.
+    const map = names.length > budget.keys || names.filter((k) => keyName(k) === '*').length > names.length / 2;
+    const seen = new Set();
+    for (const k of names.slice(0, budget.keys * 4)) {
+      const name = map ? '*' : keyName(k);
+      let slot = n.keys.get(name);
+      if (!slot) { slot = { node: node(), count: 0 }; n.keys.set(name, slot); }
+      if (!seen.has(name)) { seen.add(name); slot.count++; }
+      add(slot.node, v[k], depth - 1, budget);
+    }
+  } else n.types.add(scalarType(v));
+}
+function render(n) {
+  const forms = [...n.types];
+  let complex = null;
+  if (n.keys) {
+    complex = {};
+    for (const [k, slot] of n.keys) complex[k === '*' || slot.count >= n.objects ? k : `${k}?`] = render(slot.node);
+  }
+  const list = n.list ? [n.list.min === n.list.max ? n.list.max : `${n.list.min}-${n.list.max}`, n.list.max ? render(n.list.item) : null] : null;
+  // One place that is sometimes an object, sometimes a list or a scalar: only the kinds are named.
+  if (complex && (list || forms.length)) forms.push('object');
+  if (list && (complex || forms.length)) forms.push('list');
+  if (forms.length) return forms.sort().join('|');
+  return complex ?? list ?? 'null';
+}
+
+/**
+ * The shape of a JSON payload, never its values. Pure.
+ *   object → { key: shape } ("key?" = not in every element of its list; "*" = keys that are data, e.g. a map by id)
+ *   list   → [length, shape of its elements]   (a "2-5" length = that list's length varies inside its parent list)
+ *   scalar → "string", "string:date", "string:number", "string:empty", "integer", "number", "boolean", "null"
+ */
+export function payloadShape(payload, { depth = 8, keys = 40, items = 25 } = {}) {
+  const root = node();
+  add(root, payload, depth, { keys, items });
+  return render(root);
+}
+
+/** A response address without its values: origin + path (ids in the path become ":id") and the query's NAMES. */
+export function calibrationAddress(raw) {
+  let u;
+  try { u = new URL(raw); } catch { return null; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  const path = u.pathname.split('/').map((seg) => {
+    let s = seg;
+    try { s = decodeURIComponent(seg); } catch { /* kept as is */ }
+    return !s || /^[A-Za-z][A-Za-z_.-]{0,39}$/.test(s) || /^v\d{1,2}$/i.test(s) ? seg : ':id';
+  }).join('/');
+  const query = [...new Set([...u.searchParams.keys()].map(keyName))].sort();
+  return { url: u.origin + path, query };
+}
+
+/** One log line per distinct (address, shape); the same answer seen again prints nothing. Lines are capped. */
+export function calibrationLog({ max = 300, maxChars = 6000 } = {}) {
+  const seen = new Set();
+  return {
+    line(url, payload) {
+      const at = calibrationAddress(url);
+      if (!at || payload === null || typeof payload !== 'object') return null;
+      const text = JSON.stringify({ url: at.url, query: at.query, shape: payloadShape(payload) });
+      if (seen.has(text) || seen.size >= max) return null;
+      seen.add(text);
+      return text.length > maxChars ? `${text.slice(0, maxChars)}… (cut at ${maxChars} characters)` : text;
     },
   };
 }

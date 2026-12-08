@@ -21,7 +21,7 @@ import { processIncomingOrder } from './pipeline';
 import { getRepo } from './repo';
 import { isProtectedStore, normalizeOrderCode, screenEntryChannel, screenEntryStores } from './screen-entry';
 import { screenEntryOrderId } from './screen-entry-id';
-import { getScreen, type PlatformScreen } from './screens';
+import { getScreen, SCREEN_OFFLINE_AFTER_MS, type PlatformScreen } from './screens';
 import { foodTaxes, locationProvince, type Province } from './taxes';
 import type { ChannelKey, ChannelStore, MasterMenu, NormalizedOrder, OrderLine } from './types';
 import { keepUnparsed } from './webhook-utils';
@@ -128,6 +128,44 @@ export function captureStore(stores: ChannelStore[], o: Pick<CapturedOrder, 'sto
   return stores.length === 1 ? stores[0] : undefined;
 }
 
+// ---- What the console shows per screen (Stores → Platform screens): is capture on, and the last order it entered ----
+
+const CAPTURES = 'screen_captures';
+/** The last order a screen's capture entered. Written with the order itself; one document per screen. */
+export interface LastCapture { at: string; code: string; orderId: string; inClover: boolean }
+type StoredCapture = LastCapture & { screenId: string; bindingRevision: string | null };
+
+/**
+ * on             — Food Hub allows the platform and the screen's agent says its reader runs;
+ * waiting_reader — Food Hub allows it, the agent's reader is not running (no rule on the relay host, an agent older
+ *                  than 1.5, or no signal): nothing is captured;
+ * off            — the owner's switch does not list this platform (or it is linked through Clover, or "other").
+ */
+export type CaptureState = 'on' | 'waiting_reader' | 'off';
+export interface ScreenCaptureInfo { state: CaptureState; last: LastCapture | null }
+
+export function captureState(screen: Pick<PlatformScreen, 'platform' | 'captureReader' | 'bindingConfirmationId' | 'lastSeenAt'>, channels: ChannelKey[] = captureChannels(), now = Date.now()): CaptureState {
+  const channel = screenEntryChannel(screen.platform);
+  if (!channel || !channels.includes(channel)) return 'off';
+  // An agent that stopped reporting reads nothing, whatever it said last.
+  const live = !!screen.lastSeenAt && now - Date.parse(screen.lastSeenAt) <= SCREEN_OFFLINE_AFTER_MS;
+  return live && screen.captureReader === 'on' && !screen.bindingConfirmationId ? 'on' : 'waiting_reader';
+}
+
+/** Per screen id. `null` for the whole answer = the captures could not be read (the console then says nothing false). */
+export async function screenCaptureInfo(screens: PlatformScreen[], now = Date.now()): Promise<Record<string, ScreenCaptureInfo> | null> {
+  const channels = captureChannels();
+  let docs: Array<{ id: string; data: StoredCapture }>;
+  try { docs = await getRepo().listDocs<StoredCapture>(CAPTURES, { limit: 200 }); } catch { return null; }
+  const byScreen = new Map(docs.map((d) => [d.id, d.data]));
+  return Object.fromEntries(screens.map((s) => {
+    const c = byScreen.get(s.id);
+    // A capture made for the screen's former kitchen or account is not this screen's any more.
+    const mine = c && (c.bindingRevision ?? null) === (s.bindingRevision ?? null) ? c : null;
+    return [s.id, { state: captureState(s, channels, now), last: mine ? { at: mine.at, code: mine.code, orderId: mine.orderId, inClover: mine.inClover } : null }];
+  }));
+}
+
 export interface CaptureResult { code: string | null; status: 'entered' | 'duplicate' | 'kept'; reason?: string; orderId?: string; inClover?: boolean }
 export type CaptureOutcome = { ok: true; results: CaptureResult[] } | { ok: false; status: number; error: string };
 
@@ -169,6 +207,9 @@ export async function captureScreenOrders(body: unknown, now = Date.now()): Prom
     const inClover = Boolean(order.posOrderId);
     await logActivity({ actor: `Screen ${screen.name}`, source: 'automation', kind: 'order', action: 'screen_capture', status: inClover ? 'success' : 'failed', channel, brandName: order.brandName, locationCode: order.locationCode, orderId: order.id,
       summary: `${CHANNEL_LABELS[channel]} #${code} captured from the screen "${screen.name}": ${order.lines.length} line(s), ${order.total.toFixed(2)} $${inClover ? ', in Clover' : `, not in Clover (${out.pos?.error ?? '—'})`}` });
+    // For the console only; the order is already entered, so a failed note changes nothing.
+    await repo.putDocs<StoredCapture>(CAPTURES, [{ id: screen.id, key: screen.locationCode, at: order.createdAt,
+      data: { screenId: screen.id, bindingRevision: screen.bindingRevision ?? null, at: order.createdAt, code, orderId: order.id, inClover } }]).catch(() => undefined);
     results.push({ code, status: 'entered', orderId: order.id, inClover });
   }
   return { ok: true, results };

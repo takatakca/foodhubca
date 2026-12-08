@@ -65,8 +65,13 @@ describe('buildCompose', () => {
   it('gives every screen a unique host port and a unique profile folder', () => {
     const ports = Object.values(doc.services).flatMap((s: any) => s.ports ?? []);
     expect(ports).toEqual(['127.0.0.1:3101:3001', '127.0.0.1:3102:3001', '127.0.0.1:3103:3001', '127.0.0.1:6081:8554', '127.0.0.1:3100:8080']);
+    // The capture rules folder is the one mount every web agent shares, read-only; everything else is a screen's own.
+    const shared = './capture:/capture:ro';
     const volumes = Object.values(doc.services).flatMap((s: any) => s.volumes ?? []);
-    expect(new Set(volumes).size).toBe(volumes.length);
+    expect(volumes.filter((v: string) => v === shared)).toHaveLength(3);
+    const own = volumes.filter((v: string) => v !== shared);
+    expect(own).toHaveLength(5);
+    expect(new Set(own).size).toBe(own.length);
     expect(ports.every((p: string) => p.startsWith('127.0.0.1:'))).toBe(true); // never exposed directly
   });
 

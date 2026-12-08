@@ -2,6 +2,24 @@
 
 Signed: Taktak. Read-only audit plus documentation-only competitive review. No production deployment, provider mutation, order, payment, refund, external email/SMS, purchase, subscription, secret change or database write was performed.
 
+## Update 2026-12-08 (sixth pass) — production serves `d8029393` (proved by a live read); supersedes every "served version unproven / `64d328fb`" line below
+
+Read-only: four public GETs, no sign-in, no secret, no write, nothing merged or migrated. The sandbox's own `curl` still gets no HTTP status from `on2go.ca`; the reads went through the Firecrawl scrape tool (different network egress).
+
+- **`GET https://foodhub.on2go.ca/api/release` → 200** `{"ok":true,"app":"foodhub","sha":"d8029393d552469619b7f08502518dfb06886abd","shortSha":"d802939","at":"2026-12-08T03:42:57Z"}`. That is exactly `origin/main` (`d8029393d552469619b7f08502518dfb06886abd`). **Production serves `main` `d8029393`.** The earlier reported `64d328fb` was out of date (it is an ancestor of `main`).
+- **`GET /api/health` → 200** `status: ok`; checks database, sync, watchtower, recovery, inbox, clover, console all `ok`.
+- **`GET /login` → 200** (French sign-in page: e-mail or cell, 6-digit code, owner back-up sign-in, link to restaurant signup). **`GET /tablette` → 200**, publishes kitchen tablet app `1.0.0` (APK 1.6 MB, GitHub release `tablet-v1.0.0`).
+- **#160:** its merge commit `39871ee9` is an ancestor of `main`, and production serves `main`, so production contains #160 (git ancestry plus the live SHA).
+- **How it got there:** GitHub's Coolify workflow runs on `d8029393` are all `skipped` (disabled by design), consistent with Coolify's own GitHub App deploying on push; its journal is not readable from here.
+- **Not verified:** anything behind sign-in (orders, tablets, visuals, menus) because no login or secret was used; whether each platform really receives actions; the Skip notice path under real traffic.
+- **Consequence for the SQL gate:** the one-time `service_role` test call of `fh_apply_skip_notice` was asked for *before* deploying `d8029393`; the deploy has happened without it being recorded. The function is installed and equals `main`, but its first real-world proof is still outstanding: owner, run it on a fictional Skip order or watch the first real Skip lifecycle notice.
+
+**Still blocked on the owner:** (1) the `service_role` test of `fh_apply_skip_notice` (now after the fact); (2) signed-in check of orders, tablets and visuals on the live site; (3) #277/#278 decision; (4) retarget #332 to `main` after #331; (5) review #333, #328, and the dashboard conversions (`docs/DASHBOARD_AUDIT_20261208.md`); (6) TAKATAK skills/index absent from this container.
+
+— signé : Claude (epic-tesla, session 01Hdrs2W) @ Claude Code cloud · 2026-12-08
+
+---
+
 ## Update 2026-12-08 (fifth pass) — migration `20261207035410` identified; served version still unproven (read-only)
 
 Read-only: `list_migrations` and one catalogue SELECT on the registry `supabase_migrations.schema_migrations` (statement text compared by length/md5, no write). No merge, migration, secret or switch. GitHub board #105 and the Drive folder were re-read first.

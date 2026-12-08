@@ -6,6 +6,7 @@
 //    managed once and pushed to every channel.
 import { fromCents, missingEnv, stripSlash, toCents, MARKETPLACE_LABELS } from '../config';
 import { cloverFetch } from './clover-http';
+import { ScreenCaptureBindingHold } from './clover-dispatch';
 import { isCloverOperatorTestPaymentRef } from './clover-test-markers';
 import type { ChannelStore, Marketplace, MasterMenu, StoredOrder } from '../types';
 import { cloverAppConfigured, cloverOAuthToken, connectedCloverMerchantIds } from './clover-oauth';
@@ -67,7 +68,7 @@ export function cloverReadiness() {
  */
 export type InjectResult =
   | { ok: true; posOrderId: string; merchantId?: string; totalCents?: number; lineItems?: number; freeLines?: number; adopted?: boolean }
-  | { ok: false; skipped?: boolean; error: string; httpStatus?: number; uncertain?: boolean };
+  | { ok: false; skipped?: boolean; error: string; httpStatus?: number; uncertain?: boolean; mappingChanged?: boolean };
 
 /**
  * True when this deployment expects orders to reach Clover: injection on and either a merchant in the environment
@@ -135,6 +136,7 @@ export async function injectOrder(order: StoredOrder, merchantId?: string | null
     const total = Number(json.total);
     return { ok: true, posOrderId: String(json.id), merchantId: mid, lineItems: draft.lineItems, freeLines: draft.freeLines, ...(Number.isFinite(total) ? { totalCents: total } : {}) };
   } catch (error) {
+    if (error instanceof ScreenCaptureBindingHold) throw error;
     // A time-out or a dropped connection: Clover may or may not have the order — the retry looks before sending again.
     return { ok: false, error: `Clover network error: ${error instanceof Error ? error.message : String(error)}`, uncertain: true };
   }
@@ -223,6 +225,7 @@ export async function printCloverOrder(posOrderId: string, merchantId?: string |
     if (!res.ok) return { ok: false, message: `Clover print HTTP ${res.status}` };
     return { ok: json?.state !== 'FAILED', message: json?.state === 'FAILED' ? 'Clover reported the print failed' : 'Sent to the Clover kitchen printer', printEventId: json?.id };
   } catch (error) {
+    if (error instanceof ScreenCaptureBindingHold) throw error;
     return { ok: false, message: `Clover print error: ${error instanceof Error ? error.message : String(error)}` };
   }
 }

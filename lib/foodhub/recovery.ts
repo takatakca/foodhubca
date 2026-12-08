@@ -11,7 +11,7 @@ import crypto from 'node:crypto';
 import { logActivity } from './activity';
 import { CHANNEL_LABELS } from './config';
 import { deadlineFor } from './deadline';
-import { armRetryTimer, CLOVER_RETRY_WINDOW_MS, cloverRetryDelaysS, cloverRetryOpen } from './order-retry';
+import { armRetryTimer, CLOVER_RETRY_WINDOW_MS, cloverRetryDelaysS, cloverRetryOpen, patchCloverRetry } from './order-retry';
 import { autoAcceptAfterClover, isSendingToClover, resendToClover } from './pipeline';
 import type { StoredOrder } from './types';
 import { cloverRetryDate, getRepo } from './repo';
@@ -33,6 +33,7 @@ export async function runCloverRetries(opts: { now?: number; trigger?: string } 
   const repo = getRepo();
   const out: CloverRetryReport = { due: 0, recovered: 0, failed: 0, gaveUp: 0 };
   const delays = cloverRetryDelaysS();
+  const { isScreenCapture } = await import('./screen-capture-binding');
   // Select due rows before limiting the batch. The fresh checks below still own send eligibility.
   const waiting = await repo.listDueCloverRetries(now, 500);
   for (const o of waiting) {
@@ -41,12 +42,12 @@ export async function runCloverRetries(opts: { now?: number; trigger?: string } 
     const pr = fresh?.timeline?.posRetry;
     const retryAt = cloverRetryDate(pr?.nextAt);
     if (!fresh || !pr || !retryAt || Date.parse(retryAt) > now) continue;
-    if (!cloverRetryOpen(fresh)) { await repo.patchOrder(fresh.id, { posRetry: { ...pr, nextAt: null } }); continue; }
+    if (!cloverRetryOpen(fresh)) { await patchCloverRetry(fresh, { ...pr, nextAt: null }); continue; }
     if (pr.claimedAt && now - Date.parse(pr.claimedAt) < CLAIM_TTL_MS) continue;
     const late = cloverRetryTooLate(fresh, now);
     if (late) {
+      if (!(await patchCloverRetry(fresh, { ...pr, nextAt: null, gaveUpAt: new Date(now).toISOString() }))) continue;
       out.gaveUp++;
-      await repo.patchOrder(fresh.id, { posRetry: { ...pr, nextAt: null, gaveUpAt: new Date(now).toISOString() } });
       const tag = `${CHANNEL_LABELS[fresh.channel]} #${fresh.displayId || fresh.externalOrderId.slice(0, 8)}`;
       await repo.addEvent(fresh.id, 'pos_retry_gave_up', { message: `No more automatic Clover tries: ${late}. Use "Send to Clover" if the order still stands, or enter it by hand and use "Accept without Clover".`, error: pr.lastError });
       await logActivity({ actor: 'Food Hub', source: 'automation', kind: 'order', action: 'clover_retry_gave_up', status: 'failed', channel: fresh.channel, brandName: fresh.brandName, locationCode: fresh.locationCode, orderId: fresh.id,
@@ -55,13 +56,14 @@ export async function runCloverRetries(opts: { now?: number; trigger?: string } 
     }
     // Claim it (another server, timer or screen may run at the same moment) and check the claim stuck.
     const claim = crypto.randomUUID();
-    await repo.patchOrder(fresh.id, { posRetry: { ...pr, claim, claimedAt: new Date(now).toISOString() } });
+    if (!(await patchCloverRetry(fresh, { ...pr, claim, claimedAt: new Date(now).toISOString() }))) continue;
     const mine = await repo.getOrder(fresh.id);
     if (!mine || mine.timeline?.posRetry?.claim !== claim) continue;
     out.due++;
     const attempt = pr.attempts + 1;
     const tag = `${CHANNEL_LABELS[mine.channel]} #${mine.displayId || mine.externalOrderId.slice(0, 8)}`;
     const sent = await resendToClover(mine, { attempt });
+    if (isScreenCapture(sent.order) && sent.order.timeline?.posRetry?.claim !== claim) continue;
     if (sent.pos.ok) {
       out.recovered++;
       await logActivity({ actor: 'Food Hub', source: 'automation', kind: 'order', action: 'clover_retry_ok', status: 'success', channel: mine.channel, brandName: mine.brandName, locationCode: mine.locationCode, orderId: mine.id,
@@ -78,8 +80,12 @@ export async function runCloverRetries(opts: { now?: number; trigger?: string } 
     }
     const nextS = delays[attempt];
     const gaveUp = nextS === undefined;
-    const state = { attempts: attempt, nextAt: gaveUp ? null : new Date(now + nextS * 1000).toISOString(), lastError: sent.pos.error, uncertain: Boolean(sent.pos.uncertain || pr.uncertain), ...(gaveUp ? { gaveUpAt: new Date(now).toISOString() } : {}) };
-    await repo.patchOrder(mine.id, { posRetry: state });
+    const capturePrior = isScreenCapture(sent.order) ? { ...sent.order.timeline?.posRetry } : undefined;
+    // Finish only this attempt's own claim. A concurrent owner or receipt hold makes the conditional write fail.
+    if (capturePrior?.claim === claim) { delete capturePrior.claim; delete capturePrior.claimedAt; }
+    const state = { ...capturePrior, attempts: attempt, nextAt: gaveUp ? null : new Date(now + nextS * 1000).toISOString(), lastError: sent.pos.error,
+      uncertain: Boolean(sent.pos.uncertain || pr.uncertain || capturePrior?.uncertain), ...(gaveUp ? { gaveUpAt: new Date(now).toISOString() } : {}) };
+    if (!(await patchCloverRetry(sent.order, state))) continue;
     if (gaveUp) {
       out.gaveUp++;
       await repo.addEvent(mine.id, 'pos_retry_gave_up', { message: `Clover still did not take the order after ${attempt} automatic tries — a manager is alerted. Use "Send to Clover" once Clover is back, or enter it by hand and use "Accept without Clover".`, error: sent.pos.error });

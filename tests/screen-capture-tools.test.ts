@@ -129,6 +129,14 @@ describe('what the agent may do: the owner’s switch first', () => {
 describe('the relay kit carries capture to every web agent', () => {
   const list = JSON.parse(readFileSync(path.join(KIT, 'screens.18.example.json'), 'utf8'));
 
+  it('the documented static compose also passes calibration-only origins to every web agent', () => {
+    const doc = yaml.load(readFileSync(path.join(KIT, 'docker-compose.yml'), 'utf8'));
+    const agents = Object.keys(doc.services).filter((name) => name.endsWith('-agent'));
+    expect(agents.length).toBeGreaterThan(0);
+    for (const name of agents) expect(doc.services[name].environment, name)
+      .toMatchObject({ SCREEN_CALIBRATION_ORIGINS: '${SCREEN_CALIBRATION_ORIGINS:-}' });
+  });
+
   it('18 screens: each web agent gets the rules path, the calibration switch and the rules folder read-only', () => {
     const r = generate(list, { source: 'screens.18.example.json' });
     if ('errors' in r) throw new Error(r.errors.join());
@@ -136,11 +144,12 @@ describe('the relay kit carries capture to every web agent', () => {
     const agents = Object.keys(doc.services).filter((s) => s.endsWith('-agent'));
     expect(agents).toHaveLength(18);
     for (const name of agents) {
-      expect(doc.services[name].environment, name).toMatchObject({ SCREEN_ORDER_RULES: '${SCREEN_ORDER_RULES:-}', SCREEN_CALIBRATE: '${SCREEN_CALIBRATE:-}' });
+      expect(doc.services[name].environment, name).toMatchObject({ SCREEN_ORDER_RULES: '${SCREEN_ORDER_RULES:-}', SCREEN_CALIBRATE: '${SCREEN_CALIBRATE:-}', SCREEN_CALIBRATION_ORIGINS: '${SCREEN_CALIBRATION_ORIGINS:-}' });
       expect(doc.services[name].volumes, name).toEqual(['./capture:/capture:ro']);
     }
     // Off by default: an empty or missing .env value reaches the agent empty, and an empty value means "no capture".
     expect(r.env).toContain('\nSCREEN_ORDER_RULES=\n');
+    expect(r.env).toContain('\nSCREEN_CALIBRATION_ORIGINS=\n');
     expect(r.env).toContain('\nSCREEN_CALIBRATE=\n');
     expect(r.env).toContain('SCREEN_ORDER_RULES=/capture/rules.json');
     expect(r.env).toContain('FOODHUB_SCREEN_CAPTURE_CHANNELS');
@@ -151,6 +160,7 @@ describe('the relay kit carries capture to every web agent', () => {
     if ('errors' in r) throw new Error(r.errors.join());
     const agent = yaml.load(r.yaml).services['s01-agent'];
     expect(agent.environment).not.toHaveProperty('SCREEN_ORDER_RULES');
+    expect(agent.environment).not.toHaveProperty('SCREEN_CALIBRATION_ORIGINS');
     expect(agent.volumes).toEqual(['./adbkey:/home/node/.android/adbkey:ro']);
     expect(envTemplate(validateScreens({ screens: [{ id: 's01', platform: 'doordash', name: 'D', mode: 'android' }] }).screens)).not.toContain('SCREEN_ORDER_RULES');
   });

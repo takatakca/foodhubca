@@ -31,7 +31,7 @@ export const ANDROID_IMAGE = 'foodhub/android-playstore:33';
 // on (Food Hub must allow the platform too); SCREEN_CALIBRATE=1 prints the JSON shapes a rule is written from.
 export const CAPTURE_DIR = './capture';
 export const CAPTURE_MOUNT = '/capture';
-export const CAPTURE_ENV = Object.freeze({ SCREEN_ORDER_RULES: '${SCREEN_ORDER_RULES:-}', SCREEN_CALIBRATE: '${SCREEN_CALIBRATE:-}' });
+export const CAPTURE_ENV = Object.freeze({ SCREEN_ORDER_RULES: '${SCREEN_ORDER_RULES:-}', SCREEN_CALIBRATE: '${SCREEN_CALIBRATE:-}', SCREEN_CALIBRATION_ORIGINS: '${SCREEN_CALIBRATION_ORIGINS:-}' });
 export const MAX_SCREENS = 99; // e.g. 18 DoorDash + 18 Uber Eats + 18 Skip = 54, one account each
 // Optional built-in https front (--domain ecrans.on2go.ca): Caddy gets and renews the certificate by itself and sends
 // everything to the gateway. Needs the domain's DNS pointing at this host and ports 80/443 free on it.
@@ -268,6 +268,8 @@ export function envTemplate(screens) {
       'SCREEN_ORDER_RULES=',
       '# 1 = print the JSON shapes of the signed-in page (never a value), to write a rule: docker compose logs -f s01-agent',
       'SCREEN_CALIBRATE=',
+      '# Optional exact HTTPS API origins on the same provider, comma-separated. Calibration only, never order capture.',
+      'SCREEN_CALIBRATION_ORIGINS=',
     ] : []),
     ...(screens.some((s) => !SLOT_ID_RE.test(s.id)) ? ['# Screen ids shown in Food Hub → Stores → Platform screens → edit (one per screen).'] : []),
     ...screens.filter((s) => !SLOT_ID_RE.test(s.id)).map((s) => `${envVarFor(s.id)}=`),

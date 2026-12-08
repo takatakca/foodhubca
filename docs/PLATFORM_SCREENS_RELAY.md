@@ -70,6 +70,7 @@ dans `.env`. Trois interrupteurs, dans cet ordre :
 |---|---|---|
 | Coolify → Food Hub | `FOODHUB_SCREEN_CAPTURE_CHANNELS=doordash` (ou `doordash,ubereats,skip`) | la décision du propriétaire, plateforme par plateforme. Vide = rien n'est lu, nulle part. |
 | serveur relais, `.env` | `SCREEN_CALIBRATE=1` | l'agent affiche la **forme** du JSON de la page connectée, jamais une valeur. Sert à écrire la règle. |
+| serveur relais, `.env` | `SCREEN_CALIBRATION_ORIGINS=` | facultatif : origines HTTPS exactes d'API du même fournisseur, séparées par des virgules ; autorise seulement le calibrage, sans règle ni envoi de commande. |
 | serveur relais, `.env` | `SCREEN_ORDER_RULES=/capture/rules.json` | l'agent capte les commandes que la règle désigne. |
 
 1. **Permettre la plateforme** dans Coolify, puis redéployer Food Hub. L'agent relit ce réglage toutes les 5 minutes :
@@ -86,6 +87,11 @@ dans `.env`. Trois interrupteurs, dans cet ordre :
    `{"url":"https://…/api/orders","query":["status"],"shape":{"data":{"orders":[2,{"displayId":"string","items":[1,{"name":"string","qty":"integer","price":"integer"}]}]}}}`.
    Aucun nom de client, téléphone, adresse, montant ni numéro de commande n'y figure. Les noms de champs, eux, sont
    ceux de la plateforme : relisez le relevé avant de le partager. Remettez ensuite `SCREEN_CALIBRATE=` (vide).
+   Depuis l'agent 1.6, la lecture se limite à l'origine HTTPS exacte de l'affectation Food Hub. Si la page appelle une
+   API d'une autre origine du même fournisseur, relevez son origine exacte et déclarez-la dans
+   `SCREEN_CALIBRATION_ORIGINS` pour cette étape, avec `SCREEN_ORDER_RULES` vide. Aucune fausse règle d'extraction
+   n'est nécessaire. Cette liste ne permet jamais la capture ; après calibration, la vraie règle doit déclarer les
+   origines d'API supplémentaires dans `origins: [...]`. Les origines tierces ou d'un autre fournisseur restent refusées.
 3. **Écrire la règle** dans `capture/rules.json` (format et exemple en tête de
    `deploy/screens/agent/order-capture.mjs` ; `"platform"` vaut `doordash`, `uber` ou `skip`), puis :
    ```bash
@@ -317,6 +323,7 @@ lines in `.env`. Three switches, in this order:
 |---|---|---|
 | Coolify → Food Hub | `FOODHUB_SCREEN_CAPTURE_CHANNELS=doordash` (or `doordash,ubereats,skip`) | the owner's decision, platform by platform. Empty = nothing is read anywhere. |
 | relay host, `.env` | `SCREEN_CALIBRATE=1` | the agent prints the **shape** of the signed-in page's JSON, never a value. Used to write the rule. |
+| relay host, `.env` | `SCREEN_CALIBRATION_ORIGINS=` | optional comma-separated exact HTTPS API origins on the same provider; authorizes only calibration, with no rule or order hand-over. |
 | relay host, `.env` | `SCREEN_ORDER_RULES=/capture/rules.json` | the agent captures the orders the rule names. |
 
 1. **Allow the platform** in Coolify and redeploy Food Hub. The agent reads that setting again every 5 minutes: removing
@@ -328,13 +335,17 @@ lines in `.env`. Three switches, in this order:
    `{"url":"https://…/api/orders","query":["status"],"shape":{"data":{"orders":[2,{"displayId":"string","items":[1,{"name":"string","qty":"integer","price":"integer"}]}]}}}`.
    No customer name, phone, address, amount or order number is in it. Field names are the platform's own: read the log
    before sharing it. Then set `SCREEN_CALIBRATE=` back to empty.
+   Agent 1.6 reads the exact HTTPS origin in Food Hub's assignment. For a different API origin on that same provider,
+   declare its exact origin in `SCREEN_CALIBRATION_ORIGINS` for this step and keep `SCREEN_ORDER_RULES` empty. No
+   placeholder extraction rule is needed. This list never enables capture; after calibration, the real rule must
+   declare any additional API origins in `origins: [...]`. Third-party and other-provider origins remain refused.
 3. **Write the rule** in `capture/rules.json` (format and example at the top of
    `deploy/screens/agent/order-capture.mjs`; `"platform"` is `doordash`, `uber` or `skip`), `chmod 644 capture/rules.json`
    (the agent runs as its own user), set `SCREEN_ORDER_RULES=/capture/rules.json` in `.env`, `docker compose up -d`, and
    check `docker compose logs s01-agent | grep 'Order capture'` says `Order capture is ON for doordash (read-only).`
    Prices in cents need `"cents": true`; `"onlyWhen"` keeps the capture to new orders.
 4. **Check in Food Hub → Stores → Platform screens**: each screen says "Capture on", "Capture allowed, reader stopped"
-   (Food Hub allows it, but the screen has no rule, or its agent is older than 1.5 or silent) or "Capture off", then the
+   (Food Hub allows it, but the screen has no rule, or its agent is older than 1.6 or silent) or "Capture off", then the
    last captured order (number, time) or "No order captured". An order the capture could not place is kept under
    Channels → Unparsed payloads, with the reason.
 

@@ -12,6 +12,9 @@
 //           "modifiers": "options", "modifier": { "name": "name", "quantity": "quantity", "unitPrice": "price" },
 //           "cents": true, "onlyWhen": { "path": "status", "in": ["NEW", "CONFIRMED"] } }
 // Paths are dotted ("a.b.0.c"); "orders": "" means the payload itself is the order (or the list).
+// Optional "origins": ["https://exact-api-host"] explicitly allows another HTTPS API origin on the SAME provider.
+// Without it, capture-request.mjs only reads the exact origin in Food Hub's assignment. Requests and final responses
+// must both match; URL regexes alone never authorize a third-party source or another platform.
 
 /** obj.a.b.0.c, or undefined. */
 export function pick(obj, path) {

@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { _resetOrderTypeCache } from '../lib/foodhub/pos/clover-order';
 import { getRepo } from '../lib/foodhub/repo';
-import { buildCapturedOrder, captureChannels, captureScreenOrders, captureState, captureStore, screenCaptureInfo } from '../lib/foodhub/screen-capture';
+import { buildCapturedOrder, captureChannels, captureScreenOrders as captureBoundOrders, captureState, captureStore, screenCaptureInfo } from '../lib/foodhub/screen-capture';
 import { enterScreenOrder } from '../lib/foodhub/screen-entry';
 import { addScreen, getScreen, recordHeartbeat, type PlatformScreen } from '../lib/foodhub/screens';
 import type { ChannelStore, MasterMenu } from '../lib/foodhub/types';
@@ -18,6 +18,11 @@ let calls: Array<{ method: string; host: string; path: string; body: any }> = []
 let seq = 0;
 const json = (j: unknown, status = 200) => new Response(JSON.stringify(j), { status, headers: { 'Content-Type': 'application/json' } });
 const sent = (method: string, re: RegExp) => calls.filter((c) => c.method === method && re.test(c.path));
+
+async function captureScreenOrders(body: { screenId: string; orders: unknown[] }) {
+  const heartbeat = await recordHeartbeat({ screens: [], assignmentFor: body.screenId });
+  return captureBoundOrders({ ...body, bindingRevision: heartbeat.assignment?.bindingRevision });
+}
 
 function mockClover() {
   globalThis.fetch = vi.fn(async (input: any, init: any = {}) => {

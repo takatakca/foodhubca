@@ -20,6 +20,9 @@ import type { MasterMenu } from '../lib/foodhub/types';
 const AGENT_DIR = path.resolve(__dirname, '../deploy/screens/agent');
 const TOKEN = 'test-token-' + 'y'.repeat(24);
 const MID = 'TESTMERCH0001';
+// Chromium sees a provider origin; every request is fulfilled by the local fixture, never by the real platform.
+const PLATFORM_ORIGIN = 'https://merchant-portal.doordash.com';
+const PLATFORM_PAGE = `${PLATFORM_ORIGIN}/merchant/orders/active`;
 const OWNER = { username: 'owner', name: 'Owner', source: 'dashboard' as const };
 
 // What the fake platform page loads. The customer values below must never reach a log.
@@ -72,6 +75,7 @@ describe.skipIf(!chromePath || !haveAgentDeps)('automatic capture end to end: pl
   const rulesFile = path.join(dir, 'rules.json');
   let browser: BrowserContext; let agent: ChildProcess | null = null; let merchant: Page; let screen: PlatformScreen;
   let hubPort = 0; let sitePort = 0; let cdpPort = 0; let seq = 0;
+  let omitAssignment = false;
 
   const json = (j: unknown, status = 200) => new Response(JSON.stringify(j), { status, headers: { 'Content-Type': 'application/json' } });
   const waitFor = async <V,>(what: string, read: () => V | undefined | null | false, ms = 30_000): Promise<V> => {
@@ -98,8 +102,10 @@ describe.skipIf(!chromePath || !haveAgentDeps)('automatic capture end to end: pl
         const headers = new Headers();
         for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
         const answer = await route(new Request(`http://127.0.0.1${req.url}`, { method: req.method, headers, body: req.method === 'POST' ? raw : undefined }));
-        const text = await answer.text();
-        hubCalls.push({ method: req.method ?? '', path: req.url ?? '', body: raw ? JSON.parse(raw) : null, status: answer.status, answer: JSON.parse(text) });
+        const payload = await answer.json();
+        if (omitAssignment && req.url === '/api/foodhub/screens/heartbeat') delete payload.assignment;
+        const text = JSON.stringify(payload);
+        hubCalls.push({ method: req.method ?? '', path: req.url ?? '', body: raw ? JSON.parse(raw) : null, status: answer.status, answer: payload });
         res.writeHead(answer.status, { 'content-type': 'application/json' }).end(text);
       });
     });
@@ -120,7 +126,7 @@ describe.skipIf(!chromePath || !haveAgentDeps)('automatic capture end to end: pl
     agent = spawn(process.execPath, ['agent.mjs'], {
       cwd: AGENT_DIR,
       env: { ...process.env, FOODHUB_URL: `http://127.0.0.1:${hubPort}`, FOODHUB_SCREENS_AGENT_TOKEN: TOKEN, SCREEN_ID: screen.id, SCREEN_PLATFORM: 'doordash',
-        SCREEN_START_URL: `http://127.0.0.1:${sitePort}/orders`, CDP_URL: `http://127.0.0.1:${cdpPort}`, HEARTBEAT_SECONDS: '10',
+        SCREEN_START_URL: PLATFORM_PAGE, CDP_URL: `http://127.0.0.1:${cdpPort}`, HEARTBEAT_SECONDS: '10',
         SCREEN_ORDER_RULES: rulesFile, SCREEN_CALIBRATE: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -182,9 +188,15 @@ describe.skipIf(!chromePath || !haveAgentDeps)('automatic capture end to end: pl
       return;
     }
     cdpPort = Number(readFileSync(path.join(dir, 'profile', 'DevToolsActivePort'), 'utf8').split('\n')[0]);
-    await browser.route('**/*', (route) => (route.request().url().startsWith(`http://127.0.0.1:${sitePort}/`) ? route.continue() : route.abort()));
+    await browser.route('**/*', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== PLATFORM_ORIGIN) return route.abort();
+      const fixturePath = url.pathname === '/merchant/orders/active' ? '/orders' : url.pathname;
+      const fixture = await realFetch(`http://127.0.0.1:${sitePort}${fixturePath}${url.search}`, { method: route.request().method() });
+      return route.fulfill({ status: fixture.status, contentType: fixture.headers.get('content-type') ?? undefined, body: Buffer.from(await fixture.arrayBuffer()) });
+    });
     merchant = browser.pages()[0] ?? (await browser.newPage());
-    await merchant.goto(`http://127.0.0.1:${sitePort}/orders`);
+    await merchant.goto(PLATFORM_PAGE);
     startAgent();
   }, 120_000);
 
@@ -204,7 +216,7 @@ describe.skipIf(!chromePath || !haveAgentDeps)('automatic capture end to end: pl
     await merchant.reload();
     const handed = await waitFor('the hand-over to Food Hub', () => handOvers()[0]);
     expect(handed.status).toBe(200);
-    expect(handed.body).toMatchObject({ screenId: screen.id, orders: [{ code: 'A1B2C3', storeId: 'dd-ooeuf', fulfillment: 'delivery', tax: 4.7,
+    expect(handed.body).toMatchObject({ screenId: screen.id, bindingRevision: expect.stringMatching(/^[a-f0-9]{64}$/), orders: [{ code: 'A1B2C3', storeId: 'dd-ooeuf', fulfillment: 'delivery', tax: 4.7,
       lines: [{ name: 'Bénédictine', quantity: 2, unitPrice: 12, modifiers: [{ name: 'Bacon', unitPrice: 1.2 }] }] }] });
     expect(handed.body.orders).toHaveLength(1); // the delivered order of the same answer is left alone (rule: onlyWhen NEW)
     expect(handed.answer.results).toEqual([{ code: 'A1B2C3', status: 'entered', orderId: expect.any(String), inClover: true }]);
@@ -248,7 +260,7 @@ describe.skipIf(!chromePath || !haveAgentDeps)('automatic capture end to end: pl
 
   it('the agent only read: no click, no typing, no call to the platform, the page never left its address', async ({ skip }) => {
     if (launchRefused) skip();
-    expect(merchant.url()).toBe(`http://127.0.0.1:${sitePort}/orders`);
+    expect(merchant.url()).toBe(PLATFORM_PAGE);
     expect(siteCalls.every((c) => c.method === 'GET')).toBe(true); // the page's "Accept" button (a POST) was never pressed
     expect(siteCalls.map((c) => c.url.split('?')[0]).every((u) => u === '/orders' || u === '/api/orders' || u === '/favicon.ico')).toBe(true);
   });
@@ -260,7 +272,7 @@ describe.skipIf(!chromePath || !haveAgentDeps)('automatic capture end to end: pl
     expect(line, text).toBeDefined();
     const entry = JSON.parse(line!.slice('Calibration: '.length));
     expect(entry).toEqual({
-      url: `http://127.0.0.1:${sitePort}/api/orders`, query: ['status'],
+      url: `${PLATFORM_ORIGIN}/api/orders`, query: ['status'],
       shape: { data: { orders: [2, {
         displayId: 'string', status: 'string', 'type?': 'string', 'tax?': 'integer', store: { id: 'string' },
         consumer: { firstName: 'string', phone: 'string:number', address: 'string' },
@@ -273,4 +285,20 @@ describe.skipIf(!chromePath || !haveAgentDeps)('automatic capture end to end: pl
     }
     expect(JSON.stringify(entry.shape)).not.toMatch(/1200|470|120/); // no amount either
   });
+  it('resumes capture when the same assignment returns after a response without one', async ({ skip }) => {
+    if (launchRefused) skip();
+    const start = beats().length;
+    omitAssignment = true;
+    await waitFor('the reader held without an assignment', () => beats().slice(start).find((beat) => beat.body.screens[0].capture === 'off'
+      && !Object.hasOwn(beat.answer, 'assignment')), 40_000);
+    omitAssignment = false;
+    const restored = beats().length;
+    await agentReady(restored);
+    const handed = handOvers().length;
+    await merchant.reload();
+    const result = await waitFor('capture after the original assignment returned', () => handOvers()[handed]);
+    expect(result.status).toBe(200);
+    expect(result.answer.results[0].status).toBe('duplicate');
+    expect(cloverOrders()).toHaveLength(1);
+  }, 90_000);
 });

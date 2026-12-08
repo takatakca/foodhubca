@@ -71,9 +71,40 @@ its sign-in loses orders without anyone noticing.
   suspension). The agent still never clicks, accepts or types anything. Web screens only for now: an Android app does
   not expose its orders to the agent. Code: `lib/foodhub/screen-capture.ts`, `tests/screen-capture.test.ts`.
   - **On the relay host** the kit carries it to every web agent: the rules live in `deploy/screens/capture/rules.json`
-    (mounted read-only), `.env` holds `SCREEN_ORDER_RULES=/capture/rules.json`; both empty = off. The agent (1.5) reads
+    (mounted read-only), `.env` holds `SCREEN_ORDER_RULES=/capture/rules.json`; both empty = off. The agent (1.6) reads
     Food Hub's switch again every 5 minutes, follows the platform Food Hub assigned to the screen, and stops reading as
     soon as Food Hub refuses a hand-over (409 / 503). Step by step: `docs/PLATFORM_SCREENS_RELAY.md`, "Automatic capture".
+  - **Capture binding protocol (agent 1.6):** the heartbeat assignment includes `bindingRevision`, a fingerprint of
+    the screen's creation, platform, account/view, store selection and resolved store → brand → kitchen → Clover
+    destinations. It is not the screen editor's nullable revision UUID. The reader fixes this value and its rule
+    when the merchant page starts each request, before reading its JSON, and sends it on every capture batch.
+    Requests without it (including older agents) and stale revisions are refused with 409. A missing/unreadable
+    assignment disables capture, while ordinary heartbeat supervision remains available. Ship `agent.mjs`,
+    `capture-request.mjs` and the other agent modules from the same release; this code change activates no screen.
+    The reader accepts JSON only from the exact assigned HTTPS origin. A rule may declare `origins: [...]` for
+    exact additional HTTPS API origins on that **same provider** (DoorDash, Uber or Skip); it does not implicitly
+    trust every subdomain. Request and response addresses are both checked, including redirects, before reading
+    a body or calibrating its shape. Third-party origins and other providers are refused even if a URL regex matches.
+    Before an extraction rule exists, `SCREEN_CALIBRATE=1` plus `SCREEN_CALIBRATION_ORIGINS` (comma-separated exact
+    HTTPS origins on the same provider) can authorize **shape calibration only** for an API outside the page origin.
+    Leave `SCREEN_ORDER_RULES` empty for that step. The calibration list never permits extraction or POSTs, even
+    when a rule later exists; capture of that API separately needs the rule's explicit `origins`. All settings remain
+    empty/off by default and the owner switch and verified screen assignment are still required.
+  - **Reassignment while processing:** automatic capture persists its original destination on the order and checks
+    it before each Clover HTTP mutation, including retries after 429, order-type/tender preparation, printing and
+    payment. A contradictory store name or id never falls back to the only store. The old `screen-CODE` entry still
+    deduplicates the same store, alongside the current shared manual/capture order id. If an earlier response was
+    lost, reconciliation reads only the original register. A confirmed order/payment receipt, existing uncertainty
+    and retry claim are retained; further effects are held for review and automatic retries stop. Fiscal
+    reconciliation still follows the recorded original lifecycle. The first persisted receipt id/register wins a
+    concurrent linkage; both references are recorded for review and no capture receipt is deleted to resolve it.
+    If Clover confirmed a receipt but repeated conditional writes cannot link it, its reference is kept in a
+    `pos_receipt_unlinked` event and further mutations remain held for manual reconciliation. A later response or
+    generic mapping hold cannot silently replace that priority hold; the API never reports an unpersisted link as
+    successful. Manual entries and other intake channels retain
+    their existing policy. This is a recheck before dispatch, **not a distributed transaction** with Clover or the
+    assignment editor: a remap may still occur after the final check or while a response is in flight. Such receipts
+    are kept and must be reconciled. Local fixtures/CI do not prove a real screen, printer or kitchen received an order.
   - **Writing a rule without customer data:** `SCREEN_CALIBRATE=1` on the relay host makes the agent print, for the
     merchant window only, each JSON answer's address (origin + path, ids as `:id`, query **names**) and the **shape** of
     its payload (field names, value types, list lengths), never a value. It needs the owner's switch too. Tests:

@@ -19,9 +19,10 @@ import { getBrandMenu } from './menu/shared';
 import { modifierPriceFor, priceFor } from './menu/translate';
 import { processIncomingOrder } from './pipeline';
 import { getRepo } from './repo';
-import { isProtectedStore, normalizeOrderCode, screenEntryChannel, screenEntryStores } from './screen-entry';
-import { screenEntryOrderId } from './screen-entry-id';
-import { getScreen, type PlatformScreen } from './screens';
+import { isProtectedStore, normalizeOrderCode, screenEntryChannel } from './screen-entry';
+import { SCREEN_ENTRY_PREFIX, screenEntryOrderId } from './screen-entry-id';
+import { assertCaptureBinding, captureBindingSnapshot, ScreenCaptureBindingHold, type ScreenCaptureBinding } from './screen-capture-binding';
+import { getScreen, SCREEN_OFFLINE_AFTER_MS, type PlatformScreen } from './screens';
 import { foodTaxes, locationProvince, type Province } from './taxes';
 import type { ChannelKey, ChannelStore, MasterMenu, NormalizedOrder, OrderLine } from './types';
 import { keepUnparsed } from './webhook-utils';
@@ -55,7 +56,7 @@ export const capturedOrderSchema = z.object({
   lines: z.array(capturedLine).min(1).max(60),
 });
 export type CapturedOrder = z.infer<typeof capturedOrderSchema>;
-export const captureSchema = z.object({ screenId: z.string().min(1).max(64), orders: z.array(z.unknown()).min(1).max(20) });
+export const captureSchema = z.object({ screenId: z.string().min(1).max(64), bindingRevision: z.string().max(64).nullish(), orders: z.array(z.unknown()).min(1).max(20) });
 
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 /** The one entry whose name matches (accents, case and punctuation ignored). Two matches = no match: never guess. */
@@ -71,6 +72,7 @@ export interface CaptureContext {
   menu: MasterMenu | null;
   province: Province;
   screen: Pick<PlatformScreen, 'id' | 'name'>;
+  binding?: ScreenCaptureBinding;
   now?: number;
 }
 
@@ -111,21 +113,60 @@ export function buildCapturedOrder(input: CapturedOrder, ctx: CaptureContext): {
       subtotal, tax, deliveryFee: 0, tip: 0, discount: 0, total: round2(subtotal + tax),
       notes: [`${label.toUpperCase()} #${code}`, who ? who.toUpperCase() : null, 'CAPTÉE DE L’ÉCRAN / CAPTURED FROM SCREEN', input.note || null].filter(Boolean).join(' | '),
       lines, viaHub: 'screen',
-      raw: { source: 'screen_capture', code, screenId: ctx.screen.id, screenName: ctx.screen.name },
+      raw: { source: 'screen_capture', code, screenId: ctx.screen.id, screenName: ctx.screen.name, ...(ctx.binding ? { captureBinding: ctx.binding } : {}) },
     },
   };
 }
 
 /** The store a captured order belongs to: by the platform's store id, by the name the screen shows, or the only one. */
 export function captureStore(stores: ChannelStore[], o: Pick<CapturedOrder, 'storeId' | 'storeName'>): ChannelStore | undefined {
-  if (o.storeId) return stores.find((s) => s.channelStoreId === o.storeId);
+  const byId = o.storeId ? stores.find((s) => s.channelStoreId === o.storeId) : undefined;
+  if (o.storeId && !byId) return undefined;
   if (o.storeName) {
     const key = fold(o.storeName);
     const hits = stores.filter((s) => fold(s.brandName) === key || (key.length > 3 && (key.includes(fold(s.brandName)) || fold(s.brandName).includes(key))));
-    if (hits.length === 1) return hits[0];
-    if (hits.length > 1) return undefined;
+    // A supplied identity is evidence, not an optional hint: contradictory/unknown names never fall back.
+    return hits.length === 1 && (!byId || byId.channelStoreId === hits[0].channelStoreId) ? hits[0] : undefined;
   }
-  return stores.length === 1 ? stores[0] : undefined;
+  return byId ?? (stores.length === 1 ? stores[0] : undefined);
+}
+
+// ---- What the console shows per screen (Stores → Platform screens): is capture on, and the last order it entered ----
+
+const CAPTURES = 'screen_captures';
+/** The last order a screen's capture entered. Written with the order itself; one document per screen. */
+export interface LastCapture { at: string; code: string; orderId: string; inClover: boolean }
+type StoredCapture = LastCapture & { screenId: string; bindingRevision: string | null };
+
+/**
+ * on             — Food Hub allows the platform and the screen's agent says its reader runs;
+ * waiting_reader — Food Hub allows it, the agent's reader is not running (no rule on the relay host, an agent older
+ *                  than 1.5, or no signal): nothing is captured;
+ * off            — the owner's switch does not list this platform (or it is linked through Clover, or "other").
+ */
+export type CaptureState = 'on' | 'waiting_reader' | 'off';
+export interface ScreenCaptureInfo { state: CaptureState; last: LastCapture | null }
+
+export function captureState(screen: Pick<PlatformScreen, 'platform' | 'captureReader' | 'bindingConfirmationId' | 'lastSeenAt'>, channels: ChannelKey[] = captureChannels(), now = Date.now()): CaptureState {
+  const channel = screenEntryChannel(screen.platform);
+  if (!channel || !channels.includes(channel)) return 'off';
+  // An agent that stopped reporting reads nothing, whatever it said last.
+  const live = !!screen.lastSeenAt && now - Date.parse(screen.lastSeenAt) <= SCREEN_OFFLINE_AFTER_MS;
+  return live && screen.captureReader === 'on' && !screen.bindingConfirmationId ? 'on' : 'waiting_reader';
+}
+
+/** Per screen id. `null` for the whole answer = the captures could not be read (the console then says nothing false). */
+export async function screenCaptureInfo(screens: PlatformScreen[], now = Date.now()): Promise<Record<string, ScreenCaptureInfo> | null> {
+  const channels = captureChannels();
+  let docs: Array<{ id: string; data: StoredCapture }>;
+  try { docs = await getRepo().listDocs<StoredCapture>(CAPTURES, { limit: 200 }); } catch { return null; }
+  const byScreen = new Map(docs.map((d) => [d.id, d.data]));
+  return Object.fromEntries(screens.map((s) => {
+    const c = byScreen.get(s.id);
+    // A capture made for the screen's former kitchen or account is not this screen's any more.
+    const mine = c && (c.bindingRevision ?? null) === (s.bindingRevision ?? null) ? c : null;
+    return [s.id, { state: captureState(s, channels, now), last: mine ? { at: mine.at, code: mine.code, orderId: mine.orderId, inClover: mine.inClover } : null }];
+  }));
 }
 
 export interface CaptureResult { code: string | null; status: 'entered' | 'duplicate' | 'kept'; reason?: string; orderId?: string; inClover?: boolean }
@@ -143,8 +184,13 @@ export async function captureScreenOrders(body: unknown, now = Date.now()): Prom
   }
   if (screen.bindingConfirmationId) return { ok: false, status: 409, error: 'This screen was reassigned: a manager must confirm it in Stores → Platform screens first.' };
 
+  const snapshot = await captureBindingSnapshot(screen);
+  if (!parsed.data.bindingRevision || parsed.data.bindingRevision !== snapshot.bindingRevision) {
+    return { ok: false, status: 409, error: 'Missing or stale capture binding. Refresh the relay assignment before observing another request.' };
+  }
+
   const repo = getRepo();
-  const stores = await screenEntryStores(screen);
+  const stores = snapshot.stores;
   const catalog = await getCatalog();
   const results: CaptureResult[] = [];
   for (const raw of parsed.data.orders) {
@@ -158,10 +204,19 @@ export async function captureScreenOrders(body: unknown, now = Date.now()): Prom
     if (one.data.storeId && isProtectedStore(one.data.storeId)) { await keep('protected store: nobody acts on it from Food Hub.'); continue; }
     const store = captureStore(stores, one.data);
     if (!store) { await keep(stores.length ? 'the store (brand) of this order could not be told apart on this screen.' : `no ${CHANNEL_LABELS[channel]} store is mapped to this screen's kitchen (Stores → Mapping).`); continue; }
-    if (await repo.findOrder(channel, screenEntryOrderId(code, store.channelStoreId))) { results.push({ code, status: 'duplicate' }); continue; }
+    const existing = await repo.findOrder(channel, screenEntryOrderId(code, store.channelStoreId));
+    const legacy = existing ? null : await repo.findOrder(channel, `${SCREEN_ENTRY_PREFIX}${code}`);
+    if (existing || (legacy?.viaHub === 'screen' && legacy.channelStoreId === store.channelStoreId)) { results.push({ code, status: 'duplicate' }); continue; }
     const menu = await getBrandMenu(store.brandName, undefined, { allDishes: true });
-    const built = buildCapturedOrder(one.data, { channel, store, menu, province: locationProvince(catalog.locations.find((l) => l.code === store.locationCode)), screen, now });
+    const destination = snapshot.destinations.find((entry) => entry.channelStoreId === store.channelStoreId)!;
+    const binding: ScreenCaptureBinding = { v: 1, screenId: screen.id, revision: snapshot.bindingRevision, ...destination };
+    const built = buildCapturedOrder(one.data, { channel, store, menu, province: locationProvince(catalog.locations.find((l) => l.code === store.locationCode)), screen, binding, now });
     if ('error' in built) { await keep(built.error); continue; }
+    try { await assertCaptureBinding(built.order); }
+    catch (error) {
+      if (!(error instanceof ScreenCaptureBindingHold)) throw error;
+      await keep(error.message); continue;
+    }
     const out = await processIncomingOrder(built.order);
     if (out.duplicate) { results.push({ code, status: 'duplicate' }); continue; }
     const order = (await repo.getOrder(out.order.id)) ?? out.order;
@@ -169,6 +224,9 @@ export async function captureScreenOrders(body: unknown, now = Date.now()): Prom
     const inClover = Boolean(order.posOrderId);
     await logActivity({ actor: `Screen ${screen.name}`, source: 'automation', kind: 'order', action: 'screen_capture', status: inClover ? 'success' : 'failed', channel, brandName: order.brandName, locationCode: order.locationCode, orderId: order.id,
       summary: `${CHANNEL_LABELS[channel]} #${code} captured from the screen "${screen.name}": ${order.lines.length} line(s), ${order.total.toFixed(2)} $${inClover ? ', in Clover' : `, not in Clover (${out.pos?.error ?? '—'})`}` });
+    // For the console only; the order is already entered, so a failed note changes nothing.
+    await repo.putDocs<StoredCapture>(CAPTURES, [{ id: screen.id, key: screen.locationCode, at: order.createdAt,
+      data: { screenId: screen.id, bindingRevision: screen.bindingRevision ?? null, at: order.createdAt, code, orderId: order.id, inClover } }]).catch(() => undefined);
     results.push({ code, status: 'entered', orderId: order.id, inClover });
   }
   return { ok: true, results };

@@ -1,6 +1,7 @@
 // Food Hub screen relay agent: watches ONE platform screen (a Chromium signed in to Uber Eats Orders, DoorDash Order
 // Manager…) through Chrome's debugging port, and every 20 s tells Food Hub whether it is up and still signed in.
-//   - Reads the page address and title, and Chromium's focus signal during sign-in. Never reads orders or types anything.
+//   - Reads the page address and title, and Chromium's focus signal during sign-in. Never types or clicks anything.
+//   - Reads the orders the page itself loads ONLY when the owner switched capture on (order-capture.mjs); off by default.
 //   - Reloads its tracked page when it goes blank or crashes, or when Food Hub asks ("Reload").
 //   - Never signs in: when the platform shows its sign-in page, it reports "login" and the owner signs in in the screen.
 // Settings (environment): see docs/PLATFORM_SCREENS.md.
@@ -9,7 +10,8 @@ import { allowedUrl, assignedOpenAllowed, assignmentTarget, commandsFor, matchSc
 
 import { currentPortalEntry, isWebOrderView } from './portals.mjs';
 import { readFileSync } from 'node:fs';
-import { extractOrders, loadRules, ruleFor, seenStore } from './order-capture.mjs';
+import { calibrationLog, captureMode, loadRules } from './order-capture.mjs';
+import { captureRequests } from './capture-request.mjs';
 
 const env = (k, d = '') => (process.env[k] ?? d).trim();
 const FOODHUB_URL = env('FOODHUB_URL').replace(/\/+$/, '');
@@ -18,7 +20,7 @@ const SCREEN_ID = env('SCREEN_ID');
 const START_URL = currentPortalEntry(null, env('SCREEN_START_URL'));
 const CDP_URL = env('CDP_URL', 'http://127.0.0.1:9222');
 const EVERY_MS = Math.max(10, Number(env('HEARTBEAT_SECONDS', '20')) || 20) * 1000;
-const VERSION = 'agent-1.4.0';
+const VERSION = 'agent-1.6.0';
 
 if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN or SCREEN_ID.');
@@ -37,55 +39,91 @@ let badChecks = 0;
 let ambiguousSignIn = false;
 
 // ---- Order capture (order-capture.mjs): off unless Food Hub allows this platform AND a rules file is present ----
-const CHANNEL_OF = { doordash: 'doordash', uber: 'uber_eats', ubereats: 'uber_eats', skip: 'skip' };
+// Food Hub's answer is read again every few minutes: the owner's switch works both ways without restarting the agent.
 const RULES_FILE = env('SCREEN_ORDER_RULES');
+const CALIBRATE = /^(1|true|on|yes)$/i.test(env('SCREEN_CALIBRATE'));
+const CALIBRATION_ORIGINS = env('SCREEN_CALIBRATION_ORIGINS').split(',').map((origin) => origin.trim()).filter(Boolean);
+const CAPTURE_CHECK_MS = Math.max(20, Number(env('SCREEN_CAPTURE_CHECK_SECONDS', '300')) || 300) * 1000;
 let captureRules = [];
-let capturePlatform = null;
-const captured = seenStore();
+let allowedChannels = null;
+let platformNow = env('SCREEN_PLATFORM');
+let captureCheckedAt = 0;
+let mode = { platform: null, capture: false, calibrate: false };
+let bindingRevision = null;
+let captureOrigin = null;
+const shapes = calibrationLog();
 const watched = new WeakSet();
+const reader = captureRequests({
+  screenId: SCREEN_ID,
+  post: (body) => fetch(`${FOODHUB_URL}/api/foodhub/screens/orders`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(60_000),
+  }),
+  onCalibration: (url, payload) => {
+    const line = shapes.line(url, payload);
+    if (line) console.log(`Calibration: ${line}`);
+  },
+  onTaken: (count) => console.log(`Order capture: ${count} order(s) handed to Food Hub.`),
+  onRejected: (status) => {
+    console.error(`Order capture: Food Hub answered ${status}.`);
+    if (status === 409 || status === 503) { allowedChannels = []; captureCheckedAt = Date.now(); applyCaptureMode(); }
+  },
+});
 
-async function startCapture() {
+function loadCaptureRules() {
   if (!RULES_FILE) return;
   try {
     const { rules, error } = loadRules(readFileSync(RULES_FILE, 'utf8'));
     if (error) console.error(`Order capture: ${error}.`);
-    const res = await fetch(`${FOODHUB_URL}/api/foodhub/screens/orders`, { headers: { authorization: `Bearer ${TOKEN}` }, redirect: 'error', signal: AbortSignal.timeout(10_000) });
-    const allowed = res.ok ? (await res.json()).channels ?? [] : [];
-    const platform = env('SCREEN_PLATFORM');
-    if (!rules.some((r) => r.platform === platform) || !allowed.includes(CHANNEL_OF[platform])) {
-      console.log('Order capture is off for this screen (no rule for its platform, or Food Hub does not allow it).');
-      return;
-    }
     captureRules = rules;
-    capturePlatform = platform;
-    console.log(`Order capture is ON for ${platform} (read-only).`);
-  } catch (e) { console.error('Order capture could not start:', e instanceof Error ? e.message : e); }
+  } catch (e) { console.error('Order capture: the rules file could not be read:', e instanceof Error ? e.message : e); }
+}
+
+function applyCaptureMode() {
+  const next = captureMode({ platform: platformNow, rules: captureRules, allowed: allowedChannels, calibrate: CALIBRATE });
+  if (!bindingRevision) { next.capture = false; next.calibrate = false; }
+  if (next.capture !== mode.capture) {
+    console.log(next.capture ? `Order capture is ON for ${next.platform} (read-only).`
+      : 'Order capture is off for this screen (no rule for its platform, or Food Hub does not allow it).');
+  }
+  if (next.calibrate !== mode.calibrate) {
+    console.log(next.calibrate ? `Calibration is ON for ${next.platform}: JSON shapes of the merchant page are printed, never their values.`
+      : 'Calibration is off (Food Hub does not allow capture for this platform).');
+  }
+  mode = next;
+  reader.configure({ ...mode, bindingRevision, origin: captureOrigin, rules: captureRules, calibrationOrigins: CALIBRATION_ORIGINS });
+}
+
+async function refreshCapture() {
+  if (!captureRules.length && !CALIBRATE) return;
+  if (Date.now() - captureCheckedAt >= CAPTURE_CHECK_MS) {
+    captureCheckedAt = Date.now();
+    try {
+      const res = await fetch(`${FOODHUB_URL}/api/foodhub/screens/orders`, { headers: { authorization: `Bearer ${TOKEN}` }, redirect: 'error', signal: AbortSignal.timeout(10_000) });
+      const channels = res.ok ? (await res.json()).channels : [];
+      allowedChannels = Array.isArray(channels) ? channels : [];
+    } catch (e) {
+      // Food Hub not reachable: the last answer stands (nothing was ever allowed before the first one).
+      console.error('Order capture: Food Hub could not be asked:', e instanceof Error ? e.message : e);
+    }
+  }
+  applyCaptureMode();
 }
 
 async function onResponse(response) {
+  let page;
+  try { page = response.frame().page(); } catch { return; } // a service worker's request has no frame
   try {
-    if (!capturePlatform || response.frame().page() !== trackedPage || !response.ok()) return;
-    const rule = ruleFor(captureRules, capturePlatform, response.url());
-    if (!rule || !/json/i.test(response.headers()['content-type'] ?? '')) return;
-    const orders = captured.fresh(extractOrders(await response.json(), rule));
-    if (!orders.length) return;
-    for (let i = 0; i < orders.length; i += 20) {
-      const batch = orders.slice(i, i + 20);
-      const res = await fetch(`${FOODHUB_URL}/api/foodhub/screens/orders`, {
-        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
-        body: JSON.stringify({ screenId: SCREEN_ID, orders: batch }), redirect: 'error', signal: AbortSignal.timeout(60_000),
-      });
-      // Marked only once Food Hub answered: a failed hand-over is sent again the next time the page loads the order.
-      if (res.ok) { captured.mark(batch); console.log(`Order capture: ${batch.length} order(s) handed to Food Hub.`); }
-      else console.error(`Order capture: Food Hub answered ${res.status}.`);
-    }
+    if (page !== trackedPage) return;
+    await reader.respond(response);
   } catch (e) { console.error('order capture failed:', e instanceof Error ? e.message : e); }
 }
 
 /** Listens to the merchant window only (never another tab), once. */
 function watch(page) {
-  if (!capturePlatform || !page || watched.has(page)) return;
+  if (!page || watched.has(page)) return;
   watched.add(page);
+  page.on('request', (request) => { if (page === trackedPage) reader.observe(request); });
   page.on('response', onResponse);
 }
 
@@ -218,10 +256,15 @@ function readTarget(assignment) {
 }
 
 function applyAssignment(assignment, target, opened = false) {
-  if (target === undefined) return;
-  const key = JSON.stringify(assignment && [assignment.platform, assignment.origin]);
+  if (target === undefined) { assignmentKey = null; bindingRevision = null; captureOrigin = null; applyCaptureMode(); return; }
+  const key = JSON.stringify(assignment && [assignment.platform, assignment.origin, assignment.bindingRevision]);
   if (key === assignmentKey) return;
   assignmentKey = key;
+  bindingRevision = /^[a-f0-9]{64}$/.test(assignment?.bindingRevision ?? '') ? assignment.bindingRevision : null;
+  captureOrigin = assignment?.origin ?? null;
+  // Capture follows the platform Food Hub assigned, not the one this host was installed with.
+  if (assignment?.platform) platformNow = assignment.platform;
+  applyCaptureMode();
   if (target === targetUrl || (opened && matchScreenPage(target, targetUrl))) return;
   targetUrl = target;
   recoveryUrl = target === START_URL ? START_URL : null;
@@ -240,8 +283,9 @@ async function report() {
     const r = await inspect();
     badChecks = r.state === 'crashed' || r.state === 'blank' ? badChecks + 1 : 0;
     if (badChecks >= 2) { await recover(r.p); badChecks = 0; }
+    await refreshCapture();
     const body = await heartbeat([{ id: SCREEN_ID, state: r.state, title: r.title, url: r.url, autoReloads,
-      foregroundUncertain: r.foregroundUncertain, orderCountUncertain: r.orderCountUncertain }]);
+      foregroundUncertain: r.foregroundUncertain, orderCountUncertain: r.orderCountUncertain, capture: mode.capture ? 'on' : 'off' }]);
     if (body.unknown?.includes(SCREEN_ID)) console.error(`Food Hub does not know screen ${SCREEN_ID}: add it in Stores → Platform screens.`);
     // reload, or open a platform's page (its sign-in page): the only two things Food Hub can ask. Nothing is clicked.
     const desiredTarget = readTarget(body.assignment);
@@ -275,6 +319,7 @@ async function report() {
 }
 
 console.log(`Screen agent ${VERSION} for ${SCREEN_ID} → ${FOODHUB_URL} (every ${EVERY_MS / 1000} s)`);
-await startCapture();
+loadCaptureRules();
+await refreshCapture();
 await tick();
 setInterval(tick, EVERY_MS);

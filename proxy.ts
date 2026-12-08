@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { basicOwner, clientIp, DEVICE_COOKIE, ownerSessionVersion, readCookie, sessionSecretSource, verifyDevice, verifySession } from './lib/foodhub/session';
 import { FOOD_HUB_SIGNUP_ENDPOINT } from './lib/foodhub/public-merchant-signup';
 import { framePolicyFor } from './lib/foodhub/frame-policy';
-import { HUB_HOME, isIndexablePath, isPublicSitePath, PUBLIC_LANG_HEADER, PUBLIC_PAGE_CACHE, publicHomeEnabled, publicSiteLang } from './lib/foodhub/public-site';
+import { HUB_HOME, isIndexablePath, isPublicSitePath, PUBLIC_LANG_HEADER, PUBLIC_PAGE_CACHE, publicHomeEnabled, publicSiteLang, storefrontPageLang } from './lib/foodhub/public-site';
 
 // Sign-in gate for the whole console and its APIs.
 //  - Platform webhooks stay public (each verifies its own signature / token); cron uses CRON_SECRET;
@@ -32,6 +32,7 @@ const PUBLIC_PREFIXES = [
   '/p/', // payment links texted to customers: the secret token is the credential (app/p/[token]/route.ts, delivery/paylink.ts)
   '/r/', // electronic copy of a Takatak MEV invoice: the secret token is the credential (app/r/[token]/route.ts, mev/receipt.ts)
   '/login', '/kitchen/lock', '/manifest.webmanifest', '/sw.js', '/icons/', '/legal/', '/welcome/', '/media/',
+  '/brand-logos/', // the brands' own logos shipped with Food Hub (public/brand-logos, lib/foodhub/brand-logos.ts): public marks, static files only
   '/commander/', '/api/storefront/', // ON2GO storefront: public menu + checkout; prices recomputed server side, rate-limited (lib/foodhub/storefront/*)
 ];
 /** Matched exactly, never as a prefix ("/api/healthz" or "/api/health/x" still need a sign-in). */
@@ -71,6 +72,13 @@ async function gate(req: NextRequest) {
     const res = NextResponse.next({ request: { headers } });
     res.headers.set('Cache-Control', PUBLIC_PAGE_CACHE); // same HTML for everyone: no cookie, no session is read
     return res;
+  }
+  // The ordering pages pick their language from the address (?lang=en), not from the console's language cookie.
+  const storefrontLang = storefrontPageLang(pathname, req.nextUrl.searchParams);
+  if (storefrontLang) {
+    const headers = new Headers(req.headers);
+    headers.set(PUBLIC_LANG_HEADER, storefrontLang);
+    return NextResponse.next({ request: { headers } });
   }
   if (PUBLIC_PATHS.has(pathname) || PUBLIC_PREFIXES.some((p) => pathname.startsWith(p))) return NextResponse.next();
 

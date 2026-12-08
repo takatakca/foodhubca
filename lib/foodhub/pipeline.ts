@@ -10,7 +10,7 @@ import { CHANNEL_LABELS, nowIso } from './config';
 import { allCloverMerchants, cloverAutoPrintEnabled, cloverBaseUrl, cloverExpected, cloverInjectionEnabled, cloverToken, defaultCloverMerchant, injectOrder, type InjectResult } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, cloverOrderTypeForOrder, cloverTotalGap, describeMappingWarnings, findCloverOrderByTitle, mapOrderLines, platformFoodCents, printKitchenTicket } from './pos/clover-order';
 import { isStoredCloverOperatorTest } from './pos/clover-test-markers';
-import { cloverRetryDelaysS, noteLastOrder, scheduleCloverRetry } from './order-retry';
+import { cloverRetryDelaysS, maybeInClover, noteLastOrder, patchCloverRetry, scheduleCloverRetry } from './order-retry';
 import { settleInClover } from './clover-settle';
 import { mevOnOrderChange } from './mev/hooks';
 import { closeCancelledCloverOrder } from './pos/clover-books';
@@ -26,6 +26,7 @@ import { prepFor } from './prep';
 import { isWaitingScheduled, scheduledInfo } from './scheduling';
 import { DOORDASH_PRINT_ROUTE_HOLD, DoorDashRouteHold, storedDoorDashRouteMatches, verifiedDoorDashStore, type DoorDashOrderRoute } from './doordash/order-receipt';
 import { getRepo } from './repo';
+import { assertCaptureBinding, CAPTURE_RECEIPT_HOLD, CAPTURE_RECEIPT_PENDING, captureBinding, captureBindingHold, holdCapturedOrder, isCaptureReceiptHold, isScreenCapture, ScreenCaptureBindingHold, withCaptureBinding } from './screen-capture-binding';
 import { localTimeLabel } from './time';
 import { isSkipHandoffAction } from './skip-handoff';
 import { getSkipCancellationReceipt } from './skip-cancel-receipt';
@@ -89,6 +90,8 @@ async function uberRouteHold(order: StoredOrder): Promise<string | null> {
 
 /** A kitchen ticket prints only at the destination the DoorDash or Uber order was bound to on arrival. */
 async function printRouteHold(order: StoredOrder): Promise<string | null> {
+  const captureHold = await captureBindingHold(order);
+  if (captureHold) return captureHold.posError ?? new ScreenCaptureBindingHold().message;
   if (!(await storedDoorDashRouteMatches(order))) return DOORDASH_PRINT_ROUTE_HOLD;
   return (await uberRouteHold(order)) ? UBER_PRINT_ROUTE_HOLD : null;
 }
@@ -174,7 +177,12 @@ export function screenActions(channel: ChannelKey): Pick<ChannelAdapter, 'accept
  * accepted automatically — the reason is kept as its POS error until the store is mapped (or a person sends it).
  */
 export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClover?: string; skipRoute?: SkipOrderRoute | null; resumeHeld?: boolean; doorDashRoute?: DoorDashOrderRoute; uberOrderRoute?: UberOrderRoute } = {}): Promise<PipelineOutcome> {
+  return withCaptureBinding(n, () => processIncomingOrderBound(n, opts));
+}
+
+async function processIncomingOrderBound(n: NormalizedOrder, opts: Parameters<typeof processIncomingOrder>[1] = {}): Promise<PipelineOutcome> {
   const repo = getRepo();
+  const captured = captureBinding(n);
   const route = opts.uberOrderRoute ?? await savedUberDestination(n);
   let store = opts.doorDashRoute ? await verifiedDoorDashStore(n, opts.doorDashRoute) : n.channelStoreId ? await repo.findStore(n.channel, n.channelStoreId) : null;
   if (route) store = await verifyUberOrderRoute(route, n.externalOrderId, n.channelStoreId, store);
@@ -188,7 +196,7 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
     }
     store = await verifiedSkipStore(store, opts.skipRoute);
   }
-  const brandName = store?.brandName || n.brandName;
+  const brandName = captured?.brandName ?? (store?.brandName || n.brandName);
 
   // Link every line and option to the Clover inventory through the brand's master menu (or the menu it shares):
   // by id, then by name, else a free-text line with a visible warning (pos/clover-order.ts). Clover item ids belong to
@@ -196,14 +204,14 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
   // foreign ids). Orders Clover itself received ("via Clover") already carry their Clover ids.
   if (!n.viaPos && cloverExpected()) {
     const menu = brandName ? await getBrandMenu(brandName, undefined, { allDishes: true }) : null;
-    const targetMerchant = store?.cloverMerchantId || process.env.CLOVER_MERCHANT_ID;
+    const targetMerchant = captured?.merchantId ?? (store?.cloverMerchantId || process.env.CLOVER_MERCHANT_ID);
     const foreign = Boolean(menu?.posMerchantId && targetMerchant && menu.posMerchantId !== targetMerchant);
     const mapped = mapOrderLines(n.lines, menu, { foreign });
     n.lines = mapped.lines;
     n.mappingWarnings = mapped.warnings.length ? mapped.warnings : undefined;
   }
 
-  const seed = { ...n, brandName, locationCode: store?.locationCode, doorDashOrderRoute: opts.doorDashRoute, ...(opts.skipRoute !== undefined && { timeline: { skipOrderRoute: opts.skipRoute } }) };
+  const seed = { ...n, brandName, locationCode: captured?.locationCode ?? store?.locationCode, doorDashOrderRoute: opts.doorDashRoute, ...(opts.skipRoute !== undefined && { timeline: { skipOrderRoute: opts.skipRoute } }) };
   const noticeOnArrival = await recordedSkipNotice(seed);
   if (noticeOnArrival) {
     if (noticeOnArrival.isNew) await noteLastOrder(n.channel, noticeOnArrival.order.createdAt);
@@ -267,23 +275,29 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
   // 1) POS injection (+ order type, payment record, kitchen ticket).
   // One register may serve several kitchens. Hold an order whose route cannot be determined until it has a mapping.
   const routingHold = opts.holdClover ? null : await unmappedCloverHold(current, store);
-  const pos: InjectResult = opts.holdClover
+  let pos: InjectResult = opts.holdClover
     ? { ok: false, skipped: true, error: opts.holdClover }
     : routingHold
     ? { ok: false, skipped: false, error: routingHold }
     : await sendToClover(current, store, route).catch(async (err) => {
+      if (err instanceof ScreenCaptureBindingHold) return { ok: false as const, error: err.message, mappingChanged: true };
       // A remap during Clover setup can leave the correct local order inserted before its first register write.
       // Keep it resumable on an immediate replay once the original destination is restored.
       if (err instanceof UberOrderRouteHold) await repo.updateOrder(order.id, { posError: err.message });
       throw err;
     });
-  const posOutcome = pos.ok ? { ok: true, posOrderId: pos.posOrderId } : { ok: false, error: pos.error, skipped: pos.skipped };
   if (pos.ok) {
     current = await recordCloverSuccess(current, store, pos);
   } else {
-    current = (await repo.updateOrder(order.id, { posError: pos.error })) ?? current;
+    if (isScreenCapture(current)) {
+      current = await holdCapturedOrder(current, pos.error, { uncertain: pos.uncertain, failure: !pos.mappingChanged });
+      if (isCaptureReceiptHold(current.posError) || current.posOrderId) pos = { ...pos, error: current.posError ?? pos.error, mappingChanged: true, uncertain: maybeInClover(current) || pos.uncertain };
+    } else current = (await repo.updateOrder(order.id, { posError: pos.error })) ?? current;
     await repo.addEvent(order.id, pos.skipped ? 'pos_skipped' : 'pos_failed', { error: pos.error, ...(pos.uncertain ? { uncertain: true } : {}) });
   }
+  const confirmedId = isScreenCapture(current) ? current.posOrderId : pos.ok ? pos.posOrderId : undefined;
+  const posOutcome = pos.ok ? (confirmedId ? { ok: true, posOrderId: confirmedId } : { ok: false, error: current.posError })
+    : { ok: false, error: pos.error, skipped: pos.skipped };
   if (current.status === 'cancelled') return { order: current, duplicate: false, pos: posOutcome };
 
   // 3) Auto-accept — never accept an order the kitchen did not receive, nor one from a store nobody mapped
@@ -299,7 +313,7 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
   const acceptNow = Boolean(store) && (store?.autoAccept || n.viaHub === 'screen');
   if (acceptNow && !posBlocksAccept && !opts.holdClover) {
     if (opts.doorDashRoute && !(await verifiedDoorDashStore(current, opts.doorDashRoute)).autoAccept) return { order: current, duplicate: false, pos: posOutcome };
-    const r = await autoAcceptAfterClover(current, pos.ok ? pos.posOrderId : undefined);
+    const r = await autoAcceptAfterClover(current, pos.ok ? confirmedId : undefined);
     current = r.order;
     accept = r.accept;
   } else if (posBlocksAccept) {
@@ -322,7 +336,7 @@ export async function processIncomingOrder(n: NormalizedOrder, opts: { holdClove
         await logActivity({ actor: 'TAKATAK automation', source: 'automation', kind: 'order', action: 'skip_tablet_fallback', status: 'failed', channel: 'skip', brandName, locationCode: store?.locationCode, orderId: order.id,
           summary: `${tag}: Clover receipt and the Skip fallback request are unconfirmed (${fallback.message}). Check the register and the Skip tablet before retrying.` });
       }
-    } else if (!routingHold && (await scheduleCloverRetry(current, pos))) {
+    } else if (!pos.ok && !routingHold && !pos.mappingChanged && (await scheduleCloverRetry(current, pos))) {
       current = (await repo.getOrder(order.id)) ?? current;
       await repo.addEvent(order.id, 'needs_attention', { reason: `Clover injection failed — Food Hub tries again by itself (${cloverRetryDelaysS().map((s) => `${s} s`).join(', then ')}) before waking a manager. Nothing is accepted on the platform until Clover has the order.` });
     } else {
@@ -358,7 +372,7 @@ export function neverSentToClover(o: StoredOrder, now = Date.now(), processingSt
 async function resumeUnsentOrder(order: StoredOrder): Promise<PipelineOutcome> {
   const repo = getRepo();
   const claim = crypto.randomUUID();
-  await repo.patchOrder(order.id, { posRetry: { attempts: 0, nextAt: null, uncertain: true, claim, claimedAt: nowIso() } });
+  await patchCloverRetry(order, { attempts: 0, nextAt: null, uncertain: true, claim, claimedAt: nowIso() });
   let current = await repo.getOrder(order.id);
   if (!current || current.timeline?.posRetry?.claim !== claim || current.status !== 'new' || current.posOrderId) {
     await repo.addEvent(order.id, 'duplicate_delivery', { note: 'Webhook delivered again while the order was being finished; ignored.' });
@@ -394,6 +408,11 @@ async function savedUberDestination(order: NormalizedOrder): Promise<UberOrderRo
 
 /** Puts an order into Clover (the store's merchant, the right order type); its lines are already linked to the inventory. */
 export async function sendToClover(order: StoredOrder, store: ChannelStore | null, route?: UberOrderRoute | null): Promise<InjectResult> {
+  return withCaptureBinding(order, () => sendToCloverBound(order, store, route));
+}
+
+async function sendToCloverBound(order: StoredOrder, store: ChannelStore | null, route?: UberOrderRoute | null): Promise<InjectResult> {
+  await assertCaptureBinding(order);
   const origin = order.timeline?.skipOrderRoute;
   if (origin !== undefined && !origin?.merchantId) return { ok: false, skipped: true, error: 'No Clover register was recorded at the first Skip delivery.' };
   if (route) store = await verifyUberOrderRoute(route, order.externalOrderId, order.channelStoreId, await getRepo().findStore(order.channel, order.channelStoreId));
@@ -402,9 +421,12 @@ export async function sendToClover(order: StoredOrder, store: ChannelStore | nul
     if (order.doorDashOrderRoute.target?.foodHubOnly) return { ok: false, skipped: true, error: 'Clover was not configured for this Food Hub order.' };
     store = verified;
   }
-  const mid = store?.cloverMerchantId || (await defaultCloverMerchant());
+  const mid = captureBinding(order)?.merchantId ?? (store?.cloverMerchantId || (await defaultCloverMerchant()));
   const token = mid ? await cloverToken(mid).catch(() => null) : null;
-  const orderTypeId = await cloverOrderTypeForOrder(mid, order, { token, base: cloverBaseUrl() }).catch(() => null);
+  const orderTypeId = await cloverOrderTypeForOrder(mid, order, { token, base: cloverBaseUrl() }).catch((error) => {
+    if (error instanceof ScreenCaptureBindingHold) throw error;
+    return null;
+  });
   if (origin !== undefined) {
     if (isViaClover('skip')) throw new SkipOrderRouteChanged(SKIP_CLOVER_INTAKE_HOLD);
     store = await verifiedSkipStore(await getRepo().findStore('skip', order.channelStoreId), origin);
@@ -414,10 +436,31 @@ export async function sendToClover(order: StoredOrder, store: ChannelStore | nul
     // injectOrder normally resolves a default register at send time. A bound order may only use the recorded register.
     if (!route.target?.merchantId) return { ok: false, skipped: !cloverExpected(), error: 'No Clover merchant configured for the original Uber store.' };
   }
-  return injectOrder(order, route?.target?.merchantId ?? store?.cloverMerchantId, { orderTypeId });
+  return injectOrder(order, captureBinding(order)?.merchantId ?? route?.target?.merchantId ?? store?.cloverMerchantId, { orderTypeId });
 }
 
-function linkCloverOrder(order: StoredOrder, pos: Extract<InjectResult, { ok: true }>): Promise<StoredOrder> {
+async function linkCloverOrder(order: StoredOrder, pos: Extract<InjectResult, { ok: true }>): Promise<StoredOrder> {
+  if (isScreenCapture(order)) {
+    // A lookup or HTTP response can race another saved receipt. The first recorded id/register wins atomically.
+    const repo = getRepo();
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const linked = await repo.patchOrder(order.id, { posMerchantId: pos.merchantId }, { posOrderId: pos.posOrderId, posError: undefined },
+        (latest) => !latest.posOrderId && latest.posError !== CAPTURE_RECEIPT_PENDING && latest.posError !== CAPTURE_RECEIPT_HOLD);
+      if (linked) return linked;
+      const latest = await repo.getOrder(order.id);
+      if (latest?.posOrderId) return latest;
+      if (latest?.posError === CAPTURE_RECEIPT_PENDING || latest?.posError === CAPTURE_RECEIPT_HOLD) {
+        // A known unlinked receipt needs reconciliation; a later answer cannot silently replace it.
+        await repo.addEvent(order.id, 'pos_receipt_unlinked', { posOrderId: pos.posOrderId, merchantId: pos.merchantId, adopted: pos.adopted,
+          message: latest.posError });
+        return latest;
+      }
+      // An optimistic conflict can return null even though no receipt won. Retry the conditional link, not Clover.
+    }
+    await repo.addEvent(order.id, 'pos_receipt_unlinked', { posOrderId: pos.posOrderId, merchantId: pos.merchantId, adopted: pos.adopted,
+      message: CAPTURE_RECEIPT_PENDING });
+    return holdCapturedOrder(order, CAPTURE_RECEIPT_PENDING);
+  }
   return patchTimeline(order, { posMerchantId: pos.merchantId }, { posOrderId: pos.posOrderId, posError: undefined });
 }
 
@@ -426,9 +469,28 @@ function linkCloverOrder(order: StoredOrder, pos: Extract<InjectResult, { ok: tr
  * the platform charged (usually a Clover tax setting — flagged, never changed), then print the kitchen ticket.
  */
 export async function recordCloverSuccess(order: StoredOrder, store: ChannelStore | null, pos: Extract<InjectResult, { ok: true }>, extra: Record<string, unknown> = {}): Promise<StoredOrder> {
+  return withCaptureBinding(order, () => recordCloverSuccessBound(order, store, pos, extra));
+}
+
+async function recordCloverSuccessBound(order: StoredOrder, store: ChannelStore | null, pos: Extract<InjectResult, { ok: true }>, extra: Record<string, unknown>): Promise<StoredOrder> {
   const repo = getRepo();
   let current = await linkCloverOrder(order, pos);
-  if (current.timeline?.posRetry) current = await patchTimeline(current, { posRetry: { ...current.timeline.posRetry, nextAt: null, doneAt: nowIso() } });
+  if (isScreenCapture(current) && !current.posOrderId) return current;
+  if (isScreenCapture(current) && (current.posOrderId !== pos.posOrderId || current.timeline?.posMerchantId !== pos.merchantId)) {
+    await repo.addEvent(order.id, 'pos_duplicate', { posOrderId: pos.posOrderId, merchantId: pos.merchantId,
+      kept: current.posOrderId, keptMerchantId: current.timeline?.posMerchantId, ...extra,
+      message: 'Another receipt was recorded first. Both references were kept for review; no receipt was removed or resent.' });
+    return holdCapturedOrder(current, CAPTURE_RECEIPT_HOLD);
+  }
+  if (current.timeline?.posRetry) {
+    const prior = current.timeline.posRetry;
+    const completed = { ...prior, nextAt: null, doneAt: nowIso() };
+    // A refreshed claim/uncertain result belongs to its writer. The receipt is saved even if this optional marker loses.
+    current = isScreenCapture(current)
+      ? (await repo.patchOrder(current.id, { posRetry: completed }, {}, (latest) => JSON.stringify(latest.timeline?.posRetry) === JSON.stringify(prior)))
+        ?? (await repo.getOrder(current.id)) ?? current
+      : await patchTimeline(current, { posRetry: completed });
+  }
   const skipNotice = await recordedSkipNotice(current);
   current = skipNotice?.order ?? current;
   const cancelled = current.status === 'cancelled';
@@ -440,6 +502,8 @@ export async function recordCloverSuccess(order: StoredOrder, store: ChannelStor
     ...(cancelled ? { note: 'The platform cancelled the order while the Clover receipt was pending; kitchen print skipped.' }
       : skipNotice ? { note: 'Skip reported fallback routing while the Clover receipt was pending. Check the register and the Skip tablet before preparation.' } : {}),
   });
+  const capturedHold = await captureBindingHold(current);
+  if (capturedHold) return capturedHold;
   if (cancelled) return (await settleInClover(current)) ?? current;
   if (skipNotice) return current;
   if (pos.totalCents !== undefined) {
@@ -451,7 +515,16 @@ export async function recordCloverSuccess(order: StoredOrder, store: ChannelStor
         summary: `${CHANNEL_LABELS[current.channel]} #${current.displayId || current.externalOrderId.slice(0, 8)}: ${msg}` });
     }
   }
-  return autoPrint(current, store?.cloverMerchantId);
+  return autoPrint(current, store?.cloverMerchantId).catch((error) => {
+    if (error instanceof ScreenCaptureBindingHold) return holdCapturedOrder(current, error.message);
+    throw error;
+  });
+}
+
+/** A capture result reflects the receipt that was actually persisted, not merely the last HTTP answer. */
+function capturedReceiptResult(order: StoredOrder, pos: Extract<InjectResult, { ok: true }>): InjectResult {
+  return order.posOrderId ? { ...pos, posOrderId: order.posOrderId, merchantId: order.timeline?.posMerchantId }
+    : { ok: false, error: order.posError ?? CAPTURE_RECEIPT_PENDING, mappingChanged: true, uncertain: maybeInClover(order) };
 }
 
 /**
@@ -459,7 +532,13 @@ export async function recordCloverSuccess(order: StoredOrder, store: ChannelStor
  * requires a receipt. A cancellation that lands meanwhile always wins, and the Clover copy is removed.
  */
 export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: string): Promise<{ order: StoredOrder; accept?: ChannelResult }> {
+  return withCaptureBinding(order, () => autoAcceptAfterCloverBound(order, posOrderId));
+}
+
+async function autoAcceptAfterCloverBound(order: StoredOrder, posOrderId?: string): Promise<{ order: StoredOrder; accept?: ChannelResult }> {
   const repo = getRepo();
+  const capturedHold = await captureBindingHold(order);
+  if (capturedHold) return { order: capturedHold };
   let current = order;
   const beforeAccept = await orderOnHold(current);
   if (beforeAccept) {
@@ -477,6 +556,8 @@ export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: str
     return { order: current, accept: { channel: current.channel, status: 'blocked', ok: false, message: routeHold } };
   }
   const accept = await actionsFor(current).acceptOrder(current, posOrderId);
+  const captureAfterAccept = await captureBindingHold(current);
+  if (captureAfterAccept) return { order: captureAfterAccept };
   if (await finishedOnUber(current)) return { order: (await repo.getOrder(order.id)) ?? current, accept };
   const duringAccept = accept.ok ? await orderOnHold(current) : null;
   if (duringAccept) {
@@ -517,10 +598,6 @@ export async function autoAcceptAfterClover(order: StoredOrder, posOrderId?: str
 }
 
 /** The last Clover answer may have been lost after Clover created the order (time-out, dropped connection, 5xx). */
-function maybeInClover(order: StoredOrder): boolean {
-  return Boolean(order.timeline?.posRetry?.uncertain) || /network error|timed out|aborted|HTTP 5\d\d|did not include an order id/i.test(order.posError ?? '');
-}
-
 type CloverResendOutcome = { order: StoredOrder; pos: InjectResult; store: ChannelStore | null; mappingChanged?: true };
 
 /**
@@ -539,7 +616,7 @@ export async function resendToClover(order: StoredOrder, opts: { manual?: boolea
     const current = (await getRepo().getOrder(order.id)) ?? order;
     const notice = await recordedSkipNotice(current);
     if (notice) return { order: notice.order, pos: heldBeforeClover(notice.order), store: null };
-    return await resendNow(current, opts);
+    return await withCaptureBinding(current, () => resendNow(current, opts));
   } finally {
     await releaseCloverSending(order.id);
   }
@@ -599,6 +676,24 @@ async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: stri
     if (!(error instanceof DoorDashRouteHold || error instanceof UberOrderRouteHold)) throw error;
     routeError = error.message;
   }
+  // A stale capture may reconcile an uncertain receipt on its ORIGINAL register, never inject using today's mapping.
+  const captureHold = await captureBindingHold(order);
+  if (captureHold) {
+    const original = captureBinding(order);
+    if (!order.posOrderId && original?.merchantId && maybeInClover(order)) {
+      const token = await cloverToken(original.merchantId).catch(() => null);
+      const hit = token ? await findCloverOrderByTitle(original.merchantId, token, cloverBaseUrl(), order, Date.parse(order.createdAt) - 5 * 60_000).catch(() => null) : null;
+      if (hit) {
+        const latest = (await repo.getOrder(order.id)) ?? captureHold;
+        const pos: Extract<InjectResult, { ok: true }> = { ok: true, posOrderId: hit.id, merchantId: original.merchantId, adopted: true,
+          ...(hit.totalCents !== undefined ? { totalCents: hit.totalCents } : {}) };
+        const kept = await recordCloverSuccess(latest, store, pos);
+        return { order: kept, pos: capturedReceiptResult(kept, pos), store, mappingChanged: true };
+      }
+    }
+    return { order: captureHold, pos: { ok: false, error: captureHold.posError ?? new ScreenCaptureBindingHold().message,
+      uncertain: maybeInClover(order), mappingChanged: true }, store, mappingChanged: true };
+  }
   let skipHold: string | undefined;
   if (isDirectSkip(order)) {
     if (isViaClover('skip')) skipHold = SKIP_CLOVER_INTAKE_HOLD;
@@ -618,7 +713,7 @@ async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: stri
     const previous = order.timeline?.posRetry;
     // Keep an uncertain prior attempt so recovery can look for the original Clover order after the mapping is repaired.
     const posRetry = { ...previous, attempts: previous?.attempts ?? 0, nextAt: null, lastError: error, uncertain: maybeInClover(order) };
-    const held = await patchTimeline(order, { posRetry }, { posError: error });
+    const held = isScreenCapture(order) ? await holdCapturedOrder(order, error) : await patchTimeline(order, { posRetry }, { posError: error });
     await repo.addEvent(order.id, 'needs_attention', { reason: error, ...tag });
     return { order: held, pos: { ok: false, error }, store, mappingChanged: true };
   }
@@ -639,7 +734,7 @@ async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: stri
   if (routingHold) {
     pos = { ok: false, skipped: false, error: routingHold, uncertain: maybeInClover(current) };
   } else if (maybeInClover(current)) {
-    const mid = store?.cloverMerchantId || (await defaultCloverMerchant());
+    const mid = captureBinding(current)?.merchantId ?? (store?.cloverMerchantId || (await defaultCloverMerchant()));
     const token = mid ? await cloverToken(mid).catch(() => null) : null;
     if (mid && token) {
       const hit = await findCloverOrderByTitle(mid, token, cloverBaseUrl(), current, Date.parse(current.createdAt) - 5 * 60_000).catch(() => null);
@@ -649,6 +744,10 @@ async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: stri
   try {
     pos ??= await sendToClover(current, store, route);
   } catch (error) {
+    if (error instanceof ScreenCaptureBindingHold) {
+      const held = await holdCapturedOrder(current, error.message);
+      return { order: held, pos: { ok: false, error: error.message, uncertain: maybeInClover(current), mappingChanged: true }, store, mappingChanged: true };
+    }
     if (!(error instanceof SkipOrderRouteChanged)) throw error;
     const posRetry = { ...current.timeline?.posRetry, attempts: current.timeline?.posRetry?.attempts ?? 0, nextAt: null, lastError: error.message };
     const held = await patchTimeline(current, { posRetry }, { posError: error.message });
@@ -659,6 +758,10 @@ async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: stri
     // Read again: another server or a person may have put it in Clover meanwhile, or the platform cancelled it.
     const latest = (await repo.getOrder(order.id)) ?? current;
     if (latest.posOrderId) {
+      if (isScreenCapture(latest)) {
+        const kept = await recordCloverSuccess(latest, store, pos, tag);
+        return { order: kept, pos: capturedReceiptResult(kept, pos), store, ...(kept.posError ? { mappingChanged: true as const } : {}) };
+      }
       const keptMerchant = latest.timeline?.posMerchantId;
       const differentRegister = Boolean(keptMerchant && pos.merchantId && keptMerchant !== pos.merchantId);
       if (!pos.adopted && (latest.posOrderId !== pos.posOrderId || differentRegister)) {
@@ -674,10 +777,15 @@ async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: stri
       }
       return { order: latest, pos: { ok: true, posOrderId: latest.posOrderId, adopted: true }, store };
     }
-    return { order: await recordCloverSuccess(latest, store, pos, tag), pos, store };
+    const kept = await recordCloverSuccess(latest, store, pos, tag);
+    return { order: kept, pos: isScreenCapture(kept) ? capturedReceiptResult(kept, pos) : pos, store,
+      ...(isScreenCapture(kept) && kept.posError ? { mappingChanged: true } : {}) };
   }
   const priorRetry = current.timeline?.posRetry;
-  if (routingHold && pos.uncertain && !priorRetry?.uncertain) {
+  if (isScreenCapture(current)) {
+    current = await holdCapturedOrder(current, pos.error, { uncertain: pos.uncertain, failure: true });
+    if (isCaptureReceiptHold(current.posError) || current.posOrderId) pos = { ...pos, error: current.posError ?? pos.error, mappingChanged: true, uncertain: maybeInClover(current) || pos.uncertain };
+  } else if (routingHold && pos.uncertain && !priorRetry?.uncertain) {
     // Keep an earlier lost response trace after the routing error replaces the old POS error.
     const posRetry = { ...priorRetry, attempts: priorRetry?.attempts ?? 0, nextAt: priorRetry?.nextAt ?? null, lastError: pos.error, uncertain: true };
     current = await patchTimeline(current, { posRetry }, { posError: pos.error });
@@ -685,7 +793,7 @@ async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: stri
     current = (await repo.updateOrder(order.id, { posError: pos.error })) ?? current;
   }
   await repo.addEvent(order.id, 'pos_failed', { error: pos.error, ...tag, ...(pos.uncertain ? { uncertain: true } : {}) });
-  return { order: current, pos, store };
+  return { order: current, pos, store, ...(pos.mappingChanged ? { mappingChanged: true as const } : {}) };
 }
 
 function summarize(r: ChannelResult) {
@@ -750,6 +858,19 @@ export async function runOrderAction(orderId: string, action: OrderAction, opts:
   const repo = getRepo();
   const order = await repo.getOrder(orderId);
   if (!order) return { order: null, result: { ok: false, message: 'Order not found.' } };
+  return withCaptureBinding(order, () => runOrderActionBound(order, action, opts)).catch(async (error) => {
+    if (!(error instanceof ScreenCaptureBindingHold)) throw error;
+    return { order: await holdCapturedOrder(order, error.message), result: { ok: false, message: error.message } };
+  });
+}
+
+async function runOrderActionBound(order: StoredOrder, action: OrderAction, opts: NonNullable<Parameters<typeof runOrderAction>[2]>): ReturnType<typeof runOrderAction> {
+  const repo = getRepo();
+  // Retry may adopt an existing original receipt. Acknowledgement is local; other actions need the same binding.
+  if (action !== 'retry_pos' && action !== 'ack') {
+    const held = await captureBindingHold(order);
+    if (held) return { order: held, result: { ok: false, message: held.posError ?? new ScreenCaptureBindingHold().message } };
+  }
   if (isStoredCloverOperatorTest(order)) return { order, result: { ok: false, message: 'This historical Clover test is read-only.' } };
   const actor = opts.actor ?? { username: 'owner', name: 'Owner', source: 'dashboard' as const };
   const tag = `${CHANNEL_LABELS[order.channel]} #${order.displayId || order.externalOrderId.slice(0, 8)}`;

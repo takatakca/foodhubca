@@ -1,5 +1,67 @@
 # Food Hub: progress log and task board
 
+## 2026-12-08 — Customer journey walked end to end; three defects fixed (`fix/customer-journey-proof`)
+
+- Method: demo build in memory mode with every outside service replaced by a local stand-in, walked in a real browser
+  (Playwright), French and English, phone (375 px) and desktop: ordering page → options → cart → pay at pickup →
+  tracking; online payment up to the Clover payment page (stand-in); operator sign-in → order board → kitchen screen →
+  seen → ready → handed over, with the customer's tracking page following; platform order accept → Clover; public pages.
+- Result on `main` before the fixes: the customer and kitchen paths pass in all four combinations, with no console
+  error, failed request or phone overflow. Three defects:
+  1. **Website orders invisible in the console** when an ordering page is live but own delivery and the phone line are
+     off: no "Direct orders" link, and `/direct` said "own delivery is off". Such orders showed on the kitchen screen
+     only, and an order waiting for online payment could not be seen or cancelled. Fixed: a live ordering page opens
+     the direct-orders board (without the courier tools).
+  2. **`<html lang>` of the ordering and tracking pages** followed the console's language cookie instead of the page
+     (`?lang=en` rendered `fr-CA`). Fixed in `proxy.ts` (same header the public site uses).
+  3. **Unknown or switched-off ordering address** showed the framework's bare English 404. Fixed:
+     `app/commander/not-found.tsx`, in the page's language, inside the storefront shell.
+- Tests: `tests/console-nav.test.ts`, `tests/public-directory.test.ts`, `tests/public-hub.test.ts`, and a new section
+  at the end of `scripts/foodhub-e2e.mjs` (4 of its checks fail on the previous build, all pass now).
+- Checks: typecheck, lint 0 errors, 3 105 unit tests, `next build --webpack`, `verify:foodhub` 658 passed, 0 failed.
+- Production, read only: release `ee67a13`, health all `ok`, `/login`, `/hub`, `/legal/privacy` render; no ordering
+  page is live there (`/commander/sitemap.xml` is empty), so nothing was ordered and nothing could be.
+
+— signé : Claude (epic-tesla/journey) @ Claude Code cloud · 2026-12-08 06:25 UTC
+## 2026-12-08 — Tools around screen capture (`feature/screen-capture-tools`)
+
+- **Calibration** (`SCREEN_CALIBRATE=1` on the relay host, off by default, needs the owner's switch): the agent prints
+  the address and the SHAPE of each JSON answer of the signed-in merchant window, never a value. A capture rule can be
+  written from that log without copying customer data.
+- **End-to-end test with the real agent** (`tests/screens-relay-capture-e2e.test.ts`): fake platform page → agent →
+  Food Hub's own routes (memory mode, Clover mocked) → one Clover order; a reload and an agent restart add none.
+- **Stores → Platform screens** shows per screen whether capture is on and the last order it entered (real data only).
+- **Relay kit:** the generated compose passes `SCREEN_ORDER_RULES` / `SCREEN_CALIBRATE` to every web agent and mounts
+  `capture/` read-only; `setup.sh` creates the folder. One-command start and the switches: `docs/PLATFORM_SCREENS_RELAY.md`.
+- **Defects fixed:** the agent image did not copy `order-capture.mjs` (a rebuilt web agent would stop at start, for
+  every screen); the agent read the owner's switch only once at start (turning capture off in Coolify did not stop the
+  reading, and a Food Hub that was unreachable at start left capture off until a restart); capture kept the platform
+  the host was installed with after Food Hub reassigned the screen; two answers of one page carrying the same order
+  were both sent.
+- Not done, needs a signed-in screen: no rule is shipped, and no real platform page was read.
+
+## 2026-12-08 — Platform connections told from facts; built-in brand logos (`feature/connections-and-logos`)
+
+- **Settings → Platforms & Clover.** Each platform card now reads from facts (`lib/foodhub/channel-connection.ts`): API
+  keys, webhook secret, live switch, stores linked to a kitchen, last order. A checklist shows each one, and one
+  **next step** names the setting or the screen. Defects fixed:
+  - "Live" was shown as soon as the keys and the live switch were set, with no store linked and no order ever received.
+    Now: "Keys ready · no store linked", "Ready · no order received yet", "Live · no order in 7 days", "Live".
+  - A platform listed in `FOODHUB_VIA_CLOVER` read "Linked through Clover" even with Clover not connected. Now a red
+    "Through Clover · Clover not connected" with "Connect Clover first".
+  - Keys set but no webhook secret: was "Live"; now "Cannot receive orders" (every webhook would be refused).
+  - A missing value to give the platform said "Not generated — run npm run setup", also for
+    `SKIP_ONBOARDING_HMAC_SECRET`, which setup never creates, and on a hosted server where setup does not exist. Now the
+    card names the setting and says whether Food Hub creates it at start-up or the host must set it.
+  - Order Relay with no `FOODHUB_RELAY_SECRET`: the page showed `?token=••••••••` as if a token existed (the relay
+    refuses every order). Now a red banner and the address without a token.
+  - The store list failing to load no longer reads as "no store": the card says the status could not be read.
+- **Brand logos.** Eight of the owner's logo files ship in `public/brand-logos/` and show wherever a brand mark shows,
+  for a brand with no logo saved in Look (`docs/BRAND_KIT.md` "Built-in logos"). A saved logo still wins. Business →
+  Brands lists the active brands with no logo, one click to upload.
+- Tests: `tests/channel-connection.test.ts`, `tests/brand-logos.test.ts`.
+
+— signé : Claude (epic-tesla/connections) @ Claude Code cloud · 2026-12-08
 ## 2026-12-08 — Automatic order capture from a platform screen (`feat/screen-order-bypass`)
 
 - Owner's directive 2026-12-07: an order that lands on a platform screen goes to Food Hub, then Clover.

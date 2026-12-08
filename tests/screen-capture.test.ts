@@ -4,9 +4,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { _resetOrderTypeCache } from '../lib/foodhub/pos/clover-order';
 import { getRepo } from '../lib/foodhub/repo';
-import { buildCapturedOrder, captureChannels, captureScreenOrders, captureStore } from '../lib/foodhub/screen-capture';
+import { buildCapturedOrder, captureChannels, captureScreenOrders as captureBoundOrders, captureState, captureStore, screenCaptureInfo } from '../lib/foodhub/screen-capture';
 import { enterScreenOrder } from '../lib/foodhub/screen-entry';
-import { addScreen, type PlatformScreen } from '../lib/foodhub/screens';
+import { addScreen, getScreen, recordHeartbeat, type PlatformScreen } from '../lib/foodhub/screens';
 import type { ChannelStore, MasterMenu } from '../lib/foodhub/types';
 // @ts-expect-error plain ESM module without types
 import { extractOrders, loadRules, pick, ruleFor, seenStore } from '../deploy/screens/agent/order-capture.mjs';
@@ -18,6 +18,11 @@ let calls: Array<{ method: string; host: string; path: string; body: any }> = []
 let seq = 0;
 const json = (j: unknown, status = 200) => new Response(JSON.stringify(j), { status, headers: { 'Content-Type': 'application/json' } });
 const sent = (method: string, re: RegExp) => calls.filter((c) => c.method === method && re.test(c.path));
+
+async function captureScreenOrders(body: { screenId: string; orders: unknown[] }) {
+  const heartbeat = await recordHeartbeat({ screens: [], assignmentFor: body.screenId });
+  return captureBoundOrders({ ...body, bindingRevision: heartbeat.assignment?.bindingRevision });
+}
 
 function mockClover() {
   globalThis.fetch = vi.fn(async (input: any, init: any = {}) => {
@@ -193,5 +198,65 @@ describe('the agent’s reader (rules written from a real screen)', () => {
     expect(seen.fresh(orders)).toHaveLength(2);
     seen.mark([orders[0]]);
     expect(seen.fresh(orders)).toEqual([orders[1]]);
+  });
+});
+
+describe('what Stores → Platform screens shows for a screen (real orders only)', () => {
+  const beat = (s: PlatformScreen, capture?: 'on' | 'off') => recordHeartbeat({ version: 'agent-1.5.0', screens: [{ id: s.id, state: 'ok', title: 'Orders', url: 'https://merchant-portal.doordash.com/merchant/orders/active', ...(capture ? { capture } : {}) }] });
+
+  it('capture is "on" only when the owner allows the platform AND the screen’s agent says its reader runs', async () => {
+    const s = await setup();
+    expect((await screenCaptureInfo([(await getScreen(s.id))!]))?.[s.id]).toEqual({ state: 'waiting_reader', last: null }); // no agent yet
+    await beat(s);
+    expect(captureState((await getScreen(s.id))!)).toBe('waiting_reader'); // an agent older than 1.5 says nothing
+    await beat(s, 'off');
+    expect(captureState((await getScreen(s.id))!)).toBe('waiting_reader'); // no rule on the relay host
+    await beat(s, 'on');
+    const live = (await getScreen(s.id))!;
+    expect(live.captureReader).toBe('on');
+    expect(captureState(live)).toBe('on');
+    // An agent that stopped reporting captures nothing, whatever it said last.
+    expect(captureState(live, ['doordash'], Date.now() + 10 * 60_000)).toBe('waiting_reader');
+    // The owner's switch decides first.
+    process.env.FOODHUB_SCREEN_CAPTURE_CHANNELS = 'skip';
+    expect(captureState(live)).toBe('off');
+    process.env.FOODHUB_SCREEN_CAPTURE_CHANNELS = '';
+    expect((await screenCaptureInfo([live]))?.[s.id]).toEqual({ state: 'off', last: null });
+    expect(captureState({ ...live, platform: 'other' }, ['doordash', 'uber_eats', 'skip'])).toBe('off');
+  });
+
+  it('names the last order the capture entered, and nothing for an order kept, refused or typed by hand', async () => {
+    const s = await setup();
+    await captureScreenOrders({ screenId: s.id, orders: [{ code: 'NOPRICE1', lines: [{ name: 'Plat inconnu', quantity: 1 }] }] });
+    await enterScreenOrder(s, { bindingRevision: s.bindingRevision ?? null, orderCode: 'HAND01', lines: [{ ref: 'i-bene', quantity: 1, modifiers: [] }] }, OWNER);
+    expect((await screenCaptureInfo([s]))?.[s.id].last).toBeNull();
+
+    const r = await captureScreenOrders({ screenId: s.id, orders: [ORDER] });
+    if (!r.ok) throw new Error(r.error);
+    const order = (await getRepo().getOrder(r.results[0].orderId!))!;
+    expect((await screenCaptureInfo([s]))?.[s.id].last).toEqual({ at: order.createdAt, code: 'A1B2C3', orderId: order.id, inClover: true });
+    // A second copy changes nothing.
+    await captureScreenOrders({ screenId: s.id, orders: [ORDER] });
+    expect((await screenCaptureInfo([s]))?.[s.id].last?.orderId).toBe(order.id);
+    // Another screen has captured nothing.
+    const other = await addScreen({ name: 'DoorDash 2', platform: 'doordash', locationCode: 'NDG_6284', viewUrl: 'https://screens.example.test/s02/' }, OWNER);
+    if ('error' in other) throw new Error(other.error);
+    expect((await screenCaptureInfo([s, other]))?.[other.id]).toMatchObject({ last: null });
+  });
+
+  it('a screen moved to another kitchen or account does not show the former one’s order', async () => {
+    const s = await setup();
+    const r = await captureScreenOrders({ screenId: s.id, orders: [ORDER] });
+    expect(r.ok).toBe(true);
+    expect((await screenCaptureInfo([s]))?.[s.id].last?.code).toBe('A1B2C3');
+    expect((await screenCaptureInfo([{ ...s, bindingRevision: '11111111-1111-4111-8111-111111111111' }]))?.[s.id].last).toBeNull();
+  });
+
+  it('when the captures cannot be read, it says nothing rather than "none"', async () => {
+    const s = await setup();
+    const repo = getRepo();
+    const listDocs = repo.listDocs;
+    repo.listDocs = (async (collection: string, filter?: any) => { if (collection === 'screen_captures') throw new Error('database down'); return listDocs.call(repo, collection, filter); }) as typeof repo.listDocs;
+    try { expect(await screenCaptureInfo([s])).toBeNull(); } finally { repo.listDocs = listDocs; }
   });
 });

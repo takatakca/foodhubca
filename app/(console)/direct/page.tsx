@@ -37,7 +37,9 @@ export default function DirectPage() {
   const [filter, setFilter] = useState<Filter>('todo');
   const [open, setOpen] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const on = features.includes('delivery');
+  const delivery = features.includes('delivery');
+  // Website orders of a live ordering page ("Commander direct") are direct orders too: the board shows without own delivery.
+  const on = delivery || features.includes('storefront');
 
   const load = useCallback(() => api<Board>('/api/foodhub/delivery').then((d) => { setData(d); setErr(''); }).catch((e) => setErr(e instanceof Error ? e.message : String(e))), []);
   useEffect(() => { if (!on) return; load(); const i = setInterval(load, 15_000); return () => clearInterval(i); }, [load, on]);
@@ -58,13 +60,13 @@ export default function DirectPage() {
 
   return (
     <div>
-      <PageHeader eyebrow={t('Nos commandes', 'Own orders')} title={t('Commandes directes et livreurs', 'Direct orders & couriers')}
-        subtitle={t('Téléphone, site web, Clover « Livraison » : la cuisine reçoit le billet Clover, et un livreur DoorDash Drive (ou Uber Direct) est demandé au bon moment.', 'Phone, website, Clover "Delivery": the kitchen gets the Clover ticket, and a DoorDash Drive (or Uber Direct) courier is requested at the right time.')}
-        right={can('orders:act') ? <Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>{t('Nouvelle commande', 'New order')}</Button> : undefined} />
+      <PageHeader eyebrow={t('Nos commandes', 'Own orders')} title={delivery ? t('Commandes directes et livreurs', 'Direct orders & couriers') : t('Commandes directes', 'Direct orders')}
+        subtitle={delivery ? t('Téléphone, site web, Clover « Livraison » : la cuisine reçoit le billet Clover, et un livreur DoorDash Drive (ou Uber Direct) est demandé au bon moment.', 'Phone, website, Clover "Delivery": the kitchen gets the Clover ticket, and a DoorDash Drive (or Uber Direct) courier is requested at the right time.') : t('Les commandes passées sur vos pages de commande en ligne : la cuisine reçoit le billet Clover, et vous suivez ici le paiement et la remise.', 'Orders placed on your online ordering pages: the kitchen gets the Clover ticket, and you follow payment and hand-over here.')}
+        right={delivery && can('orders:act') ? <Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>{t('Nouvelle commande', 'New order')}</Button> : undefined} />
       <DirectTabs />
 
-      {data && !drive?.configured && <Banner tone="warn" className="mb-4" action={can('stores:map') ? <ButtonLink size="sm" href="/settings/expansion/delivery">{t('Brancher', 'Connect')}</ButtonLink> : undefined}>{t('DoorDash Drive n’est pas branché : les commandes arrivent, mais aucun livreur ne peut être demandé.', 'DoorDash Drive is not connected: orders arrive, but no courier can be requested.')}</Banner>}
-      {drive?.configured && drive.environment === 'sandbox' && <Banner tone="info" className="mb-4">{t('Bac à sable DoorDash Drive : les livraisons sont des essais, aucun vrai livreur ne se déplace.', 'DoorDash Drive sandbox: deliveries are tests, no real courier comes.')}</Banner>}
+      {delivery && data && !drive?.configured && <Banner tone="warn" className="mb-4" action={can('stores:map') ? <ButtonLink size="sm" href="/settings/expansion/delivery">{t('Brancher', 'Connect')}</ButtonLink> : undefined}>{t('DoorDash Drive n’est pas branché : les commandes arrivent, mais aucun livreur ne peut être demandé.', 'DoorDash Drive is not connected: orders arrive, but no courier can be requested.')}</Banner>}
+      {delivery && drive?.configured && drive.environment === 'sandbox' && <Banner tone="info" className="mb-4">{t('Bac à sable DoorDash Drive : les livraisons sont des essais, aucun vrai livreur ne se déplace.', 'DoorDash Drive sandbox: deliveries are tests, no real courier comes.')}</Banner>}
       {err && <Banner tone="stop" className="mb-4">{err}</Banner>}
 
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">

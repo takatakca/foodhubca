@@ -67,7 +67,7 @@ export function WebsiteOrderCard({ o, big, onChanged }: { o: DirectOrder; big?: 
           <span className={cn('inline-flex shrink-0 items-center justify-center rounded-sm bg-clover text-white', big ? 'size-8' : 'size-6')} title={t('Site web · Clover en ligne', 'Website · Clover Online')}><Globe className={big ? 'size-4.5' : 'size-3.5'} /></span>
           <div className="min-w-0 flex-1">
             <div className={cn('flex items-baseline gap-2 font-extrabold text-ink', big ? 'text-heading' : 'text-body')}>{o.customer.name || o.number}{kit?.logo && o.brandName && <BrandMark name={o.brandName} kit={kit} size="xs" className="self-center" />}<span className="truncate text-small font-semibold text-ink-3">{o.brandName}</span></div>
-            <div className="truncate text-small text-ink-3">{o.number} · {shortLoc(locName(o.locationCode))} · {items} {t('art.', 'items')} · {money(o.total, loc)}</div>
+            <div className="truncate text-small text-ink-3">{o.number} · {shortLoc(locName(o.locationCode))} · {items} {t('art.', items === 1 ? 'item' : 'items')} · {money(o.total, loc)}</div>
           </div>
           <Elapsed since={o.placedAt} warnAt={900} badAt={1500} className="text-body" />
         </div>

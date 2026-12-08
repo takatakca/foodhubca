@@ -14,6 +14,10 @@ x-agent: &agent
   environment: &agent-env
     FOODHUB_URL: ${FOODHUB_URL}
     FOODHUB_SCREENS_AGENT_TOKEN: ${FOODHUB_SCREENS_AGENT_TOKEN}
+    # Automatic order capture, off while empty (docs/PLATFORM_SCREENS_RELAY.md, "Automatic capture").
+    SCREEN_ORDER_RULES: ${SCREEN_ORDER_RULES:-}
+    SCREEN_CALIBRATE: ${SCREEN_CALIBRATE:-}
+  volumes: ["./capture:/capture:ro"]
 
 services:
   uber-1:

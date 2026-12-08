@@ -26,6 +26,12 @@ export const CHROMIUM_IMAGE = 'lscr.io/linuxserver/chromium:latest';
 //   docker build -t foodhub/android-playstore:33 <dest>
 // Pass another name with --android-image when the host built it under a different tag.
 export const ANDROID_IMAGE = 'foodhub/android-playstore:33';
+// Automatic order capture (agent/order-capture.mjs), off while the .env values are empty: the rules file lives in
+// ./capture on the host, mounted read-only in every web agent. SCREEN_ORDER_RULES=/capture/rules.json turns the reader
+// on (Food Hub must allow the platform too); SCREEN_CALIBRATE=1 prints the JSON shapes a rule is written from.
+export const CAPTURE_DIR = './capture';
+export const CAPTURE_MOUNT = '/capture';
+export const CAPTURE_ENV = Object.freeze({ SCREEN_ORDER_RULES: '${SCREEN_ORDER_RULES:-}', SCREEN_CALIBRATE: '${SCREEN_CALIBRATE:-}' });
 export const MAX_SCREENS = 99; // e.g. 18 DoorDash + 18 Uber Eats + 18 Skip = 54, one account each
 // Optional built-in https front (--domain ecrans.on2go.ca): Caddy gets and renews the certificate by itself and sends
 // everything to the gateway. Needs the domain's DNS pointing at this host and ports 80/443 free on it.
@@ -166,7 +172,8 @@ export function buildCompose(screens, opts = {}) {
       };
       services[`${svc}-agent`] = {
         build: './agent', restart: 'unless-stopped', network_mode: `service:${svc}`,
-        environment: { ...agentEnv, SCREEN_START_URL: s.startUrl, SCREEN_PLATFORM: s.platform },
+        environment: { ...agentEnv, SCREEN_START_URL: s.startUrl, SCREEN_PLATFORM: s.platform, ...CAPTURE_ENV },
+        volumes: [`${CAPTURE_DIR}:${CAPTURE_MOUNT}:ro`],
       };
     } else {
       android++;
@@ -254,6 +261,14 @@ export function envTemplate(screens) {
     '# Web-view sign-in of the relay host itself (not a platform password).',
     'SCREENS_VIEW_USER=',
     'SCREENS_VIEW_PASSWORD=',
+    ...(screens.some((s) => s.mode === 'web') ? [
+      '# Automatic order capture (web screens). Off while empty. Food Hub must allow the platform too',
+      '# (FOODHUB_SCREEN_CAPTURE_CHANNELS in Coolify). Rules file: ./capture/rules.json on this host (chmod 644), then',
+      `# SCREEN_ORDER_RULES=${CAPTURE_MOUNT}/rules.json. Guide: docs/PLATFORM_SCREENS_RELAY.md, "Automatic capture".`,
+      'SCREEN_ORDER_RULES=',
+      '# 1 = print the JSON shapes of the signed-in page (never a value), to write a rule: docker compose logs -f s01-agent',
+      'SCREEN_CALIBRATE=',
+    ] : []),
     ...(screens.some((s) => !SLOT_ID_RE.test(s.id)) ? ['# Screen ids shown in Food Hub → Stores → Platform screens → edit (one per screen).'] : []),
     ...screens.filter((s) => !SLOT_ID_RE.test(s.id)).map((s) => `${envVarFor(s.id)}=`),
     ...(screens.some((s) => SLOT_ID_RE.test(s.id)) ? ['# Numbered screens (s01, s02…) use their own id: nothing to fill in for them.'] : []),

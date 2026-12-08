@@ -123,6 +123,8 @@ export interface PlatformScreen {
   waitingReadInterrupted?: boolean;
   /** The platform's own store ids this screen shows: one account often shows several stores. */
   storeIds?: string[];
+  /** Web agent 1.5+: whether its order reader runs (Food Hub allows the platform AND the relay host has a rule). */
+  captureReader?: 'on' | 'off' | null;
 }
 
 // Merchant packages shipped by the Android relay kit. Missing or unknown identities remain compatible with older agents.
@@ -131,7 +133,7 @@ const PLATFORM_BY_ORDER_APP = new Map<string, ScreenPlatform>([
 ]);
 const EMPTY_MERCHANT_SIGNAL = { pageTitle: null, pageHost: null, titleCount: null, waitingSince: null, waitingReadInterrupted: false, foregroundUncertain: false, orderCountUncertain: false, app: null } as const;
 
-const EMPTY_RELAY_OBSERVATION = { ...EMPTY_MERCHANT_SIGNAL, lastSeenAt: null, state: null, mode: null, agentVersion: null, autoReloads: null } as const;
+const EMPTY_RELAY_OBSERVATION = { ...EMPTY_MERCHANT_SIGNAL, lastSeenAt: null, state: null, mode: null, agentVersion: null, autoReloads: null, captureReader: null } as const;
 
 function verifiedScreenSignal(screen: PlatformScreen): PlatformScreen {
   // Mixed-version servers may have saved a heartbeat while the manager was checking the new restaurant.
@@ -439,6 +441,8 @@ const reportSchema = z.object({
   mode: z.enum(SCREEN_MODES).optional().nullable(),
   app: z.string().max(150).regex(/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/).optional().nullable(),
   waiting: z.number().int().min(0).max(999).optional().nullable(),
+  // Web agent 1.5+: its order reader is running ("on") or not. Older agents say nothing (unknown).
+  capture: z.enum(['on', 'off']).optional().nullable(),
 });
 export const heartbeatSchema = z.object({
   assignmentFor: screenIdSchema.optional(),
@@ -530,6 +534,7 @@ export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<
         foregroundUncertain, orderCountUncertain, pageTitle: title, pageHost: hostOf(r.url), titleCount: count,
         waitingSince: nextWaitingSince(previous, count, now), waitingReadInterrupted, mode, app: mode === 'android' ? r.app ?? null : null,
         autoReloads: r.autoReloads ?? s.autoReloads ?? null, agentVersion: hb.version ?? s.agentVersion ?? null, command: null,
+        captureReader: mode === 'web' ? r.capture ?? null : null,
       });
     }).catch((error: unknown) => {
       if (error instanceof ScreenWriteConflict) return undefined;

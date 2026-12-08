@@ -58,6 +58,31 @@ its sign-in loses orders without anyone noticing.
   Food Hub only closes it in Clover (already paid → flagged "refund in Clover"). The same order number twice never
   makes a second order or ticket. Refused for a platform linked through Clover (`FOODHUB_VIA_CLOVER`) and for
   protected stores. Code: `lib/foodhub/screen-entry.ts`, `POST /api/foodhub/screens/:id/entry` (`orders:act`).
+- **Automatic capture (owner's directive 2026-12-07, off by default).** The typed entry above can be done by the
+  relay agent: it reads the orders the platform's own page loads in a signed-in screen and posts them to
+  `POST /api/foodhub/screens/orders`; each becomes the same Clover order (paid with the platform tender, ticket
+  requested), once: the same order number typed by hand or captured again never makes a second one. An order that
+  cannot be placed (store not told apart, dish without a price, protected store) is kept under Channels → Unparsed
+  payloads. Two switches, both needed: `FOODHUB_SCREEN_CAPTURE_CHANNELS` in Coolify (`doordash,ubereats,skip`; empty =
+  off; a platform linked through Clover is always refused) and, on the relay host, `SCREEN_ORDER_RULES=/path/rules.json`
+  for the agent (format in `deploy/screens/agent/order-capture.mjs`). **No rule is shipped**: a rule names where one
+  platform's page carries its orders and is written once from a real signed-in screen. **Risk the owner accepts when he
+  turns it on:** reading orders off a merchant screen by software can break that platform's merchant terms (account
+  suspension). The agent still never clicks, accepts or types anything. Web screens only for now: an Android app does
+  not expose its orders to the agent. Code: `lib/foodhub/screen-capture.ts`, `tests/screen-capture.test.ts`.
+  - **On the relay host** the kit carries it to every web agent: the rules live in `deploy/screens/capture/rules.json`
+    (mounted read-only), `.env` holds `SCREEN_ORDER_RULES=/capture/rules.json`; both empty = off. The agent (1.5) reads
+    Food Hub's switch again every 5 minutes, follows the platform Food Hub assigned to the screen, and stops reading as
+    soon as Food Hub refuses a hand-over (409 / 503). Step by step: `docs/PLATFORM_SCREENS_RELAY.md`, "Automatic capture".
+  - **Writing a rule without customer data:** `SCREEN_CALIBRATE=1` on the relay host makes the agent print, for the
+    merchant window only, each JSON answer's address (origin + path, ids as `:id`, query **names**) and the **shape** of
+    its payload (field names, value types, list lengths), never a value. It needs the owner's switch too. Tests:
+    `tests/screen-capture-tools.test.ts`.
+  - **What the wall shows:** each screen says whether capture is on (the owner's switch AND the agent's own report in
+    its heartbeat), allowed but with no reader, or off, and names the last order capture really entered (number, time)
+    or says there is none. Nothing is shown when Food Hub cannot read it.
+  - **End-to-end proof:** `tests/screens-relay-capture-e2e.test.ts` runs the real agent and a real Chromium against a
+    fake platform page: one Clover order, no second one after a reload or an agent restart.
 - **Po Poulet NDG (DoorDash 27982486):** if a DoorDash screen shows that store, nobody acts on it from Food Hub.
 
 ## Setup (owner, about 30 minutes)

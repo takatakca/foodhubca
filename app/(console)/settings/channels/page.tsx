@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, Eye, EyeOff, PlugZap, Printer, RefreshCw } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, PlugZap, Printer, RefreshCw, X } from 'lucide-react';
 import { Badge, PlatformMark, type Tone } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Banner, Card } from '@/components/ui/card';
@@ -13,6 +13,7 @@ import { Section, SettingsHead } from '../settings-ui';
 import { TgtgEmailSection } from './tgtg-email';
 import { DoorDashSandboxTests } from './doordash-sandbox';
 import { DoorDashReceiptReview } from './doordash-receipt-review';
+import type { ChannelConnection } from '@/lib/foodhub/channel-connection';
 import { api } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
 import { countEn, countFr } from '@/lib/ui/count-label';
@@ -21,7 +22,11 @@ type Channel = {
   channel: string; label: string; configured: boolean; canSend: boolean; missing: string[]; note: string; noteFr?: string; viaClover?: boolean; webhookUrl: string;
   extraWebhooks: Array<{ label: string; url: string }>;
   lastOrderAt?: string | null; receiving?: boolean;
-  handoff: Array<{ label: string; envKey: string; set: boolean; value?: string }>;
+  /** Stores linked to a kitchen; null when the list could not be read. */
+  stores?: number | null;
+  /** What is really connected and the one next step (lib/foodhub/channel-connection.ts); null when the store list could not be read. */
+  connection?: ChannelConnection | null;
+  handoff: Array<{ label: string; envKey: string; set: boolean; generated?: boolean; value?: string }>;
 };
 type CloverMerchant = { merchantId: string; name: string | null; connectedAt: string; refreshedAt: string | null; accessExpiresAt: string | null; refreshExpiresAt: string | null; needsReconnect: boolean; status: 'active' | 'pending' };
 type CloverApp = { configured: boolean; appId: string | null; missing: string[]; siteUrl: string; launchPath: string; redirectUri: string; connectUrl: string; merchants: CloverMerchant[]; legal?: { privacy: string; terms: string; support: string } };
@@ -261,7 +266,8 @@ export default function ChannelsSettingsPage() {
   if (!can('stores:map')) return <div><SettingsHead title={t('Plateformes et Clover', 'Platforms & Clover')} /><Banner tone="info">{t('Réservé aux gérants et au propriétaire.', 'Managers and owner only.')}</Banner></div>;
   if (!data) return <div><SettingsHead title={t('Plateformes et Clover', 'Platforms & Clover')} />{error ? <Banner tone="stop">{error}</Banner> : <div className="h-96 animate-pulse rounded-lg bg-sunken" />}</div>;
 
-  const state = (c: Channel): [Tone, string] => c.channel === 'tgtg'
+  // The badge comes from the facts (keys, webhook secret, live switch, stores, last order): keys alone never read "Live".
+  const state = (c: Channel): [Tone, string] => c.connection ? [c.connection.tone, t(c.connection.labelFr, c.connection.labelEn)] : c.channel === 'tgtg'
     ? (c.configured ? ['info', t('Réception seulement', 'Inbound only')] : ['neutral', t('Optionnel', 'Optional')])
     : c.viaClover ? ['info', t('Relié par Clover', 'Linked through Clover')]
     : c.canSend ? ['go', t('En direct', 'Live')] : c.receiving && !c.configured ? ['info', t('Reçoit des commandes · envoi à brancher', 'Receiving orders · sending not connected')] : c.configured ? ['wait', t('Prêt, pas en direct', 'Ready, not live')] : ['stop', t('À configurer', 'Needs setup')];
@@ -349,7 +355,24 @@ export default function ChannelsSettingsPage() {
               </div>
               <p className="mt-2 text-[13px] leading-relaxed text-ink-3">{t(c.noteFr ?? c.note, c.note)}</p>
               {c.lastOrderAt && <p className="mt-1 text-xs font-semibold text-ink-2" data-testid="channel-last-order">{t('Dernière commande reçue', 'Last order received')} · <time dateTime={c.lastOrderAt}>{new Date(c.lastOrderAt).toLocaleString(loc, { dateStyle: 'medium', timeStyle: 'short' })}</time></p>}
-              {c.missing.length > 0 && (
+              {c.connection && c.connection.checks.length > 1 && (
+                <ul className="mt-3 space-y-1 text-[13px]" data-testid={`channel-checks-${c.channel}`}>
+                  {c.connection.checks.map((k) => (
+                    <li key={k.key} className="flex items-start gap-2">
+                      {k.ok ? <Check className="mt-0.5 size-4 shrink-0 text-go-2" aria-hidden /> : <X className="mt-0.5 size-4 shrink-0 text-stop" aria-hidden />}
+                      <span className="sr-only">{k.ok ? t('Fait :', 'Done:') : t('À faire :', 'To do:')}</span>
+                      <span className={k.ok ? 'text-ink-2' : 'font-semibold text-ink wrap-anywhere'}>{t(k.fr, k.en)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {c.connection?.nextEn && (
+                <p className="mt-2 rounded-md bg-sunken px-3 py-2 text-[13px] text-ink wrap-anywhere" data-testid={`channel-next-${c.channel}`}>
+                  <strong>{t('Prochaine étape : ', 'Next step: ')}</strong>{t(c.connection.nextFr ?? c.connection.nextEn, c.connection.nextEn)}
+                </p>
+              )}
+              {c.stores === null && <p className="mt-2 text-xs font-semibold text-stop">{t('La liste des magasins n’a pas pu être lue : l’état des branchements n’est pas affiché. Actualisez.', 'The store list could not be read: the connection status is not shown. Refresh.')}</p>}
+              {!c.connection && c.missing.length > 0 && (
                 <p className="mt-2 flex flex-wrap items-baseline gap-1 text-xs text-ink-3">
                   <span>{t('Manque :', 'Missing:')}</span>
                   {c.missing.map((m) => <code key={m} className="max-w-full rounded bg-sunken px-1 font-mono wrap-anywhere">{m}</code>)}
@@ -360,7 +383,9 @@ export default function ChannelsSettingsPage() {
               {c.handoff.map((h) => (
                 <div key={h.envKey} className="mt-2">
                   <div className="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">{h.label}</div>
-                  {!h.set ? <Badge tone="stop" className="mt-1">{t('Pas généré — lancez npm run setup', 'Not generated — run npm run setup')}</Badge>
+                  {!h.set ? <p className="mt-1 text-xs font-semibold text-stop wrap-anywhere">{h.generated
+                    ? t(`Absent (${h.envKey}). Food Hub le crée au démarrage : redémarrez le serveur, ou lancez npm run setup sur un poste.`, `Missing (${h.envKey}). Food Hub creates it at start-up: restart the server, or run npm run setup on a workstation.`)
+                    : t(`Pas réglé : ajoutez ${h.envKey} dans les réglages de l’hébergeur (Food Hub ne le crée pas tout seul).`, `Not set: add ${h.envKey} in the hosting settings (Food Hub does not create it by itself).`)}</p>
                     : h.value ? <div className="mt-1 flex items-center gap-2"><code className="min-w-0 flex-1 truncate rounded-md bg-sunken px-2 py-1.5 font-mono text-xs">{h.value}</code><CopyBtn text={h.value} /></div>
                     : <div className="mt-1 font-mono text-xs text-ink-3">•••••••• <span className="font-sans">({t('Afficher les secrets', 'Show secrets')})</span></div>}
                 </div>
@@ -378,8 +403,9 @@ export default function ChannelsSettingsPage() {
           subtitle={t('Pour un partenaire qui envoie ses commandes (ex. flux Too Good To Go) : il les envoie à cette adresse et Food Hub les traite comme les autres (ticket Clover, écran cuisine, alertes). Format compatible UrbanPiper « Order Relay ». Magasins à relier sous l’identifiant relay:<id>.',
             'For a partner that pushes its orders (e.g. a Too Good To Go feed): it posts them to this address and Food Hub handles them like any other (Clover ticket, kitchen screen, alerts). UrbanPiper "Order Relay" compatible format. Map its stores as relay:<id>.')}>
           <Card className="space-y-3 p-4">
-            <UrlRow label={t('Adresse du relais (avec le jeton)', 'Relay address (with token)')} value={data.relay.webhookUrl} />
-            {!data.relay.revealed && <p className="text-xs text-ink-3">{t('Cliquez « Afficher les secrets » pour voir le jeton complet.', 'Click “Show secrets” to see the full token.')}</p>}
+            {!data.relay.webhookReady && <Banner tone="stop">{t('Le relais refuse toutes les commandes : son jeton (FOODHUB_RELAY_SECRET) est absent. Food Hub le crée au démarrage : redémarrez le serveur, puis revenez ici pour copier l’adresse complète.', 'The relay refuses every order: its token (FOODHUB_RELAY_SECRET) is missing. Food Hub creates it at start-up: restart the server, then come back here to copy the full address.')}</Banner>}
+            <UrlRow label={data.relay.webhookReady ? t('Adresse du relais (avec le jeton)', 'Relay address (with token)') : t('Adresse du relais (jeton absent)', 'Relay address (token missing)')} value={data.relay.webhookUrl} />
+            {data.relay.webhookReady && !data.relay.revealed && <p className="text-xs text-ink-3">{t('Cliquez « Afficher les secrets » pour voir le jeton complet.', 'Click “Show secrets” to see the full token.')}</p>}
             <p className="text-sm text-ink-2">
               {t('Plateformes acceptées par le relais : ', 'Platforms accepted on the relay: ')}<strong>{data.relay.channels.join(', ') || '—'}</strong>
               {' · '}

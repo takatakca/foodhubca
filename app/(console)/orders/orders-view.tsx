@@ -63,7 +63,7 @@ export function OrdersView() {
     router.replace(`/orders${q.toString() ? `?${q}` : ''}`, { scroll: false });
   }, [router]);
   const ago = at ? Math.max(0, Math.round((now - at) / 1000)) : null;
-  const direct = features.includes('delivery') || features.includes('phone');
+  const direct = features.includes('delivery') || features.includes('phone') || features.includes('storefront');
   return (
     <div>
       <PageHeader title={t('Commandes', 'Orders')}

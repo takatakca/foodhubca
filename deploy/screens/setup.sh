@@ -56,6 +56,9 @@ else
   say "• screens.json = screens.$SCREENS.example.json"
 fi
 
+# The folder the agents read the capture rules from (empty = capture off). Readable by the agents' own user.
+mkdir -p capture && chmod 755 capture
+
 # ---------- 4. https for --domain, three cases ----------
 #   ports 80/443 free         → Caddy in the compose file gets and renews the certificate (PROXY=caddy)
 #   a Traefik holds them      → Coolify / Dokploy: one route file in its dynamic folder, like deploy/install-vps.sh;

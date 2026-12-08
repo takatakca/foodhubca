@@ -5,3 +5,4 @@ adbkey
 adbkey.pub
 .env.*
 !.env.example
+capture/

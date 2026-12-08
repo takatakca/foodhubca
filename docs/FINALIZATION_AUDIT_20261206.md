@@ -2,6 +2,70 @@
 
 Signed: Taktak. Read-only audit plus documentation-only competitive review. No production deployment, provider mutation, order, payment, refund, external email/SMS, purchase, subscription, secret change or database write was performed.
 
+## Update 2026-12-08 — R15 LIVE deployment follow-up (verified through 12:58 UTC)
+
+**PROJECT NOT FINALIZED.** This is the current R15 status. It supersedes the older served-version, PR-head, CI and mergeability observations below; those entries and the existing Deliverect analysis remain intact as dated history. The original signed statement describes its own audit, not all later follow-up sessions.
+
+Scope: public production GETs, read-only SQL aggregates, GitHub metadata, project notes and a documentation-only update on the existing #332 branch. No merge, retargeting, deployment, migration, secret access/change, database switch, installation, order, payment, print or routing mutation was performed.
+
+### Production after the owner-reported deployment retry
+
+| Evidence | Direct R15 result |
+| --- | --- |
+| `GET https://foodhub.on2go.ca/api/release` | HTTP 200; `ee67a13317f0e19eba758d46ed86f11db4dca560` at **12:56:20.792Z** and again at **12:58:09.215Z** (07:56:20 and 07:58:09 HNE) |
+| Effective `main` | `7aaee938f88cbe80bec84d81681bc35288ff971f`, unchanged at the GitHub read |
+| `GET /api/health` | HTTP 200, **7/7**, at **12:56:25.385Z**: database, sync, watchtower, recovery, inbox, clover, console |
+| Active database correlation | Read-only SQL at **12:56:26.379735Z** found the exact same `health:ping:1` signal |
+| Relay inventory | `public.fh_docs` collections: **platform_screens 0/18; devices 1** |
+| `GET https://ecrans.on2go.ca/` | **HTTP 503 Envoy**, response Date **12:56:20Z** |
+
+The production SHA still differs from `main`. The [GitHub comparison](https://github.com/takatakca/foodhubca/compare/ee67a13317f0e19eba758d46ed86f11db4dca560...7aaee938f88cbe80bec84d81681bc35288ff971f) reports **21 commits ahead, 0 behind**, including **six merged PRs #335–#340** on the main line. Say six PR merges, not six commits.
+
+A new operator-authored project Drive note, **“Flush mémoire 07:42 EST”**, reports an accepted deployment request and **QUEUED** status around 07:42. The archive was modified at **12:51:22.454Z**. It does not include the raw Coolify response and explicitly does not certify the live result. Later notes report `ee67a133` at 12:46:05Z and 12:47:12Z. R15 independently still reads that SHA at the two times above. **A queued deployment is documented; deployment success and service of `7aaee938` are not established.** No Coolify session or deployment request was opened by R15.
+
+Read-only order aggregates: two historical DoorDash rows, two historical Uber Eats rows, no Skip rows, and **zero creations or updates since 2026-12-08T12:30:04Z**. Historical records do not establish real merchant origin or kitchen receipt, and this query does not measure activity outside Food Hub. The health checks do not certify merchant sessions.
+
+### Complete open-PR inventory
+
+GitHub inventory at **12:55:45Z**, before this documentation update: **four open PRs**, no second page.
+
+| PR | Head at inventory | Base | State and limits |
+| --- | --- | --- | --- |
+| [#333](https://github.com/takatakca/foodhubca/pull/333) | `2f2ccccf` | `main` | OPEN, DRAFT, not merged; API clean; three existing checks successful |
+| [#332](https://github.com/takatakca/foodhubca/pull/332) | `631299b3` before this documentation commit | `docs/competitive-review-deliverect-20261206` | This audit branch; owner review; base unchanged, no retarget or merge |
+| [#331](https://github.com/takatakca/foodhubca/pull/331) | `49ab8684` | `main` | Documentation and Deliverect; owner review |
+| [#328](https://github.com/takatakca/foodhubca/pull/328) | `35cb8ac3` | `main` | DRAFT, **NO MERGE / NO DEPLOY**; API **dirty / not mergeable** against current main; historical green checks do not resolve that conflict |
+
+Only #332's head advances with this audit update. The other branches and `main` are unchanged by it. #332 remains based on #331's documentation branch. The versioned workflow filters on this branch do not match a Markdown-only push or this PR base for application CI/image/deployment; no workflow or skip directive was changed.
+
+#333 exact-head checks remain completed/success: [Crash replay and verify, run 48031627286](https://github.com/takatakca/foodhubca/actions/runs/48031627286), and [image, run 48031627331](https://github.com/takatakca/foodhubca/actions/runs/48031627331). These are existing results, not reruns. Image build/smoke passed; PR publication was skipped. The old `72919920`/red-verify observation below is historical. The API's historical `base.sha=c3041441` does not replace current `main` or the already documented test composition `3e0f9be6`.
+
+**Historical #277/#278 correction:** [#277](https://github.com/takatakca/foodhubca/pull/277) and [#278](https://github.com/takatakca/foodhubca/pull/278) are already CLOSED/merged, respectively **2026-12-06 03:31:31Z** and **03:31:32Z**, with merge commit `55d3c219fbdac29815ae6513d016877626d737af`. They are not open merge tasks. R15 did not merge, revert or rewrite them. Any remediation of the historical owner-policy discrepancy remains an owner decision; merchant/kitchen evidence remains separately unverified.
+
+### Receipt search and what remains unverified
+
+Receipt window: **12:30:04Z through 12:55:08Z**, with a one-second overlap from 12:30:03Z. Gmail returned eight messages; Drive returned fifteen matching files, with pagination exhausted and no image results. The previous R14 notice and five own document updates were deduplicated. Relevant new coordination messages and new project-note sections were read; unrelated results were triaged by metadata, without claiming full-history review.
+
+The new evidence is the **documented queue entry** above. No success receipt or new proof was found for:
+- Linux with `/dev/kvm`, a configured screens-agent token (attestation only, never its value), owner sign-ins, or the **18 merchant sessions: 8 DoorDash + 6 Uber Eats + 4 Skip**, linked to the correct physical Clover register and kitchen through actual receipt.
+- Skip JET identifiers, the certified result of the **4 December activation**, physical tablet handover/activation and kitchen reception.
+- DoorDash reconciliation: **provider reference → original Clover receipt → correct kitchen → ticket or human observation**.
+- The exact Clover establishment name or register photo for **5839 Jean-Talon Est**, required from Matt before changing **NDG_6284 → SAINT_LEONARD**. Routing is unchanged; no follow-up to Matt.
+- Remaining Google/SMTP user flows, media persistence/backup/restore, UI/ES/logo/privacy acceptance and the existing product reservations. A Gmail handoff notice does not certify Food Hub SMTP.
+- The independent Interac K3/R-87/BMO owner gates. No work from that blocked lot was resumed.
+
+The earlier proof of the Skip RPC's presence/body/permissions is retained; it does not prove a real merchant lifecycle. No RPC test call or migration was performed. The completed Deliverect review and certified tests are retained without being repeated.
+
+Alias discrepancy remains unadjudicated: this thread measured HTTP 503 on `foodhub.takatak.ca/api/release` at 11:26:31Z in R11; the Boucle reports empty replies, curl 52 and displayed HTTP 000. R15 did not probe that alias again or certify a proxy/CDN cause.
+
+KLEAN Notes metadata remains unchanged (10:10:50.798Z; 45,716,411 bytes); its prior acquired read is retained. No new Drive access blocker was observed in R15.
+
+**Next receipt-search boundary: 2026-12-08T12:55:08Z / 07:55:08 HNE**, with overlap and deduplication, not the handoff-email time. Recheck the served SHA against effective main; on actual deployment arrival, correlate fresh health/inventory and exploit any new merchant/relay receipt. No production or provider writes are authorized by this audit update.
+
+— signed: Taktak @ ChatGPT, 2026-12-08 12:59:06 UTC
+
+---
+
 ## Update 2026-12-08 (seventh pass) — review of #333 and #328, retargeting plan for #332, what stays behind the sign-in (read-only)
 
 Read-only: GitHub API, `git diff`/`git merge-tree` on fetched branches, CI logs. No comment posted on #333 or #328, nothing merged, no migration, no secret, no sign-in.

@@ -1613,6 +1613,46 @@ try {
 
   await runMevScenarios({ call, check, waitFor, sleep, findOrder, uberWebhook, skipWebhook, skipOrder, mevMock, secret: MEV_SECRET, localDay, appLog: () => appLog });
 
+  // ---------------- a live ordering page with own delivery and the phone line off ----------------
+  // Website orders are direct orders: their board must be reachable from the console even when no expansion feature is on.
+  console.log('\nOrdering page: website orders are reachable in the console without own delivery');
+  {
+    for (const k of ['delivery', 'phone']) await call('PUT', '/api/foodhub/expansion', { body: { key: k, on: false } });
+    const html = async (path, headers = {}) => (await call('GET', path, { headers })).text;
+    const before = await html('/orders');
+    check('no ordering page live and no own delivery: no "Direct orders" link on the order board', !before.includes('href="/direct"'));
+    const SF_BRAND = 'Pi Pita';
+    await call('PUT', '/api/foodhub/menu', { body: { menu: { brandName: SF_BRAND,
+      categories: [{ ref: 'sf-mains', name: 'Mains', nameFr: 'Plats', sortOrder: 1 }],
+      items: [{ ref: 'sf-pita', name: 'Chicken pita', nameFr: 'Pita au poulet', price: 12.5, categoryRef: 'sf-mains', available: true, modifierGroupRefs: [] }],
+      modifierGroups: [] } } });
+    const allDay = Object.fromEntries(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map((d) => [d, [{ open: '00:00', close: '23:59' }]]));
+    const sf = (await call('GET', '/api/foodhub/storefront/settings')).json;
+    const brand = sf?.brands?.find((b) => b.name === SF_BRAND);
+    const hours0 = (await call('GET', '/api/foodhub/hours')).json?.hours ?? {};
+    await call('PUT', '/api/foodhub/hours', { body: { hours: { ...hours0, locations: { ...(hours0.locations ?? {}), [brand?.locationCode]: allDay }, brands: hours0.brands ?? {}, holidays: hours0.holidays ?? [] } } });
+    const save = await call('PUT', '/api/foodhub/storefront/settings', { body: { enabled: true, brands: { [SF_BRAND]: { enabled: true, slug: brand?.slug, locationCode: brand?.locationCode, payOnline: false, payAtPickup: true, pickupMaxTotal: brand?.pickupMaxTotal } } } });
+    check('the owner opens one ordering page', save.status === 200, `${save.status} ${save.text.slice(0, 160)}`);
+    const slug = brand?.slug;
+    const placed = await call('POST', '/api/storefront/checkout', { auth: false, headers: { origin: APP }, body: { slug, lang: 'fr', pay: 'pickup', customer: { name: 'Client Essai', phone: '+15145550177' }, lines: [{ ref: 'sf-pita', qty: 1, options: [] }] } });
+    check('a customer places a pay-at-pickup order on the page', placed.json?.ok === true && /^W-/.test(String(placed.json?.number)), `${placed.status} ${placed.text.slice(0, 200)}`);
+    const board = (await call('GET', '/api/foodhub/delivery')).json;
+    check('the website order is on the direct-orders board', (board?.orders ?? []).some((o) => o.number === placed.json?.number && o.source === 'website'), JSON.stringify((board?.orders ?? []).map((o) => [o.number, o.source]).slice(0, 5)));
+    const after = await html('/orders');
+    check('the order board now links to "Direct orders"', after.includes('href="/direct"'));
+    const direct = await html('/direct');
+    check('"Direct orders" opens (not "own delivery is off"), without the courier tools', !direct.includes('est désactivée') && direct.includes('Commandes directes') && !direct.includes('Nouvelle commande'), direct.match(/<h1[^>]*>([^<]*)/)?.[1]);
+    // The page language comes from the address, not from the console's language cookie; an unknown address stays in the storefront shell.
+    const lang = (text) => text.match(/<html[^>]*\blang="([^"]+)"/)?.[1];
+    const fr = await call('GET', `/commander/${slug}`, { auth: false, headers: { cookie: 'fh_lang=en' } });
+    const en = await call('GET', `/commander/${slug}?lang=en`, { auth: false, headers: { cookie: 'fh_lang=fr' } });
+    check('the ordering page declares its own language (fr-CA; en-CA with ?lang=en)', lang(fr.text) === 'fr-CA' && lang(en.text) === 'en-CA', `${lang(fr.text)} / ${lang(en.text)}`);
+    const nope = await call('GET', '/commander/cette-page-nexiste-pas', { auth: false });
+    const nopeEn = await call('GET', '/commander/cette-page-nexiste-pas?lang=en', { auth: false });
+    check('an unknown ordering address answers 404 in the customer\'s language', nope.status === 404 && nope.text.includes('Cette page de commande n’existe pas.') && nopeEn.status === 404 && nopeEn.text.includes('This ordering page does not exist.'), `${nope.status} ${nopeEn.status}`);
+    await call('PUT', '/api/foodhub/storefront/settings', { body: { enabled: false, brands: { [SF_BRAND]: { enabled: false, slug, locationCode: brand?.locationCode, payOnline: false, payAtPickup: true, pickupMaxTotal: brand?.pickupMaxTotal } } } });
+  }
+
   await sleep(300);
   // A webhook "kept in the inbox" (section 41: Uber refusing the order fetch on purpose) is handled, not a crash.
   const crashes = appLog.split('\n').filter((l) => /\[foodhub\] .* failed|Unhandled|TypeError|ReferenceError/.test(l) && !/kept in the inbox/.test(l));

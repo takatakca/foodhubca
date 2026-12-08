@@ -102,6 +102,13 @@ describe('search reaches every page in both views', () => {
     expect(off).not.toContain('/menu/retail');
     const on = allConsolePages(fr, canOf('owner'), true, ['delivery', 'retail']).map((p) => p.href);
     expect(on).toEqual(expect.arrayContaining(['/direct', '/menu/retail']));
+    // A live ordering page alone (own delivery and the phone line off) opens the direct-orders board: website orders land there.
+    expect(allConsolePages(fr, canOf('owner'), true, ['storefront']).map((p) => p.href)).toContain('/direct');
+    for (const full of [false, true]) {
+      const direct = navFor(full, { role: 'owner', device: null }).find((n) => n.href === '/orders')!.children!.find((c) => c.href === '/direct')!;
+      expect(navVisible(direct, canOf('owner'), true, ['storefront']), String(full)).toBe(true);
+      expect(navVisible(direct, canOf('owner'), true, []), String(full)).toBe(false);
+    }
     const limited = allConsolePages(fr, canOf('manager'), false, []).map((p) => p.href);
     expect(limited.some((h) => h.startsWith('/money'))).toBe(false);
     const op = allConsolePages(fr, canOf('operator'), false, []).map((p) => p.href);

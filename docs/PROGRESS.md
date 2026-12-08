@@ -1,5 +1,29 @@
 # Food Hub: progress log and task board
 
+## 2026-12-08 — Customer journey walked end to end; three defects fixed (`fix/customer-journey-proof`)
+
+- Method: demo build in memory mode with every outside service replaced by a local stand-in, walked in a real browser
+  (Playwright), French and English, phone (375 px) and desktop: ordering page → options → cart → pay at pickup →
+  tracking; online payment up to the Clover payment page (stand-in); operator sign-in → order board → kitchen screen →
+  seen → ready → handed over, with the customer's tracking page following; platform order accept → Clover; public pages.
+- Result on `main` before the fixes: the customer and kitchen paths pass in all four combinations, with no console
+  error, failed request or phone overflow. Three defects:
+  1. **Website orders invisible in the console** when an ordering page is live but own delivery and the phone line are
+     off: no "Direct orders" link, and `/direct` said "own delivery is off". Such orders showed on the kitchen screen
+     only, and an order waiting for online payment could not be seen or cancelled. Fixed: a live ordering page opens
+     the direct-orders board (without the courier tools).
+  2. **`<html lang>` of the ordering and tracking pages** followed the console's language cookie instead of the page
+     (`?lang=en` rendered `fr-CA`). Fixed in `proxy.ts` (same header the public site uses).
+  3. **Unknown or switched-off ordering address** showed the framework's bare English 404. Fixed:
+     `app/commander/not-found.tsx`, in the page's language, inside the storefront shell.
+- Tests: `tests/console-nav.test.ts`, `tests/public-directory.test.ts`, `tests/public-hub.test.ts`, and a new section
+  at the end of `scripts/foodhub-e2e.mjs` (4 of its checks fail on the previous build, all pass now).
+- Checks: typecheck, lint 0 errors, 3 105 unit tests, `next build --webpack`, `verify:foodhub` 658 passed, 0 failed.
+- Production, read only: release `ee67a13`, health all `ok`, `/login`, `/hub`, `/legal/privacy` render; no ordering
+  page is live there (`/commander/sitemap.xml` is empty), so nothing was ordered and nothing could be.
+
+— signé : Claude (epic-tesla/journey) @ Claude Code cloud · 2026-12-08 06:25 UTC
+
 ## 2026-11-18 — Full diagnostic, batch 1: security, English Reports, kitchen lock, privacy (`claude/busy-cannon-5spy86`)
 
 - Owner (2026-11-18): "full diagnostic … fix all the issues". Method: `npm audit`, lint, typecheck, all tests,

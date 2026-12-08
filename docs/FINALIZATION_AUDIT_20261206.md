@@ -2,6 +2,35 @@
 
 Signed: Taktak. Read-only audit plus documentation-only competitive review. No production deployment, provider mutation, order, payment, refund, external email/SMS, purchase, subscription, secret change or database write was performed.
 
+## Update 2026-12-08 (seventh pass) — review of #333 and #328, retargeting plan for #332, what stays behind the sign-in (read-only)
+
+Read-only: GitHub API, `git diff`/`git merge-tree` on fetched branches, CI logs. No comment posted on #333 or #328, nothing merged, no migration, no secret, no sign-in.
+
+**#333 "SMTP-only and FR/EN/ES locale foundation" (draft, head `72919920`, 44 commits, 40 files; other agents on board #105)**
+- Merges cleanly into `main`; CI: Crash replay and image green, **`verify` red**. The red step is *Accessibility check (axe-core)*: "strict mode violation: `getByRole('combobox', { name: 'Langue' })` resolved to 2 elements", i.e. the new global FR/EN/ES selector and the login page's own language control are both named « Langue ». Typecheck, lint, unit tests (3125 pass) and Food Hub verification are green. The agents' board note of 15:46 certified the earlier head `2c63ddc8`; the later selector commits are not certified. Fix belongs to the #333 owners (give the two controls distinct names or keep one).
+- **Production risk to decide before any merge:** it removes the Resend path (`RESEND_API_KEY`) and makes SMTP the only mail transport; without `SMTP_HOST/USER/PASS` plus the From address, sign-in codes and reports "fail closed". The mail setup of the live instance was not readable from here. Owner: confirm SMTP is set on production before merging.
+- A merge to `main` may go live through Coolify (CLAUDE.md §3): needs the full checks and the `/api/release` SHA proof afterwards.
+
+**#328 "BMO sandbox gates — NO DEPLOY" (draft, head `35cb8ac3`, 50 commits, 16 files)**
+- Merges cleanly; CI all green (Crash replay, image, verify). New BMO files are disconnected and deny-by-default (`bmo-launch-gate.ts`, durable store refuses in-memory mode).
+- **It also edits a live path:** `lib/foodhub/delivery/interac.ts` — `startInterac` now reserves a one-time "payment lane" (key-value claim) per order before sending; a repeated start no longer re-sends the SMS. Because `main` auto-deploys, merging #328 changes the manual Interac flow in production even though the BMO bank part stays off. Owner decision, then a live check of one manual Interac order. No schema change (`supabase/` untouched); it uses the existing key-value claim.
+
+**Dashboard conversions:** `docs/DASHBOARD_AUDIT_20261208.md` re-read; one stale line fixed on its branch (served version: production serves `d8029393`). The list of sections to convert stands (Visuels, Tablettes, Commandes, Home, Customers, Suite/Go-live, `/tablette`). Conversions wait for the owner's order; each needs a PR and the full checks.
+
+**Retargeting #332 to `main` (not done; prepared)**
+1. Merge #331 first (clean, base `main`, `49ab8684`). #332's branch contains #331's two commits, so after a **merge-commit** of #331 the PR retargets cleanly; after a **squash** of #331, merge `main` into the `docs/finalization-update-20261206` branch first (a merge commit, no rebase, no force-push) to avoid a conflict on `docs/FINALIZATION_AUDIT_20261206.md`.
+2. Then retarget: `gh api -X PATCH repos/takatakca/foodhubca/pulls/332 -f base=main` (GitHub also retargets by itself if #331's branch is deleted on merge). Check that the diff shows only this file's updates, and that CI is green on the result, then merge #332 as a normal PR. Not done here: it is a merge-path decision.
+
+**Behind the sign-in, for the owner (nothing here was checked live)**
+1. `service_role` test of `fh_apply_skip_notice` on a fictional Skip order (or watch the first real Skip lifecycle notice); production already serves `d8029393`, so this is now after the fact.
+2. Signed in as owner: orders (open one, run an action only on a test order), tablets (Settings → Tablets and Restaurants → screens), visuals (upload a photo on a menu item and open `/media/<hash>`).
+3. Confirm the photo volume `/app/data/media` is mounted and backed up on Coolify.
+4. Decisions: #277/#278 merge policy; SMTP on production before #333; the manual Interac change in #328.
+
+— signé : Claude (epic-tesla, session 01Hdrs2W) @ Claude Code cloud · 2026-12-08
+
+---
+
 ## Update 2026-12-08 (sixth pass) — production serves `d8029393` (proved by a live read); supersedes every "served version unproven / `64d328fb`" line below
 
 Read-only: four public GETs, no sign-in, no secret, no write, nothing merged or migrated. The sandbox's own `curl` still gets no HTTP status from `on2go.ca`; the reads went through the Firecrawl scrape tool (different network egress).

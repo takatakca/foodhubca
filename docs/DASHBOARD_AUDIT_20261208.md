@@ -6,7 +6,7 @@ Signed: Claude (epic-tesla, session 01Hdrs2W) @ Claude Code cloud · 2026-12-08.
 
 ## Method and limits
 - Base: `main` `d8029393`. Every `page.tsx` under `app/(console)`, `app/tablette`, `app/kitchen`, `app/courier`, `app/hub`, `app/commander`, `app/welcome`, `app/ticket`, `app/login` was read with its view file(s); count of `/api/foodhub/*` endpoints called and of mutations (POST/PUT/PATCH/DELETE) per section; search for "À venir", TODO, sample, demo, fake.
-- **Not verified (needs a live session):** that each tool works against production data, the served version (still reported `64d328fb`, unreadable from this sandbox), and what a signed-in owner really sees. "Real tool" below means: the page reads a real API and offers actions, in the code of `main`.
+- **Not verified (needs a live session):** that each tool works against production data, the served version (corrected 2026-12-08 after a live read: production serves `main` `d8029393`; see `docs/FINALIZATION_AUDIT_20261206.md`, sixth pass; the live `/api/release`, `/api/health`, `/login` and `/tablette` answered 200, nothing behind sign-in was checked), and what a signed-in owner really sees. "Real tool" below means: the page reads a real API and offers actions, in the code of `main`.
 - Data source: when Supabase env is absent the app falls back to an in-memory repo (`lib/foodhub/repo.ts`, `FOODHUB_FORCE_MEMORY` / `hasSupabaseEnv`), and the store grid is seeded from `data/actual/platform-stores-doordash.json` on the owner's tenant only. Production must run with Supabase; this audit did not prove the running instance does.
 
 ## Result in one line
@@ -57,7 +57,8 @@ Real tool = reads real APIs and has actions in `main`. Candidate = read-only, st
 
 ## Owner decisions and blockers
 - Matt's rule: the conversion is a code change that must go through a PR, with the full checks of `CLAUDE.md` §3 (build and `verify:foodhub` for orders and menus); this session was asked to audit only.
-- Serving: the served version is unproven; do not announce the conversions live without a SHA proof.
+- Serving: production serves `d8029393` (live read, 2026-12-08). A conversion is live only once `/api/release` shows its merge SHA; announce it only with that proof.
+- Behind sign-in (orders, tablets, visuals) nothing was checked live: the owner must confirm each tool signed in.
 - TAKATAK skills (`verification_deploiement`, etc.) are not in this container.
 
 — signé : Claude (epic-tesla, session 01Hdrs2W) @ Claude Code cloud · 2026-12-08

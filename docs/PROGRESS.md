@@ -1,5 +1,22 @@
 # Food Hub: progress log and task board
 
+## 2026-12-08 — Tools around screen capture (`feature/screen-capture-tools`)
+
+- **Calibration** (`SCREEN_CALIBRATE=1` on the relay host, off by default, needs the owner's switch): the agent prints
+  the address and the SHAPE of each JSON answer of the signed-in merchant window, never a value. A capture rule can be
+  written from that log without copying customer data.
+- **End-to-end test with the real agent** (`tests/screens-relay-capture-e2e.test.ts`): fake platform page → agent →
+  Food Hub's own routes (memory mode, Clover mocked) → one Clover order; a reload and an agent restart add none.
+- **Stores → Platform screens** shows per screen whether capture is on and the last order it entered (real data only).
+- **Relay kit:** the generated compose passes `SCREEN_ORDER_RULES` / `SCREEN_CALIBRATE` to every web agent and mounts
+  `capture/` read-only; `setup.sh` creates the folder. One-command start and the switches: `docs/PLATFORM_SCREENS_RELAY.md`.
+- **Defects fixed:** the agent image did not copy `order-capture.mjs` (a rebuilt web agent would stop at start, for
+  every screen); the agent read the owner's switch only once at start (turning capture off in Coolify did not stop the
+  reading, and a Food Hub that was unreachable at start left capture off until a restart); capture kept the platform
+  the host was installed with after Food Hub reassigned the screen; two answers of one page carrying the same order
+  were both sent.
+- Not done, needs a signed-in screen: no rule is shipped, and no real platform page was read.
+
 ## 2026-12-08 — Automatic order capture from a platform screen (`feat/screen-order-bypass`)
 
 - Owner's directive 2026-12-07: an order that lands on a platform screen goes to Food Hub, then Clover.

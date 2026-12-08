@@ -8,6 +8,8 @@ import { chromium } from 'playwright-core';
 import { allowedUrl, assignedOpenAllowed, assignmentTarget, commandsFor, matchScreenPage } from './commands.mjs';
 
 import { currentPortalEntry, isWebOrderView } from './portals.mjs';
+import { readFileSync } from 'node:fs';
+import { extractOrders, loadRules, ruleFor, seenStore } from './order-capture.mjs';
 
 const env = (k, d = '') => (process.env[k] ?? d).trim();
 const FOODHUB_URL = env('FOODHUB_URL').replace(/\/+$/, '');
@@ -16,7 +18,7 @@ const SCREEN_ID = env('SCREEN_ID');
 const START_URL = currentPortalEntry(null, env('SCREEN_START_URL'));
 const CDP_URL = env('CDP_URL', 'http://127.0.0.1:9222');
 const EVERY_MS = Math.max(10, Number(env('HEARTBEAT_SECONDS', '20')) || 20) * 1000;
-const VERSION = 'agent-1.3.0';
+const VERSION = 'agent-1.4.0';
 
 if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN or SCREEN_ID.');
@@ -33,6 +35,59 @@ const otherTabs = new WeakSet();
 let autoReloads = 0;
 let badChecks = 0;
 let ambiguousSignIn = false;
+
+// ---- Order capture (order-capture.mjs): off unless Food Hub allows this platform AND a rules file is present ----
+const CHANNEL_OF = { doordash: 'doordash', uber: 'uber_eats', ubereats: 'uber_eats', skip: 'skip' };
+const RULES_FILE = env('SCREEN_ORDER_RULES');
+let captureRules = [];
+let capturePlatform = null;
+const captured = seenStore();
+const watched = new WeakSet();
+
+async function startCapture() {
+  if (!RULES_FILE) return;
+  try {
+    const { rules, error } = loadRules(readFileSync(RULES_FILE, 'utf8'));
+    if (error) console.error(`Order capture: ${error}.`);
+    const res = await fetch(`${FOODHUB_URL}/api/foodhub/screens/orders`, { headers: { authorization: `Bearer ${TOKEN}` }, redirect: 'error', signal: AbortSignal.timeout(10_000) });
+    const allowed = res.ok ? (await res.json()).channels ?? [] : [];
+    const platform = env('SCREEN_PLATFORM');
+    if (!rules.some((r) => r.platform === platform) || !allowed.includes(CHANNEL_OF[platform])) {
+      console.log('Order capture is off for this screen (no rule for its platform, or Food Hub does not allow it).');
+      return;
+    }
+    captureRules = rules;
+    capturePlatform = platform;
+    console.log(`Order capture is ON for ${platform} (read-only).`);
+  } catch (e) { console.error('Order capture could not start:', e instanceof Error ? e.message : e); }
+}
+
+async function onResponse(response) {
+  try {
+    if (!capturePlatform || response.frame().page() !== trackedPage || !response.ok()) return;
+    const rule = ruleFor(captureRules, capturePlatform, response.url());
+    if (!rule || !/json/i.test(response.headers()['content-type'] ?? '')) return;
+    const orders = captured.fresh(extractOrders(await response.json(), rule));
+    if (!orders.length) return;
+    for (let i = 0; i < orders.length; i += 20) {
+      const batch = orders.slice(i, i + 20);
+      const res = await fetch(`${FOODHUB_URL}/api/foodhub/screens/orders`, {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+        body: JSON.stringify({ screenId: SCREEN_ID, orders: batch }), redirect: 'error', signal: AbortSignal.timeout(60_000),
+      });
+      // Marked only once Food Hub answered: a failed hand-over is sent again the next time the page loads the order.
+      if (res.ok) { captured.mark(batch); console.log(`Order capture: ${batch.length} order(s) handed to Food Hub.`); }
+      else console.error(`Order capture: Food Hub answered ${res.status}.`);
+    }
+  } catch (e) { console.error('order capture failed:', e instanceof Error ? e.message : e); }
+}
+
+/** Listens to the merchant window only (never another tab), once. */
+function watch(page) {
+  if (!capturePlatform || !page || watched.has(page)) return;
+  watched.add(page);
+  page.on('response', onResponse);
+}
 
 async function connection() {
   if (!browser || !browser.isConnected()) browser = await chromium.connectOverCDP(CDP_URL, { timeout: 10_000 });
@@ -104,6 +159,7 @@ async function inspect() {
     }
     const { root, observed } = match;
     trackedPage = root.tab;
+    watch(trackedPage);
     // A closing or frozen sign-in popup must never trigger automatic recovery of its healthy opener.
     p = observed === root ? root.tab : null;
     const title = match.ambiguous ? null : await Promise.race([observed.tab.title(), new Promise((_, rej) => setTimeout(() => rej(new Error('page frozen')), 8000))]);
@@ -219,5 +275,6 @@ async function report() {
 }
 
 console.log(`Screen agent ${VERSION} for ${SCREEN_ID} → ${FOODHUB_URL} (every ${EVERY_MS / 1000} s)`);
+await startCapture();
 await tick();
 setInterval(tick, EVERY_MS);

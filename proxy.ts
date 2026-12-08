@@ -24,6 +24,7 @@ const PUBLIC_PREFIXES = [
   '/api/foodhub/mev/clover-merchant', // TAKATAK MEV welcome page "check my set-up": the signed TAKATAK MEV welcome ticket is the credential (mev/clover-merchants.ts)
   '/api/foodhub/auth/', '/api/foodhub/devices/heartbeat',
   '/api/foodhub/kitchen/print-queue', // tablet app print queue: the route itself needs a staff session or an enrolled tablet's signed device cookie, 401 otherwise (lib/foodhub/kitchen/print-queue.ts)
+  '/api/foodhub/screens/orders', // orders captured by a screen's relay agent: same Bearer credential, off until FOODHUB_SCREEN_CAPTURE_CHANNELS is set (lib/foodhub/screen-capture.ts)
   '/api/foodhub/screens/heartbeat', // screen relay agent: Bearer FOODHUB_SCREENS_AGENT_TOKEN is the credential (lib/foodhub/screens.ts)
   '/api/suite/', // TAKATAK Suite apps: each call is signed with that app's own secret (lib/foodhub/suite/auth.ts)
   '/api/auth/google/', // "Continue with Google": the state + PKCE cookie and Google's verified id_token are the credential (lib/foodhub/identity/google.ts)

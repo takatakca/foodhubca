@@ -201,7 +201,8 @@ try {
         try {
           const page = await ctx.newPage();
           await page.goto(`${APP}/login?next=/orders`);
-          if (!fr) await page.getByRole('combobox', { name: 'Langue', exact: true }).selectOption('en');
+          // The login header and global switcher both expose "Langue"; choose the login control.
+          if (!fr) await page.getByTestId('login-language').selectOption('en');
           const before = signInDeliveries.length;
           await page.getByRole('textbox', { name: fr ? 'Courriel ou cellulaire' : 'Email or cell number' }).fill(channel === 'email' ? 'signin-a11y@takatak.example' : '+15145550142');
           await page.getByRole('button', { name: fr ? 'Recevoir mon code' : 'Send me a code' }).click();

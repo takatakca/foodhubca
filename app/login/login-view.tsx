@@ -133,7 +133,7 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
           <TakatakMark size="sm" />
           <span>{product.fullName}</span>
         </a>
-        <label className={styles.language}><Globe size={17} aria-hidden /><select aria-label={t('Langue', 'Language', 'Idioma')} value={lang} onChange={e => { const v = e.target.value; if (v === 'fr' || v === 'en' || v === 'es') setLang(v); }}><option value="fr" lang="fr">Français</option><option value="en" lang="en">English</option><option value="es" lang="es">Español</option></select></label>
+        <label className={styles.language}><Globe size={17} aria-hidden /><select data-testid="login-language" aria-label={t('Langue', 'Language', 'Idioma')} value={lang} onChange={e => { const v = e.target.value; if (v === 'fr' || v === 'en' || v === 'es') setLang(v); }}><option value="fr" lang="fr">Français</option><option value="en" lang="en">English</option><option value="es" lang="es">Español</option></select></label>
       </header>
 
       <div className={styles.layout}>

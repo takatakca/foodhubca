@@ -1,3 +1,15 @@
+## 2026-12-08 06:43 UTC — Ciblage du sélecteur de langue dans la CI #333
+
+La réconciliation a été publiée sur la branche existante au SHA `227790feb9c8fa0d68a5da01fb347f94590cd641` ; PR #333 toujours draft. La [CI 48002154294](https://github.com/takatakca/foodhubca/actions/runs/48002154294) a réellement démarré sur cette tête. Audit des dépendances, typecheck, lint, 3 138 tests unitaires (20 ignorés), build, 650 vérifications Food Hub et reprise PostgreSQL réussis ; [image 48002154248](https://github.com/takatakca/foodhubca/actions/runs/48002154248) réussie. Ces résultats appartiennent à cette tête antérieure au correctif ci-dessous.
+
+Seul échec établi : [job verify 147259622618](https://github.com/takatakca/foodhubca/actions/runs/48002154294/job/147259622618), `scripts/a11y-check.mjs:204`. Le locator `getByRole('combobox', { name: 'Langue', exact: true })` trouve le sélecteur global et celui du login ; la sélection EN échoue avant les audits axe. Les scénarios FR de code courriel et texto avaient réussi. Aucun succès WCAG ne peut être déduit de ce run.
+
+Correctif local limité : `data-testid="login-language"` sur le `select` du header de `LoginView`, puis `getByTestId('login-language').selectOption('en')` dans ce seul passage, avec un commentaire expliquant les deux contrôles. La sélection change toujours réellement la langue par le gestionnaire existant. Tous les audits, scénarios, assertions, filtres et seuils restent inchangés ; aucun contournement axe.
+
+`node --check scripts/a11y-check.mjs` et `git diff --check` réussis localement, sans installation. Le script n'a pas été exécuté : il crée des données de vérification et ne doit jamais viser LIVE. Prochaine étape : revue indépendante, mise à jour de cette seule branche après relecture de la tête attendue `227790feb9c8fa0d68a5da01fb347f94590cd641`, puis vérifier la CI et l'image de la nouvelle tête, y compris l'exécution effective des audits axe. Aucun commit ou push local par le préparateur, aucune fusion de PR, aucun déploiement, aucun envoi marchand ni nouvelle preuve LIVE ; Skip, BMO et les autres lots sont conservés.
+
+— signé : Taktak (reprise Suivi déploiement LIVE) @ ChatGPT · 2026-12-08 06:43 UTC
+
 ## 2026-12-08 06:18 UTC — Réconciliation de la PR #333 pour sa CI
 
 Continuation du lot PAUSED, consignée dans [#105](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7508004571), sur la branche existante `fix/smtp-only-i18n-es-20261207`. Composition locale de la tête `0d4e518926cb74549c68fb338ce2fb376b057663` avec main `2ffe49ce2a026164297e36159d3c01035c58f72e`, ancêtre commun `d8029393d552469619b7f08502518dfb06886abd`. Les conflits qui empêchent les workflows `pull_request` portent sur `WORKLOG.md` et `app/login/login-view.tsx`.

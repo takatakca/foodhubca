@@ -20,6 +20,7 @@ import { countEn, countFr } from '@/lib/ui/count-label';
 type Channel = {
   channel: string; label: string; configured: boolean; canSend: boolean; missing: string[]; note: string; noteFr?: string; viaClover?: boolean; webhookUrl: string;
   extraWebhooks: Array<{ label: string; url: string }>;
+  lastOrderAt?: string | null; receiving?: boolean;
   handoff: Array<{ label: string; envKey: string; set: boolean; value?: string }>;
 };
 type CloverMerchant = { merchantId: string; name: string | null; connectedAt: string; refreshedAt: string | null; accessExpiresAt: string | null; refreshExpiresAt: string | null; needsReconnect: boolean; status: 'active' | 'pending' };
@@ -263,7 +264,7 @@ export default function ChannelsSettingsPage() {
   const state = (c: Channel): [Tone, string] => c.channel === 'tgtg'
     ? (c.configured ? ['info', t('Réception seulement', 'Inbound only')] : ['neutral', t('Optionnel', 'Optional')])
     : c.viaClover ? ['info', t('Relié par Clover', 'Linked through Clover')]
-    : c.canSend ? ['go', t('En direct', 'Live')] : c.configured ? ['wait', t('Prêt, pas en direct', 'Ready, not live')] : ['stop', t('À configurer', 'Needs setup')];
+    : c.canSend ? ['go', t('En direct', 'Live')] : c.receiving && !c.configured ? ['info', t('Reçoit des commandes · envoi à brancher', 'Receiving orders · sending not connected')] : c.configured ? ['wait', t('Prêt, pas en direct', 'Ready, not live')] : ['stop', t('À configurer', 'Needs setup')];
 
   return (
     <div>
@@ -347,6 +348,7 @@ export default function ChannelsSettingsPage() {
                 <Badge tone={tone}>{label}</Badge>
               </div>
               <p className="mt-2 text-[13px] leading-relaxed text-ink-3">{t(c.noteFr ?? c.note, c.note)}</p>
+              {c.lastOrderAt && <p className="mt-1 text-xs font-semibold text-ink-2" data-testid="channel-last-order">{t('Dernière commande reçue', 'Last order received')} · <time dateTime={c.lastOrderAt}>{new Date(c.lastOrderAt).toLocaleString(loc, { dateStyle: 'medium', timeStyle: 'short' })}</time></p>}
               {c.missing.length > 0 && (
                 <p className="mt-2 flex flex-wrap items-baseline gap-1 text-xs text-ink-3">
                   <span>{t('Manque :', 'Missing:')}</span>

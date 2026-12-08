@@ -27,6 +27,13 @@ import { REPORTED_STATES, storeStatusEvidence } from '@/lib/foodhub/store-availa
 import { StoresTabs } from '../stores-tabs';
 
 const PAGE = 25;
+/** Stores not mapped yet (DoorDash list): the last status read in the portal, shown as a saved state, never as live. */
+function archiveEvidence(s: ChannelStore) {
+  const a = (s.meta as { archive?: { state?: string; storeName?: string } }).archive;
+  if (!a) return null;
+  const state = (REPORTED_STATES as readonly string[]).includes(a.state ?? '') ? (a.state as typeof REPORTED_STATES[number]) : null;
+  return { state: state ?? 'unknown' as const, report: null, savedState: state, detail: a.storeName ?? null, readError: false };
+}
 const STATUSES = [...REPORTED_STATES, 'unknown'] as const;
 /** Deactivated first, then paused, then the rest. */
 const RANK: Record<string, number> = { deactivated: 0, paused: 1 };
@@ -40,19 +47,22 @@ export function StoresList() {
   const router = useRouter();
   const [stores, setStores] = useState<ChannelStore[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [tablets, setTablets] = useState<Record<string, { n: number; online: number }>>({});
   const [status, setStatus] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [page, setPage] = useState(0);
   const load = useCallback(async () => {
-    const d = await api<{ stores: ChannelStore[] }>('/api/foodhub/stores').catch(() => null);
+    const d = await api<{ stores: ChannelStore[] }>('/api/foodhub/stores?archive=1').catch(() => null);
     setFailed(!d);
     if (d) setStores(d.stores);
+    const dv = await api<{ devices: Array<{ locationCode: string; status: string }> }>('/api/foodhub/devices').catch(() => null);
+    if (dv) { const m: Record<string, { n: number; online: number }> = {}; for (const x of dv.devices) { const e = m[x.locationCode] ?? { n: 0, online: 0 }; e.n++; if (x.status === 'online') e.online++; m[x.locationCode] = e; } setTablets(m); }
   }, []);
   useEffect(() => { load(); const i = setInterval(load, 30_000); return () => clearInterval(i); }, [load]);
   useRefreshOn(load);
   useEffect(() => { setPage(0); }, [site, status, q]);
 
-  const inScopeRows = useMemo(() => (stores ?? []).filter((s) => inScope(s, site)).map((s) => ({ s, st: storeStatusEvidence(s) })), [stores, site]);
+  const inScopeRows = useMemo(() => (stores ?? []).filter((s) => inScope(s, site)).map((s) => ({ s, st: archiveEvidence(s) ?? storeStatusEvidence(s) })), [stores, site]);
   const rows = useMemo(() => {
     const term = fold(q.trim());
     return inScopeRows
@@ -66,7 +76,9 @@ export function StoresList() {
   }, [inScopeRows]);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE));
   const shown = rows.slice(page * PAGE, page * PAGE + PAGE);
-  const manage = (s: ChannelStore) => router.push(scopeHref('/stores', { kitchen: s.locationCode, brand: s.brandName, ...(site.channel ? { channel: site.channel } : {}) }));
+  const isArchive = (s: ChannelStore) => Boolean((s.meta as { archive?: unknown }).archive);
+  const tabletText = (code: string) => { const e = tablets[code]; return !e ? t('Aucune tablette', 'No tablet') : e.online ? t(`${e.online}/${e.n} en ligne`, `${e.online}/${e.n} online`) : t(`${e.n} hors ligne`, `${e.n} offline`); };
+  const manage = (s: ChannelStore) => isArchive(s) ? router.push(href('/stores/mapping')) : router.push(scopeHref('/stores', { kitchen: s.locationCode, brand: s.brandName, ...(site.channel ? { channel: site.channel } : {}) }));
   const showAll = () => { setStatus(null); setQ(''); setSite({ kitchen: null, brand: null, channel: undefined }); };
   const address = (code: string) => locations.find((l) => l.code === code)?.address;
   const n = inScopeRows.length;
@@ -103,16 +115,18 @@ export function StoresList() {
             <>
               <div className="hidden md:block">
                 <Table>
-                  <thead><tr><Th>{t('Statut', 'Status')}</Th><Th>{t('Marque', 'Brand')}</Th><Th>{t('Plateforme', 'Platform')}</Th><Th>{t('Cuisine', 'Kitchen')}</Th>{full && <Th>{t('No de magasin', 'Store #')}</Th>}<Th align="right"><span className="sr-only">{t('Gérer', 'Manage')}</span></Th></tr></thead>
+                  <thead><tr><Th>{t('Statut', 'Status')}</Th><Th>{t('Marque', 'Brand')}</Th><Th>{t('Plateforme', 'Platform')}</Th><Th>{t('Cuisine', 'Kitchen')}</Th><Th>{t('Tablette', 'Tablet')}</Th><Th>{t('Connexion', 'Connection')}</Th>{full && <Th>{t('No de magasin', 'Store #')}</Th>}<Th align="right"><span className="sr-only">{t('Gérer', 'Manage')}</span></Th></tr></thead>
                   <tbody>
                     {shown.map(({ s, st }) => (
                       <Tr key={s.id}>
                         <Td><StoreStatus status={st} dot /></Td>
-                        <Td><span className="flex items-center gap-2.5 font-semibold"><BrandMark name={s.brandName} size="xs" />{s.brandName}</span></Td>
+                        <Td><span className="flex items-center gap-2.5 font-semibold"><BrandMark name={s.brandName} size="xs" />{s.brandName}</span>{st.detail && isArchive(s) && <span className="block text-small text-ink-3">{st.detail}</span>}</Td>
                         <Td><PlatformTag channel={s.channel} /></Td>
                         <Td><span className="block font-semibold">{shortLoc(locName(s.locationCode))}</span>{address(s.locationCode) && <span className="block text-small text-ink-3">{address(s.locationCode)}</span>}</Td>
+                        <Td className="text-small">{tabletText(s.locationCode)}</Td>
+                        <Td className="text-small">{isArchive(s) ? t('Pas encore branché', 'Not connected yet') : t('Branché', 'Connected')}</Td>
                         {full && <Td className="font-mono text-small text-ink-3">{s.channelStoreId}</Td>}
-                        <Td align="right"><Button variant="soft" size="md" onClick={() => manage(s)}>{t('Gérer', 'Manage')}<ChevronRight className="size-4" /></Button></Td>
+                        <Td align="right"><Button variant="soft" size="md" onClick={() => manage(s)}>{isArchive(s) ? t('Brancher', 'Connect') : t('Gérer', 'Manage')}<ChevronRight className="size-4" /></Button></Td>
                       </Tr>
                     ))}
                   </tbody>

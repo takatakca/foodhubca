@@ -17,6 +17,7 @@ x-agent: &agent
     # Automatic order capture, off while empty (docs/PLATFORM_SCREENS_RELAY.md, "Automatic capture").
     SCREEN_ORDER_RULES: ${SCREEN_ORDER_RULES:-}
     SCREEN_CALIBRATE: ${SCREEN_CALIBRATE:-}
+    SCREEN_CALIBRATION_ORIGINS: ${SCREEN_CALIBRATION_ORIGINS:-}
   volumes: ["./capture:/capture:ro"]
 
 services:

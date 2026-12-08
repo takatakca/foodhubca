@@ -23,6 +23,7 @@ import type { ChannelKey } from './types';
 import { parseWall, type WallState } from '../ui/screens-layout';
 import { getRepo } from './repo';
 import { safeEqual } from './session';
+import { captureBindingSnapshot } from './screen-capture-binding';
 
 export const SCREENS = 'platform_screens';
 /** A screen whose agent has not reported for this long is offline. The agent reports every 20 s. */
@@ -473,14 +474,16 @@ export function nextWaitingSince(prev: Pick<PlatformScreen, 'titleCount' | 'wait
 /** Save each screen's report and hand back the commands waiting for it (each command is given once). */
 export type AgentCommand = { id: string; kind: ScreenCommand['kind']; url?: string };
 
-type AgentAssignment = { id: string; platform: ScreenPlatform; origin: string | null };
+type AgentAssignment = { id: string; platform: ScreenPlatform; origin: string | null; bindingRevision: string | null };
 
-function screenAssignment(screen: PlatformScreen | null): AgentAssignment | null {
+async function screenAssignment(screen: PlatformScreen | null): Promise<AgentAssignment | null> {
   if (!screen) return null;
   const start = screenStartUrl(screen.platform);
   const url = start ? new URL(start) : null;
   const matches = url && (screen.platform === 'other' || platformFromHost(url.hostname) === screen.platform);
-  return { id: screen.id, platform: screen.platform, origin: matches ? url.origin : null };
+  // No readable snapshot means no capture, but heartbeat/portal supervision remains available.
+  const snapshot = screen.bindingConfirmationId ? null : await captureBindingSnapshot(screen).catch(() => null);
+  return { id: screen.id, platform: screen.platform, origin: matches ? url.origin : null, bindingRevision: snapshot?.bindingRevision ?? null };
 }
 
 export function sameScreenBinding(a: PlatformScreen, b: PlatformScreen): boolean {
@@ -550,7 +553,7 @@ export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<
       continue;
     }
     const { previous, screen } = saved;
-    if (requested) assignment = screenAssignment(screen);
+    if (requested) assignment = await screenAssignment(screen);
     if (!saved.changed) continue;
     const command = previous.command;
     if (command?.kind === 'open' && allowedScreenUrl(command.url)) commands.push({ id: screen.id, kind: 'open', url: currentPortalEntry(screen.platform, command.url!) });
@@ -562,7 +565,7 @@ export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<
   // An empty lookup neither consumes a command nor invents a fresh observation.
   if (hb.assignmentFor !== undefined && !assignmentReported) {
     try {
-      assignment = screenAssignment(await getScreen(hb.assignmentFor));
+      assignment = await screenAssignment(await getScreen(hb.assignmentFor));
     } catch (error) {
       if (!commands.length) throw error;
       return { ...result(), partial: true };

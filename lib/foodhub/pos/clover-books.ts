@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto';
 import { CHANNEL_LABELS, toCents } from '../config';
 import { cloverFetch } from './clover-http';
+import { ScreenCaptureBindingHold } from './clover-dispatch';
 import { getRepo } from '../repo';
 import { screenEntryStoreRef } from '../screen-entry-id';
 import type { ChannelKey, StoredOrder } from '../types';
@@ -102,12 +103,16 @@ async function ensureLabeled(mid: string, kind: 'tenders' | 'orderTypes', label:
 
 export async function cloverOrderTypeFor(mid: string | null | undefined, channel: ChannelKey): Promise<string | null> {
   if (!mid || !cloverOrderTypesEnabled()) return null;
-  try { return (await ensureLabeled(mid, 'orderTypes', platformLabel(channel))).id; } catch { return null; }
+  try { return (await ensureLabeled(mid, 'orderTypes', platformLabel(channel))).id; } catch (error) {
+    if (error instanceof ScreenCaptureBindingHold) throw error;
+    return null;
+  }
 }
 
 /** The platform's tender in this merchant's Clover (found by label, or created once), or Clover's answer when it could not be. */
 export async function cloverTenderFor(mid: string, channel: ChannelKey): Promise<LabeledRef> {
   try { return await ensureLabeled(mid, 'tenders', platformLabel(channel)); } catch (error) {
+    if (error instanceof ScreenCaptureBindingHold) throw error;
     return { id: null, error: `Clover error: ${error instanceof Error ? error.message : String(error)}` };
   }
 }
@@ -168,6 +173,7 @@ export async function recordCloverPayment(order: StoredOrder, mid: string | null
     if (!res.ok || !res.json?.id) return { ok: false, error: `Clover payment HTTP ${res.status}: ${JSON.stringify(res.json).slice(0, 200)}` };
     return { ok: true, paymentId: String(res.json.id), amount: amount / 100 };
   } catch (error) {
+    if (error instanceof ScreenCaptureBindingHold) throw error;
     return { ok: false, error: `Clover payment error: ${error instanceof Error ? error.message : String(error)}` };
   }
 }
@@ -228,6 +234,7 @@ export async function closeCancelledCloverOrder(order: StoredOrder, mid: string 
       ? { ok: true, message: `Clover refused the delete (HTTP ${del.status}) — the order was renamed “CANCELLED”.` }
       : { ok: false, message: `Clover HTTP ${del.status} / ${upd.status}: delete it from the Clover Orders app.` };
   } catch (error) {
+    if (error instanceof ScreenCaptureBindingHold) throw error;
     return { ok: false, message: `Clover error: ${error instanceof Error ? error.message : String(error)}` };
   }
 }

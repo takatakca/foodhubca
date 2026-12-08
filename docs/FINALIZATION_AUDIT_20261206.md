@@ -2,6 +2,21 @@
 
 Signed: Taktak. Read-only audit plus documentation-only competitive review. No production deployment, provider mutation, order, payment, refund, external email/SMS, purchase, subscription, secret change or database write was performed.
 
+## Update 2026-12-08 (fifth pass) — migration `20261207035410` identified; served version still unproven (read-only)
+
+Read-only: `list_migrations` and one catalogue SELECT on the registry `supabase_migrations.schema_migrations` (statement text compared by length/md5, no write). No merge, migration, secret or switch. GitHub board #105 and the Drive folder were re-read first.
+
+- **Migration `20261207035410` = `install_fh_apply_skip_notice_d8029393`.** It is a third registration of the same one statement, `create or replace function public.fh_apply_skip_notice(text,text,jsonb,text,jsonb)` (security invoker, `search_path=pg_catalog`). Registry order: `20261206200055` `install_fh_apply_skip_notice_d8029393` (10442 chars, with `begin;`), `20261207035230` `foodhub_apply_skip_notice_d8029393` (10426), `20261207035410` `install_fh_apply_skip_notice_d8029393` (10427). The last two are `create or replace` re-installs 3 min 40 s apart, about 02:35 and 02:54 in Montréal; the owner or another agent ran them, not this session. Statement bodies differ by 1 char between the last two (not byte-identical; whitespace-level). The effective live body is the one from the previous pass: normalised md5 `ae054a5f…`, equal to `main`.
+- **Not read:** the full statement text of the last two migrations (only head, length and md5); the live function was not called.
+- **Served version:** `foodhub.on2go.ca/api/release`, `/api/health`, `on2go.ca` and `takatak.ca` still give no HTTP status from this sandbox; the GitHub commit-status and deployments APIs hold no deployment record for `main` or `64d328fb`. So the served SHA is still only the reported `64d328fb`. `d8029393` is not claimed live.
+- `main` `d8029393`; open PRs #331, #332, #328 (draft), #333 (draft).
+
+**Still blocked on the owner:** (1) `service_role` test call of `fh_apply_skip_notice` on a fictional Skip order; (2) a fresh read of the release endpoint or the Coolify panel to prove the served SHA; (3) #277/#278 decision; (4) retarget #332 to `main` after #331; (5) review #333 and #328; (6) TAKATAK skills/index absent from this container.
+
+— signé : Claude (epic-tesla, session 01Hdrs2W) @ Claude Code cloud · 2026-12-08
+
+---
+
 ## Update 2026-12-07 (fourth pass, owner-authorised single SQL read) — read-only
 
 Matt authorised one read-only Supabase SQL read. One catalogue query was run on `takatak-foodhub`; no write, merge, migration, secret or switch. GitHub notes (board #105) and Drive folder « 00 — Opérations TAKATAK » were re-read first; the Drive rules (LIVE only, no purchase, no external send, a SHA is announced only with proof it is served) were applied.

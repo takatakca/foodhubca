@@ -387,6 +387,12 @@ function ItemDialog({ item, markup, groups, categories, onChange, onRemove, onCl
       setUpload({ busy: false, msg: body.warning ?? '', tone: body.warning ? 'warn' : null });
     } catch (e) { setUpload({ busy: false, msg: e instanceof Error ? e.message : String(e), tone: 'stop' }); }
   };
+  const [lib, setLib] = useState<{ open: boolean; files: Array<{ name: string; url: string }> | null; err: boolean }>({ open: false, files: null, err: false });
+  const openLibrary = async () => {
+    setLib((l) => ({ ...l, open: !l.open }));
+    if (lib.files) return;
+    try { const r = await fetch('/api/foodhub/media', { cache: 'no-store' }); const b = (await r.json()) as { files?: Array<{ name: string; url: string }> }; if (!r.ok || !b.files) throw new Error(); setLib({ open: true, files: b.files, err: false }); } catch { setLib({ open: true, files: [], err: true }); }
+  };
   const done = () => { onChange({ allergens: allergens.split(',').map((a) => a.trim()).filter(Boolean) }); onClose(); };
   return (
     <Modal title={item.name || t('Article', 'Item')} size="lg" onClose={done}
@@ -413,6 +419,14 @@ function ItemDialog({ item, markup, groups, categories, onChange, onRemove, onCl
               </label>
             </div>
           </Field>
+          <Button variant="outline" size="md" onClick={() => void openLibrary()} icon={<ImageUp className="size-4" />} data-testid="photo-library-open">{t('Bibliothèque de photos', 'Photo library')}</Button>
+          {lib.open && (
+            <div data-testid="photo-library" className="rounded-lg border border-line p-2">
+              {!lib.files ? <p className="p-2 text-small text-ink-3">…</p> : lib.err ? <p className="p-2 text-small text-stop">{t('La bibliothèque ne répond pas.', 'The library is not answering.')}</p> : lib.files.length === 0 ? <p className="p-2 text-small text-ink-3">{t('Aucune photo téléversée pour l’instant : téléversez-en une, elle restera ici pour tous les articles.', 'No photo uploaded yet: upload one, it stays here for every item.')}</p> : (
+                <ul className="grid max-h-56 grid-cols-4 gap-2 overflow-y-auto">{lib.files.map((f) => <li key={f.name}><button type="button" className={cn('block aspect-square w-full overflow-hidden rounded-md border-2', item.imageUrl === f.url ? 'border-brand' : 'border-transparent hover:border-line')} onClick={() => onChange({ imageUrl: f.url })}><img /* eslint-disable-line @next/next/no-img-element -- library photos are served by this server */ src={f.url} alt="" className="size-full object-cover" /></button></li>)}</ul>
+              )}
+            </div>
+          )}
           {upload.msg && <Banner tone={upload.tone === 'stop' ? 'stop' : 'warn'}>{upload.msg}</Banner>}
           {item.imageUrl && <img /* eslint-disable-line @next/next/no-img-element -- menu photos come from platform CDNs */ src={item.imageUrl} alt={item.name} className="max-h-44 w-full rounded-lg object-cover" />}
           <div><div className="mb-1.5 text-small font-semibold text-ink-2">{t('Étiquettes', 'Dietary tags')}</div><div className="flex flex-wrap gap-x-4 gap-y-2">{TAGS.map(([k, fr, en]) => <Checkbox key={k} checked={(item.tags ?? []).includes(k)} onChange={(c) => onChange({ tags: c ? [...(item.tags ?? []), k] : (item.tags ?? []).filter((x) => x !== k) })} label={lang === 'fr' ? fr : en} />)}</div></div>

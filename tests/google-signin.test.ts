@@ -76,12 +76,15 @@ describe('start: Google authorization URL + one-shot cookie', () => {
     expect(googleSignInEnabled()).toBe(false);
     expect(() => beginGoogleSignIn()).toThrow(/GOOGLE_OAUTH_CLIENT_ID/);
     const off = renderToStaticMarkup(createElement(LoginView, { next: '/', error: null, firstRun: false, recovery: true, needsKey: false, googleEnabled: false }));
-    expect(off).not.toContain('/api/auth/google/start');
+    expect(off).toContain('Continuer avec Google'); // never hidden: the owner's rule is Google sign-in everywhere
+    expect(off).toContain('data-configured="no"');
+    expect(off).toContain('GOOGLE_OAUTH_CLIENT_ID');
     expect(off).toContain('Recevoir mon code');
     expect(off).toContain('Connexion de secours');
     const on = renderToStaticMarkup(createElement(LoginView, { next: '/orders', error: null, firstRun: false, recovery: true, needsKey: false, googleEnabled: true }));
     expect(on).toContain('href="/api/auth/google/start?next=%2Forders&amp;lang=fr"');
     expect(on).toContain('Continuer avec Google');
+    expect(on).toContain('data-configured="yes"');
     const refused = renderToStaticMarkup(createElement(LoginView, { next: '/', error: null, firstRun: false, recovery: false, needsKey: false, googleEnabled: true, google: 'not_on_team' }));
     expect(refused).toContain('n’est pas encore dans une équipe Food Hub');
   });

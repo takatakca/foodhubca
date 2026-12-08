@@ -1,0 +1,175 @@
+// Automatic capture from a platform screen (owner's directive 2026-12-07, "tablette → Food Hub → Clover").
+// The relay agent of a signed-in screen (deploy/screens/agent/order-capture.mjs) reads the orders the platform's own
+// page loads and posts them here. Each one follows the same path as "Enter in Clover" typed by hand
+// (lib/foodhub/screen-entry.ts): Clover order at the platform's price, accepted, recorded as paid with the platform
+// tender, kitchen ticket requested, and the platform itself is never called (viaHub 'screen').
+//   - OFF by default. FOODHUB_SCREEN_CAPTURE_CHANNELS lists the platforms captured ("doordash,ubereats,skip"). Reading
+//     orders off a merchant screen by software can break a platform's merchant terms (account suspension risk): turning
+//     it on is the owner's decision, platform by platform. A platform linked through Clover is always refused.
+//   - Same order id as a hand entry (platform order number + store): captured, typed or re-sent, one Clover order.
+//   - Nothing is lost: an order that cannot be placed (no store, no price, protected store) is kept under
+//     Channels → Unparsed payloads with the reason.
+//   - The agent only reads. It never clicks, accepts or types in the screen.
+import { z } from 'zod';
+import { logActivity } from './activity';
+import { isViaClover } from './adapters/via-clover';
+import { getCatalog } from './catalog';
+import { CHANNEL_LABELS, round2 } from './config';
+import { getBrandMenu } from './menu/shared';
+import { modifierPriceFor, priceFor } from './menu/translate';
+import { processIncomingOrder } from './pipeline';
+import { getRepo } from './repo';
+import { isProtectedStore, normalizeOrderCode, screenEntryChannel, screenEntryStores } from './screen-entry';
+import { screenEntryOrderId } from './screen-entry-id';
+import { getScreen, type PlatformScreen } from './screens';
+import { foodTaxes, locationProvince, type Province } from './taxes';
+import type { ChannelKey, ChannelStore, MasterMenu, NormalizedOrder, OrderLine } from './types';
+import { keepUnparsed } from './webhook-utils';
+
+const NAMES: Record<string, ChannelKey> = { doordash: 'doordash', ubereats: 'uber_eats', uber_eats: 'uber_eats', uber: 'uber_eats', skip: 'skip', skipthedishes: 'skip' };
+
+/** Platforms whose screens may be captured. Empty (the default) = capture is off. */
+export function captureChannels(env: Record<string, string | undefined> = process.env): ChannelKey[] {
+  const list = (env.FOODHUB_SCREEN_CAPTURE_CHANNELS ?? '').split(',').map((x) => NAMES[x.trim().toLowerCase().replace(/[^a-z_]/g, '')]).filter(Boolean);
+  return [...new Set(list)].filter((ch) => !isViaClover(ch));
+}
+
+const money = z.number().min(0).max(5000);
+const capturedLine = z.object({
+  name: z.string().trim().min(1).max(120),
+  quantity: z.number().int().min(1).max(50).default(1),
+  unitPrice: money.optional(),
+  note: z.string().trim().max(200).optional(),
+  modifiers: z.array(z.object({ name: z.string().trim().min(1).max(120), quantity: z.number().int().min(1).max(20).default(1), unitPrice: money.optional() })).max(30).default([]),
+});
+export const capturedOrderSchema = z.object({
+  code: z.string().max(60),
+  /** The platform's own store id, or the store name the screen shows (one account often shows several stores). */
+  storeId: z.string().trim().max(60).optional(),
+  storeName: z.string().trim().max(120).optional(),
+  customerName: z.string().trim().max(40).optional(),
+  fulfillment: z.enum(['delivery', 'pickup']).default('delivery'),
+  note: z.string().trim().max(200).optional(),
+  placedAt: z.string().max(40).optional(),
+  tax: money.optional(),
+  lines: z.array(capturedLine).min(1).max(60),
+});
+export type CapturedOrder = z.infer<typeof capturedOrderSchema>;
+export const captureSchema = z.object({ screenId: z.string().min(1).max(64), orders: z.array(z.unknown()).min(1).max(20) });
+
+const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+/** The one entry whose name matches (accents, case and punctuation ignored). Two matches = no match: never guess. */
+function byName<T extends { name: string }>(list: T[], name: string): T | undefined {
+  const key = fold(name);
+  const hits = key ? list.filter((x) => fold(x.name) === key) : [];
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
+export interface CaptureContext {
+  channel: ChannelKey;
+  store: Pick<ChannelStore, 'channelStoreId' | 'brandName'>;
+  menu: MasterMenu | null;
+  province: Province;
+  screen: Pick<PlatformScreen, 'id' | 'name'>;
+  now?: number;
+}
+
+/** The Food Hub order a captured order becomes. Pure. The screen's price wins; the menu's price fills a missing one. */
+export function buildCapturedOrder(input: CapturedOrder, ctx: CaptureContext): { order: NormalizedOrder } | { error: string } {
+  const code = normalizeOrderCode(input.code);
+  if (!code) return { error: 'Order number not usable (letters and digits, 3 or more).' };
+  const items = ctx.menu?.items ?? [];
+  const mods = (ctx.menu?.modifierGroups ?? []).flatMap((g) => g.modifiers);
+  const lines: OrderLine[] = [];
+  for (const [n, l] of input.lines.entries()) {
+    const item = byName(items, l.name);
+    if (!item && typeof l.unitPrice !== 'number') return { error: `Line ${n + 1} ("${l.name}") is not on the menu and the screen gave no price.` };
+    const modifiers = l.modifiers.map((m) => {
+      const mod = byName(mods, m.name);
+      return { ...(mod ? { externalId: mod.ref } : {}), name: mod?.name ?? m.name, quantity: m.quantity,
+        unitPrice: round2(typeof m.unitPrice === 'number' ? m.unitPrice : mod ? modifierPriceFor(mod, ctx.channel, ctx.menu) : 0) };
+    });
+    const unitPrice = round2(typeof l.unitPrice === 'number' ? l.unitPrice : priceFor(item!, ctx.channel, ctx.menu));
+    const each = unitPrice + modifiers.reduce((s, m) => s + m.unitPrice * m.quantity, 0);
+    lines.push({ ...(item ? { externalId: item.ref } : {}), name: item?.name ?? l.name, quantity: l.quantity, unitPrice, total: round2(each * l.quantity), ...(l.note ? { notes: l.note } : {}), modifiers });
+  }
+  const subtotal = round2(lines.reduce((s, l) => s + l.total, 0));
+  const tax = round2(typeof input.tax === 'number' ? input.tax : foodTaxes(ctx.province, subtotal).tax);
+  const label = CHANNEL_LABELS[ctx.channel];
+  const who = input.customerName?.trim();
+  const placed = Date.parse(input.placedAt ?? '');
+  const now = ctx.now ?? Date.now();
+  // A clock far from ours (wrong time zone on the screen) would hide the order or break its deadline: use our clock.
+  const placedAt = Number.isFinite(placed) && Math.abs(placed - now) < 6 * 3_600_000 ? placed : now;
+  return {
+    order: {
+      channel: ctx.channel, marketplace: ctx.channel,
+      externalOrderId: screenEntryOrderId(code, ctx.store.channelStoreId),
+      displayId: code, channelStoreId: ctx.store.channelStoreId, brandName: ctx.store.brandName,
+      customerName: who || undefined, fulfillment: input.fulfillment,
+      placedAt: new Date(placedAt).toISOString(), currency: 'CAD',
+      subtotal, tax, deliveryFee: 0, tip: 0, discount: 0, total: round2(subtotal + tax),
+      notes: [`${label.toUpperCase()} #${code}`, who ? who.toUpperCase() : null, 'CAPTÉE DE L’ÉCRAN / CAPTURED FROM SCREEN', input.note || null].filter(Boolean).join(' | '),
+      lines, viaHub: 'screen',
+      raw: { source: 'screen_capture', code, screenId: ctx.screen.id, screenName: ctx.screen.name },
+    },
+  };
+}
+
+/** The store a captured order belongs to: by the platform's store id, by the name the screen shows, or the only one. */
+export function captureStore(stores: ChannelStore[], o: Pick<CapturedOrder, 'storeId' | 'storeName'>): ChannelStore | undefined {
+  if (o.storeId) return stores.find((s) => s.channelStoreId === o.storeId);
+  if (o.storeName) {
+    const key = fold(o.storeName);
+    const hits = stores.filter((s) => fold(s.brandName) === key || (key.length > 3 && (key.includes(fold(s.brandName)) || fold(s.brandName).includes(key))));
+    if (hits.length === 1) return hits[0];
+    if (hits.length > 1) return undefined;
+  }
+  return stores.length === 1 ? stores[0] : undefined;
+}
+
+export interface CaptureResult { code: string | null; status: 'entered' | 'duplicate' | 'kept'; reason?: string; orderId?: string; inClover?: boolean }
+export type CaptureOutcome = { ok: true; results: CaptureResult[] } | { ok: false; status: number; error: string };
+
+/** Takes the orders one screen's agent captured. Each is entered once, or kept with the reason. */
+export async function captureScreenOrders(body: unknown, now = Date.now()): Promise<CaptureOutcome> {
+  const parsed = captureSchema.safeParse(body);
+  if (!parsed.success) return { ok: false, status: 400, error: 'Invalid capture: { screenId, orders: [...] } expected.' };
+  const screen = await getScreen(parsed.data.screenId);
+  if (!screen) return { ok: false, status: 404, error: 'Unknown screen: add it in Stores → Platform screens.' };
+  const channel = screenEntryChannel(screen.platform);
+  if (!channel || !captureChannels().includes(channel)) {
+    return { ok: false, status: 409, error: `Capture is off for this screen's platform (FOODHUB_SCREEN_CAPTURE_CHANNELS${channel && isViaClover(channel) ? '; linked through Clover: its orders already reach Clover' : ''}).` };
+  }
+  if (screen.bindingConfirmationId) return { ok: false, status: 409, error: 'This screen was reassigned: a manager must confirm it in Stores → Platform screens first.' };
+
+  const repo = getRepo();
+  const stores = await screenEntryStores(screen);
+  const catalog = await getCatalog();
+  const results: CaptureResult[] = [];
+  for (const raw of parsed.data.orders) {
+    const one = capturedOrderSchema.safeParse(raw);
+    const code = normalizeOrderCode((raw as { code?: unknown } | null)?.code);
+    const keep = async (reason: string) => {
+      await keepUnparsed(channel, { source: 'screen_capture', screenId: screen.id, order: raw as Record<string, unknown> }, `Screen capture (${screen.name}): ${reason}`, code);
+      results.push({ code, status: 'kept', reason });
+    };
+    if (!one.success || !code) { await keep('the captured order is incomplete (number, at least one dish with a name).'); continue; }
+    if (one.data.storeId && isProtectedStore(one.data.storeId)) { await keep('protected store: nobody acts on it from Food Hub.'); continue; }
+    const store = captureStore(stores, one.data);
+    if (!store) { await keep(stores.length ? 'the store (brand) of this order could not be told apart on this screen.' : `no ${CHANNEL_LABELS[channel]} store is mapped to this screen's kitchen (Stores → Mapping).`); continue; }
+    if (await repo.findOrder(channel, screenEntryOrderId(code, store.channelStoreId))) { results.push({ code, status: 'duplicate' }); continue; }
+    const menu = await getBrandMenu(store.brandName, undefined, { allDishes: true });
+    const built = buildCapturedOrder(one.data, { channel, store, menu, province: locationProvince(catalog.locations.find((l) => l.code === store.locationCode)), screen, now });
+    if ('error' in built) { await keep(built.error); continue; }
+    const out = await processIncomingOrder(built.order);
+    if (out.duplicate) { results.push({ code, status: 'duplicate' }); continue; }
+    const order = (await repo.getOrder(out.order.id)) ?? out.order;
+    await repo.addEvent(order.id, 'screen_capture', { message: `Captured from the screen "${screen.name}" (${screen.id})`, screenId: screen.id });
+    const inClover = Boolean(order.posOrderId);
+    await logActivity({ actor: `Screen ${screen.name}`, source: 'automation', kind: 'order', action: 'screen_capture', status: inClover ? 'success' : 'failed', channel, brandName: order.brandName, locationCode: order.locationCode, orderId: order.id,
+      summary: `${CHANNEL_LABELS[channel]} #${code} captured from the screen "${screen.name}": ${order.lines.length} line(s), ${order.total.toFixed(2)} $${inClover ? ', in Clover' : `, not in Clover (${out.pos?.error ?? '—'})`}` });
+    results.push({ code, status: 'entered', orderId: order.id, inClover });
+  }
+  return { ok: true, results };
+}

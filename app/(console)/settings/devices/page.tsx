@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BatteryCharging, BatteryLow, BatteryMedium, Eye, EyeOff, Lock, MonitorSmartphone, Pencil, Plus, Trash2, Volume2, VolumeX } from 'lucide-react';
 import { Badge, StatusDot } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Banner, Card, EmptyState, SkeletonList } from '@/components/ui/card';
+import { Banner, Card, SkeletonList } from '@/components/ui/card';
 import { Field, Input, Select } from '@/components/ui/form';
 import { Modal } from '@/components/ui/overlay';
 import { FormDraftNote } from '@/components/ui/save-chip';
@@ -40,6 +40,7 @@ export default function DevicesPage() {
   const here = read.snapshot?.thisDevice;
   const fresh = Boolean(read.snapshot) && !read.failed;
   const [enrol, setEnrol] = useState(false);
+  const [enrolCode, setEnrolCode] = useState<string | undefined>(undefined);
   const [rename, setRename] = useState<Device | null>(null);
   const [remove, setRemove] = useState<Device | null>(null);
 
@@ -67,7 +68,7 @@ export default function DevicesPage() {
   }, []);
   useEffect(() => { void load(); const id = setInterval(load, POLL_MS); return () => clearInterval(id); }, [load]);
 
-  const byLoc = useMemo(() => locations.map((l) => ({ ...l, devices: (devices ?? []).filter((d) => d.locationCode === l.code) })).filter((l) => l.devices.length || can('stores:map')), [locations, devices, can]);
+  const byLoc = useMemo(() => locations.map((l) => ({ ...l, devices: (devices ?? []).filter((d) => d.locationCode === l.code) })), [locations, devices]);
   const offline = devices?.filter((d) => d.status !== 'online').length ?? 0;
   const manage = can('stores:map');
 
@@ -96,28 +97,44 @@ export default function DevicesPage() {
       {fresh && offline > 0 && <Banner tone="warn" className="mb-4">{offline === 1 ? t('1 tablette hors ligne ou jamais vue.', '1 tablet offline or never seen.') : t(`${offline} tablettes hors ligne ou jamais vues.`, `${offline} tablets offline or never seen.`)}</Banner>}
 
       {!devices && !read.failed && <SkeletonList count={3} />}
-      {fresh && devices?.length === 0 && (
-        <Card><EmptyState icon={<MonitorSmartphone className="size-6" />} title={t('Aucune tablette enregistrée', 'No tablet enrolled')}
-          body={t('Ouvrez Food Hub sur la tablette de la cuisine, connectez-vous, puis enregistrez-la ici.', 'Open Food Hub on the kitchen tablet, sign in, then enrol it here.')}
-          action={manage && !here ? <Button onClick={() => setEnrol(true)} icon={<Plus className="size-4" />}>{t('Enregistrer cet écran', 'Enrol this screen')}</Button> : undefined} /></Card>
+      {fresh && devices && (
+        <div className="space-y-6" data-testid="tablets-by-kitchen">
+          {byLoc.map((l) => (
+            <section key={l.code}>
+              <h2 className="text-heading mb-3 flex items-center gap-2 text-ink">{shortLoc(l.name)}<span className="text-small font-normal text-ink-3">· {l.devices.length === 0 ? t('aucune tablette', 'no tablet') : l.devices.length === 1 ? t('1 écran', '1 screen') : t(`${l.devices.length} écrans`, `${l.devices.length} screens`)}</span></h2>
+              {l.devices.length === 0 ? (
+                <Card className="p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="font-semibold text-ink">{t('Aucune tablette enregistrée', 'No tablet enrolled')}</div>
+                      <div className="text-small mt-0.5 flex items-center gap-1.5 text-ink-3"><StatusDot tone="neutral" />{t('Jamais connectée · ouvrez cette page sur la tablette de cette cuisine', 'Never connected · open this page on this kitchen’s tablet')}</div>
+                    </div>
+                    {manage && !here && <Button onClick={() => { setEnrolCode(l.code); setEnrol(true); }} icon={<Plus className="size-4" />}>{t('Enregistrer cet écran ici', 'Enrol this screen here')}</Button>}
+                  </div>
+                </Card>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                  {l.devices.map((d) => <DeviceCard key={d.id} d={d} stale={read.failed} here={fresh && d.id === here} manage={manage} lang={lang} onRename={() => setRename(d)} onRemove={() => setRemove(d)} />)}
+                </div>
+              )}
+            </section>
+          ))}
+        </div>
       )}
-      {devices && devices.length > 0 && (
+      {!fresh && devices && devices.length > 0 && (
         <div className="space-y-6">
           {byLoc.filter((l) => l.devices.length > 0).map((l) => (
             <section key={l.code}>
-              <h2 className="text-heading mb-3 flex items-center gap-2 text-ink">{shortLoc(l.name)}<span className="text-small font-normal text-ink-3">· {l.devices.length === 1 ? t('1 écran', '1 screen') : t(`${l.devices.length} écrans`, `${l.devices.length} screens`)}</span></h2>
+              <h2 className="text-heading mb-3 text-ink">{shortLoc(l.name)}</h2>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {l.devices.map((d) => <DeviceCard key={d.id} d={d} stale={read.failed} here={fresh && d.id === here} manage={manage} lang={lang} onRename={() => setRename(d)} onRemove={() => setRemove(d)} />)}
+                {l.devices.map((d) => <DeviceCard key={d.id} d={d} stale={read.failed} here={false} manage={manage} lang={lang} onRename={() => setRename(d)} onRemove={() => setRemove(d)} />)}
               </div>
             </section>
           ))}
-          {fresh && byLoc.some((l) => l.devices.length === 0) && (
-            <p className="text-small text-ink-3">{t('Sans tablette :', 'No tablet yet:')} {byLoc.filter((l) => l.devices.length === 0).map((l) => shortLoc(l.name)).join(', ')}</p>
-          )}
         </div>
       )}
 
-      {enrol && <EnrolDialog locations={locations} onClose={() => setEnrol(false)} onDone={async (name) => { setEnrol(false); toast.success(t('Tablette enregistrée', 'Tablet enrolled'), name); await load(); router.refresh(); }} />}
+      {enrol && <EnrolDialog locations={locations} initialCode={enrolCode} onClose={() => { setEnrol(false); setEnrolCode(undefined); }} onDone={async (name) => { setEnrol(false); setEnrolCode(undefined); toast.success(t('Tablette enregistrée', 'Tablet enrolled'), name); await load(); router.refresh(); }} />}
       {rename && <EditDialog d={rename} locations={locations} onClose={() => setRename(null)} onDone={async (name) => { setRename(null); toast.success(t('Tablette modifiée', 'Tablet updated'), name); await load(); }} />}
       {remove && (
         <Modal size="sm" title={t('Retirer cette tablette ?', 'Remove this tablet?')} onClose={() => setRemove(null)}
@@ -172,14 +189,14 @@ function DeviceCard({ d, stale, here, manage, lang, onRename, onRemove }: { d: D
   );
 }
 
-function EnrolDialog({ locations, onClose, onDone }: { locations: Array<{ code: string; name: string }>; onClose: () => void; onDone: (name: string) => void }) {
+function EnrolDialog({ locations, initialCode, onClose, onDone }: { locations: Array<{ code: string; name: string }>; initialCode?: string; onClose: () => void; onDone: (name: string) => void }) {
   const { t } = useI18n();
   const { viewer } = useViewer();
   const toast = useToast();
   // The name and location typed are kept on this device until "Enrol" succeeds (there is no code or secret in this form).
-  const f = useFormDraft<TabletForm>(formDraftId('device-enrol'), viewer.username, { name: '', locationCode: locations[0]?.code ?? '' });
+  const f = useFormDraft<TabletForm>(formDraftId('device-enrol'), viewer.username, { name: '', locationCode: initialCode && locations.some((l) => l.code === initialCode) ? initialCode : (locations[0]?.code ?? '') });
   // A kept location that is no longer one of yours falls back to the first one (what the list shows).
-  const code = locations.some((l) => l.code === f.value.locationCode) ? f.value.locationCode : (locations[0]?.code ?? '');
+  const code = initialCode && locations.some((l) => l.code === initialCode) ? initialCode : locations.some((l) => l.code === f.value.locationCode) ? f.value.locationCode : (locations[0]?.code ?? '');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   /** X, backdrop, Esc or Cancel: nothing is sent; what was typed waits for the next opening. */

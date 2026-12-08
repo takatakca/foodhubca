@@ -1,3 +1,15 @@
+## 2026-12-08 06:18 UTC — Réconciliation de la PR #333 pour sa CI
+
+Continuation du lot PAUSED, consignée dans [#105](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7508004571), sur la branche existante `fix/smtp-only-i18n-es-20261207`. Composition locale de la tête `0d4e518926cb74549c68fb338ce2fb376b057663` avec main `2ffe49ce2a026164297e36159d3c01035c58f72e`, ancêtre commun `d8029393d552469619b7f08502518dfb06886abd`. Les conflits qui empêchent les workflows `pull_request` portent sur `WORKLOG.md` et `app/login/login-view.tsx`.
+
+Le journal conserve les deux entrées antérieures. La connexion conserve le bouton Google toujours visible, `data-configured`, l'indication de configuration, le formulaire et le retrait d'autofocus de main, ainsi que le sélecteur FR/EN/ES et les traductions espagnoles de #333. Les autres changements proviennent de la composition automatique ; le correctif de sélecteur accessible `exact: true` reste présent.
+
+Vérifications locales : `git diff --check` propre ; inspection de conservation du comportement Google, du formulaire, de toutes les traductions ES déjà présentes, des deux entrées du journal et du sélecteur accessible `exact: true` réussie. La revue et la CI de la nouvelle tête restent requises. Cette préparation locale ne certifie ni Docker, ni WCAG, ni SMTP réel, ni réception en cuisine. Aucun paquet installé pour ce lot ; les dépendances applicatives locales ne sont pas disponibles. Prochaine étape : revue indépendante du diff, mise à jour de cette seule branche avec contrôle de la tête attendue et conservation des deux parents, puis vérification des exécutions CI et image. Recontrôler la tête et main avant toute écriture concurrente.
+
+La PR #333 reste draft. Aucune fusion de PR, aucun déploiement, aucun envoi marchand, aucune nouvelle preuve LIVE. Le travail Skip existant est conservé ; BMO reste inchangé et désactivé par défaut ; #328 et les autres lots ne sont pas intégrés. Lire cette relève, les deux fichiers résolus et le tableau #105 avant de poursuivre.
+
+— signé : Taktak (reprise Suivi déploiement LIVE) @ ChatGPT · 2026-12-08 06:18 UTC
+
 ## 2026-12-05 22:14 HNE — Reprise de la livraison #327
 
 La reprise du fil « Résumé Uber Eats » conserve le code de #327 au SHA `55d3c219fbdac29815ae6513d016877626d737af`. La revue indépendante des deux fichiers applicatifs ne trouve pas de nouveau défaut bloquant. Les seules modifications de cette relève portent sur les deux journaux.

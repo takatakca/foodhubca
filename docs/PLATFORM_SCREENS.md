@@ -58,6 +58,18 @@ its sign-in loses orders without anyone noticing.
   Food Hub only closes it in Clover (already paid → flagged "refund in Clover"). The same order number twice never
   makes a second order or ticket. Refused for a platform linked through Clover (`FOODHUB_VIA_CLOVER`) and for
   protected stores. Code: `lib/foodhub/screen-entry.ts`, `POST /api/foodhub/screens/:id/entry` (`orders:act`).
+- **Automatic capture (owner's directive 2026-12-07, off by default).** The typed entry above can be done by the
+  relay agent: it reads the orders the platform's own page loads in a signed-in screen and posts them to
+  `POST /api/foodhub/screens/orders`; each becomes the same Clover order (paid with the platform tender, ticket
+  requested), once: the same order number typed by hand or captured again never makes a second one. An order that
+  cannot be placed (store not told apart, dish without a price, protected store) is kept under Channels → Unparsed
+  payloads. Two switches, both needed: `FOODHUB_SCREEN_CAPTURE_CHANNELS` in Coolify (`doordash,ubereats,skip`; empty =
+  off; a platform linked through Clover is always refused) and, on the relay host, `SCREEN_ORDER_RULES=/path/rules.json`
+  for the agent (format in `deploy/screens/agent/order-capture.mjs`). **No rule is shipped**: a rule names where one
+  platform's page carries its orders and is written once from a real signed-in screen. **Risk the owner accepts when he
+  turns it on:** reading orders off a merchant screen by software can break that platform's merchant terms (account
+  suspension). The agent still never clicks, accepts or types anything. Web screens only for now: an Android app does
+  not expose its orders to the agent. Code: `lib/foodhub/screen-capture.ts`, `tests/screen-capture.test.ts`.
 - **Po Poulet NDG (DoorDash 27982486):** if a DoorDash screen shows that store, nobody acts on it from Food Hub.
 
 ## Setup (owner, about 30 minutes)

@@ -988,3 +988,17 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 1. Vérifier les exécutions CI + image de la [PR #49](https://github.com/takatakca/foodhubca/pull/49) et corriger tout échec sur cette branche, sans reprendre les tâches déjà attribuées aux PR #43/#45/#48.
 2. Après approbation/fusion propriétaire, réparer DNS/HTTPS et activer le pipeline Coolify selon `docs/DEPLOYMENT.md`, sans double consommateur webhooks.
 3. Exécuter `verify:live` avec le SHA de `main` effectivement déployé et coller uniquement le résultat PASS/FAIL, URL et SHA dans l'issue #46 ; entreprendre ensuite la première tâche NEXT de `TASK_QUEUE.md` non attribuée.
+
+
+## 2026-12-08 08:10 EST — Interac : réconciliation GitHub/Drive et défaut de portée multi-tenant
+
+- Main vérifié par les commits récents GitHub : `7aaee938f88cbe80bec84d81681bc35288ff971f` (fusion #340). #340 est fusionnée. #333 reste ouverte/DRAFT ; #328 reste ouverte/DRAFT, non fusionnée, et GitHub rapporte `mergeable=false`.
+- La note Drive BMO contient un historique disant qu'un commit de composition `35cb8ac3` a deux parents ordonnés `d8029393` puis `353dac4f`. Le SHA complet `d8029393d552469619b7f08502518dfb06886abd` existe. La recherche GitHub de commits pour `353dac4f` n'a retourné aucun résultat ; les métadonnées du connecteur ne permettent pas ici de certifier le SHA complet, l'arbre ni les parents du commit `35cb8ac3`. Ne pas recréer, pousser ou déclarer cette composition certifiée sur la seule base de la note Drive. La PR #328 actuelle n'est pas mergeable.
+- Audit antérieur du tableau #105 (reprise Interac 06:54 EST) : la réservation commune de #328 utilise `orderId` seul comme clé partagée dans `fh_kv`; la voie manuelle n'attache pas tenant/marchand. Les tests de course cross-path utilisent des stores mockés. Cela ne prouve pas l'isolation multi-tenant ni la contrainte PostgreSQL réelle. **R-87 doit être tranché par Matt avant de modifier la clé canonique ou le flux Interac.**
+- **K3 NON CERTIFIÉ** : le code lu calcule `interacFeeAllIn(fee, province)` et un commentaire donne l'exemple QC 5,00 + 0,75 = 5,75 ; aucune grille signée, frais contractuels, ventilation fiscale ni validation comptable/Matt n'ont été retrouvés. L'exemple de code n'est pas une approbation comptable.
+- Aucun SQL/DDL, accès DB LIVE, paiement, SMS bancaire, commande marchande, merge, déploiement ou courriel TERMINÉ. BMO reste désactivé. Aucune certification réelle des courses PostgreSQL multi-tenant.
+- Loi 25, politique FR/EN, responsable Pierre Lévesque, consentement réel, droits, parcours FR/EN/ES, pop-up rabais et aide mobile restent à auditer en production. L'audit axe/CI ne vaut pas certification juridique.
+- Concurrent Clik2pay déjà documenté dans `docs/INTERACT_COMPETITOR_CLIK2PAY_20261206.md` ; ne pas refaire l'analyse.
+- Prochaine étape exacte : obtenir la décision R-87 et la validation comptable K3 ; après R-87, corriger sur une branche isolée la clé en tenant+merchant+orderId avec identité canonique vérifiée côté manuel et BMO ; prouver la contrainte unique et les courses sur un PostgreSQL jetable ; CI sur la composition exacte ; ne pas fusionner/déployer avant autorisations K1/K2/K3 et décision du propriétaire.
+
+— signé : ChatGPT (reprise Interac K3/SQL) · 2026-12-08 08:10 EST

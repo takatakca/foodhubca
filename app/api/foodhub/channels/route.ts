@@ -11,6 +11,7 @@ import { cloverOrderTypesEnabled, cloverRecordPaymentEnabled } from '@/lib/foodh
 import { lastCloverTestOrder } from '@/lib/foodhub/pos/clover-test-order';
 import { getRepo } from '@/lib/foodhub/repo';
 import { relayReadiness } from '@/lib/foodhub/adapters/relay';
+import { lastOrderTimes } from '@/lib/foodhub/order-retry';
 import { goLiveFacts } from '@/lib/foodhub/go-live';
 import type { FoodHubJob } from '@/lib/foodhub/types';
 
@@ -40,10 +41,15 @@ export const GET = withPerm('stores:map', async (req, _ctx, actor) => {
   const reveal = url.searchParams.get('reveal') === '1' && can(actor.role, 'admin') && (Boolean(process.env.DASHBOARD_PASSWORD) || local);
   const repo = getRepo();
   const base = publicBaseUrl();
+  // Orders arriving are proof the platform reaches us, whatever the outbound keys say (DoorDash used to read "to set up" while its orders came in).
+  const last = await lastOrderTimes();
   const channels = CHANNEL_KEYS.map((k) => {
     const r = getAdapter(k).readiness();
+    const lastOrderAt = last[k] ?? null;
     return {
       ...r,
+      lastOrderAt,
+      receiving: Boolean(lastOrderAt) && Date.now() - Date.parse(lastOrderAt as string) < 7 * 24 * 3600_000,
       webhookUrl: `${base}${r.webhookPath}`,
       extraWebhooks: (r.extraWebhooks ?? []).map((w) => ({ label: w.label, url: `${base}${w.path}` })),
       handoff: (r.handoff ?? []).map((h) => ({ label: h.label, envKey: h.envKey, set: Boolean(process.env[h.envKey]), value: reveal ? process.env[h.envKey] || '' : undefined })),

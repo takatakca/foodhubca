@@ -1,5 +1,5 @@
 import { CHANNEL_KEYS, getAdapter } from '@/lib/foodhub/adapters';
-import { liveConnectorsGloballyEnabled, publicBaseUrl } from '@/lib/foodhub/config';
+import { CHANNEL_LABELS, liveConnectorsGloballyEnabled, publicBaseUrl } from '@/lib/foodhub/config';
 import { inScope, withPerm, type AuthUser } from '@/lib/foodhub/auth';
 import { ok } from '@/lib/foodhub/http';
 import { can } from '@/lib/foodhub/session';
@@ -13,6 +13,8 @@ import { getRepo } from '@/lib/foodhub/repo';
 import { relayReadiness } from '@/lib/foodhub/adapters/relay';
 import { lastOrderTimes } from '@/lib/foodhub/order-retry';
 import { goLiveFacts } from '@/lib/foodhub/go-live';
+import { channelConnection, inboundSecretMissing } from '@/lib/foodhub/channel-connection';
+import { GENERATED_SECRET_KEYS } from '@/lib/foodhub/runtime-secrets';
 import type { FoodHubJob } from '@/lib/foodhub/types';
 
 export const dynamic = 'force-dynamic';
@@ -43,16 +45,31 @@ export const GET = withPerm('stores:map', async (req, _ctx, actor) => {
   const base = publicBaseUrl();
   // Orders arriving are proof the platform reaches us, whatever the outbound keys say (DoorDash used to read "to set up" while its orders came in).
   const last = await lastOrderTimes();
+  // Stores linked to a kitchen, per platform (a location manager counts only their own): keys alone are not a connection.
+  // A failed read is told apart from "none": the card then says nothing about stores instead of "no store linked".
+  const linked = await repo.listStores().then((all) => all.filter((s) => inScope(actor, s.locationCode))).catch(() => null);
+  const live = liveConnectorsGloballyEnabled();
+  const cloverConfigured = cloverReadiness().configured;
+  const generated = new Set<string>(GENERATED_SECRET_KEYS);
   const channels = CHANNEL_KEYS.map((k) => {
     const r = getAdapter(k).readiness();
     const lastOrderAt = last[k] ?? null;
+    const receiving = Boolean(lastOrderAt) && Date.now() - Date.parse(lastOrderAt as string) < 7 * 24 * 3600_000;
+    const stores = linked ? linked.filter((s) => s.channel === k).length : null;
     return {
       ...r,
       lastOrderAt,
-      receiving: Boolean(lastOrderAt) && Date.now() - Date.parse(lastOrderAt as string) < 7 * 24 * 3600_000,
+      receiving,
+      stores,
+      // What is really connected, and the one next step (lib/foodhub/channel-connection.ts). Setting names only, never values.
+      connection: stores === null ? null : channelConnection({
+        channel: k, label: CHANNEL_LABELS[k], configured: r.configured, canSend: r.canSend, missing: r.missing, viaClover: r.viaClover,
+        liveEnabled: live, inboundMissing: inboundSecretMissing(k), stores, lastOrderAt, receiving, cloverConfigured,
+      }),
       webhookUrl: `${base}${r.webhookPath}`,
       extraWebhooks: (r.extraWebhooks ?? []).map((w) => ({ label: w.label, url: `${base}${w.path}` })),
-      handoff: (r.handoff ?? []).map((h) => ({ label: h.label, envKey: h.envKey, set: Boolean(process.env[h.envKey]), value: reveal ? process.env[h.envKey] || '' : undefined })),
+      // `generated`: Food Hub creates the value itself at start-up (runtime-secrets.ts); the others come from the host's settings.
+      handoff: (r.handoff ?? []).map((h) => ({ label: h.label, envKey: h.envKey, set: Boolean(process.env[h.envKey]), generated: generated.has(h.envKey), value: reveal ? process.env[h.envKey] || '' : undefined })),
     };
   });
   const jobs = await scopedJobs(await repo.listJobs(40), actor);
@@ -88,7 +105,10 @@ export const GET = withPerm('stores:map', async (req, _ctx, actor) => {
     // Food Hub Order Relay: partners that push orders (TGTG feed, website…) post to this address.
     relay: {
       ...relayReadiness(),
-      webhookUrl: `${base}/api/foodhub/webhooks/relay?token=${reveal ? encodeURIComponent(process.env.FOODHUB_RELAY_SECRET || '') : '••••••••'}`,
+      // Without FOODHUB_RELAY_SECRET the relay refuses every order (401): no dots that would stand for a token that does not exist.
+      webhookUrl: process.env.FOODHUB_RELAY_SECRET
+        ? `${base}/api/foodhub/webhooks/relay?token=${reveal ? encodeURIComponent(process.env.FOODHUB_RELAY_SECRET) : '••••••••'}`
+        : `${base}/api/foodhub/webhooks/relay`,
       revealed: reveal,
     },
     jobs: jobs.filter((j) => j.kind !== 'webhook_unparsed'),

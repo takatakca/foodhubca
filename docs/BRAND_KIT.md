@@ -41,13 +41,50 @@ Turning a brand off or on keeps its colour and logo.
 
 A brand without a colour and without a logo renders exactly as before: no `style` attribute, no extra class (tested).
 
+## Built-in logos (2026-12-08)
+
+> **En bref (FR).** Les logos existants du propriétaire sont livrés avec Food Hub (`public/brand-logos/`). Une marque
+> sans logo enregistré montre ce logo partout ; un logo téléversé dans **Apparence** le remplace toujours. Une marque
+> sans l’un ni l’autre garde ses deux lettres, et la page Entreprise la nomme dans « Sans logo ».
+
+The owner's existing logo files ship with Food Hub, so a brand shows its logo before anybody sets anything.
+
+- **List:** `lib/foodhub/brand-logos.ts` `BUILT_IN_BRAND_LOGOS`, exact brand name → file `public/brand-logos/<slug>.png`
+  (512 px at most). Served without a sign-in (`proxy.ts`): they are public brand marks.
+- **Order of choice** (`brandKitOf`): the logo saved in Look, else the built-in logo, else the two letters.
+  Removing a saved logo brings the built-in one back. A built-in path cannot be typed as a logo address.
+- **Add one:** `node scripts/add-brand-logo.mjs <source image> <slug> [--trim] [--crop=left,top,width,height]`, then one
+  line in `BUILT_IN_BRAND_LOGOS`. Only the restaurant's real logo, looked at before it is committed; never generated,
+  never redrawn, never mapped to a brand by guessing. `tests/brand-logos.test.ts` checks list ↔ files ↔ catalog names.
+- **Without a deploy:** Business → Brands lists the active brands with no logo ("No logo yet"); one click opens Look,
+  **Upload a file**, Save.
+
+| Brand (exact name) | File | Source (owner's Drive, 2026-12-08) |
+|---|---|---|
+| Cafe Bolon | `cafe-bolon.png` | « Logo Café Bolon.png », empty border trimmed |
+| Nutrition Shake | `nutrition-shake.png` | « Logo Nutrition Shake.png » |
+| OCRÊPE | `ocrepe.png` | « Logo O'Crêpe.png » |
+| OOeuf | `ooeuf.png` | « Logo O'Oeuf.png », empty border trimmed |
+| PPP Pizzeria | `ppp-pizzeria.png` | « OFFICIEL — PPP — logo (Matt, 2026-10-31).png » |
+| Pi Pita | `pi-pita.png` | « Logo Pi Pita.png », cropped to the logo's ring (the export has a wide decorative background) |
+| Place Afrique | `place-afrique.png` | « Logo Place Afrique.png » (reads « Place d'Afrique ») |
+| Taco Mexican | `taco-mexican.png` | « Logo Taco Montréal.png » (reads « Montreal-Taco Mexicano »; the brand's site is tacomontreal.ca) |
+
+Not shipped, the owner decides (upload in Look, or say which file is right):
+
+- **Po Poulet:** the Drive file is titled a *suggestion*.
+- **Pizza Inntime:** the file found reads « INNTIME.CA, Montreal #1 birthday cake delivery », not a pizza brand's mark.
+- **Mythos 2 Go:** the file found reads « Mythos The Greek », a different name from the brand's.
+- **No file found yet:** Bin molle & Bin Dure, Crèmerie Bin Molle Bin Dure, Dejeuner & Dinner, Gateau Montreal,
+  Pita Libanais, Poulet Poulet. (« Logo La Viennoise.png » exists, but no brand of that name is in the catalog.)
+
 ## How it works
 
 - **Stored** on the brand record (`lib/foodhub/catalog.ts` `BrandDef.accent`, `BrandDef.logo`) in the `catalog` key of
   `fh_kv`. No migration.
 - **Validated on the server** (`lib/foodhub/brand-kit.ts`), in `saveBrand` before anything is written:
   - colour: `#RRGGBB` only (stored lower-case); names, `rgb()`, shorthand and anything else are refused;
-  - logo: `https://` only, or a media library path `/media/<24 hex>.(jpg|png|webp)`; refused: `javascript:`, `data:`,
+  - logo (what a person may save): `https://` only, or a media library path `/media/<24 hex>.(jpg|png|webp)`; refused: `javascript:`, `data:`,
     `http:`, addresses with a user name or password, relative paths, spaces or quotes, more than 500 characters.
 - **Checked again on the way out** (`brandKitsOf`, called by `viewerCatalog` in the console layout): a value edited by
   hand in the database never reaches the page.

@@ -1002,3 +1002,13 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 - Prochaine étape exacte : obtenir la décision R-87 et la validation comptable K3 ; après R-87, corriger sur une branche isolée la clé en tenant+merchant+orderId avec identité canonique vérifiée côté manuel et BMO ; prouver la contrainte unique et les courses sur un PostgreSQL jetable ; CI sur la composition exacte ; ne pas fusionner/déployer avant autorisations K1/K2/K3 et décision du propriétaire.
 
 — signé : ChatGPT (reprise Interac K3/SQL) · 2026-12-08 08:10 EST
+
+## 2026-12-09 13:20 EST — Interac : lecture rétablie, gates non levés
+
+- Relecture via GitHub public API et Google Drive : registre, WORKLOG, AGENT_HANDOFF, TASK_QUEUE, BMO Interac (156 paragraphes), Drive maître, décisions verrouillées, journal et tracker. R-87 dans le maître Drive reste BLOQUÉ : Matt n'a pas choisi la copie Interac officielle. K1 = choix de la voie officielle; K2 = approbation BMO commercial + OpenAPI/OAuth/consentements + compte bénéficiaire par personne morale; K3 = validation écrite comptable du libellé des frais, taxes et prix total. Aucune preuve nouvelle d'approbation trouvée.
+- GitHub : main 7aaee938f88cbe80bec84d81681bc35288ff971f. PR #333 HEAD 2f2ccccf16fd6ae6b90613355c9fa6a4b9eba8bd, checks 3/3 SUCCESS (Crash replay real PostgreSQL, image, verify), DRAFT. PR #332 head 324ec242. PR #328 HEAD 35cb8ac33ceeab764e576fd58acb65960aa74603, base d8029393d552469619b7f08502518dfb06886abd, DRAFT, mergeable=false/dirty; comparaison avec main : diverged, 50 commits ahead / 24 behind.
+- Audit de conception conservé : réservation partagée fh_kv atomique, mais clé orderId seule et voie manuelle sans tenant/merchant; tests cross-path mockés; isolation/ownership multi-tenant et concurrence PostgreSQL réelles non certifiées. Ne pas modifier la clé ni le flux avant R-87. Aucun DDL, test DB réel, paiement, SMS, commande, merge ou déploiement effectué.
+- Concurrent direct Clik2pay déjà documenté dans docs/INTERACT_COMPETITOR_CLIK2PAY_20261206.md; liens/QR, webhook + GET statut, références de rapprochement, annulation/remboursement documentés; aucun doublon d'analyse.
+- Prochaine étape exacte : Matt décide R-87/K1; BMO fournit approbation K2 et contrat OAuth/OpenAPI/consentements; comptabilité valide K3. Ensuite reprise isolée #328 et tests PostgreSQL jetables. Production NO-GO.
+
+— signé : ChatGPT (reprise Interac Chat) · 2026-12-09 13:20 EST

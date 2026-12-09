@@ -1012,3 +1012,13 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 - Prochaine étape exacte : Matt décide R-87/K1; BMO fournit approbation K2 et contrat OAuth/OpenAPI/consentements; comptabilité valide K3. Ensuite reprise isolée #328 et tests PostgreSQL jetables. Production NO-GO.
 
 — signé : ChatGPT (reprise Interac Chat) · 2026-12-09 13:20 EST
+
+## 2026-12-09 — Erratum refs GitHub + audit code PR #328
+
+- #333 : HEAD 2f2ccccf16fd6ae6b90613355c9fa6a4b9eba8bd, base c30414411bc86397b57578285372fab4c51ec1e9, DRAFT ; checks exact-head 3/3 SUCCESS (Crash replay real PostgreSQL, image, verify).
+- #332 actuel : HEAD 1c147a75a266d61c0c2ad4dc8a7f9e6b7bbf7075, base 49ab868499edea9ac733814b469e82b110ac1619. L'ancienne référence 324ec242 n'est plus la tête actuelle de la PR #332.
+- #328 : HEAD 35cb8ac33ceeab764e576fd58acb65960aa74603, base d8029393d552469619b7f08502518dfb06886abd, DRAFT, mergeable=false/dirty ; compare main→head diverged, 50 ahead / 24 behind.
+- Inspection directe : payment-lane.ts 23–33, 88–98 : tenant/merchant optionnels; BMO les exige, manual_interac les interdit; clé hashée sur orderId seul. interac.ts 171–185 : claim manuel sans tenant/merchant; 189–204 : réservation avant SMS. payment-lane-cross-path.test.ts 134–162 : Map en mémoire, deux store objects, non PostgreSQL réel.
+- Conséquence : pas de certification d'isolation tenant/merchant du flux manuel ni de concurrence PostgreSQL réelle. #328 modifie le parcours Interac manuel. Ne pas réconcilier par rebase ni changer la clé avant R-87 et revue d'impact. Aucun code, test, DDL, paiement, merge ou déploiement.
+
+— ChatGPT · 2026-12-09

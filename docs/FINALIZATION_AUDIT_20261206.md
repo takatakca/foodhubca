@@ -2,6 +2,44 @@
 
 Signed: Taktak. Read-only audit plus documentation-only competitive review. No production deployment, provider mutation, order, payment, refund, external email/SMS, purchase, subscription, secret change or database write was performed.
 
+## REPRISE 24 — 9 décembre 2026 — contrôles LIVE, reçus et relève
+
+**PASS R24 DOCUMENTED; FOOD HUB NOT FINALIZED.** Reprise depuis borne historique 2026-12-08T16:02:00Z (8 décembre 11:02 HNE) avec chevauchement dès 16:01:59Z. Fenêtre de recherche des reçus figée au **2026-12-09T14:40:00Z (9 décembre 09:40 HNE)** avant les inspections ; les lectures LIVE peuvent être postérieures. Les relèves parallèles intitulées R24/R25, ajoutées le 8 décembre dans #105, sont distinctes, non certifiées et dédupliquées ; elles n'ont pas avancé cette borne.
+
+### Contrôles directs du 9 décembre 2026
+
+- GET https://foodhub.on2go.ca/api/release : HTTP **200**, SHA intégral `7aaee938f88cbe80bec84d81681bc35288ff971f`, `at=2026-12-09T14:41:49.205Z` (09:41:49 HNE). GitHub branche effective `main` relue indépendamment : SHA **exactement identique**. Pas de nouveau déploiement ou preuve native du job Coolify.
+- GET /api/health : HTTP **200**, **7/7**, `at=2026-12-09T14:41:49.144Z`. database, sync, watchtower, recovery, inbox, clover, console = OK. SQL **BEGIN READ ONLY** à `2026-12-09T14:42:05.970687Z` confirme `public.fh_kv['health:ping:1'].value.at` exactement égal à ce timestamp HTTP.
+- Dans la même transaction en lecture seule : `public.fh_docs` collection `platform_screens` **0/18**, collection `devices` **1**. `public.fh_orders` : **2 DoorDash, 2 Uber Eats historiques, 0 Skip**, **0** création ou mise à jour depuis `2026-12-08T16:02:00Z`. Aucun détail client/secret consulté. Ce comptage ne représente pas les sessions partenaires hors Food Hub et ne prouve pas de réception en cuisine.
+- GET /api/public/directory HTTP **200**, `generatedAt=2026-12-09T14:37:59.241Z`, catalogue LIVE avec marques et cuisines ; précédent inventaire certifié 17 marques/2 cuisines. La réponse a été extraite sans en-têtes CORS, donc l'assertion `Access-Control-Allow-Origin: https://on2go.ca` **n'est pas recertifiée dans R24**. Le script complet des cinq prédicats n'a pas été exécuté ; ne pas assimiler HTTP 200 à une vérification CORS.
+- GET /login HTTP **200** ; GET /api/foodhub/orders sans session HTTP **401** attendu. Aucun login marchand ni commande test/écriture.
+- `ecrans.on2go.ca` : **échec de résolution DNS depuis l'outil de lecture R24** ; aucun statut HTTP frais. L'ancien HTTP 503 mesuré en R22 reste une **observation datée**, non un HTTP 503 fraîchement reproduit. Pas de cause proxy/DNS globale établie ; ne pas mélanger cet hôte avec l'alias distinct `foodhub.takatak.ca`.
+- Historique de santé signalé : 8 décembre à 10:08:17 HNE health 503 `watchtower: down`, puis 7/7 à 10:08:55 HNE selon le journal. Les sondes ponctuelles R24 saines n'établissent pas la durée de cette dégradation.
+
+### État GitHub et différences de coordination
+
+- **main** toujours `7aaee938f88cbe80bec84d81681bc35288ff971f`. Quatre PR ouvertes : #333 **DRAFT** SHA `2f2ccccf16fd6ae6b90613355c9fa6a4b9eba8bd`, trois check-runs exact-head **SUCCESS existants** (Crash replay, image, verify), non relancés ; #332 branch `docs/finalization-update-20261206`, parent de cette section `324ec242ae6cc363e84bb56cea8f2842d103672d`, basée sur `docs/competitive-review-deliverect-20261206` de #331 ; #331 Deliverect `49ab8684` préservée ; #328 DRAFT BMO `35cb8ac3`, **NO MERGE / NO DEPLOY**. Aucun merge, migration ou push vers main.
+- Deltas des commentaires GitHub depuis la borne : trois notes de R23 sur #46/#155/#105, deux reprises parallèles R24 et R25 dans #105 le 8 décembre sans preuves opérationnelles, note FoodHub mobile D2/D3 (poste Windows/validation distribution native encore ouvertes), puis la note du 9 décembre 02:09 HNE vérifiant release/health à 02:08 HNE mais **sans nouveau comptage de relais** ; suivi de clôture de R23 du 9 décembre à 09:38 HNE. Le guide `docs/EXISTING_PC_RELAY.md` est déjà identifié : PC existant, Find-Screens puis Status-Screens -EvidenceJson en lecture seule après accès du propriétaire, sans réinstaller/changer profils, manifest ou jeton.
+
+### Recherche documentaire bornée et provenance
+
+- Recherche Gmail ciblée `in:anywhere` de 2026-12-08T16:01:59Z à 2026-12-09T14:40:00Z pour Food Hub/ON2GO, Skip, DoorDash, Clover, Coolify, JET, K3, R-87, relais : **14 correspondances ciblées**, notamment coordinations SUP et une notification GitHub `[takatakca/on2goca] ON2GO hosting, Food Hub and deployment parity audit`, run `48171173689`, **completed/failure** du 8 décembre à 21:58:32Z sur commit ON2GO `dcd4060`. Job `audit` échoue à l'étape « Require actual production migration and automatic deployment proof ». Ce CI concerne la **preuve de parité migration/déploiement automatique**, pas une nouvelle panne de la production Food Hub : les GET R24 sont indépendamment sains. Aucun reçu primaire Linux, Skip, DoorDash, Clover ou cuisine issu de cette notification. Les avis et réponses SUP répétitifs sont des coordinations, non reçus opérationnels.
+- La recherche Gmail générale sur cette longue fenêtre a renvoyé au moins **100** résultats et un curseur de pagination ; **ne pas la déclarer exhaustive**. L'examen ciblé à 14 résultats n'avait pas de seconde page. Les sujets de sécurité, codes, connexions à des applications ou CI d'autres dépôts n'ont pas été traités comme preuve Food Hub. La réponse Gmail R23 du 9 décembre à 09:37:58 HNE est dédupliquée ; statut SENT n'est pas un SMTP Food Hub.
+- Recherche Drive par nom `Food Hub` sur la fenêtre : **17 résultats**, sans seconde page ; cinq Docs Food Hub déjà annotés R23, notes quotidiennes du 8 et 9, journal de coordination, dossiers hébergement/voisins. Une recherche Drive générale sans filtre de nom a retourné **100 résultats et une autre page** : **ne pas prétendre avoir épuisé cette liste mondiale**. Archives des 8 et 9 décembre lues pour les passages pertinents ; le suivi propriétaire et les dernières vérifications GitHub confirment la version mais ne donnent aucune attestation privée d'installation/session ou ticket cuisine. Les cinq Docs Food Hub ont été relus, avec historique R23 conservé.
+- Deuxième chemin local `curl` incapable de résoudre foodhub.on2go.ca (curl6) dans cet environnement ; cela ne contredit pas le GET HTTPS 200 de la source externe. Ne pas extrapoler l'absence DNS des outils en panne globale.
+
+### Preuves restant à obtenir / sécurité
+
+- Relais Linux `/dev/kvm`, attestation de configuration `FOODHUB_SCREENS_AGENT_TOKEN` **sans sa valeur**, accès opérateur PC existant/Coolify, **18 sessions réelles** (8 DoorDash, 6 Uber Eats, 4 Skip) avec comptes/IDs marchands, associations à la caisse Clover physique, heartbeat et preuve d'arrivée à la bonne cuisine. Un seul appareil enregistré et 0 écrans n'établissent aucune session.
+- Skip : identifiants JET/posLocationId, activation du 4 décembre attestée, livraison et activation physique des tablettes et preuve cuisine. DoorDash : référence fournisseur → reçu Clover original → cuisine exacte → ticket ou constat humain.
+- Routage **NDG_6284 → SAINT_LEONARD inchangé** faute de nom exact de l'établissement Clover/photo du registre au **5839 Jean-Talon Est** fourni par Matt. Aucune relance Matt, aucun changement de routage. Interac **K3/R-87/BMO** lot indépendant bloqué, #328 séparé NO MERGE/NO DEPLOY.
+- SMTP et authentification Google applicatifs, médias persistants/backup/restore, UI/ES/logos, Loi 25, D2/D3 mobile sur poste réel et autres critères non certifiés. Analyse concurrente Deliverect et preuves CI historiques préservées ; pas de nouvelle activation d'agrégateur.
+- **Aucune fusion, aucun déploiement, migration, secret, paiement, commande, installation, impression ou écriture SQL** durant R24. Seules modifications documentaires de l'audit sur #332 et journaux GitHub/Drive, puis avis de clôture expressément autorisé.
+
+**Prochaine borne de recherche R24 : 2026-12-09T14:40:00Z / 9 décembre 09:40:00 HNE**, avec chevauchement et déduplication. Les GET LIVE après la borne et le courriel de clôture ne la déplacent pas. **PROJET NON FINALISÉ.**
+
+— Taktak @ ChatGPT, R24, 9 décembre 2026.
+
 ## Reprise 23 — LIVE, reçus bornés et relève — 8 décembre 2026
 
 **Reprise contrôlée, projet NON FINALISÉ.** Départ 10:41:13 HNE (15:41:13Z), chevauchement 15:41:12Z ; fin de fenêtre figée 11:02:00 HNE (16:02:00Z). Ni les écritures R23 ni le courriel ne déplacent cette borne.

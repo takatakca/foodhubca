@@ -1022,3 +1022,14 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 - Conséquence : pas de certification d'isolation tenant/merchant du flux manuel ni de concurrence PostgreSQL réelle. #328 modifie le parcours Interac manuel. Ne pas réconcilier par rebase ni changer la clé avant R-87 et revue d'impact. Aucun code, test, DDL, paiement, merge ou déploiement.
 
 — ChatGPT · 2026-12-09
+
+## 2026-12-09 — CONTINUE Interac : état revalidé et correction de l'audit
+
+- Relecture : maître Drive R-87, document propriétaire 2026-12-05, décisions verrouillées, BMO Interac, tracker, journal et documents GitHub. Gmail TAKATAK, MATT TAKATAK et compte personnel recherchés depuis le 1er novembre pour BMO/OpenAPI/Interac/R-87/K1/K2/K3 : aucun avis d'approbation ou de décision pertinent retrouvé.
+- R-87/K1 reste à Matt : choisir PPPMTL ou ON2GO Hub comme copie officielle. K2 : aucune approbation BMO Developer, OpenAPI/OAuth, consentement bancaire ni compte de règlement par personne morale prouvé. K3 : aucune validation comptable écrite du libellé des frais et du prix tout compris.
+- État exact : main 7aaee938f88cbe80bec84d81681bc35288ff971f ; #328 head 35cb8ac33ceeab764e576fd58acb65960aa74603 / base d8029393d552469619b7f08502518dfb06886abd, DRAFT, mergeable=false/dirty ; #333 head 2f2ccccf16fd6ae6b90613355c9fa6a4b9eba8bd, DRAFT, 3/3 success. #328 workflows 2/2 green au 7 déc. : CI #47828035172 et image #47828035195. Le job PostgreSQL réel exécute schéma, tablet rollback/guard, concurrent reconciliation writes et verify:crash ; il ne teste pas le verrou payment-lane cross-lane.
+- Correction de l'audit : bmo-durable-store.ts stocke les dossiers BMO dans fh_docs sous une clé tenant+merchant+order et CAS/version. Mais le verrou partagé payment-lane.ts reste dans fh_kv, hash(orderId) seul, avec tenant/merchant interdits sur manual_interac. Le store BMO est séparément tenant-scoped. tests/payment-lane-cross-path.test.ts utilise une Map en mémoire pour la course cross-lane. Il n'existe donc pas de preuve d'un verrou atomique commun tenant+merchant+order sur PostgreSQL. Le diff modifie interac.ts (réservation manuelle avant SMS/confirmation), malgré la description initiale de PR qui disait que le flux manuel restait intact : corriger la description lors d'une reprise autorisée.
+- Aucun code modifié, aucune fusion/rebase, aucun déploiement, DDL prod, paiement, appel BMO, SMS ou test bancaire réel. Préserver les changements des autres agents. Main avancé de 50 commits et PR non mergeable : pas de rebase avant décision R-87.
+- Prochaine étape : Matt choisit explicitement PPPMTL ou ON2GO Hub (R-87/K1). Puis BMO K2 et comptable K3 fournissent leurs preuves. Seulement ensuite, correctif isolé de l'identité/transaction partagée et tests PostgreSQL spécifiques payment-lane (isolation tenant/merchant, collisions, concurrence, idempotence, crash/replay), puis revue sécurité.
+
+— ChatGPT · 2026-12-09

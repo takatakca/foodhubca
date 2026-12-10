@@ -988,3 +988,47 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 1. Vérifier les exécutions CI + image de la [PR #49](https://github.com/takatakca/foodhubca/pull/49) et corriger tout échec sur cette branche, sans reprendre les tâches déjà attribuées aux PR #43/#45/#48.
 2. Après approbation/fusion propriétaire, réparer DNS/HTTPS et activer le pipeline Coolify selon `docs/DEPLOYMENT.md`, sans double consommateur webhooks.
 3. Exécuter `verify:live` avec le SHA de `main` effectivement déployé et coller uniquement le résultat PASS/FAIL, URL et SHA dans l'issue #46 ; entreprendre ensuite la première tâche NEXT de `TASK_QUEUE.md` non attribuée.
+
+
+## Reprise R28 — priorité tablettes virtuelles — 10 décembre 2026, 01:21 HNE
+
+STATUT : NON FINALISÉ — ACCÈS OPÉRATEUR / RELAIS NON DISPONIBLE ; 0/18 reste le dernier état de production documenté, pas une nouvelle mesure de cette reprise.
+
+SOURCES RELUES AVANT ACTION : dépôt public takatakca/foodhubca (AGENTS.md, CLAUDE.md, WORKLOG.md, docs/REGISTRE_TAKATAK.md, docs/AGENT_HANDOFF.md, docs/TASK_QUEUE.md, docs/PROJECT_STATUS.md, docs/DEPLOYMENT.md, docs/EXISTING_PC_RELAY.md, docs/PLATFORM_SCREENS.md, docs/PLATFORM_SCREENS_RELAY.md, docs/ORDER_SCREENS_RESCUE.md, docs/RELEASE_GHCR_COOLIFY.md) ; issue #105 et commentaires récents ; issue #46 ; document Drive FOODHUBCA existant jusqu'à R27. Main GitHub le plus récent dans l'historique relu : 7aaee938f88cbe80bec84d81681bc35288ff971f. Les résultats R24/R27 demeurent historiques et ne sont pas présentés comme des mesures du 10 décembre.
+
+AUDIT STATIQUE DU PARCOURS :
+- Le code de capture automatique existe : lib/foodhub/screen-capture.ts, endpoint POST /api/foodhub/screens/orders et agent deploy/screens/agent/order-capture.mjs / agent.mjs.
+- FOODHUB_SCREEN_CAPTURE_CHANNELS est vide par défaut ; les règles SCREEN_ORDER_RULES sont nécessaires sur le relais. Aucune règle de plateforme n'est fournie par défaut. Le relais lit les données JSON que le portail marchand authentifié charge ; il ne clique pas, n'accepte pas et ne marque pas les commandes prêtes.
+- Le chemin de capture lie chaque commande à un écran, une révision d'affectation, un magasin, une marque, une cuisine et une caisse Clover. Identité absente/ancienne, magasin ambigu, prix manquant ou magasin protégé sont refusés/mis en attente ; la déduplication évite une seconde commande/ticket pour le même numéro.
+- Le pipeline existant traite ensuite la commande via Food Hub vers Clover et demande l'impression cuisine, sous réserve d'une affectation vérifiée et d'une connexion Clover valide. Les tests E2E existants utilisent une page simulée et Clover mocké : ils ne prouvent pas un flux marchand réel.
+- La saisie manuelle « Enter in Clover » reste distincte. Une plateforme déjà liée directement à Clover doit conserver un seul chemin de commande.
+- Risque : la documentation du projet avertit que la lecture logicielle des commandes depuis les écrans marchands peut contrevenir aux conditions des plateformes et entraîner une suspension. Aucun réglage de capture n'a été activé ; aucune règle n'a été créée.
+
+CONTRÔLES D'ACCÈS DE CETTE REPRISE :
+- Opera Browser Connector retesté : UNAVAILABLE, « Browser not connected » ; l'activation « Allow AI connection » et la connexion Opera doivent être faites par Matt.
+- Aucun PC Windows marchand existant n'est attaché à cette session. Find-Screens.ps1 -AsJson et Status-Screens.ps1 -EvidenceJson n'ont donc pas été exécutés ; le kit.json réel, les profils et les 18 connexions ne sont pas inspectés.
+- Les ouvertures directes de https://foodhub.on2go.ca/api/release, /api/health et https://ecrans.on2go.ca/ échouent depuis cet outil (« URL is not accessible »). Cela ne prouve ni panne DNS ni panne de service ; aucune nouvelle mesure LIVE ou lecture SQL n'est revendiquée.
+- Pas d'accès opérateur Coolify, au serveur Linux/KVM, à l'attestation du jeton du relais, ni aux portails Uber Eats, DoorDash ou Skip. Aucun mot de passe, code 2FA, secret ou profil marchand consulté.
+- Aucun script d'installation, aucune création/recréation de profil, aucune connexion de compte, activation de capture, commande réelle, acceptation, paiement, impression, changement de routage, migration, fusion ou déploiement effectué.
+- Po Poulet NDG DoorDash 27982486 demeure strictement intouchable ; NDG_6284 → SAINT_LEONARD demeure inchangé.
+
+PROCHAINES ÉTAPES EXACTES :
+1. Matt réactive Opera Browser Connector (« Allow AI connection ») et rattache le PC Windows marchand existant ; ne jamais communiquer mot de passe ou 2FA à l'agent.
+2. Sur le PC existant, exécuter uniquement Find-Screens.ps1 -AsJson, puis Status-Screens.ps1 -Root <racine existante> -EvidenceJson ; préserver les profils et expurger les chemins/identifiants des éléments partagés.
+3. Depuis la console Food Hub autorisée, exporter GET /api/foodhub/screens et /api/foodhub/devices ; rapprocher les 18 écrans du manifeste réel et des comptes marchands observés, puis confirmer le bon magasin, la bonne cuisine et la caisse Clover.
+4. Lire dans Coolify le reçu actuel, l'état de la ressource, les volumes et la configuration sans déclencher de déploiement ; vérifier le service relais existant et l'accès Linux/KVM.
+5. Avant toute capture automatique, obtenir l'accord explicite du propriétaire sur le risque contractuel des plateformes ; vérifier les autorisations et les règles de chaque fournisseur, calibrer chaque écran authentifié sans extraction ni POST, puis proposer une activation contrôlée des deux interrupteurs seulement après revue.
+6. Certifier par preuves réelles et séparées : 8 DoorDash, 6 Uber Eats, 4 Skip ; commande reçue dans Food Hub ; commande unique créée dans la bonne caisse Clover ; ticket réellement imprimé dans la bonne cuisine et acquittement humain. Ne jamais utiliser Po Poulet NDG comme test.
+
+Cette reprise est une revue statique et une mise à jour de relève, pas une finalisation. Aucun courriel « TERMINÉ — FOODHUBCA » envoyé. Projet NON FINALISÉ.
+— signé : GPT-6.2 @ ChatGPT mode Chat · 2026-12-10 01:21 HNE
+
+
+## Clôture documentaire R28 — 10 décembre 2026, 01:24 HNE
+
+Les notes de reprise R28 ont été relues après écriture dans Google Drive (paragraphe R28 retrouvé dans le document FOODHUBCA, révision AIABs59dcjAZ7U6L3rwLdFfJTMTyQ7FnkqziOaaWZmEzPVk_6Xtp_Y1OAtQcoL3DoOdXp6rDE6Drc8qzI2TDGKgnfs7SaWTBCZdh3WcxF34) et dans GitHub (WORKLOG.md et docs/AGENT_HANDOFF.md sur la branche documentaire).
+
+PR documentaire #341 créée, ouverte en brouillon, non fusionnée : https://github.com/takatakca/foodhubca/pull/341. Base main 7aaee938f88cbe80bec84d81681bc35288ff971f ; tête documentaire cb397367e62432426cde52f9c296b1e8fc5a4709. Aucun contrôle CI/build n'est revendiqué et aucune fusion n'est demandée.
+
+Aucun progrès physique sur les 18 sessions : l'accès Opera et le PC Windows existant restent indisponibles dans cette session ; aucune nouvelle mesure LIVE n'a été obtenue. Aucun email « TERMINÉ — FOODHUBCA » envoyé. PROJET NON FINALISÉ.
+— signé : GPT-6.2 @ ChatGPT mode Chat · 2026-12-10 01:24 HNE

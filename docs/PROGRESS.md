@@ -1,5 +1,22 @@
 # Food Hub: progress log and task board
 
+## 2026-12-10 — Public pages no longer present Uber Eats as live by default (`fix/live-platforms-default-none`)
+
+- Go-live checklist step N.4. `FOODHUB_PUBLIC_LIVE_PLATFORMS` unset used to mean "uber", so the public Uber Eats page
+  was indexed with no « en certification » note while Uber still refuses the production scopes (sync of 2026-12-10
+  15:20 UTC: 7/7 stores `invalid_scope`, `eats.store` not granted). Production check before the change, read only:
+  `/hub/integrations/uber-eats-clover` served `index, follow` without the note.
+- Change: unset or empty now means **no** platform is live (fail closed). A platform is presented as live only once it
+  is listed, e.g. `FOODHUB_PUBLIC_LIVE_PLATFORMS=uber` in Coolify the day Uber grants production access. Code:
+  `lib/foodhub/pricing.ts` (`livePlatforms()`); comments in `lib/foodhub/public-hub.ts`; `docs/FOODHUB.md`.
+- Effect once deployed: the Uber Eats page shows « Intégration en cours de certification avec Uber Eats. », is
+  `noindex`, and leaves the sitemap and `llms.txt`; the console's integration catalog shows Uber as in certification.
+  No order, webhook, menu or Clover path reads this switch.
+- Tests: `tests/public-hub.test.ts` (default = none, the "nothing listed" page and landing text, sitemap and llms.txt
+  with and without `uber`); `tests/integrations-catalog.test.ts` and `tests/public-hub-tour.test.ts` unchanged, green.
+
+— signé : Claude (checklist ON2GO) @ Claude cloud · 2026-12-10
+
 ## 2026-12-08 — Customer journey walked end to end; three defects fixed (`fix/customer-journey-proof`)
 
 - Method: demo build in memory mode with every outside service replaced by a local stand-in, walked in a real browser

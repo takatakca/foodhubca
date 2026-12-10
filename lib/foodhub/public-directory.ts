@@ -199,6 +199,13 @@ export function isOpenLate(week: WeeklyHours): boolean {
 }
 
 function hoursFor(kitchen: SeedKitchen, brand: SeedBrand | null, cfg: HoursConfig | null | undefined): WeeklyHours {
+  // The Pita counters have their own schedule. Keep an explicit brand override (even a
+  // closed week) and leave per-kitchen holiday exceptions to openNow. Directory only.
+  if (brand?.id === 'pita-libanais' && (kitchen.id === 'ndg' || kitchen.id === 'saint-leonard')) {
+    const override = cfg?.brands[brand.name];
+    if (override) return normalizeWeek(override);
+    return normalizeWeek(Object.fromEntries(DAYS.map((day) => [day, [{ open: '11:00', close: '23:00' }]])));
+  }
   if (cfg) {
     for (const code of kitchen.foodhubLocationCodes) {
       for (const name of brand?.foodhubBrandNames ?? []) {
@@ -244,7 +251,8 @@ export function buildPublicDirectory(seed: DirectorySeed = DIRECTORY_SEED, opts:
         const url = { fr: storefrontUrl(opts.storefront!.base, p.slug, 'fr'), en: storefrontUrl(opts.storefront!.base, p.slug, 'en') };
         if (isPlatformUrl('on2go', url.fr) && isPlatformUrl('on2go', url.en)) order.push({ platform: 'on2go', label: PLATFORM_LABEL.on2go, url, live: true });
       }
-      if (clover && clover.kitchens.includes(kitchen.id)) order.push({ platform: 'clover', label: PLATFORM_LABEL.clover, url: { fr: clover.url, en: clover.url }, live: true });
+      // A shared kitchen link is not a verified merchant destination for Pita Libanais.
+      if (b.id !== 'pita-libanais' && clover && clover.kitchens.includes(kitchen.id)) order.push({ platform: 'clover', label: PLATFORM_LABEL.clover, url: { fr: clover.url, en: clover.url }, live: true });
       for (const link of k.orderLinks) {
         if (link.storeId && FORBIDDEN_STORE_IDS.has(link.storeId)) continue;
         const url = { fr: storeUrl(link, 'fr'), en: storeUrl(link, 'en') };

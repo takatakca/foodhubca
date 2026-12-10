@@ -1,3 +1,9 @@
+## 2026-12-10, 18 h 50 HNE — Annuaire de Pita Libanais
+
+[La fiche PPP](https://pppmtl.com/marques/pitalibanais) publie 11 h à 23 h aux deux adresses. [ON2GO](https://on2go.ca/restaurants/pita-libanais/) et le [flux public](https://foodhub.on2go.ca/api/public/directory) affichaient 16 h à 3 h à NDG et 9 h à 21 h à Saint-Léonard. La branche propose les heures de la fiche pour cette marque seule. Un horaire explicite de marque garde priorité. Les exceptions de jours fériés continuent de déterminer l’ouverture du moment. La page Clover partagée ne constitue pas une destination vérifiée pour Pita Libanais.
+
+Confirmer les heures avant fusion. Vérifier ensuite les deux entrées du flux, puis la version statique ON2GO qui peut réintroduire le lien Clover. Aucune modification des horaires marchands, des intégrations ou des données de production.
+
 ## 2026-12-10, 17 h 18 HNE — #155, parcours publics FR et EN
 
 Base [18fc0d06](https://github.com/takatakca/foodhubca/commit/18fc0d06e1f441f61dee80899d87bd75e1887081) après #343. [Prise en charge](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7602187934). Branche `fix/public-merchant-journey-20261210`.

@@ -1002,3 +1002,12 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 **Prochaine étape exacte.** (1) Matt choisit PPPMTL ou ON2GO Hub (R-87/K1). (2) BMO fournit l'approbation, l'OpenAPI/OAuth et les consentements/entitlements par entité (K2). (3) Le comptable valide par écrit les frais et le total client (K3). (4) Après ces trois préalables, corriger le verrou commun sur une identité serveur canonique tenant+marchand+commande, ajouter des tests PostgreSQL réels de concurrence/idempotence/récupération, faire la revue indépendante et seulement ensuite demander l'autorisation LIVE distincte.
 
 — signé GPT-6.2 @ ChatGPT · 2026-12-10 01:18 HNE
+
+
+## 2026-12-10 01:25 HNE — Statut de fin de reprise : PAUSED / NO-GO
+
+L'audit de reprise est terminé et les notes ont été enregistrées dans ce WORKLOG, dans le présent handoff, dans la conversation de PR #328 et dans le document Drive BMO Interac (note relue après écriture). Aucun code applicatif n'a été modifié. Aucun nouveau workflow CI n'est apparu pour les commits documentaires ; la seule preuve CI du code reste les deux runs verts du 7 décembre sur HEAD `35cb8ac33ceeab764e576fd58acb65960aa74603`. La PR demeure DRAFT, non fusionnée, et sa base est en retard/conflit par rapport à `main`.
+
+**PAUSED** jusqu'aux trois éléments : décision R-87/K1 de Matt (PPP ou ON2GO Hub), preuve BMO K2 (approbation/contrat/consentements/comptes de règlement) et validation comptable K3 écrite. Ensuite seulement : identité serveur canonique, verrou atomique PostgreSQL partagé par les deux voies, tests multi-instance et revue indépendante. Production reste **NON**. Ne pas envoyer le courriel « TERMINÉ — Interac » tant que ces étapes et les preuves de mise en service ne sont pas achevées. `BESOINAVOCAT.CA` reste hors périmètre.
+
+— signé GPT-6.2 @ ChatGPT · 2026-12-10 01:25 HNE

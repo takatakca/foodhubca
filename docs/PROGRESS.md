@@ -16,6 +16,14 @@
   appelle `lib/foodhub/notify` en journalisant chaque envoi réel ; (2) route console `/api/foodhub/marketing` + page ;
   (3) liste clients unifiée + import CSV avec consentement ; (4) vitrine SEO locale. Preuve live : un envoi réel à un numéro
   du propriétaire, relevé daté, puis rapport de revenus sur des commandes réelles.
+- **2026-12-10, lot 2b** : `lib/foodhub/marketing/send.ts` : exécuteur du plan. Par défaut plan seulement (rien envoyé, rien
+  enregistré). Envoi réel seulement si `live` ET `FOODHUB_MARKETING_LIVE=true` ET `FOODHUB_MARKETING_UNSUBSCRIBE_URL` (lien de
+  désabonnement dans chaque message). Passe par `lib/foodhub/notify` (journal des messages), consentement revérifié à l'envoi,
+  garde `claimKv` contre le double envoi, plafond par exécution, envoi enregistré dans `marketing_sends` seulement si accepté
+  ou incertain (jamais renvoyé). 7 tests (`tests/marketing-send.test.ts`), suite complète 2973 verts. **Toujours aucune preuve
+  live** : aucun envoi réel n'a eu lieu. Reste : la page de désabonnement elle-même (le lien doit mener à un vrai
+  gestionnaire qui met `marketingConsent` à faux), route console + planificateur, liste clients unifiée / import CSV, vitrine
+  SEO, puis un envoi réel relevé.
 - **Hors de portée d'une session cloud, à faire par le propriétaire ou sur le matériel** : les commandes réelles de bout
   en bout par plateforme (axe 1), l'épreuve des tablettes et de l'impression (axe 5), Drive en production (axe 4). Le
   chapitre « plan-developpement-profondeur » cité dans la directive n'est pas dans le dépôt ni dans Drive (recherche vide) :

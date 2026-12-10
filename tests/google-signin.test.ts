@@ -78,7 +78,8 @@ describe('start: Google authorization URL + one-shot cookie', () => {
     const off = renderToStaticMarkup(createElement(LoginView, { next: '/', error: null, firstRun: false, recovery: true, needsKey: false, googleEnabled: false }));
     expect(off).toContain('Continuer avec Google'); // never hidden: the owner's rule is Google sign-in everywhere
     expect(off).toContain('data-configured="no"');
-    expect(off).toContain('GOOGLE_OAUTH_CLIENT_ID');
+    expect(off).toContain('La connexion Google est désactivée.');
+    expect(off).not.toContain('GOOGLE_OAUTH_CLIENT_ID');
     expect(off).toContain('Recevoir mon code');
     expect(off).toContain('Connexion de secours');
     const on = renderToStaticMarkup(createElement(LoginView, { next: '/orders', error: null, firstRun: false, recovery: true, needsKey: false, googleEnabled: true }));

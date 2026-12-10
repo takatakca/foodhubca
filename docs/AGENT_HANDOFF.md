@@ -1,3 +1,18 @@
+## 10 décembre 2026 — Compatibilité du brouillon #333 avec #344
+
+Après la pause de l’écran 6, la PR #344 a été intégrée dans main à `62508bb3`. Reprise de la branche existante #333 à partir de `b8fb40df`. Les liens de connexion conservent les trois langues pour la confidentialité et les deux sections existantes pour l’assistance. En espagnol, les pages publiques sans section espagnole reprennent la version française. Quand Google est désactivé, le bouton reste visible et le texte indique comment obtenir un code sans afficher le paramètre du serveur. Le responsable du brouillon reste configurable. Les coordonnées absentes sont omises dans les trois langues, l’adresse postale reste affichée. Les deux séries de tests sont conservées.
+
+Vérifier sur la nouvelle composition les tests, l’accessibilité et l’image. Les anciens résultats CI appartiennent aux deux révisions précédentes. Le brouillon reste en validation, sans changement de l’approbation juridique, de la livraison SMTP ou de la branche #328. Suivi des incidents de production dans #46 et du déploiement de #344 dans #155.
+
+## 2026-12-10, 17 h 18 HNE — #155, parcours publics FR et EN
+
+Base [18fc0d06](https://github.com/takatakca/foodhubca/commit/18fc0d06e1f441f61dee80899d87bd75e1887081) après #343. [Prise en charge](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7602187934). Branche `fix/public-merchant-journey-20261210`.
+
+- Corriger les contacts absents sans les inventer, garder le statut de validation juridique et les règles d’indexation. Les liens anglais vont à la section anglaise des trois documents, y compris depuis l’inscription et la connexion. Contrôler l’origine des liens canoniques en production sans journaliser les valeurs rejetées.
+- Inscription, contrôler la ville après retrait du suffixe provincial, le nombre de marques et les types inattendus. Connexion, limiter les erreurs provenant de l’URL aux messages connus. Aucun changement de compte, de tarif, de routage ou de configuration fournisseur.
+- Essais locaux isolés avant CI. Validation des demandes 11/11 après correction contre 6/11 avant. Rendu React partiellement simulé, 15 combinaisons de contacts et 14 pages avec 42 liens de pied de page. Douze origines invalides rejetées. Ces contrôles ne prouvent aucun déploiement.
+- Suite, consulter la CI et le build image du commit de la PR, puis les reçus du déploiement automatique, la version publique, la santé et les parcours publics. Ne pas soumettre de demande réelle. La certification des 18 parcours reste suivie dans #46. L’état final de cette reprise sera consigné dans #155 et le journal Drive.
+
 ## 2026-12-10 — Écran 6, FoodHub — PR #333 en validation
 
 La branche reprend main `18fc0d06` après #343. Les écrans de configuration et les instructions courantes présentaient à tort une clé Resend comme une configuration valide. Le brouillon les aligne sur SMTP. Le parcours de connexion, les messages de code et les libellés accessibles ont été adaptés en espagnol. La politique en espagnol conserve les douze sections de la version de travail. La validation juridique et l’expéditeur SMTP réel restent à confirmer. Les tests de connexion emploient un serveur SMTP local et un service SMS simulé.

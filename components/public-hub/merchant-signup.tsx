@@ -83,6 +83,7 @@ export function merchantSignupMetadata(lang: Lang): Metadata {
 
 export function MerchantSignup({ lang }: { lang: Lang }) {
   const ui = copy[lang];
+  const legalSection = lang === 'en' ? '#en' : '';
   const other = lang === 'fr' ? 'en' : 'fr';
 
   return (
@@ -108,8 +109,8 @@ export function MerchantSignup({ lang }: { lang: Lang }) {
           <MerchantSignupForm
             lang={lang}
             backPath={HUB_PATHS.landing[lang]}
-            privacyPath={LEGAL_PATHS.privacy}
-            supportPath={LEGAL_PATHS.support}
+            privacyPath={LEGAL_PATHS.privacy + legalSection}
+            supportPath={LEGAL_PATHS.support + legalSection}
             limits={LEAD_LIMITS}
             provinces={LEAD_PROVINCES}
           />
@@ -133,8 +134,8 @@ export function MerchantSignup({ lang }: { lang: Lang }) {
       </main>
       <footer className={styles.footer}>
         <span>{SITE_NAME}</span>
-        <a href={LEGAL_PATHS.privacy}>{ui.privacy}</a>
-        <a href={LEGAL_PATHS.support}>{ui.support}</a>
+        <a href={LEGAL_PATHS.privacy + legalSection}>{ui.privacy}</a>
+        <a href={LEGAL_PATHS.support + legalSection}>{ui.support}</a>
       </footer>
     </div>
   );

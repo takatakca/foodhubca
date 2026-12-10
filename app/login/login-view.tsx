@@ -143,7 +143,8 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
     : Object.hasOwn(spanishSignInErrors, message) ? spanishSignInErrors[message] : undefined;
   const errorText = lang === 'es' && spanishError ? spanishError : errorParts.length === 2 ? t(errorParts[0], message) : err;
   const googleHref = `/api/auth/google/start?next=${encodeURIComponent(next)}&lang=${lang}`;
-  const publicHome = lang === 'fr' ? HUB_HOME : `/en${HUB_HOME}`;
+  const legalSection = lang === 'en' ? '#en' : '';
+  const publicHome = lang === 'en' ? `/en${HUB_HOME}` : HUB_HOME;
   const back = (to: Step) => (
     <button type="button" disabled={busy} onClick={() => { forgetChallenge(); setSent(null); setStep(to); setErr(null); }} className={styles.back}>
       <ArrowLeft size={17} aria-hidden />{t('Retour', 'Back', 'Volver')}
@@ -195,7 +196,7 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
                   <GoogleMark />{t('Continuer avec Google', 'Continue with Google', 'Continuar con Google')}
                 </a>
                 {!googleEnabled && (
-                  <p className="mt-2 text-center text-xs text-ink-3" data-testid="google-signin-pending">{t('Google : en attente de la clé du propriétaire (GOOGLE_OAUTH_CLIENT_ID).', 'Google: waiting for the owner’s key (GOOGLE_OAUTH_CLIENT_ID).', 'Google está pendiente de la clave del propietario (GOOGLE_OAUTH_CLIENT_ID).')}</p>
+                  <p className="mt-2 text-center text-xs text-ink-3" data-testid="google-signin-pending">{t('La connexion Google est désactivée. Demandez un code par courriel ou par texto.', 'Google sign-in is disabled. Request a code by email or text message.', 'El acceso con Google está desactivado. Solicita un código por correo electrónico o SMS.')}</p>
                 )}
                 <div className="my-6 flex items-center gap-3 text-xs font-semibold tracking-wide text-ink-3 uppercase" aria-hidden><span className="h-px flex-1 bg-line" />{t('ou par code', 'or with a code', 'o con un código')}<span className="h-px flex-1 bg-line" /></div>
 
@@ -274,8 +275,8 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
             </p>
             {legalLinks && (
               <div className={styles.footerLinks}>
-                <a href={legalLinks.support}>{t('Assistance', 'Support', 'Asistencia')}</a>
-                <a href={lang === 'es' ? legalLinks.privacy.split('#')[0] + '#es' : legalLinks.privacy}>{t('Confidentialité', 'Privacy', 'Privacidad')}</a>
+                <a href={legalLinks.support.split('#')[0] + legalSection}>{t('Assistance', 'Support', 'Asistencia')}</a>
+                <a href={legalLinks.privacy.split('#')[0] + (lang === 'es' ? '#es' : legalSection)}>{t('Confidentialité', 'Privacy', 'Privacidad')}</a>
               </div>
             )}
             <CloverAppBadges apps={cloverApps} lang={lang === 'es' ? 'fr' : lang} variant="compact" />

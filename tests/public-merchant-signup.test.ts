@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { MerchantSignupForm } from '../components/public-hub/merchant-signup-form';
-import { merchantSignupMetadata } from '../components/public-hub/merchant-signup';
+import { MerchantSignup, merchantSignupMetadata } from '../components/public-hub/merchant-signup';
 import { LEAD_LIMITS, LEAD_PROVINCES } from '../lib/foodhub/restaurant-leads';
 
 describe('merchant signup before hydration', () => {
@@ -34,4 +34,13 @@ it.each([
   const metadata = merchantSignupMetadata(lang);
   expect(metadata.title).toEqual({ absolute: title });
   expect(metadata.openGraph).toMatchObject({ title, siteName: 'ON2GO Hub' });
+});
+
+it.each(['fr', 'en'] as const)('targets the %s section from signup, including the no-script fallback', (lang) => {
+  const html = renderToStaticMarkup(createElement(MerchantSignup, { lang }));
+  const suffix = lang === 'en' ? '#en' : '';
+  for (const path of ['privacy', 'support']) {
+    const links = (html.match(/href="\/legal\/[^"]+"/g) ?? []).filter((href) => href.includes('/' + path));
+    expect(links).toEqual(Array(2).fill('href="/legal/' + path + suffix + '"'));
+  }
 });

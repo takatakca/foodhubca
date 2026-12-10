@@ -1,4 +1,4 @@
-import { createElement } from 'react';
+import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { LoginView } from '../app/login/login-view';
@@ -11,7 +11,7 @@ describe('public login links', () => {
     const children = createElement(LoginView, {
       next: '/', error: null, firstRun: false, recovery: false, needsKey: false, legalLinks: LEGAL_PATHS,
     });
-    const html = renderToStaticMarkup(createElement(I18nProvider, { lang, children }));
+    const html = renderToStaticMarkup(createElement(I18nProvider, { lang } as ComponentProps<typeof I18nProvider>, children));
     const section = lang === 'en' ? '#en' : '';
     expect(html).toContain('href="/legal/support' + section + '"');
     expect(html).toContain('href="/legal/privacy' + section + '"');

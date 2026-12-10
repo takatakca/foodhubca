@@ -77,7 +77,7 @@ export function beginGoogleSignIn(opts: { next?: unknown; lang?: unknown } = {})
     verifier: b64url(crypto.randomBytes(48)), // 64 chars: within RFC 7636's 43–128
     nonce: b64url(crypto.randomBytes(24)),
     next: safeNext(opts.next),
-    lang: optisLang(s.lang) ? s.lang : 'fr',
+    lang: isLang(opts.lang) ? opts.lang : 'fr',
     exp: Math.floor(Date.now() / 1000) + STATE_TTL_S,
   };
   const u = new URL(GOOGLE_AUTH_URL);

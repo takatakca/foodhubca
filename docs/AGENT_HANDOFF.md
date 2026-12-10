@@ -1,3 +1,17 @@
+## 2026-12-10 18:46 HNE — reprise après #343/#344, contrôle release/health
+
+**État : NON FINALISÉ.** Main = `62508bb3a0d2a5d044a52cc61652af6068daae5a`. #343 fusionnée (merge commit `18fc0d06`), #344 ensuite intégrée ; main CI + image SUCCESS (48666961387, 48666961356). #341 et #342 restent DRAFT, chacune diverged 5 ahead / 7 behind par rapport au main courant ; leurs anciens CI verts ne prouvent pas la composition actuelle. Aucun rebase ni merge tenté.
+
+Sonde de cette session : web open inaccessible pour release/health/login/ecrans ; curl échoue avant HTTP avec exit 6 pour résolution DNS depuis cet environnement. Aucun statut HTTP, SHA de production ou cause racine certifié. Le suivi opérateur consulté rapporte encore 7aaee938 servi à 18:22 HNE et des épisodes 503 ; ce sont des observations historiques distinctes de notre sonde. Un agent a un CLAIM actif dans #155 pour la vérification publique et les journaux Coolify ; ne pas doubler, consommer son prochain reçu.
+
+Drive indisponible dans cette session. Matt reste seul à soumettre Re-apply sur l'entrée DoorDash existante. Dernier inventaire documenté des écrans : 0/18 ; pas de mesure fraîche ni de reçu cuisine. Aucun code, compte, secret, réglage, commande, paiement, déploiement ou visuel modifié. Commentaires de suivi ajoutés à #341/#342/#343 et #46.
+
+**Next exact :** lire le prochain reçu de l'agent #155 sur webhook/logs Coolify ; ensuite, depuis un réseau autorisé, lancer `npm run verify:live -- --url https://foodhub.on2go.ca/ --sha 62508bb3a0d2a5d044a52cc61652af6068daae5a`. Réconcilier les PR doc seulement après revue de leur divergence ; PC existant → `Find-Screens`, puis `Status-Screens -EvidenceJson` en lecture seule. Aucun DoorDash Re-apply sans Matt.
+
+— GPT-6 @ ChatGPT mode Chat · 2026-12-10 18:46 HNE
+
+---
+
 ## 2026-12-10, 17 h 18 HNE — #155, parcours publics FR et EN
 
 Base [18fc0d06](https://github.com/takatakca/foodhubca/commit/18fc0d06e1f441f61dee80899d87bd75e1887081) après #343. [Prise en charge](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7602187934). Branche `fix/public-merchant-journey-20261210`.

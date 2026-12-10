@@ -1,3 +1,11 @@
+## 2026-12-10 — Contrôle release/health après #343/#344 (GPT-6, 18:46 HNE)
+
+- Main `62508bb3a0d2a5d044a52cc61652af6068daae5a` ; #343 fusionnée (18fc0d06), #344 ensuite intégrée. CI push 48666961387 + image 48666961356 SUCCESS ; cela ne prouve pas la livraison Coolify.
+- #341 et #342 DRAFT, chacune diverged 5 ahead / 7 behind du main courant ; ne pas fusionner/rebaser sans reconciliation.
+- Sondes publiques release/health/login/ecrans non accessibles par web ; curl exit 6 avant HTTP dans ce réseau. Aucun code HTTP/SHA live obtenu. Le dernier relevé opérateur rapporte l'ancien SHA 7aaee938 à 18:22 HNE et des 503 ; nouvelle collecte Coolify/sonde est déjà revendiquée dans #155.
+- Drive indisponible dans cette reprise. Matt doit soumettre lui-même le DoorDash Re-apply existant. Dernier inventaire tablettes documenté 0/18 ; aucune commande ni réception Clover réelle effectuée.
+- Commentaires de suivi sur #341/#342/#343 et #46. Mission NON FINALISÉE. Next : consommer le résultat #155, puis verify:live au SHA main courant depuis réseau autorisé. — GPT-6 @ ChatGPT mode Chat.
+
 # Food Hub: progress log and task board
 
 ## 2026-12-10 — Public pages no longer present Uber Eats as live by default (`fix/live-platforms-default-none`)

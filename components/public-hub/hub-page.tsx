@@ -206,9 +206,15 @@ function BlockView({ block, lang, ctx, landing }: { block: Block; lang: Lang; ct
   }
 }
 
+// The legal documents share one bilingual URL. French is at the top, English starts at #en.
+function legalHref(path: string, lang: Lang) {
+  return lang === 'en' ? `${path}#en` : path;
+}
+
 function ContactLine({ lang, ctx }: { lang: Lang; ctx: HubContext }) {
+  const email = ctx.supportEmail?.trim();
   return (
-    <a href={ctx.supportEmail ? `mailto:${ctx.supportEmail}` : LEGAL_PATHS.support} className={s.textAction}>
+    <a href={email ? `mailto:${email}` : legalHref(LEGAL_PATHS.support, lang)} className={s.textAction}>
       {HUB_UI[lang].contact} <span aria-hidden>→</span>
     </a>
   );
@@ -264,6 +270,7 @@ export function HubPage({ page, lang, ctx }: { page: HubPageKey; lang: Lang; ctx
   const home = HUB_PATHS.landing[lang];
   const faq = hubFaq(page, lang, ctx);
   const certification = hubCertificationNote(page, lang, ctx);
+  const email = ctx.supportEmail?.trim();
   const isLanding = page === 'landing';
   const isPricing = page === 'pricing';
   const priceBlock = isPricing ? c.blocks.find((block) => block.kind === 'pricing') : undefined;
@@ -343,13 +350,13 @@ export function HubPage({ page, lang, ctx }: { page: HubPageKey; lang: Lang; ctx
             <a href={home} className={s.brandLink}><Wordmark /></a>
             <p>{ui.madeIn} {ui.footerOn2go} <a href="https://on2go.ca/">on2go.ca</a></p>
             <p>© {new Date().getFullYear()} {ctx.company} · {ctx.address}</p>
-            {ctx.supportEmail && <p><a href={`mailto:${ctx.supportEmail}`}>{ctx.supportEmail}</a></p>}
+            {email && <p><a href={`mailto:${email}`}>{email}</a></p>}
             <CloverAppBadges apps={ctx.cloverApps ?? []} lang={lang} variant="compact" className="mt-3" />
           </div>
           <nav aria-label={ui.support}>
-            <a href={LEGAL_PATHS.support}>{ui.support}</a>
-            <a href={LEGAL_PATHS.privacy}>{ui.privacy}</a>
-            <a href={LEGAL_PATHS.terms}>{ui.terms}</a>
+            <a href={legalHref(LEGAL_PATHS.support, lang)}>{ui.support}</a>
+            <a href={legalHref(LEGAL_PATHS.privacy, lang)}>{ui.privacy}</a>
+            <a href={legalHref(LEGAL_PATHS.terms, lang)}>{ui.terms}</a>
           </nav>
         </div>
       </footer>

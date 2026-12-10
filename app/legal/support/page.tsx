@@ -14,9 +14,10 @@ export default function SupportPage() {
   const i = legalInfo();
   const fees = feesText(i.pricing);
   const phoneFees = phoneFeesText(i.phonePricing);
-  const email = i.supportEmail;
-  const phone = i.supportPhone;
-  const tel = phone ? `tel:${phone.replace(/[^\d+]/g, '')}` : null;
+  const email = i.supportEmail?.trim();
+  const phone = i.supportPhone?.trim();
+  const digits = phone?.replace(/[^\d+]/g, '');
+  const tel = digits && /^\+?\d+$/.test(digits) ? `tel:${digits}` : null;
   return (
     <article>
       <H1>Soutien · Support</H1>
@@ -27,8 +28,9 @@ export default function SupportPage() {
         <CloverAppBadges apps={liveCloverApps()} lang="fr" />
         <H2>Nous joindre</H2>
         <UL>
-          <li>Courriel : {email ? <a className="underline" href={`mailto:${email}`}>{email}</a> : '[à compléter — FOODHUB_SUPPORT_EMAIL]'}</li>
-          <li>Téléphone : {phone && tel ? <a className="underline" href={tel}>{phone}</a> : '[à compléter — FOODHUB_SUPPORT_PHONE]'}</li>
+          {email && <li>Courriel : <a className="underline" href={`mailto:${email}`}>{email}</a></li>}
+          {phone && tel && <li>Téléphone : <a className="underline" href={tel}>{phone}</a></li>}
+          {!email && <li>Adresse postale : {i.company}, {i.address}</li>}
           <li>Heures : {i.supportHours.fr}. Réponse en français ou en anglais, en général le jour ouvrable même.</li>
           <li>En cas de problème avec une commande en cours, suivez-la sur la tablette de la plateforme concernée en attendant notre réponse.</li>
         </UL>
@@ -69,8 +71,9 @@ export default function SupportPage() {
         <CloverAppBadges apps={liveCloverApps()} lang="en" />
         <H2>Contact us</H2>
         <UL>
-          <li>Email: {email ? <a className="underline" href={`mailto:${email}`}>{email}</a> : '[to be completed — FOODHUB_SUPPORT_EMAIL]'}</li>
-          <li>Phone: {phone && tel ? <a className="underline" href={tel}>{phone}</a> : '[to be completed — FOODHUB_SUPPORT_PHONE]'}</li>
+          {email && <li>Email: <a className="underline" href={`mailto:${email}`}>{email}</a></li>}
+          {phone && tel && <li>Phone: <a className="underline" href={tel}>{phone}</a></li>}
+          {!email && <li>Mailing address: {i.company}, {i.address}</li>}
           <li>Hours: {i.supportHours.en}. We answer in French or English, usually the same business day.</li>
           <li>If you have trouble with an order in progress, follow the order on the platform’s tablet while you wait for our answer.</li>
         </UL>
@@ -100,9 +103,9 @@ export default function SupportPage() {
           <b>{i.appName}.</b> {fees.en} <b>{i.phoneAppName}.</b> {phoneFees.en}
         </Faq>
         <Faq q="How do I disconnect and delete my data?">
-          Uninstall the app in Clover: nothing more is sent to your register, and your Clover access tokens {TOKEN_DELETION.en}. To get or delete your other data, write to us (see the <Link className="underline" href={LEGAL_PATHS.privacy}>privacy policy</Link>).
+          Uninstall the app in Clover: nothing more is sent to your register, and your Clover access tokens {TOKEN_DELETION.en}. To get or delete your other data, write to us (see the <Link className="underline" href={`${LEGAL_PATHS.privacy}#en`}>privacy policy</Link>).
         </Faq>
-        <P>See also our <Link className="underline" href={LEGAL_PATHS.privacy}>privacy policy</Link> and <Link className="underline" href={LEGAL_PATHS.terms}>terms of use</Link>.</P>
+        <P>See also our <Link className="underline" href={`${LEGAL_PATHS.privacy}#en`}>privacy policy</Link> and <Link className="underline" href={`${LEGAL_PATHS.terms}#en`}>terms of use</Link>.</P>
       </LangBlock>
     </article>
   );

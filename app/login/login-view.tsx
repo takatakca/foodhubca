@@ -119,6 +119,7 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
   const errorParts = err?.split(' / ') ?? [];
   const errorText = errorParts.length === 2 ? t(errorParts[0], errorParts[1]) : err;
   const googleHref = `/api/auth/google/start?next=${encodeURIComponent(next)}&lang=${lang}`;
+  const legalSection = lang === 'en' ? '#en' : '';
   const publicHome = lang === 'fr' ? HUB_HOME : `/en${HUB_HOME}`;
   const back = (to: Step) => (
     <button type="button" disabled={busy} onClick={() => { forgetChallenge(); setSent(null); setStep(to); setErr(null); }} className={styles.back}>
@@ -252,8 +253,8 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
             </p>
             {legalLinks && (
               <div className={styles.footerLinks}>
-                <a href={legalLinks.support}>{t('Assistance', 'Support')}</a>
-                <a href={legalLinks.privacy}>{t('Confidentialité', 'Privacy')}</a>
+                <a href={legalLinks.support + legalSection}>{t('Assistance', 'Support')}</a>
+                <a href={legalLinks.privacy + legalSection}>{t('Confidentialité', 'Privacy')}</a>
               </div>
             )}
             <CloverAppBadges apps={cloverApps} lang={lang} variant="compact" />

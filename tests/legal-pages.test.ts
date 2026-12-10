@@ -279,8 +279,7 @@ describe('terms and support', () => {
 describe('env-driven details and the draft banner', () => {
   it('company, address, officer, email and phone come from the environment (nothing hard-coded in the pages)', () => {
     const bare = text(PrivacyPage) + text(TermsPage) + text(SupportPage);
-    expect(bare).toContain('[courriel à compléter — FOODHUB_SUPPORT_EMAIL]');
-    expect(bare).toContain('[à compléter — FOODHUB_SUPPORT_PHONE]');
+    expect(bare).not.toMatch(/FOODHUB_|à compléter|to be completed/);
     expect(bare).not.toMatch(/\+?1?[ -]?\d{3}[ -]\d{3}[ -]\d{4}/); // no phone number unless FOODHUB_SUPPORT_PHONE is set
     process.env.FOODHUB_LEGAL_COMPANY = 'Example Co';
     process.env.FOODHUB_LEGAL_ADDRESS = '1 Test Street, Testville';
@@ -291,6 +290,42 @@ describe('env-driven details and the draft banner', () => {
     const t = text(PrivacyPage);
     for (const s of ['Example Co', '1 Test Street, Testville', 'help@example.test', '+1 555-010-0000', 'Test Officer', '2030-01-02']) expect(t).toContain(s);
     expect(text(SupportPage)).toContain('+1 555-010-0000');
+  });
+  it('keeps a postal contact in both languages without publishing placeholders or empty links', () => {
+    process.env.FOODHUB_LEGAL_ADDRESS = '1 Test Street, Testville';
+    process.env.FOODHUB_SUPPORT_EMAIL = '  ';
+    process.env.FOODHUB_SUPPORT_PHONE = '  ';
+    for (const page of [PrivacyPage, TermsPage, SupportPage]) {
+      for (const half of Object.values(halves(page))) {
+        expect(half).toContain('1 Test Street, Testville');
+        expect(half).not.toMatch(/FOODHUB_|à compléter|to be completed|href="(?:tel|mailto):/);
+      }
+    }
+  });
+  it('renders each support channel independently and in both languages', () => {
+    process.env.FOODHUB_SUPPORT_EMAIL = '  help@example.test ';
+    for (const half of Object.values(halves(SupportPage))) {
+      expect(half).toContain('href="mailto:help@example.test"');
+      expect(half).not.toContain('href="tel:');
+    }
+    delete process.env.FOODHUB_SUPPORT_EMAIL;
+    process.env.FOODHUB_SUPPORT_PHONE = ' +1 (555) 010-0000 ';
+    for (const half of Object.values(halves(SupportPage))) {
+      expect(half).toContain('href="tel:+15550100000"');
+      expect(half).not.toContain('href="mailto:');
+    }
+  });
+  it('keeps links between bilingual legal pages in the selected language', () => {
+    for (const page of [PrivacyPage, TermsPage, SupportPage]) {
+      const { fr, en } = halves(page);
+      expect(en).toContain('id="en" lang="en-CA"');
+      if (page === PrivacyPage) continue;
+      for (const path of page === SupportPage ? ['privacy', 'terms'] : ['privacy']) {
+        expect(fr).toContain(`href="/legal/${path}"`);
+        expect(en).toContain(`href="/legal/${path}#en"`);
+        expect(en).not.toContain(`href="/legal/${path}"`);
+      }
+    }
   });
   it('shows the draft banner unless FOODHUB_LEGAL_APPROVED is exactly "true"', () => {
     const layout = () => LegalLayout({ children: createElement('p', null, 'body') });

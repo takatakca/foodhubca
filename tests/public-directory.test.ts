@@ -56,6 +56,52 @@ describe('seed', () => {
   });
 });
 
+describe('Pita Libanais public locations', () => {
+  const pita = (now: number, hours?: HoursConfig) =>
+    buildPublicDirectory(DIRECTORY_SEED, { now, hours }).brands.find((b) => b.id === 'pita-libanais')!.locations;
+
+  it('publishes 11–23 at both counters with the correct Montréal boundaries', () => {
+    const locations = pita(THU_NOON);
+    expect(locations.map((l) => l.kitchen).sort()).toEqual(['ndg', 'saint-leonard']);
+    for (const l of locations) {
+      expect(l.hours).toEqual(week('11:00', '23:00'));
+      expect(l.openLate).toBe(false);
+    }
+    // Food Hub keeps the closing minute inclusive for every public schedule.
+    const hour = 3600000;
+    for (const [now, open] of [[THU_NOON - hour - 1, false], [THU_NOON - hour, true], [THU_10PM + hour - 1, true], [THU_10PM + hour + 60_000, false]] as const) {
+      expect(pita(now).map((l) => l.openNow)).toEqual([open, open]);
+    }
+  });
+
+  it('respects branch holidays and explicit brand settings without changing Pi Pita or the kitchen', () => {
+    const hours: HoursConfig = {
+      locations: { SAINT_LEONARD: week('09:00', '21:00') }, brands: {},
+      holidays: [{ id: 'stl', date: '2026-10-08', name: 'Fermé', locationCodes: ['SAINT_LEONARD'], closed: true }],
+    };
+    const locs = pita(THU_10PM, hours);
+    expect(locs.find((l) => l.kitchen === 'ndg')!.openNow).toBe(true);
+    expect(locs.find((l) => l.kitchen === 'saint-leonard')!).toMatchObject({ openNow: false, hours: week('11:00', '23:00') });
+    const d = buildPublicDirectory(DIRECTORY_SEED, { now: THU_NOON, hours });
+    expect(d.kitchens.find((l) => l.id === 'saint-leonard')!.hours).toEqual(hours.locations.SAINT_LEONARD);
+    expect(d.brands.find((b) => b.id === 'pi-pita')!.locations.find((l) => l.kitchen === 'saint-leonard')!.hours).toEqual(hours.locations.SAINT_LEONARD);
+    const special = week('15:00', '20:00');
+    expect(pita(THU_NOON, { ...hours, brands: { 'Pita Libanais': special } }).map((l) => l.hours)).toEqual([special, special]);
+  });
+
+  it('ignores the shared Clover destination but keeps a specifically enabled ordering page', () => {
+    const d = buildPublicDirectory(DIRECTORY_SEED, {
+      now: THU_NOON,
+      clover: { url: 'https://www.clover.com/online-ordering/shared', kitchens: ['ndg', 'saint-leonard'] },
+      storefront: { base: 'https://foodhub.on2go.ca', pages: [{ brandId: 'pita-libanais', kitchen: 'ndg', slug: 'pita-libanais' }] },
+    });
+    const locs = d.brands.find((b) => b.id === 'pita-libanais')!.locations;
+    expect(locs.flatMap((l) => l.order).some((o) => o.platform === 'clover')).toBe(false);
+    expect(locs.find((l) => l.kitchen === 'ndg')!.order[0].platform).toBe('on2go');
+    expect(d.brands.find((b) => b.id === 'pi-pita')!.locations[0].order[0].platform).toBe('clover');
+  });
+});
+
 describe('buildPublicDirectory', () => {
   it('kitchen hours, open now and open late (NDG 16:30–03:15 is late, Saint-Léonard 9–23 is not)', () => {
     const at10pm = buildPublicDirectory(DIRECTORY_SEED, { now: THU_10PM });

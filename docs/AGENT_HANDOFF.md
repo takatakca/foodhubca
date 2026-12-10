@@ -1022,3 +1022,13 @@ PROCHAINES ÉTAPES EXACTES :
 
 Cette reprise est une revue statique et une mise à jour de relève, pas une finalisation. Aucun courriel « TERMINÉ — FOODHUBCA » envoyé. Projet NON FINALISÉ.
 — signé : GPT-6.2 @ ChatGPT mode Chat · 2026-12-10 01:21 HNE
+
+
+## Clôture documentaire R28 — 10 décembre 2026, 01:24 HNE
+
+Les notes de reprise R28 ont été relues après écriture dans Google Drive (paragraphe R28 retrouvé dans le document FOODHUBCA, révision AIABs59dcjAZ7U6L3rwLdFfJTMTyQ7FnkqziOaaWZmEzPVk_6Xtp_Y1OAtQcoL3DoOdXp6rDE6Drc8qzI2TDGKgnfs7SaWTBCZdh3WcxF34) et dans GitHub (WORKLOG.md et docs/AGENT_HANDOFF.md sur la branche documentaire).
+
+PR documentaire #341 créée, ouverte en brouillon, non fusionnée : https://github.com/takatakca/foodhubca/pull/341. Base main 7aaee938f88cbe80bec84d81681bc35288ff971f ; tête documentaire cb397367e62432426cde52f9c296b1e8fc5a4709. Aucun contrôle CI/build n'est revendiqué et aucune fusion n'est demandée.
+
+Aucun progrès physique sur les 18 sessions : l'accès Opera et le PC Windows existant restent indisponibles dans cette session ; aucune nouvelle mesure LIVE n'a été obtenue. Aucun email « TERMINÉ — FOODHUBCA » envoyé. PROJET NON FINALISÉ.
+— signé : GPT-6.2 @ ChatGPT mode Chat · 2026-12-10 01:24 HNE

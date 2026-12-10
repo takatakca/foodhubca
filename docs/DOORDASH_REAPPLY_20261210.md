@@ -55,3 +55,6 @@ Matt doit se connecter au compte DoorDash Developer existant (welcome email taka
 - Mission : NON TERMINÉE — en attente de la connexion et de la soumission propriétaire.
 
 — signé : GPT-6.2 @ ChatGPT mode Chat · 2026-12-10
+
+## Reprise 2026-12-10 07:06 HNE
+Cinq boîtes Gmail vérifiées depuis l'avis 01:26:57 : aucune nouvelle réponse officielle DoorDash trouvée. #341 et #342 ouvertes, draft, non fusionnées, mergeable=true; CI non certifiée. #105 fermée, commentaires accessibles, checkpoint 7585399105. Drive mis à jour. Matt : Re-apply ON2GO Hub existant, reconnecter Opera, rendre accessible PC Windows relay existant. Puis Find-Screens, Status-Screens -EvidenceJson, manifeste/reçu Coolify, diagnostic portail, certification 18 sessions (0/8 DoorDash, 0/6 Uber, 0/4 Skip) et cuisine. Aucun déploiement, achat, trafic artificiel, commande ni nouvelle intégration. Projet NON FINALISÉ.

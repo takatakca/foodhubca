@@ -983,3 +983,22 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 **Directives globales du 2026-12-06 :** cette passe ne touche pas aux pages UI/checkout. Loi 25, politique FR/EN avec Pierre Lévesque, consentement cookies/tracking, droits des personnes, sélecteur FR/EN/ES, pop-up nouveau client et aide mobile ne sont donc PAS certifiés par cette PR et nécessitent un audit du site en direct. SMTP only / no Resend et PostgreSQL only / no MongoDB restent des contraintes; aucun service mail ou base additionnelle n'a été ajouté ici. Le courriel « TERMINÉ » ne doit pas partir tant que les blocages P0 et la preuve LIVE ne sont pas levés.
 
 — signé : INTER-ACT (GPT-6.2 / ChatGPT) @ TAKATAK · 2026-12-07
+
+
+## 2026-12-10 01:18 HNE — Reprise Interac : audit réconcilié, préalables non levés
+
+**Périmètre.** Reprise du dossier Interac dans `takatakca/foodhubca`, branche `security/interact-bmo-sandbox-gates-20261205` / PR #328. `BESOINAVOCAT.CA` est explicitement hors périmètre et n'a pas été consulté ni modifié. Production = **NON** ; aucune preuve LIVE nouvelle revendiquée.
+
+**Sources relues.** `AGENTS.md`, `WORKLOG.md`, `docs/REGISTRE_TAKATAK.md`, `docs/AGENT_HANDOFF.md`, `docs/TASK_QUEUE.md`, `docs/INTERACT_BMO_SECURITY_HANDOFF_20261205.md`, PR #328 et le tableau #105 ; notes Drive R-87/K1, décisions du propriétaire, BMO Interac, et journal Food Hub. Recherche Gmail récente (TAKATAK, MATT TAKATAK et compte personnel) : aucune nouvelle approbation ou décision BMO/comptable/owner pertinente.
+
+**État GitHub vérifié.** `main` dernier commit observé `7aaee938f88cbe80bec84d81681bc35288ff971f`. PR #328 toujours DRAFT/non fusionnée, HEAD `35cb8ac33ceeab764e576fd58acb65960aa74603`, base `d8029393d552469619b7f08502518dfb06886abd`, `mergeable=false` / `dirty`. CI exacte du HEAD : Food Hub CI #47828035172 et image #47828035195 SUCCESS au 7 décembre ; elles ne prouvent ni une transaction BMO ni la production. Aucun nouveau workflow n'a été lancé par cette reprise.
+
+**Décisions toujours bloquantes.** R-87/K1 : Matt doit choisir explicitement PPPMTL ou ON2GO Hub comme copie Interac canonique. K2 : aucune preuve reçue de l'approbation BMO Developer, du contrat OpenAPI/OAuth, du consentement bancaire et des droits de règlement pour chaque personne morale. K3 : aucune validation écrite du comptable sur le libellé des frais et le prix tout compris.
+
+**Constat technique confirmé sur la branche.** `payment-lane.ts` utilise une clé `fh_kv` calculée à partir de `hash(orderId)` seul. La voie manuelle interdit les champs tenant/marchand ; `DirectOrder` ne contient pas de clé canonique tenant/marchand dans son type, seulement `locationCode`. Le registre BMO séparé `fh_docs` est tenant+merchant+order et CAS/version. Les tests cross-lane utilisent un `Map` en mémoire ; le workflow Crash replay PostgreSQL vert ne couvre pas `payment-lane`. Le diff #328 modifie `interac.ts` et réserve la voie manuelle avant SMS/confirmation, contrairement à la description initiale de PR indiquant que le flux manuel est inchangé. Ne pas inventer la correspondance tenant/marchand depuis `locationCode` ou le nom de marque ; attendre une source serveur autorisée.
+
+**Décision d'exécution.** Pas de correctif de code, pas de rebase, pas de fusion, pas de déploiement, pas de DDL/écriture de production, pas d'appel BMO/Twilio, pas de SMS, de paiement ou d'email externe. La PR reste en brouillon et en NO-GO. Le code ne peut être corrigé/certifié de manière sûre avant la décision R-87/K1 et les preuves K2/K3, puis une conception d'identité canonique et un test PostgreSQL multi-instance du verrou commun.
+
+**Prochaine étape exacte.** (1) Matt choisit PPPMTL ou ON2GO Hub (R-87/K1). (2) BMO fournit l'approbation, l'OpenAPI/OAuth et les consentements/entitlements par entité (K2). (3) Le comptable valide par écrit les frais et le total client (K3). (4) Après ces trois préalables, corriger le verrou commun sur une identité serveur canonique tenant+marchand+commande, ajouter des tests PostgreSQL réels de concurrence/idempotence/récupération, faire la revue indépendante et seulement ensuite demander l'autorisation LIVE distincte.
+
+— signé GPT-6.2 @ ChatGPT · 2026-12-10 01:18 HNE

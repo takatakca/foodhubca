@@ -20,6 +20,7 @@ import { api, ApiError, money, timeOf } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
 import type { T } from '@/lib/i18n';
 import { orderSourceLabel, type OrderEvent, type StoredOrder } from '@/lib/foodhub/types';
+import { isSkipHandoffAction, SKIP_HANDOFF_ACTION, skipHandoffEvidence, skipHandoffEvent, skipHandoffInstructions, skipHandoffLabel } from '@/lib/foodhub/skip-handoff';
 import { cn } from '@/lib/ui/cn';
 import { isStoredCloverOperatorTest } from '@/lib/foodhub/pos/clover-test-markers';
 
@@ -28,9 +29,11 @@ export type FullOrder = StoredOrder & { actions?: string[] };
 export const cloverOperatorTestLabel = (t: T) => t('Essai Clover', 'Clover test');
 
 export const STATUS_TONE: Record<string, Tone> = { new: 'brand', accepted: 'wait', ready: 'go', dispatched: 'info', completed: 'neutral', cancelled: 'stop', failed: 'violet' };
-export function statusLabel(t: T, s: string, viaPos?: StoredOrder['viaPos']) {
-  if (viaPos === 'clover' && s === 'accepted') return t('Importée', 'Imported');
-  if (viaPos === 'clover' && s === 'completed') return t('Clôturée dans Food Hub', 'Closed in Food Hub');
+export function statusLabel(t: T, s: string, order?: StoredOrder) {
+  const evidence = s === 'failed' && order && skipHandoffEvidence(order);
+  if (evidence) return skipHandoffLabel(evidence, t);
+  if (order?.viaPos === 'clover' && s === 'accepted') return t('Importée', 'Imported');
+  if (order?.viaPos === 'clover' && s === 'completed') return t('Clôturée dans Food Hub', 'Closed in Food Hub');
   return ({ new: t('Nouvelle', 'New'), accepted: t('En préparation', 'Preparing'), ready: t('Prête', 'Ready'), dispatched: t('Partie', 'Picked up'), completed: t('Terminée', 'Completed'), cancelled: t('Annulée', 'Cancelled'), failed: t('Sur tablette Skip', 'On Skip tablet') } as Record<string, string>)[s] ?? s;
 }
 export function courierLabel(t: T, s: string) {
@@ -40,11 +43,11 @@ export const ALLERGY = /allerg|arachid|peanut|noix|\bnuts?\b|gluten|c(œ|oe)liaq
 
 const EVENT: Record<string, [string, string]> = {
   received: ['Reçue de la plateforme', 'Received from the platform'], duplicate_delivery: ['Doublon ignoré', 'Duplicate ignored'], unmapped_store: ['Magasin non relié', 'Store not mapped'],
-  pos_injected: ['Envoyée à Clover', 'Sent to Clover'], pos_failed: ['Clover a refusé', 'Clover refused it'], pos_skipped: ['Clover non connecté', 'Clover not connected'],
+  pos_injected: ['Envoyée à Clover', 'Sent to Clover'], pos_failed: ['Réception Clover non confirmée', 'Clover receipt unconfirmed'], pos_skipped: ['Clover non connecté', 'Clover not connected'],
   accepted: ['Acceptée', 'Accepted'], accept: ['Acceptée', 'Accepted'], accept_failed: ['Acceptation échouée', 'Accept failed'], deny: ['Refusée', 'Rejected'], deny_failed: ['Refus échoué', 'Reject failed'],
   ready: ['Prête', 'Ready'], ready_failed: ['« Prête » non envoyé', 'Ready not sent'], dispatch: ['Remise au livreur', 'Picked up'], complete: ['Terminée', 'Completed'],
   cancel: ['Annulée', 'Cancelled'], cancel_failed: ['Annulation échouée', 'Cancel failed'], printed: ['Demande d’impression envoyée', 'Print request sent'], print_failed: ['Impression échouée', 'Print failed'],
-  routed_to_skip_tablet: ['Relève vers la tablette Skip', 'Skip tablet fallback'], needs_attention: ['À vérifier', 'Needs attention'], platform_status: ['Mise à jour plateforme', 'Platform update'],
+  routed_to_skip_tablet: ['Relève Skip', 'Skip fallback'], routed_to_skip_tablet_failed: ['Demande de relève non confirmée', 'Fallback request unconfirmed'], needs_attention: ['À vérifier', 'Needs attention'], platform_status: ['Mise à jour plateforme', 'Platform update'],
   pos_paid: ['Payée dans Clover', 'Paid in Clover'], pos_payment_failed: ['Paiement Clover non noté', 'Clover payment not recorded'], pos_cancelled: ['Retirée de Clover', 'Removed from Clover'],
   scheduled: ['Commande planifiée', 'Scheduled order'], fired: ['Lancée en cuisine', 'Sent to the kitchen'], courier: ['Livreur', 'Courier'], seen: ['Vue en cuisine', 'Seen in the kitchen'],
   delayed: ['Temps ajouté', 'Time added'], report_missing: ['Article manquant signalé', 'Missing item reported'], report_missing_failed: ['Article manquant non envoyé', 'Missing item not sent'],
@@ -64,7 +67,10 @@ export function useOrderActions(onDone?: (o: FullOrder | null) => void) {
     setBusy(action);
     try {
       const r = await api<{ order: FullOrder; result: { ok: boolean; message: string }; actions: string[] }>(`/api/foodhub/orders/${orderId}`, { method: 'POST', json: { action, ...extra } });
-      if (r.result.ok) {
+      if (isSkipHandoffAction(action, r.order)) {
+        if (r.result.ok) toast.success(skipHandoffLabel('acknowledged', t), skipHandoffInstructions(r.order, t));
+        else toast.warn(skipHandoffLabel('unconfirmed', t), r.result.message);
+      } else if (r.result.ok) {
         if (!['ack', 'print'].includes(action)) toast.success(actionDone(t, action), r.result.message && r.result.message !== 'OK' ? r.result.message : undefined);
       } else toast.error(t('La plateforme a refusé', 'The platform refused'), r.result.message);
       onDone?.({ ...r.order, actions: r.actions });
@@ -110,7 +116,7 @@ export function OrderDrawer({ orderId, onClose }: { orderId: string; onClose: ()
   const p = order ? platformOf(order.channel) : null;
   return (
     <Drawer onClose={onClose} width="lg"
-      title={order ? <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">{!operatorTest && <PlatformMark channel={order.channel} size="md" />}<span className="whitespace-nowrap">#{orderNumber(order)}</span><Badge tone={STATUS_TONE[order.status]}>{statusLabel(t, order.status, order.viaPos)}</Badge>{orderSourceLabel(order.orderSource) && <Badge tone="neutral">{orderSourceLabel(order.orderSource)}</Badge>}<MevBadge mev={order.timeline?.mev} /></span> : t('Commande', 'Order')}
+      title={order ? <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">{!operatorTest && <PlatformMark channel={order.channel} size="md" />}<span className="whitespace-nowrap">#{orderNumber(order)}</span><Badge tone={STATUS_TONE[order.status]}>{statusLabel(t, order.status, order)}</Badge>{orderSourceLabel(order.orderSource) && <Badge tone="neutral">{orderSourceLabel(order.orderSource)}</Badge>}<MevBadge mev={order.timeline?.mev} /></span> : t('Commande', 'Order')}
       subtitle={order ? `${operatorTest ? cloverOperatorTestLabel(t) : p?.label} · ${order.brandName ?? t('Marque ?', 'Brand ?')}` : undefined}
       headerRight={order ? <Link href={`/orders/${order.id}`} className="-my-1.5 flex size-11 shrink-0 items-center justify-center rounded-md text-ink-3 hover:bg-sunken hover:text-ink" aria-label={t('Ouvrir en plein écran', 'Open full page')} title={t('Ouvrir en plein écran', 'Open full page')}><ExternalLink className="size-5" aria-hidden /></Link> : null}>
       {error && <div className="p-5"><Banner tone="stop">{error}</Banner></div>}
@@ -136,6 +142,7 @@ export function OrderDetail({ order, events, onChange, compact }: { order: FullO
   const seenBy = cloverImport && tl.seenBy === 'Clover' ? null : tl.seenBy;
   const act = !operatorTest && can('orders:act');
   const allergy = [order.notes, ...order.lines.map((l) => l.notes)].some((n) => n && ALLERGY.test(n));
+  const handoff = skipHandoffEvidence(order);
   const prim = primaryAction(order);
   const items = order.lines.reduce((s, l) => s + l.quantity, 0);
   const tel = customerTel(order);
@@ -152,7 +159,7 @@ export function OrderDetail({ order, events, onChange, compact }: { order: FullO
 
       {allergy && <Banner tone="stop"><strong>{t('ALLERGIE / note importante', 'ALLERGY / important note')}</strong> — {t('lisez les notes avant de préparer.', 'read the notes before cooking.')}</Banner>}
       {order.posError && !order.posOrderId && <Banner tone={tl.posRetry?.nextAt && !tl.posRetry.gaveUpAt ? 'warn' : 'stop'} action={act && actions.includes('retry_pos') ? <Button size="sm" variant="outline" loading={busy === 'retry_pos'} onClick={() => run(order.id, 'retry_pos')} icon={<RotateCcw className="size-4" />}>{t('Renvoyer', 'Retry')}</Button> : null}>
-        <strong>{t('Clover n’a pas reçu la commande.', 'Clover did not get the order.')}</strong> {order.posError}
+        <strong>{t('Réception par Clover non confirmée.', 'Clover receipt unconfirmed.')}</strong> {order.posError}
         {tl.posRetry?.nextAt && !tl.posRetry.gaveUpAt && <> {t(`Food Hub réessaie tout seul à ${timeOf(tl.posRetry.nextAt, loc)} — rien n’est accepté sur la plateforme avant que Clover l’ait.`, `Food Hub tries again by itself at ${timeOf(tl.posRetry.nextAt, loc)} — nothing is accepted on the platform until Clover has it.`)}</>}
         {tl.posRetry?.gaveUpAt && <> {t(`${tl.posRetry.attempts} essais automatiques sans succès : renvoyez-la, ou entrez-la à la main puis « Accepter sans Clover ».`, `${tl.posRetry.attempts} automatic tries failed: retry it, or enter it by hand then “Accept without Clover”.`)}</>}
       </Banner>}
@@ -166,7 +173,8 @@ export function OrderDetail({ order, events, onChange, compact }: { order: FullO
           })}
         </Banner>
       )}
-      {order.channelError && <Banner tone="warn"><strong>{t('Plateforme non mise à jour :', 'Platform not updated:')}</strong> {order.channelError}</Banner>}
+      {handoff && <Banner tone="warn"><strong>{skipHandoffLabel(handoff, t)}.</strong> {skipHandoffInstructions(order, t)}</Banner>}
+      {order.channelError && (!handoff || handoff === 'unknown') && <Banner tone="warn"><strong>{t('Plateforme non mise à jour :', 'Platform not updated:')}</strong> {order.channelError}</Banner>}
       {operatorTest ? <Banner tone="info"><strong>{cloverOperatorTestLabel(t)}</strong> {t('Commande créée par un opérateur pour vérifier sa caisse Clover. Ce reçu d’essai est conservé dans l’historique.', 'An operator created this order to check their Clover register. The test receipt is kept in history.')}</Banner>
         : cloverImport && <Banner tone="info"><strong>{t('Importée de Clover.', 'Imported from Clover.')}</strong> {t('Utilisez le numéro de commande Clover pour vérifier l’acceptation, l’impression en cuisine et le paiement. Gérez cette commande dans Clover ou dans l’application de la plateforme.', 'Use the Clover order ID to verify acceptance, kitchen printing and payment. Manage this order in Clover or in the platform app.')}</Banner>}
       {tl.scheduledFor && <Banner tone="info">{t('Commande planifiée pour', 'Scheduled for')} <strong>{timeOf(tl.scheduledFor, loc, true)}</strong>{tl.fireAt ? ` · ${t('billet cuisine à', 'kitchen ticket at')} ${timeOf(tl.fireAt, loc)}` : ''}</Banner>}
@@ -179,7 +187,7 @@ export function OrderDetail({ order, events, onChange, compact }: { order: FullO
             {prim === 'ready' && <Button variant="go" size="lg" className="flex-1" loading={busy === 'ready'} onClick={() => run(order.id, 'ready')} icon={<PackageCheck className="size-5" />}>{t('Prête', 'Ready')}</Button>}
             {prim === 'dispatch' && <Button variant="primary" size="lg" className="flex-1" loading={busy === 'dispatch'} onClick={() => run(order.id, 'dispatch')} icon={<Bike className="size-5" />}>{t('Remise au livreur', 'Picked up')}</Button>}
             {prim === 'complete' && <Button variant="primary" size="lg" className="flex-1" loading={busy === 'complete'} onClick={() => run(order.id, 'complete')} icon={<Check className="size-5" />}>{t('Terminer', 'Complete')}</Button>}
-            {actions.includes('deny') && <Button variant="outline" size="lg" className="text-stop" onClick={() => order.channel === 'skip' && !order.viaHub ? run(order.id, 'deny', { reason: 'Handled on Skip tablet' }) : setReasonFor('deny')} icon={<X className="size-5" />}>{order.channel === 'skip' && !order.viaHub ? t('Vers tablette Skip', 'To Skip tablet') : t('Refuser', 'Reject')}</Button>}
+            {actions.includes('deny') && <Button variant="outline" size="lg" className="text-stop" onClick={() => isSkipHandoffAction('deny', order) ? run(order.id, 'deny', { reason: 'Restaurant requested Skip tablet fallback' }) : setReasonFor('deny')} icon={<X className="size-5" />}>{isSkipHandoffAction('deny', order) ? t(SKIP_HANDOFF_ACTION.fr, SKIP_HANDOFF_ACTION.en) : t('Refuser', 'Reject')}</Button>}
           </div>
           <div className="flex flex-wrap gap-2 empty:hidden [:not(:empty)~&]:mt-3">
             {['accepted', 'ready'].includes(order.status) && [5, 10].map((m) => <Button key={m} variant="outline" loading={busy === 'delay'} onClick={() => run(order.id, 'delay', { delayMinutes: m })} icon={<AlarmClockPlus className="size-4" />}>+{m} min</Button>)}
@@ -274,6 +282,7 @@ export function OrderDetail({ order, events, onChange, compact }: { order: FullO
             const eventLabel = EVENT[e.type]?.[lang === 'fr' ? 0 : 1] ?? e.type;
             const label = importEvent ? (operatorTest ? t('Essai importé de Clover', 'Test imported from Clover') : t('Importée de Clover', 'Imported from Clover')) : eventLabel;
             const d = e.detail as Record<string, any>;
+            const handoffEvent = skipHandoffEvent(order, e);
             const savedDetail = (lang === 'fr' && d?.messageFr) || d?.message || d?.error || d?.reason || d?.posOrderId || d?.state || '';
             const detail = importEvent ? (!operatorTest && !order.brandName ? t('Marque à confirmer pour cet import Clover.', 'Confirm the brand for this Clover import.') : '')
               : e.type === 'printed' ? '' : savedDetail;
@@ -281,8 +290,8 @@ export function OrderDetail({ order, events, onChange, compact }: { order: FullO
             return (
               <li key={i} className="relative">
                 <span className={cn('absolute top-1.5 -left-[21px] size-2.5 rounded-full border-2 border-surface', bad ? 'bg-stop' : 'bg-ink-4')} />
-                <div className="text-small flex flex-wrap items-baseline gap-x-2"><span className="num text-ink-3">{new Date(e.at).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span><span className="font-semibold text-ink">{label}</span>
-                  <span className="text-ink-3">{detail}{d?.by ? ` · ${d.by}` : d?.auto ? ` · ${t('auto', 'auto')}` : ''}{d?.approvedBy ? ` · ✓ ${d.approvedBy}` : ''}</span></div>
+                <div className="text-small flex flex-wrap items-baseline gap-x-2"><span className="num text-ink-3">{new Date(e.at).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span><span className="font-semibold text-ink">{handoffEvent ? skipHandoffLabel(handoffEvent, t) : label}</span>
+                  <span className="text-ink-3">{handoffEvent ? '' : detail}{d?.by ? ` · ${d.by}` : d?.auto ? ` · ${t('auto', 'auto')}` : ''}{d?.approvedBy ? ` · ✓ ${d.approvedBy}` : ''}</span></div>
                 {showRaw && <pre className="text-micro mt-1 overflow-x-auto rounded-sm bg-sunken p-2">{JSON.stringify(e.detail, null, 2)}</pre>}
               </li>
             );

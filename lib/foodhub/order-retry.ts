@@ -33,6 +33,11 @@ export interface PosRetryState {
 /** Automatic Clover tries stop this long after the order arrived (a manager is alerted; "Send to Clover" still works). */
 export const CLOVER_RETRY_WINDOW_MS = 30 * 60_000;
 
+/** A lost or incomplete creation reply must survive a later policy hold, even before a retry state was written. */
+export function maybeInClover(order: Pick<StoredOrder, 'timeline' | 'posError'>): boolean {
+  return Boolean(order.timeline?.posRetry?.uncertain) || /network error|timed out|aborted|HTTP 5\d\d|did not include an order id/i.test(order.posError ?? '');
+}
+
 /**
  * Is this order still one Food Hub may send to Clover by itself? Waiting ("new"), or accepted on the platform's side
  * (the kitchen still needs it) — never one a person accepted here ("Accept without Clover" = entered in Clover by hand:
@@ -43,6 +48,17 @@ export function cloverRetryOpen(o: Pick<StoredOrder, 'status' | 'posOrderId' | '
   return o.status === 'new' || (o.status === 'accepted' && !o.timeline?.acceptedBy);
 }
 
+/** Captures never replace another writer's retry claim or a receipt hold decided after this snapshot. */
+export async function patchCloverRetry(order: StoredOrder, posRetry: PosRetryState): Promise<StoredOrder | null> {
+  const { isScreenCapture, isCaptureReceiptHold } = await import('./screen-capture-binding');
+  if (!isScreenCapture(order)) return getRepo().patchOrder(order.id, { posRetry });
+  if (isCaptureReceiptHold(order.posError)) return null;
+  const prior = JSON.stringify(order.timeline?.posRetry);
+  return getRepo().patchOrder(order.id, { posRetry }, {}, (fresh) => isScreenCapture(fresh)
+    && JSON.stringify(fresh.timeline?.posRetry) === prior && fresh.posError === order.posError
+    && fresh.posOrderId === order.posOrderId && fresh.status === order.status);
+}
+
 /**
  * Arms the automatic Clover retry for an order Clover did not take (cloverRetryOpen). Returns false when automatic
  * retries are off or the order is no longer one to send by itself.
@@ -50,9 +66,14 @@ export function cloverRetryOpen(o: Pick<StoredOrder, 'status' | 'posOrderId' | '
 export async function scheduleCloverRetry(order: StoredOrder, pos: { error: string; uncertain?: boolean }): Promise<boolean> {
   const delays = cloverRetryDelaysS();
   if (!delays.length || !cloverRetryOpen(order)) return false;
+  const { isScreenCapture, isCaptureReceiptHold } = await import('./screen-capture-binding');
+  const captured = isScreenCapture(order);
+  const current = captured ? await getRepo().getOrder(order.id) : order;
+  if (!current || !cloverRetryOpen(current) || (captured && isCaptureReceiptHold(current.posError))) return false;
+  const prior = captured ? current.timeline?.posRetry : undefined;
   const nextAt = new Date(Date.now() + delays[0] * 1000).toISOString();
-  const posRetry: PosRetryState = { attempts: 0, nextAt, lastError: pos.error, ...(pos.uncertain ? { uncertain: true } : {}) };
-  await getRepo().patchOrder(order.id, { posRetry });
+  const posRetry: PosRetryState = { ...prior, attempts: prior?.attempts ?? 0, nextAt, lastError: pos.error, ...(pos.uncertain || prior?.uncertain ? { uncertain: true } : {}) };
+  if (!(await patchCloverRetry(current, posRetry))) return false;
   await getRepo().addEvent(order.id, 'pos_retry_scheduled', { message: `Clover will be tried again at ${nextAt} (then ${delays.slice(1).map((s) => `+${s} s`).join(', ') || 'no more'}).`, nextAt });
   armRetryTimer(delays[0] * 1000);
   return true;

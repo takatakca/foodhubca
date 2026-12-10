@@ -32,7 +32,7 @@ export default function OrderPage({ params }: { params: Promise<{ id: string }> 
           <div className="mb-4 flex flex-wrap items-center gap-3">
             {!operatorTest && <PlatformMark channel={order.channel} size="lg" />}
             <div><h1 className="text-2xl font-extrabold">#{order.displayId || order.externalOrderId.slice(0, 8)}</h1><div className="text-sm text-ink-3">{operatorTest ? cloverOperatorTestLabel(t) : platformOf(order.channel).label} · {order.brandName ?? '—'}</div></div>
-            <Badge tone={STATUS_TONE[order.status]} className="ml-auto text-sm">{statusLabel(t, order.status, order.viaPos)}</Badge>
+            <Badge tone={STATUS_TONE[order.status]} className="ml-auto text-sm">{statusLabel(t, order.status, order)}</Badge>
           </div>
           <OrderDetail order={order} events={events} compact onChange={() => load()} />
         </>

@@ -196,7 +196,8 @@ export const skipAdapter: ChannelAdapter = {
   acceptOrder: (order) => send('POST', `/order/${encodeURIComponent(order.externalOrderId)}/sent-to-pos-success`, transmission(order)),
   async denyOrder(order, reason) {
     const res = await send('POST', `/order/${encodeURIComponent(order.externalOrderId)}/sent-to-pos-failed`, skipFailureBody(order, reason));
-    return res.ok ? { ...res, message: `Not taken by Food Hub (${reason || 'rejected'}) — Skip routes it to the Skip tablet (backup flow).` } : res;
+    if (res.ok && res.httpStatus === 202) return { ...res, status: 'queued', message: 'Skip queued the fallback request. Check the order on the Skip tablet.' };
+    return res.ok ? { ...res, message: 'Skip acknowledged the tablet fallback request. Check the order on the Skip tablet.' } : res;
   },
   async markReady() {
     return result(KEY, 'skipped', 'Skip has no "order ready" call in JET Connect; couriers follow the collect time.');

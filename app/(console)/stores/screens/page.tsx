@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import {
   Bell, BellOff, Columns2, ExternalLink, Expand, GripVertical, LayoutGrid, LogIn, Maximize2, MonitorPlay, Move, Pencil, Plus, RefreshCw,
-  Download, List, Minus, Receipt, RotateCcw, Save, Search, Share2, ShieldAlert, Shrink, Smartphone, Square, Trash2, Wand2, X,
+  Download, List, Minus, Receipt, RotateCcw, Save, Search, Share2, ShieldAlert, Shrink, Smartphone, Square, Trash2, Wand2, X, Zap,
 } from 'lucide-react';
 import { Badge, StatusDot } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -20,6 +20,7 @@ import { cn } from '@/lib/ui/cn';
 import { playSound, unlockAudio } from '@/lib/ui/sound';
 import { ringDecision, screenCountLabel, wallCountLabel, type RingMemory } from '@/lib/ui/screens-ring';
 import { orderViewInstruction, webScreenIssue, type WebScreenReading } from '@/lib/foodhub/screens-reading';
+import { captureExplanation, captureLabel, captureLastText, captureTone, type ScreenCapture } from '@/lib/ui/screens-capture';
 import { initialScreenObservation, observeScreens, screenAssignmentKey } from '@/lib/ui/screens-observation';
 import { missingScreenCounts, nextScreenNumber } from '@/lib/ui/screens-setup';
 import { resetVisibleScreenTiles, revealScreenScope, screenInScope, screenWallState } from '@/lib/ui/screens-scope';
@@ -43,6 +44,8 @@ type Screen = WebScreenReading & {
   command?: { kind: 'reload' | 'open'; url?: string; at: string; by: string } | null; status: Status;
   bindingRevision?: string | null; bindingConfirmationId?: string | null; bindingConfirmedAt?: string | null;
   app?: string | null; waitingSince?: string | null; storeIds?: string[]; protectedStoreIds?: string[];
+  /** Automatic capture for this screen: on or off, and the last order it entered. Absent when Food Hub could not read it. */
+  capture?: ScreenCapture;
 };
 type ScreenDialogState = { kind: 'edit' | 'enter' | 'remove' | 'binding'; screen: Screen } | { kind: 'setup' | 'new' | 'changed' } | null;
 type OrderPath = { platform: Platform; mode: 'via_clover' | 'direct' | 'none'; cloverReady: boolean; lastOrderAt: string | null };
@@ -470,7 +473,7 @@ export default function PlatformScreensPage() {
   );
 }
 
-// ---- How each platform's orders reach Clover (the screens never carry orders) ----
+// ---- How each platform's orders reach Clover (a screen carries orders only where automatic capture is on) ----
 
 function OrderPathsStrip({ paths, t, lang }: { paths: OrderPath[]; t: T; lang: 'fr' | 'en' }) {
   const text = (p: OrderPath) => p.mode === 'via_clover' ? t('commandes → Clover par le lien de la plateforme', 'orders → Clover through the platform’s link')
@@ -687,11 +690,11 @@ function ListWall({ screens, locations, manage, canAct, t, lang, canWrite, onSav
         {counts.map((p) => <span key={p.value} className="inline-flex items-center gap-1"><span className={cn('size-2 rounded-full', PLATFORM_DOT[p.value])} />{p.label} {p.n}</span>)}
         <span className="ml-auto">{t('Un compte par écran : chacun se connecte avec son propre courriel et mot de passe, tapés par vous dans l’écran.', 'One account per screen: each signs in with its own email and password, typed by you inside the screen.')}</span>
       </div>
-      <table className="w-full min-w-[860px] text-sm">
+      <table className="w-full min-w-[1080px] text-sm">
         <thead className="sticky top-0 z-10 bg-sunken text-left text-xs text-ink-3">
           <tr>
             <th className="px-3 py-2">#</th><th className="px-2 py-2">{t('Canal', 'Channel')}</th><th className="px-2 py-2">{t('Nom (restaurant)', 'Name (restaurant)')}</th>
-            <th className="px-2 py-2">{t('Succursale', 'Location')}</th><th className="px-2 py-2">{t('Magasins', 'Stores')}</th><th className="px-2 py-2">{t('État', 'Status')}</th><th className="px-2 py-2" />
+            <th className="px-2 py-2">{t('Succursale', 'Location')}</th><th className="px-2 py-2">{t('Magasins', 'Stores')}</th><th className="px-2 py-2">{t('État', 'Status')}</th><th className="px-2 py-2">{t('Capture automatique', 'Automatic capture')}</th><th className="px-2 py-2" />
           </tr>
         </thead>
         <tbody>
@@ -748,6 +751,14 @@ function ListRow({ s, locations, manage, canAct, t, lang, canWrite, onSaved, onF
       <td className="px-2 py-1.5 whitespace-nowrap text-xs">
         <span className="inline-flex items-center gap-1.5"><StatusDot tone={statusTone(s.status)} />{statusText(s, t, lang)}</span>
         {waiting > 0 && <Badge tone="wait" className="ml-1">{screenCountLabel(waiting, s.mode, t)}</Badge>}
+      </td>
+      <td className="px-2 py-1.5 text-xs" data-testid="screen-capture">
+        {s.capture && s.platform !== 'other' ? (
+          <>
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap" title={captureExplanation(s.capture.state, t)}><StatusDot tone={captureTone(s.capture.state)} />{captureLabel(s.capture.state, t)}</span>
+            <span className="block text-ink-3">{captureLastText(s.capture.last, t, ago(s.capture.last?.at, lang))}</span>
+          </>
+        ) : '—'}
       </td>
       <td className="px-2 py-1.5 whitespace-nowrap text-right">
         {manage && s.bindingConfirmationId && <Button size="xs" variant="outline" disabled={dirty} onClick={() => onReview(s)}>{t('Vérifier le restaurant', 'Check restaurant')}</Button>}
@@ -825,6 +836,7 @@ function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReview, o
         <span className={cn('min-w-0 truncate font-semibold text-ink', compact ? 'text-xs' : 'text-sm')} title={`${s.name} · ${kitchen}`}>{s.name}</span>
         {waiting > 0 && <Badge tone="wait" className={cn(compact ? '' : 'text-sm')}>{screenCountLabel(waiting, s.mode, t)}</Badge>}
         {s.mode === 'android' && <Badge tone="info" icon={<Smartphone className="size-3" />} title={s.app ?? undefined}>{compact ? '' : 'Android'}</Badge>}
+        {compact && s.capture?.state === 'on' && <Badge tone="go" icon={<Zap className="size-3" />} title={`${captureExplanation('on', t)} ${captureLastText(s.capture.last, t, ago(s.capture.last?.at, lang))}`}>{''}</Badge>}
         {protectedIds.length > 0 && <Badge tone="stop" icon={<ShieldAlert className="size-3" />} title={t(`Magasin protégé ${protectedIds.join(', ')} : personne n’agit dessus depuis Food Hub.`, `Protected store ${protectedIds.join(', ')}: nobody acts on it from Food Hub.`)}>{compact ? '' : t('protégé', 'protected')}</Badge>}
         <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] text-ink-3" title={status}>
           <StatusDot tone={tone} pulse={s.status === 'online'} />{!compact && !showReadingNote && !needsBinding && <span className="max-w-20 truncate sm:max-w-none">{status}</span>}
@@ -849,6 +861,12 @@ function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReview, o
         </div>
       )}
       {showReadingNote && <p className="border-b border-line bg-sunken px-2 py-1 text-xs text-ink-2">{statusText(s, t, lang)}</p>}
+      {!compact && s.capture && s.platform !== 'other' && (
+        <p data-testid="screen-capture" title={captureExplanation(s.capture.state, t)} className="flex flex-wrap items-center gap-x-2 border-b border-line px-2 py-1 text-[11px] text-ink-2">
+          <span className="inline-flex items-center gap-1 font-semibold text-ink"><StatusDot tone={captureTone(s.capture.state)} />{captureLabel(s.capture.state, t)}</span>
+          <span>{captureLastText(s.capture.last, t, ago(s.capture.last?.at, lang))}</span>
+        </p>
+      )}
       <div className="relative min-h-0 flex-1 bg-black">
         {/* The relay host's own page (KasmVNC / noVNC). It needs scripts and its own storage, so it is not sandboxed;
             it is a separate origin, so it cannot read Food Hub. */}

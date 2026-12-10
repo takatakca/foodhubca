@@ -25,6 +25,16 @@ export function isPublicSitePath(pathname: string): boolean {
   return publicSiteLang(pathname) !== null || PUBLIC_SITE_FILES.has(pathname) || pathname.startsWith('/og/') || pathname.startsWith('/hub-media/');
 }
 
+/**
+ * Language of a storefront page (/commander/<slug> and its order-tracking page): French first, English with ?lang=en,
+ * the same rule as the page itself (sfLang, lib/foodhub/storefront/i18n.ts). Null for any other path. proxy.ts hands it
+ * to the root layout, so <html lang> matches what the customer reads instead of the console's language cookie.
+ */
+export function storefrontPageLang(pathname: string, search: URLSearchParams): PublicLang | null {
+  if (!pathname.startsWith('/commander/')) return null;
+  return String(search.get('lang') ?? '').toLowerCase().startsWith('en') ? 'en' : 'fr';
+}
+
 /** A storefront ordering page or its sitemap (/commander/<slug>, /commander/sitemap.xml: lib/foodhub/storefront/seo.ts),
  * never an order-tracking page (/commander/<slug>/suivi/<token>: one customer's order) or the QR image. */
 export function isStorefrontIndexablePath(pathname: string): boolean {

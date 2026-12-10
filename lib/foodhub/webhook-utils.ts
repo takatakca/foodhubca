@@ -3,8 +3,9 @@ import { after, NextResponse } from 'next/server';
 import { logActivity } from './activity';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { getRepo } from './repo';
+import { isDirectSkip } from './skip-order-receipt';
 import { uberCourierState } from './courier';
-import { receiveDoorDashOrder, receiveWebhook, refuseInboxEntry, runInboxEntry, type InboxKind } from './inbox';
+import { isSkipNotice, receiveDoorDashOrder, receiveSkipOrder, receiveWebhook, refuseInboxEntry, runInboxEntry, type InboxKind } from './inbox';
 import type { ActivityKind, ChannelKey, CourierStatus, NormalizedOrder } from './types';
 
 /** What to keep when deferred webhook work fails: the platform already got its 2xx and will not retry. */
@@ -55,7 +56,7 @@ export function parseJson(raw: string): any | undefined {
  * Returns false when it could not be saved — the route then answers 503 so the platform sends it again (and a copy
  * that did land, with only the database's answer lost, is marked refused: the platform keeps that one).
  */
-export async function saveThenProcess(input: { channel: ChannelKey; kind: InboxKind; body: unknown; reference?: string | null; sandbox?: string | null; doorDashOrder?: NormalizedOrder }): Promise<boolean> {
+export async function saveThenProcess(input: { channel: ChannelKey; kind: InboxKind; body: unknown; reference?: string | null; sandbox?: string | null; id?: string; doorDashOrder?: NormalizedOrder }): Promise<boolean> {
   if (input.doorDashOrder && input.kind === 'doordash' && !input.sandbox) {
     try {
       const { entry, start } = await receiveDoorDashOrder(input.body, input.doorDashOrder);
@@ -66,22 +67,33 @@ export async function saveThenProcess(input: { channel: ChannelKey; kind: InboxK
       return false;
     }
   }
-  const id = crypto.randomUUID();
+  const id = input.id ?? crypto.randomUUID();
   const receivedAt = nowIso();
   let entry: Awaited<ReturnType<typeof receiveWebhook>>;
   try {
     entry = await receiveWebhook({ ...input, id, receivedAt });
   } catch (error) {
     console.error(`[foodhub] could not save the ${input.channel} webhook before answering:`, error);
-    await refuseInboxEntry(id, receivedAt, error instanceof Error ? error.message : String(error));
+    // A duplicate Skip notice is the same provider observation even after a lost commit acknowledgement.
+    if (!isSkipNotice(input.kind)) await refuseInboxEntry(id, receivedAt, error instanceof Error ? error.message : String(error));
     return false;
   }
-  after(async () => { await runInboxEntry(entry.id); });
+  if (!isSkipNotice(input.kind) || entry.status === 'received') after(async () => { await runInboxEntry(entry.id, { kind: input.kind }); });
   return true;
 }
 
 /** A parsed order (Skip, TGTG, relay, DoorDash): saved first, processed after the answer. False = answer 503. */
-export function queueOrder(order: NormalizedOrder): Promise<boolean> {
+export async function queueOrder(order: NormalizedOrder): Promise<boolean> {
+  if (isDirectSkip(order)) {
+    try {
+      const { entry, start } = await receiveSkipOrder(order);
+      if (start) after(async () => { await runInboxEntry(entry.id, { kind: entry.kind }); });
+      return true;
+    } catch (error) {
+      console.error('[foodhub] could not retain the first Skip order receipt:', error);
+      return false;
+    }
+  }
   return saveThenProcess({ channel: order.channel, kind: 'order', body: order, reference: order.externalOrderId });
 }
 

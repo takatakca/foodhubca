@@ -28,6 +28,77 @@
   en bout par plateforme (axe 1), l'épreuve des tablettes et de l'impression (axe 5), Drive en production (axe 4). Le
   chapitre « plan-developpement-profondeur » cité dans la directive n'est pas dans le dépôt ni dans Drive (recherche vide) :
   le propriétaire doit le fournir ou le déposer dans `docs/`.
+## 2026-12-08 — Customer journey walked end to end; three defects fixed (`fix/customer-journey-proof`)
+
+- Method: demo build in memory mode with every outside service replaced by a local stand-in, walked in a real browser
+  (Playwright), French and English, phone (375 px) and desktop: ordering page → options → cart → pay at pickup →
+  tracking; online payment up to the Clover payment page (stand-in); operator sign-in → order board → kitchen screen →
+  seen → ready → handed over, with the customer's tracking page following; platform order accept → Clover; public pages.
+- Result on `main` before the fixes: the customer and kitchen paths pass in all four combinations, with no console
+  error, failed request or phone overflow. Three defects:
+  1. **Website orders invisible in the console** when an ordering page is live but own delivery and the phone line are
+     off: no "Direct orders" link, and `/direct` said "own delivery is off". Such orders showed on the kitchen screen
+     only, and an order waiting for online payment could not be seen or cancelled. Fixed: a live ordering page opens
+     the direct-orders board (without the courier tools).
+  2. **`<html lang>` of the ordering and tracking pages** followed the console's language cookie instead of the page
+     (`?lang=en` rendered `fr-CA`). Fixed in `proxy.ts` (same header the public site uses).
+  3. **Unknown or switched-off ordering address** showed the framework's bare English 404. Fixed:
+     `app/commander/not-found.tsx`, in the page's language, inside the storefront shell.
+- Tests: `tests/console-nav.test.ts`, `tests/public-directory.test.ts`, `tests/public-hub.test.ts`, and a new section
+  at the end of `scripts/foodhub-e2e.mjs` (4 of its checks fail on the previous build, all pass now).
+- Checks: typecheck, lint 0 errors, 3 105 unit tests, `next build --webpack`, `verify:foodhub` 658 passed, 0 failed.
+- Production, read only: release `ee67a13`, health all `ok`, `/login`, `/hub`, `/legal/privacy` render; no ordering
+  page is live there (`/commander/sitemap.xml` is empty), so nothing was ordered and nothing could be.
+
+— signé : Claude (epic-tesla/journey) @ Claude Code cloud · 2026-12-08 06:25 UTC
+## 2026-12-08 — Tools around screen capture (`feature/screen-capture-tools`)
+
+- **Calibration** (`SCREEN_CALIBRATE=1` on the relay host, off by default, needs the owner's switch): the agent prints
+  the address and the SHAPE of each JSON answer of the signed-in merchant window, never a value. A capture rule can be
+  written from that log without copying customer data.
+- **End-to-end test with the real agent** (`tests/screens-relay-capture-e2e.test.ts`): fake platform page → agent →
+  Food Hub's own routes (memory mode, Clover mocked) → one Clover order; a reload and an agent restart add none.
+- **Stores → Platform screens** shows per screen whether capture is on and the last order it entered (real data only).
+- **Relay kit:** the generated compose passes `SCREEN_ORDER_RULES` / `SCREEN_CALIBRATE` to every web agent and mounts
+  `capture/` read-only; `setup.sh` creates the folder. One-command start and the switches: `docs/PLATFORM_SCREENS_RELAY.md`.
+- **Defects fixed:** the agent image did not copy `order-capture.mjs` (a rebuilt web agent would stop at start, for
+  every screen); the agent read the owner's switch only once at start (turning capture off in Coolify did not stop the
+  reading, and a Food Hub that was unreachable at start left capture off until a restart); capture kept the platform
+  the host was installed with after Food Hub reassigned the screen; two answers of one page carrying the same order
+  were both sent.
+- Not done, needs a signed-in screen: no rule is shipped, and no real platform page was read.
+
+## 2026-12-08 — Platform connections told from facts; built-in brand logos (`feature/connections-and-logos`)
+
+- **Settings → Platforms & Clover.** Each platform card now reads from facts (`lib/foodhub/channel-connection.ts`): API
+  keys, webhook secret, live switch, stores linked to a kitchen, last order. A checklist shows each one, and one
+  **next step** names the setting or the screen. Defects fixed:
+  - "Live" was shown as soon as the keys and the live switch were set, with no store linked and no order ever received.
+    Now: "Keys ready · no store linked", "Ready · no order received yet", "Live · no order in 7 days", "Live".
+  - A platform listed in `FOODHUB_VIA_CLOVER` read "Linked through Clover" even with Clover not connected. Now a red
+    "Through Clover · Clover not connected" with "Connect Clover first".
+  - Keys set but no webhook secret: was "Live"; now "Cannot receive orders" (every webhook would be refused).
+  - A missing value to give the platform said "Not generated — run npm run setup", also for
+    `SKIP_ONBOARDING_HMAC_SECRET`, which setup never creates, and on a hosted server where setup does not exist. Now the
+    card names the setting and says whether Food Hub creates it at start-up or the host must set it.
+  - Order Relay with no `FOODHUB_RELAY_SECRET`: the page showed `?token=••••••••` as if a token existed (the relay
+    refuses every order). Now a red banner and the address without a token.
+  - The store list failing to load no longer reads as "no store": the card says the status could not be read.
+- **Brand logos.** Eight of the owner's logo files ship in `public/brand-logos/` and show wherever a brand mark shows,
+  for a brand with no logo saved in Look (`docs/BRAND_KIT.md` "Built-in logos"). A saved logo still wins. Business →
+  Brands lists the active brands with no logo, one click to upload.
+- Tests: `tests/channel-connection.test.ts`, `tests/brand-logos.test.ts`.
+
+— signé : Claude (epic-tesla/connections) @ Claude Code cloud · 2026-12-08
+## 2026-12-08 — Automatic order capture from a platform screen (`feat/screen-order-bypass`)
+
+- Owner's directive 2026-12-07: an order that lands on a platform screen goes to Food Hub, then Clover.
+- New `POST /api/foodhub/screens/orders` (relay agent's token): each captured order follows the hand-entry path
+  (Clover order, paid with the platform tender, ticket requested), once; what cannot be placed is kept as unparsed.
+- Agent 1.4.0 reads the JSON a signed-in web screen loads, by rules written from a real screen (none shipped).
+- **Off by default**: `FOODHUB_SCREEN_CAPTURE_CHANNELS` (Coolify) and `SCREEN_ORDER_RULES` (relay host). Platform-terms
+  risk stated in `docs/PLATFORM_SCREENS.md`. Not live-tested on a platform: no relay host runs and no screen is signed in.
+- Checks: typecheck, lint, 3113 tests, webpack build, `verify:foodhub` 650/650.
 
 ## 2026-11-18 — Full diagnostic, batch 1: security, English Reports, kitchen lock, privacy (`claude/busy-cannon-5spy86`)
 
@@ -863,8 +934,24 @@ piece of work. The plan itself is `docs/MASTER_PLAN.md`. Operations (support, em
 | 13 | Certification backlog (PLATFORM_API_RESEARCH §6) | `certification-backlog` (1a5fe62, main merged in) | Certification agent | DONE, pushed. 11 items coded, SOW skipped, Uber prep time TODO. Checks: 426/426 tests, webpack OK, verify 506/0 | Owner opens the PR (https://github.com/takatakca/foodhubca/compare/main...certification-backlog?expand=1), merges after task 12, deploys; then the owner actions and platform questions in docs/CERTIFICATION_BACKLOG.md |
 | 14 | Move Supabase project "TAKATAK User Official Dashboard V1" from eu-west-1 (Ireland) to ca-central-1 (Montréal) | none | main session | CANCELLED 2026-10-08 by the owner: the project stays in Europe as long as it works. Nothing was changed. | None. Do not restart this task unless the owner asks. |
 | 18 | Brand phone lines: one Twilio number per brand rings one main number (whisper "Appel pour <marque>", voicemail and texts by email); numbers also serve Google Business Profile verification | `feature/brand-phone-lines` | Brand phone agent | DONE, pushed. Checks: typecheck OK, lint 0 errors, 420/420 tests, webpack OK | Owner merges and deploys; then creates the Twilio account (upgrade), buys the numbers, pastes the two webhook URLs on each number and adds the env names listed in `.env.example` (`FOODHUB_MAIN_PHONE`, `FOODHUB_BRAND_PHONES`, `FOODHUB_VOICEMAIL_EMAIL`, `TWILIO_*`). The owner guide is outside git. |
-| 20 | takatak.ca brand section connected to Food Hub's multi-brand data (feed `GET /api/public/directory`, task 19) + one TAKATAK V1 workspace per restaurant brand (Quadro Holding admin owns all; brand logins by invitation) | foodhubca `claude/google-doordash-id-extraction-wg2f5l` (decision note `docs/TAKATAK_BRANDS_BRIDGE.md`, being written there); takatak-v1 local branch `claude/provision-brand-workspaces` (not pushed: no write access in that session) | DoorDash/Google session (claude, 2026-10-09) | IN PROGRESS (claimed 2026-10-09) | Read the note on that branch. A new session needs takatak.ca allowed in Network access, the takatak-v1 DB secrets and write access to takatak-v1; then push the setup script, run it dry-run, show the owner, `--apply` only after the owner says yes. |
-| 27 | DoorDash: every store back to tablet after UrbanPiper; store list and IDs; Google listings / Ads prep (operations, outside git) | owner's private Google Drive folder "TAKATAK OPS (private)" (README, CLAIMS, APPROVED_VALUES, OPS_LOG) | DoorDash/Google session (claude, 2026-10-09) | IN PROGRESS | Read the Drive folder README first. Never redo, undo or re-send anything its OPS_LOG records without the owner. One agent at a time in the DoorDash portal and each Gmail inbox. |
+| 20 | takatak.ca brand section connected to Food Hub's multi-brand data (feed `GET /api/public/directory`, task 19) + one TAKATAK V1 workspace per restaurant brand (Quadro Holding admin owns all; brand logins by invitation) | foodhubca `claude/google-doordash-id-extraction-wg2f5l` → merged by its PR (decision note `docs/TAKATAK_BRANDS_BRIDGE.md`; takatak-v1 setup script as a patch, `docs/patches/takatak-v1-provision-brand-workspaces.patch`, 5 commits on takatak-v1 b3282f3, never pushed to takatak-v1) | DoorDash/Google session (claude, 2026-10-09; closed out 2026-12-05) | PAUSED: note and reviewed script kept in git; not applied | A session with takatak-v1 write access: check takatak-v1 `main` first (it moved a lot since October), then `git am` the patch on a fresh branch, rerun its tests, open the PR; dry-run with `--env-file`, `--apply` only after the owner says yes. |
+| 27 | DoorDash: every store back to tablet after UrbanPiper; store list and IDs; Google visibility kit for the 17 brands | docs: `docs/visibility/` (start at `docs/visibility/PLAN.md`); ops notes of October: owner's Drive folder "TAKATAK OPS (private)" | DoorDash/Google session (claude, 2026-10-09; closed out 2026-12-05) | DONE as docs (nothing applied to live accounts). The DoorDash store list moved into Food Hub (PR #144) and later DoorDash work went on in other branches; `docs/DOORDASH_BULK_INTEGRATION.md` is kept as an October snapshot | Google: owner decisions in `docs/visibility/PLAN.md` §7, then `docs/visibility/GBP_APPLY.md` one profile at a time. |
+
+## 2026-10-09 17:15 UTC (DoorDash/Google session, tasks 20 and 27: `claude/google-doordash-id-extraction-wg2f5l`)
+
+**Done (docs only; no live account touched, no login):**
+- `docs/visibility/`: web-search presence check of all 17 brands (`PRESENCE.md`); ranked fix list (`PLAN.md` §7: old
+  Montréal-Nord and Hochelaga listings, 5837/5839 and 6280/6284, duplicate DoorDash stores, names vs menus, pizza and
+  chicken overlaps); ready-to-paste SEO titles, social bios, schema.org JSON-LD, local search terms; the Google Business
+  Profile apply checklist; order hub page copy and buttons; review kit; photo shot list; Google Ads draft (not launched).
+- TAKATAK V1 setup script (task 20): three reviews done; fixed `--confirm-db` on Supabase's shared pooler host
+  (`<host>/<project-ref>`), added `--env-file`; 19/19 pure tests and 8/8 database tests on a throwaway local Postgres.
+  Patch updated in `docs/patches/`.
+- DoorDash inbox checked hourly; no answer yet from support to the 2026-10-09 follow-up.
+
+**Waits for the owner:** the decisions in `docs/visibility/PLAN.md` §7 (addresses, hours, names, storefront or
+delivery brand, order target); the call to DoorDash about the "not eligible" notices; network access and takatak-v1
+write access for task 20. Live Google Maps checks (G1) need wider network access or a desktop session.
 
 ## 2026-10-10 09:20 UTC (Finance A–Z session, task 30: `fix/finance-tax-split-doordash-hist`)
 

@@ -35,6 +35,10 @@ title) and opens a Watchtower incident when a screen is down during opening hour
    each screen himself. "I will give you the usernames and passwords" is answered with: sign in yourself, once, in the
    screen; it stays signed in.
 3. **Agents never click, accept, read or copy orders** on a platform screen, and never toggle settings in it.
+   One exception since the owner's directive of 2026-12-07: the relay agent may *read* the orders a signed-in screen
+   loads and hand them to Food Hub, only for the platforms the owner lists in `FOODHUB_SCREEN_CAPTURE_CHANNELS` (off by
+   default; platform-terms risk stated in `docs/PLATFORM_SCREENS.md`, "Automatic capture"). Clicking, accepting and
+   typing stay forbidden.
 4. **Po Poulet NDG (DoorDash store 27982486) is never touched**, even if it shows on a screen.
 5. **One agent per portal account** (DoorDash portal, Uber Manager, each Gmail inbox, Coolify, Clover). Reactivating a
    store or answering platform support is operations work: the owner or the agent the owner names for that portal.

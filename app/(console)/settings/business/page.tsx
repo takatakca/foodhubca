@@ -60,6 +60,9 @@ export default function BusinessPage() {
     catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
   }
 
+  // Active brands that show two letters instead of a logo: neither a saved logo nor one shipped with Food Hub.
+  const noLogo = brands.filter((b) => b.active && !brandKitOf(b)?.logo);
+
   return (
     <div>
       <SettingsHead title={t('Entreprise', 'Business')} intro={t('Vos succursales et vos marques : elles alimentent les restaurants, les heures, l’équipe et les rapports.', 'Your locations and your brands: they set up your restaurants, hours, team and reports.')} />
@@ -88,6 +91,15 @@ export default function BusinessPage() {
       <Section icon={<Tag className="size-5" />} title={`${t('Marques', 'Brands')} (${brands.filter((b) => b.active).length} ${t('actives', 'active')})`} subtitle={t('Désactiver cache la marque des nouveaux écrans ; l’historique est gardé.', 'Deactivating hides the brand from new screens; history is kept.')}
         right={edit ? <Hint id="business.brand"><form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); const n = newBrand.trim(); if (n) void checkPrice({ brandName: n }).then((yes) => { if (yes) saveBrand(n, true); }); }}><Input inputSize="sm" className="w-48" placeholder={t('Nouvelle marque', 'New brand')} value={newBrand} onChange={(e) => setNewBrand(e.target.value)} /><Button size="sm" type="submit" disabled={!newBrand.trim()} icon={<Plus className="size-4" />}>{t('Ajouter', 'Add')}</Button></form></Hint> : undefined}>
         {edit && newBrand.trim() && !brands.some((b) => b.name === newBrand.trim()) && <ExtraBrandPriceNotice className="mb-3" brandName={newBrand} />}
+        {edit && noLogo.length > 0 && (
+          <p className="mb-3 text-small text-ink-3">
+            {t(`Sans logo (${noLogo.length}) : `, `No logo yet (${noLogo.length}): `)}
+            {noLogo.map((b, i) => (
+              <span key={b.name}>{i > 0 && ', '}<button type="button" onClick={() => setKitFor(b)} className="font-semibold text-ink underline">{b.name}</button></span>
+            ))}
+            {t('. Cliquez sur une marque pour téléverser son logo.', '. Click a brand to upload its logo.')}
+          </p>
+        )}
         <Hint id="business.brands"><div className="flex flex-wrap gap-2">
           {brands.map((b) => {
             const kit = brandKitOf(b);

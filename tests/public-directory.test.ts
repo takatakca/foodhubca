@@ -8,7 +8,7 @@ import {
   allowedOrigin, buildPublicDirectory, cloverFromEnv, DIRECTORY_SEED, FORBIDDEN_STORE_IDS, isOpenLate, itemsByCloverId,
   rankTrending, readPublicDirectoryWithin, resetPublicDirectoryCache, storefrontUrl, storeUrl, uuidToBase64Url,
 } from '../lib/foodhub/public-directory';
-import { livePublicPages } from '../lib/foodhub/storefront/settings';
+import { anyPageLive, livePublicPages } from '../lib/foodhub/storefront/settings';
 import { allDayWeek, normalizeWeek } from '../lib/foodhub/hours';
 import type { HoursConfig, MasterMenu, WeeklyHours } from '../lib/foodhub/types';
 
@@ -127,6 +127,10 @@ describe('buildPublicDirectory', () => {
     };
     expect(livePublicPages(settings)).toEqual([{ brandId: 'ppp-pizzeria', slug: 'ppp-pizzeria', kitchen: 'ndg' }]);
     expect(livePublicPages({ ...settings, enabled: false })).toEqual([]);
+    // The console opens its direct-orders board as soon as one page is live (app/(console)/layout.tsx).
+    expect(anyPageLive(settings)).toBe(true);
+    expect(anyPageLive({ ...settings, enabled: false })).toBe(false);
+    expect(anyPageLive({ enabled: true, brands: { 'Pi Pita': settings.brands['Pi Pita'] } })).toBe(false);
 
     const d = buildPublicDirectory(DIRECTORY_SEED, {
       now: THU_10PM,

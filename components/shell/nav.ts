@@ -23,7 +23,7 @@ export const NAV: NavItem[] = [
     href: '/orders', icon: ReceiptText, label: (t) => t('Commandes', 'Orders'), perm: 'view', badge: 'orders', match: ['/direct'],
     children: [
       { href: '/orders', label: (t) => t('Toutes les commandes', 'All orders'), perm: 'view' },
-      { href: '/direct', label: (t) => t('Nos commandes', 'Own orders'), perm: 'view', features: ['delivery', 'phone'] },
+      { href: '/direct', label: (t) => t('Nos commandes', 'Own orders'), perm: 'view', features: ['delivery', 'phone', 'storefront'] },
     ],
   },
   { href: '/kitchen', icon: ChefHat, label: (t) => t('Écran cuisine', 'Kitchen screen'), perm: 'view' },
@@ -49,7 +49,7 @@ export const KITCHEN: NavItem = { href: '/kitchen', icon: ChefHat, label: (t) =>
 /** The sold-out board (86), for the phone's bottom bar. */
 export const SOLD_OUT: NavItem = { href: '/menu/86', icon: Ban, label: (t) => t('Épuisés', 'Sold out'), perm: 'items:toggle' };
 
-const DIRECT: NavChild = { href: '/direct', label: (t) => t('Commandes directes', 'Direct orders'), perm: 'view', features: ['delivery', 'phone'] };
+const DIRECT: NavChild = { href: '/direct', label: (t) => t('Commandes directes', 'Direct orders'), perm: 'view', features: ['delivery', 'phone', 'storefront'] };
 
 const HOME_SIMPLE: NavItem = { href: '/', icon: House, label: (t) => t('Accueil', 'Home'), perm: 'view' };
 const ORDERS_SIMPLE: NavItem = {

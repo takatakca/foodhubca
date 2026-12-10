@@ -16,7 +16,7 @@ import {
   hubPageAt, hubPageForSlug, hubRequirements, hubRobots, hubSitemap, hubTagline, jsonLdScript, postalAddress, publicSameAs, type HubContext,
 } from '../lib/foodhub/public-hub';
 import { LANG_COOKIE } from '../lib/i18n';
-import { isIndexablePath, isPublicSitePath, isStorefrontIndexablePath, PUBLIC_LANG_HEADER, PUBLIC_PAGE_CACHE, publicHomeEnabled, publicSiteLang } from '../lib/foodhub/public-site';
+import { isIndexablePath, isPublicSitePath, isStorefrontIndexablePath, PUBLIC_LANG_HEADER, PUBLIC_PAGE_CACHE, publicHomeEnabled, publicSiteLang, storefrontPageLang } from '../lib/foodhub/public-site';
 import { DEVICE_COOKIE, ownerSessionVersion, SESSION_COOKIE, signDevice, signSession } from '../lib/foodhub/session';
 import { proxy } from '../proxy';
 
@@ -96,6 +96,18 @@ describe('proxy.ts with a sign-in configured', () => {
       expect(res.headers.get('x-middleware-next'), path).toBe('1');
       expect(res.headers.get('x-robots-tag'), path).toBeNull();
     }
+  });
+  it('gives the ordering pages their own language: French, or English with ?lang=en, whatever the console cookie says', async () => {
+    for (const [path, lang] of [['/commander/pi-pita', 'fr'], ['/commander/pi-pita?lang=en', 'en'], ['/commander/pi-pita?lang=EN-ca', 'en'], ['/commander/pi-pita?lang=es', 'fr'],
+      ['/commander/pi-pita/suivi/abc123?lang=en', 'en'], ['/commander/pi-pita/suivi/abc123', 'fr']] as const) {
+      const res = await get(path, { cookie: `${LANG_COOKIE}=${lang === 'fr' ? 'en' : 'fr'}` });
+      expect(res.headers.get('x-middleware-next'), path).toBe('1');
+      expect(res.headers.get(`x-middleware-request-${PUBLIC_LANG_HEADER}`), path).toBe(lang);
+    }
+    expect(storefrontPageLang('/commander/pi-pita', new URLSearchParams('lang=en'))).toBe('en');
+    for (const path of ['/commander', '/commanderx/pi-pita', '/orders', '/api/storefront/menu']) expect(storefrontPageLang(path, new URLSearchParams('lang=en')), path).toBeNull();
+    // A console page never gets the header from ?lang: its language stays the signed-in person's choice.
+    expect((await get('/login?lang=en')).headers.get(`x-middleware-request-${PUBLIC_LANG_HEADER}`)).toBeNull();
   });
   it('keeps look-alikes and the API private', async () => {
     for (const path of ['/hubx', '/hub-admin', '/en/hubx']) {

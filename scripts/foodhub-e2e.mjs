@@ -396,9 +396,9 @@ try {
   check('matrix includes your 43 screenshot DoorDash stores (faded)', cc.matrix.some((r) => r.brandName === 'Nutrition Shake' && r.cells.doordash.source === 'screenshot'));
   const titles = cc.alerts.map((a) => `${a.severity}:${a.title}`);
   const has = (sev, re) => titles.some((t) => t.startsWith(sev) && re.test(t));
-  check('alert: Clover did not receive the Uber order (critical)', has('critical', /Clover did not receive Uber Eats/));
+  check('alert: Clover receipt unconfirmed for the Uber order (critical)', has('critical', /Clover receipt unconfirmed for Uber Eats/));
   check('alert: DoorDash store DEACTIVATED (critical)', has('critical', /Po Poulet · NDG MAIN on DoorDash is DEACTIVATED/));
-  check('alert: Skip order on the Skip tablet', has('warning', /on the Skip tablet/));
+  check('alert: Skip acknowledged fallback and the tablet still needs checking', cc.alerts.some((a) => a.severity === 'warning' && a.title.includes('Skip acknowledged the fallback request') && a.detail.includes('Check the Skip tablet')));
   check('alert: Skip paused by the platform', has('warning', /NDG MAIN on SkipTheDishes was paused by the platform/));
   check('alert: missing required services (Uber / Skip)', has('warning', /Uber Eats not connected for \d+ brand\/location/) && has('warning', /SkipTheDishes not connected for \d+/));
   check('alert: Clover merchant outage', has('warning', /Clover sales unavailable for merchant FAILMERCHANT/));
@@ -723,7 +723,7 @@ try {
   check('DoorDash cancellation found by client_order_id (our merchant_supplied_id) → cancelled and removed from Clover', !!(await waitFor(async () => (await findOrder('dd-order-3'))?.status === 'cancelled')) && !!(await waitFor(async () => sent('DELETE', new RegExp(`/orders/${o29d?.posOrderId}$`)).length === 1)));
   const fo = await skipWebhook('failed', { validationError: 'unknownReference', unknownReference: 'zzz-99', menuId: 'm1', order: { orderId: 'skip-failed-1', friendlyOrderReference: '7788', totalPrice: 1299, restaurant: { id: 'NDG-POPOULET' }, fulfilment: { type: 'delivery' }, items: [{ name: 'Mystery Bowl', plu: 'zzz-99', price: 1299, quantity: 1 }] } }, { hmac: false });
   const of29 = await waitFor(async () => { const o = await findOrder('skip-failed-1'); return o?.status === 'failed' ? o : null; });
-  check('Skip "failed order for backup flow" recorded: on the Skip tablet, NDG, $12.99', fo.status === 200 && of29?.locationCode === 'NDG_MAIN' && of29.total === 12.99 && /tablet/i.test(of29.channelError || ''), JSON.stringify(of29 && { t: of29.total, e: of29.channelError }));
+  check('Skip "failed order for backup flow" recorded: provider reported fallback routing, NDG, $12.99', fo.status === 200 && of29?.locationCode === 'NDG_MAIN' && of29.total === 12.99 && /tablet/i.test(of29.channelError || ''), JSON.stringify(of29 && { t: of29.total, e: of29.channelError }));
 
   console.log('\n30. Scheduled orders: accepted now, cooked at the right time');
   await call('POST', '/api/foodhub/prep', { body: { locationCode: 'NDG_MAIN', normal: 60 } });
@@ -957,11 +957,11 @@ try {
   const pz2 = (await call('GET', '/api/foodhub/pulse', { cookie: lcookie })).json;
   check('live pulse: new order pops up on the HOCHELAGA tablet with its Skip deadline (and only HOCHELAGA)', pz2?.incoming?.some((x) => x.id === o36?.id && x.deadlineAt) && pz2.incoming.every((x) => x.locationCode === 'HOCHELAGA'));
   const rj1 = await call('POST', `/api/foodhub/orders/${o36?.id}`, { cookie: lcookie, body: { action: 'deny', reasonCode: 'out_of_stock' } });
-  check('staff reject → 428: manager PIN needed', rj1.status === 428 && rj1.json?.needsApproval === true && rj1.json.action === 'order.reject' && /Refuser/.test(rj1.json.labelFr || ''), rj1.text.slice(0, 200));
+  check('direct Skip fallback → 428: manager PIN needed with the fallback action in both languages', rj1.status === 428 && rj1.json?.needsApproval === true && rj1.json.action === 'order.reject' && rj1.json.labelFr === 'Demander la relève Skip' && rj1.json.label === 'Request Skip fallback', rj1.text.slice(0, 200));
   const rj2 = await call('POST', `/api/foodhub/orders/${o36?.id}`, { cookie: lcookie, headers: { 'x-approval-pin': '7342' }, body: { action: 'deny', reasonCode: 'out_of_stock' } });
-  check('staff cannot approve with their own PIN', rj2.status === 403 && rj2.json?.wrongPin === true);
+  check('staff cannot approve with their own PIN and the retry still identifies the fallback request', rj2.status === 403 && rj2.json?.wrongPin === true && rj2.json.labelFr === 'Demander la relève Skip');
   const rj3 = await call('POST', `/api/foodhub/orders/${o36?.id}`, { cookie: lcookie, headers: { 'x-approval-pin': '4827' }, body: { action: 'deny', reasonCode: 'out_of_stock' } });
-  check('Nadia’s PIN approves: Skip order handed back to the Skip tablet, approver kept on the order', rj3.status === 200 && rj3.json?.order?.status === 'failed' && rj3.json.order.timeline?.approvedBy === 'Nadia Gérante' && sent('POST', /^\/skip\/order\/skip-order-0036\/sent-to-pos-failed$/).length === 1, rj3.text.slice(0, 300));
+  check('Nadia’s PIN approves: Skip acknowledged the fallback request, approver kept on the order', rj3.status === 200 && rj3.json?.order?.status === 'failed' && rj3.json.order.timeline?.approvedBy === 'Nadia Gérante' && sent('POST', /^\/skip\/order\/skip-order-0036\/sent-to-pos-failed$/).length === 1, rj3.text.slice(0, 300));
   const act36 = (await call('GET', '/api/foodhub/activity?limit=80')).json?.entries || [];
   check('activity log: "Nadia approved … for Léo"', JSON.stringify(act36).includes('Nadia Gérante approved'), JSON.stringify(act36).slice(0, 200));
   check('a store-cancelled order does not ring the cancellation alarm', !((await call('GET', '/api/foodhub/pulse', { cookie: lcookie })).json?.cancelAlerts || []).some((x) => x.id === o36?.id));
@@ -1612,6 +1612,46 @@ try {
   }
 
   await runMevScenarios({ call, check, waitFor, sleep, findOrder, uberWebhook, skipWebhook, skipOrder, mevMock, secret: MEV_SECRET, localDay, appLog: () => appLog });
+
+  // ---------------- a live ordering page with own delivery and the phone line off ----------------
+  // Website orders are direct orders: their board must be reachable from the console even when no expansion feature is on.
+  console.log('\nOrdering page: website orders are reachable in the console without own delivery');
+  {
+    for (const k of ['delivery', 'phone']) await call('PUT', '/api/foodhub/expansion', { body: { key: k, on: false } });
+    const html = async (path, headers = {}) => (await call('GET', path, { headers })).text;
+    const before = await html('/orders');
+    check('no ordering page live and no own delivery: no "Direct orders" link on the order board', !before.includes('href="/direct"'));
+    const SF_BRAND = 'Pi Pita';
+    await call('PUT', '/api/foodhub/menu', { body: { menu: { brandName: SF_BRAND,
+      categories: [{ ref: 'sf-mains', name: 'Mains', nameFr: 'Plats', sortOrder: 1 }],
+      items: [{ ref: 'sf-pita', name: 'Chicken pita', nameFr: 'Pita au poulet', price: 12.5, categoryRef: 'sf-mains', available: true, modifierGroupRefs: [] }],
+      modifierGroups: [] } } });
+    const allDay = Object.fromEntries(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map((d) => [d, [{ open: '00:00', close: '23:59' }]]));
+    const sf = (await call('GET', '/api/foodhub/storefront/settings')).json;
+    const brand = sf?.brands?.find((b) => b.name === SF_BRAND);
+    const hours0 = (await call('GET', '/api/foodhub/hours')).json?.hours ?? {};
+    await call('PUT', '/api/foodhub/hours', { body: { hours: { ...hours0, locations: { ...(hours0.locations ?? {}), [brand?.locationCode]: allDay }, brands: hours0.brands ?? {}, holidays: hours0.holidays ?? [] } } });
+    const save = await call('PUT', '/api/foodhub/storefront/settings', { body: { enabled: true, brands: { [SF_BRAND]: { enabled: true, slug: brand?.slug, locationCode: brand?.locationCode, payOnline: false, payAtPickup: true, pickupMaxTotal: brand?.pickupMaxTotal } } } });
+    check('the owner opens one ordering page', save.status === 200, `${save.status} ${save.text.slice(0, 160)}`);
+    const slug = brand?.slug;
+    const placed = await call('POST', '/api/storefront/checkout', { auth: false, headers: { origin: APP }, body: { slug, lang: 'fr', pay: 'pickup', customer: { name: 'Client Essai', phone: '+15145550177' }, lines: [{ ref: 'sf-pita', qty: 1, options: [] }] } });
+    check('a customer places a pay-at-pickup order on the page', placed.json?.ok === true && /^W-/.test(String(placed.json?.number)), `${placed.status} ${placed.text.slice(0, 200)}`);
+    const board = (await call('GET', '/api/foodhub/delivery')).json;
+    check('the website order is on the direct-orders board', (board?.orders ?? []).some((o) => o.number === placed.json?.number && o.source === 'website'), JSON.stringify((board?.orders ?? []).map((o) => [o.number, o.source]).slice(0, 5)));
+    const after = await html('/orders');
+    check('the order board now links to "Direct orders"', after.includes('href="/direct"'));
+    const direct = await html('/direct');
+    check('"Direct orders" opens (not "own delivery is off"), without the courier tools', !direct.includes('est désactivée') && direct.includes('Commandes directes') && !direct.includes('Nouvelle commande'), direct.match(/<h1[^>]*>([^<]*)/)?.[1]);
+    // The page language comes from the address, not from the console's language cookie; an unknown address stays in the storefront shell.
+    const lang = (text) => text.match(/<html[^>]*\blang="([^"]+)"/)?.[1];
+    const fr = await call('GET', `/commander/${slug}`, { auth: false, headers: { cookie: 'fh_lang=en' } });
+    const en = await call('GET', `/commander/${slug}?lang=en`, { auth: false, headers: { cookie: 'fh_lang=fr' } });
+    check('the ordering page declares its own language (fr-CA; en-CA with ?lang=en)', lang(fr.text) === 'fr-CA' && lang(en.text) === 'en-CA', `${lang(fr.text)} / ${lang(en.text)}`);
+    const nope = await call('GET', '/commander/cette-page-nexiste-pas', { auth: false });
+    const nopeEn = await call('GET', '/commander/cette-page-nexiste-pas?lang=en', { auth: false });
+    check('an unknown ordering address answers 404 in the customer\'s language', nope.status === 404 && nope.text.includes('Cette page de commande n’existe pas.') && nopeEn.status === 404 && nopeEn.text.includes('This ordering page does not exist.'), `${nope.status} ${nopeEn.status}`);
+    await call('PUT', '/api/foodhub/storefront/settings', { body: { enabled: false, brands: { [SF_BRAND]: { enabled: false, slug, locationCode: brand?.locationCode, payOnline: false, payAtPickup: true, pickupMaxTotal: brand?.pickupMaxTotal } } } });
+  }
 
   await sleep(300);
   // A webhook "kept in the inbox" (section 41: Uber refusing the order fetch on purpose) is handled, not a crash.

@@ -522,6 +522,21 @@ export function firstAlertCallTarget(kind: IncidentKind, sharedPhone: string | n
   return to ? { to, purpose: shared ? 'alert_shared_screen' : 'alert_kitchen' } : null;
 }
 
+/** A failed claim reply precedes dispatch. Release only this attempt's reservation, never another call's. */
+async function claimFirstScreenCall(incidentId: string, now: number): Promise<boolean | null> {
+  const key = `watch:first-screen-call:${incidentId}`;
+  const reservation = { at: new Date(now).toISOString(), id: crypto.randomUUID() };
+  const repo = getRepo();
+  try {
+    return await repo.claimKv(key, reservation);
+  } catch {
+    await repo.releaseKvIf(key, reservation).catch(() => {
+      console.warn('[Watchtower] Could not confirm cleanup of a first screen call reservation.');
+    });
+    return null;
+  }
+}
+
 async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now: number, quiet: boolean, kitchenPhones: Map<string, string> | null): Promise<boolean> {
   if (i.status !== 'open') return false;
   const rule = s.rules[i.kind] ?? { enabled: true, escalate: false };
@@ -562,8 +577,9 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
     let retry = needsCatalog || waitingForVoice || (screenAlert && !target);
     if (target && !waitingForVoice) {
       // Keep the same reservation on a retry, including when the provider's reply is uncertain.
-      const claim = screenAlert ? `watch:first-screen-call:${i.id}` : `watch:first-kitchen-call:${i.id}`;
-      const claimed = await getRepo().claimKv(claim, { at: new Date(now).toISOString() }).catch(() => null);
+      const claimed = screenAlert
+        ? await claimFirstScreenCall(i.id, now)
+        : await getRepo().claimKv(`watch:first-kitchen-call:${i.id}`, { at: new Date(now).toISOString() }).catch(() => null);
       retry = claimed === null;
       if (claimed) await call(target.to, target.purpose === 'alert_shared_screen' ? 'screen hotline' : i.locationCode ?? 'kitchen', 'fr', target.purpose);
       else if (claimed === false) called.add(normalizePhone(target.to) ?? target.to);

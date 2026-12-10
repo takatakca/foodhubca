@@ -237,7 +237,7 @@ describe('retrieving a relay screen assignment', () => {
     expect((await lookup('x'.repeat(65))).status).toBe(400);
     expect(await (await lookup(s.id)).json()).toEqual({
       ok: true, serverTime: expect.any(String), commands: [], unknown: [],
-      assignment: { id: s.id, platform: 'ubereats', origin: 'https://merchants.ubereats.com' },
+      assignment: { id: s.id, platform: 'ubereats', origin: 'https://merchants.ubereats.com', bindingRevision: expect.any(String) },
     });
     expect(await (await lookup('missing')).json()).toMatchObject({ commands: [], unknown: [], assignment: null });
     expect(await repo.getDoc(SCREENS, s.id)).toEqual(before);
@@ -250,7 +250,7 @@ describe('retrieving a relay screen assignment', () => {
     const snapshot = vi.spyOn(repo, 'getDocSnapshot');
     try {
       expect(await recordHeartbeat({ assignmentFor: s.id, screens: [report] })).toEqual({
-        assignment: { id: s.id, platform: 'ubereats', origin: 'https://merchants.ubereats.com' },
+        assignment: { id: s.id, platform: 'ubereats', origin: 'https://merchants.ubereats.com', bindingRevision: expect.any(String) },
         commands: [{ id: s.id, kind: 'reload' }], unknown: [],
       });
       expect(snapshot.mock.calls).toEqual([[SCREENS, s.id]]);
@@ -283,19 +283,19 @@ describe('retrieving a relay screen assignment', () => {
     const s = await newScreen();
     const query = () => recordHeartbeat({ assignmentFor: s.id, screens: [] });
     vi.stubEnv('FOODHUB_SCREEN_START_UBEREATS', 'https://merchants-beta.ubereats.com/private/path?q=fixture#fragment');
-    expect((await query()).assignment).toEqual({ id: s.id, platform: 'ubereats', origin: 'https://merchants-beta.ubereats.com' });
+    expect((await query()).assignment).toEqual({ id: s.id, platform: 'ubereats', origin: 'https://merchants-beta.ubereats.com', bindingRevision: expect.any(String) });
     for (const setting of [
       'https://vendor.example/private', 'https://merchant-portal.doordash.com/private',
       'https://fixture:fixture@merchants.ubereats.com/private',
     ]) {
       vi.stubEnv('FOODHUB_SCREEN_START_UBEREATS', setting);
-      expect((await query()).assignment).toEqual({ id: s.id, platform: 'ubereats', origin: null });
+      expect((await query()).assignment).toEqual({ id: s.id, platform: 'ubereats', origin: null, bindingRevision: expect.any(String) });
     }
     await updateScreen(s.id, { platform: 'other' }, ACTOR);
     vi.stubEnv('FOODHUB_SCREEN_START_OTHER', '');
-    expect((await query()).assignment).toEqual({ id: s.id, platform: 'other', origin: null });
+    expect((await query()).assignment).toEqual({ id: s.id, platform: 'other', origin: null, bindingRevision: expect.any(String) });
     vi.stubEnv('FOODHUB_SCREEN_START_OTHER', 'https://partner.skipthedishes.com/orders?locale=fr');
-    expect((await query()).assignment).toEqual({ id: s.id, platform: 'other', origin: 'https://partner.skipthedishes.com' });
+    expect((await query()).assignment).toEqual({ id: s.id, platform: 'other', origin: 'https://partner.skipthedishes.com', bindingRevision: expect.any(String) });
   });
 });
 

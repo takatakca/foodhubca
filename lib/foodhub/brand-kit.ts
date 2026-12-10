@@ -2,6 +2,7 @@
 // Pure functions only (no Node imports): the server validates with them before saving and before sending a kit to the
 // console, and the console's brand editor reuses the contrast helpers for its live preview.
 import type { CSSProperties } from 'react';
+import { builtInLogo } from './brand-logos';
 
 /** The only colour form accepted: `#RRGGBB` (stored lower-case). No names, no rgb(), no shorthand, nothing else. */
 export const ACCENT_RE = /^#[0-9a-f]{6}$/i;
@@ -21,7 +22,7 @@ export type BrandKit = {
   accent?: string;
   /** Black or white: whichever reads best on the accent (always ≥ 4.5:1). */
   onAccent?: '#000000' | '#ffffff';
-  /** An https address or /media/<name>, already validated. */
+  /** An https address or /media/<name>, already validated; or the brand's built-in logo (/brand-logos/<slug>.png, lib/foodhub/brand-logos.ts) when none is saved. */
   logo?: string;
 };
 
@@ -173,16 +174,18 @@ export function accentReport(hex: string) {
 }
 
 /**
- * The kit sent to the console for one saved brand. Everything is checked again here (a value saved by an older
+ * The kit sent to the console for one saved brand (pass its `name` so a brand with no saved logo gets its built-in
+ * one). Everything is checked again here (a value saved by an older
  * version, or edited in the database by hand, never reaches a style attribute unchecked). Null = nothing to show,
  * and the brand looks exactly as it did before brand kits existed.
  */
-export function brandKitOf(def: { accent?: unknown; logo?: unknown } | null | undefined): BrandKit | null {
+export function brandKitOf(def: { name?: unknown; accent?: unknown; logo?: unknown } | null | undefined): BrandKit | null {
   if (!def) return null;
   const a = parseAccent(def.accent);
   const l = parseLogo(def.logo);
   const accent = a.ok ? a.value : null;
-  const logo = l.ok ? l.value : null;
+  // The logo saved by the owner wins; a brand with none shows the logo shipped with Food Hub, when there is one.
+  const logo = (l.ok ? l.value : null) ?? builtInLogo(def.name);
   if (!accent && !logo) return null;
   return { ...(accent ? { accent, onAccent: onAccentColor(accent) } : {}), ...(logo ? { logo } : {}) };
 }

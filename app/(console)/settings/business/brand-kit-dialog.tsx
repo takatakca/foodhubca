@@ -12,6 +12,7 @@ import { Banner } from '@/components/ui/card';
 import { Field, Input } from '@/components/ui/form';
 import { Modal } from '@/components/ui/overlay';
 import { ACCENT_RE, accentReport, brandKitOf, brandVars, parseLogo, type BrandKit, type StatusTone } from '@/lib/foodhub/brand-kit';
+import { builtInLogo } from '@/lib/foodhub/brand-logos';
 import { api } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
 import { cn } from '@/lib/ui/cn';
@@ -29,7 +30,9 @@ export function BrandKitDialog({ brand, onClose, onSaved }: { brand: BrandRecord
   const [err, setErr] = useState('');
   const accentOk = !accent.trim() || ACCENT_RE.test(accent.trim());
   const logoCheck = parseLogo(logo);
-  const kit: BrandKit | null = brandKitOf({ accent: accentOk ? accent.trim() : null, logo: logoCheck.ok ? logoCheck.value : null });
+  // A brand with no logo of its own shows the one shipped with Food Hub, when there is one (lib/foodhub/brand-logos.ts).
+  const kit: BrandKit | null = brandKitOf({ name: brand.name, accent: accentOk ? accent.trim() : null, logo: logoCheck.ok ? logoCheck.value : null });
+  const usesBuiltIn = !logo.trim() && !!builtInLogo(brand.name);
   const report = kit?.accent ? accentReport(kit.accent) : null;
   const num = (n: number) => (lang === 'fr' ? ratio(n) : `${n.toFixed(1)}:1`);
 
@@ -73,6 +76,8 @@ export function BrandKitDialog({ brand, onClose, onSaved }: { brand: BrandRecord
             </label>
             {logo && <Button size="sm" variant="ghost" onClick={() => setLogo('')}>{t('Retirer le logo', 'Remove the logo')}</Button>}
           </div>
+          {usesBuiltIn && <p className="text-small text-ink-3">{t('Cette marque montre son logo fourni avec Food Hub. Téléversez un fichier ou collez une adresse pour le remplacer.', 'This brand shows its logo shipped with Food Hub. Upload a file or paste an address to replace it.')}</p>}
+          {!usesBuiltIn && !logo.trim() && <p className="text-small text-ink-3">{t('Aucun logo pour cette marque : téléversez le fichier de votre logo ici, il s’affiche partout dès l’enregistrement.', 'No logo for this brand yet: upload your logo file here, it shows everywhere as soon as you save.')}</p>}
         </div>
 
         <div className="grid content-start gap-3">

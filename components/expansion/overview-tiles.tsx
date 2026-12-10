@@ -28,6 +28,7 @@ export function ExpansionTiles() {
     features.includes('alcohol') && { key: 'alcohol', href: '/settings/expansion/alcohol', icon: Wine, title: t('Alcool', 'Alcohol'), value: String(x.alcoholLocations), unit: t('succursale(s) avec permis', 'location(s) with a permit'),
       lines: [t('Bloqué partout ailleurs', 'Blocked everywhere else')], alert: null },
   ].filter(Boolean) as Array<{ key: string; href: string; icon: typeof Truck; title: string; value: string; unit: string; lines: string[]; alert: string | null }>;
+  if (!tiles.length) return null; // e.g. only a live ordering page: no expansion tile to show
   return (
     <div className={cn('grid gap-3', tiles.length >= 4 ? 'sm:grid-cols-2 xl:grid-cols-4' : tiles.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
       {tiles.map((tile) => (

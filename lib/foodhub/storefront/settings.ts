@@ -132,6 +132,17 @@ export function brandLive(settings: StorefrontSettings, cfg: StorefrontBrand | u
 }
 
 /**
+ * Console feature key set while at least one ordering page is live. Orders placed on a page are direct orders
+ * (source 'website'): the console must show its "Direct orders" board for them, whatever the Expansion switches say.
+ */
+export const STOREFRONT_FEATURE = 'storefront';
+
+/** Is at least one ordering page live (master switch on and a brand on)? */
+export function anyPageLive(settings: StorefrontSettings): boolean {
+  return Object.values(settings.brands).some((cfg) => brandLive(settings, cfg));
+}
+
+/**
  * The live pages as the public directory feed (ON2GO.ca) lists them: directory brand id, public slug and the directory
  * kitchen of the page's location. Pure; brands unknown to the directory are left out. Sorted for a stable feed.
  */

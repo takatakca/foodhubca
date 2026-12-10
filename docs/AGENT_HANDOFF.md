@@ -1,3 +1,109 @@
+## 2026-12-08 09:22 UTC — Reprise 7 : pluriel des cartes et preuve de catalogue Skip
+
+**Point de départ.** La reprise 6 est close ; [#339 est fusionnée et validée](https://github.com/takatakca/foodhubca/pull/339#issuecomment-7511438734). Main de départ : `c30414411bc86397b57578285372fab4c51ec1e9`, arbre `2f52cc3af719bacea6ede66fd22d3637fe3a26b9`. Les états « prêt pour PR » de 08:15 UTC conservés plus bas sont historiques. CI main 48020701484 et image 48020701491 SUCCESS ; image publiée et manifeste anonyme vérifié, sans preuve du nouveau service LIVE. #333 reste ouverte en brouillon à `6cf435f1`, sans fusion/déploiement ; ses contrôles sur la composition alors courante sont conservés, sans les attribuer à une future nouvelle composition.
+
+**Lot indépendant.** [Claim #105-c7511944192](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7511944192), branche `fix/order-item-plurals-20261208`. Deux substitutions seulement dans `components/live/website-orders.tsx` et `components/live/own-orders.tsx` : le libellé anglais devient « item » pour une unité, « items » sinon ; le français « art. » reste identique. Quantités, montants, structure visuelle, état métier et routage inchangés. Les deux fichiers sont hors du lot #333. Aucun nouveau test qui recopierait simplement ces libellés ; revue du diff et analyse syntaxique TSX sans diagnostic.
+
+**Gates du candidat.** Typecheck et lint PASS ; build webpack PASS ; verify:foodhub 658/658 avec services simulés. Suite générale : 3 242 tests PASS /52 SKIP, 231 fichiers PASS /3 SKIP ; exit 1 uniquement pour deux suites relais arrêtées avant leurs scénarios au lancement Chromium (socket() failed: Operation not permitted (1), SIGABRT). REQUIRE_RELAY_CHROMIUM=1 est resté actif ; aucun contournement ni installation. Ces deux suites doivent réussir réellement en CI avant fusion. La CI et l’image de la PR exacte restent à vérifier avant toute fusion ; suivre les reçus sur la PR et #105, sans déclencher de déploiement manuel. Ces contrôles ne prouvent pas le rendu LIVE.
+
+**Mesure LIVE de reprise.** /api/release HTTP200 `ee67a13317f0e19eba758d46ed86f11db4dca560` à 09:07:26.429 UTC ; /api/health HTTP200 7/7, signal 09:07:20.836 UTC retrouvé exactement dans la base active READ ONLY à 09:07:28.300219 UTC. Inventaire : 0 platform_screens /18 attendus, 1 device. ecrans.on2go.ca 503 à 09:07:27 UTC. Nouveau logo Café Bolon 307 vers /login, corps non PNG. Coolify est un geste propriétaire : aucune connexion, installation ou action de déploiement.
+
+**Catalogue Skip désormais rattaché à la base corrélée.** Lecture seule à 09:11:12.291518 UTC : `public.fh_apply_skip_notice(text,text,jsonb,text,jsonb)` présente, retourne jsonb, SECURITY INVOKER, search_path=pg_catalog ; EXECUTE service_role=true, anon=false, authenticated=false. MD5 du corps brut `fbf5a8ff7c4fbc543148f8461959d23d`, définition `01f0779c2d5b41b77e625e0bc010214f`. Le corps du catalogue est identique à celui de `supabase/INSTALL_ALL.sql` au main c304 après normalisation CRLF et trim (9 582 caractères). Aucune DDL, aucun changement de privilège, aucun appel RPC métier ni avis Skip synthétique. Présence/code/droits attestés ; chemin applicatif PostgREST sur avis réel, notification opérateur et réception cuisine encore non certifiés. Ne pas réinstaller sur la seule base de l’ancien blocage historique. [Reçu #46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7512004285).
+
+**Blocages et suite.** Aucun nouveau reçu d’infrastructure, JET, activation du 4 décembre, remise de tablette ou rapprochement DoorDash trouvé dans le delta depuis 08:51:56 UTC. Les cibles 8 DoorDash +6 Uber Eats +4 Skip ne sont pas certifiées connectées. Routage NDG_6284 → SAINT_LEONARD inchangé, bloqué sur Matt sans relance. /commander sans slug n’a pas de destination publique spécifiée ; les chaînes techniques EN en réglages FR et l’en-tête mobile attendent une recette précise, sans conversion générale du dashboard. Google/SMTP signalés configurés, acceptations réelles non certifiées ; médias et notification opérateur Skip restent à prouver. Analyse Deliverect déjà terminée, conservée dans les notes. Projet NON FINALISÉ. Continuer depuis les dernières notes GitHub/Drive, sans refaire les corrections certifiées ; puis laisser la relève et le courriel demandé avec ses limites.
+
+— signé : Taktak (reprise 7 Suivi déploiement LIVE) @ ChatGPT · 2026-12-08 09:22 UTC
+
+## 2026-12-08 08:15 UTC — Capture écran : correctif prêt pour PR et CI
+
+**Base et coordination.** Ce lot part exclusivement de `caddd56079f1c32fb625f9a18f6b2fb5323d079b`, sur `fix/capture-binding-guards-20261208`, après le [claim #105-c7509129115](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7509129115). Il est préparé et revu localement ; aucun commit, PR, fusion, déploiement ou changement de configuration LIVE n'est attesté par cette note. Les lots #333 et BMO restent séparés.
+
+**Correctifs livrables.** Un nom marchand inconnu ou contradictoire ne retombe plus sur le seul magasin. La capture et la saisie manuelle gardent le même identifiant ; l'ancien `screen-CODE` déduplique encore le même magasin/canal quand sa source est un écran. Le lecteur 1.6 fixe la révision, la règle et l'origine au départ de la requête marchande, avant le JSON retardé ; chaque lot conserve ce contexte. Le serveur enregistre la destination d'origine (magasin, marque, cuisine, marchand Clover), refuse un ancien agent sans contexte, et revérifie chaque tentative HTTP de mutation Clover, y compris après 429, préparation du type/tender, impression et paiement.
+
+**Reçus et reprises.** Une réaffectation garde le reçu, le paiement confirmé, l'incertitude et les réservations existantes ; le rapprochement fiscal suit encore le résultat connu. Les lectures d'adoption restent sur le marchand original. La première liaison de reçu/marchand gagne par écriture conditionnelle ; une collision garde les deux références sans DELETE. Si le reçu confirmé ne peut pas être lié après les écritures conditionnelles bornées, `pos_receipt_unlinked` conserve sa référence et un blocage prioritaire impose le rapprochement. Une réponse tardive ou un message de routage ne peut pas effacer ce blocage. Les échecs, le scheduling et recovery préservent un claim concurrent par comparaison de l'état ; une tentative normale terminée clôt seulement son propre claim, sous cette même condition, et conserve l'incertitude ainsi que l'identité de commande. La politique des autres canaux et de la saisie manuelle reste celle de la base.
+
+**Contrat du kit.** Requête et réponse JSON doivent provenir de l'origine HTTPS assignée ou d'une origine API exacte explicitement autorisée pour le même fournisseur. `SCREEN_CALIBRATION_ORIGINS`, vide par défaut, autorise uniquement l'observation de la forme avant qu'une règle d'extraction existe ; cette permission n'autorise aucun POST de commande. Le générateur, le compose statique et les tests du kit transmettent ce réglage. Il n'est pas activé ici. Livrer ensemble les modules de l'agent 1.6 ; un lecteur ancien est refusé avec HTTP 409. La vérification avant HTTP réduit la fenêtre de course ; elle n'est pas une transaction distribuée avec Clover ou l'éditeur d'affectation.
+
+**Validation du candidat figé.** Typecheck et ESLint réussissent. Le build webpack complet réussit ; `verify:foodhub` exécute 658 contrôles simulés, 0 échec. Le lot ciblé et voisin réussit 121/121. La suite générale du snapshot figé termine avec 3 242 tests réussis, 52 ignorés, 231 fichiers réussis et 3 ignorés ; deux suites échouent uniquement avant leurs scénarios au lancement de Chromium (EPERM), sans échec d'assertion métier. Des régressions ont été reproduites avant correction : 11 cas serveur initiaux, 3 cas d'identité/legacy, 14/15 contrôles du lecteur exécutant l'ancien `onResponse` exact, puis les courses de liaison, priorité, échec tardif et ownership. Les revues indépendantes des gardes/reprises et du lecteur/calibrage sont closes sans défaut supplémentaire établi dans ces périmètres. Ces résultats sont locaux et ne constituent aucune preuve de réception marchande.
+
+**Limite navigateur.** Le lanceur système Chromium était incomplet. Le navigateur Playwright correspondant au lock de l'agent a ensuite été téléchargé uniquement en local et son binaire est chargeable, mais son lancement réel échoue avec `socket() failed: Operation not permitted (1)` / SIGABRT. `REQUIRE_RELAY_CHROMIUM=1` est resté actif ; aucun contournement système, installation sur le relais, capture réelle, connexion marchande ou commande cuisine n'a été effectué. Les deux suites navigateur ne sont pas présentées comme réussies.
+
+**État LIVE transmis par la coordination.** À 08:11 UTC le 8 décembre, `/api/release` sert `ee67a13317f0e19eba758d46ed86f11db4dca560` (HTTP 200 à 08:11:52.429Z) ; santé 7/7 à 08:11:52.741Z, signal `health:ping:1` identique dans la lecture SQL seule de 08:11:54.554095Z, aucun écran enregistré (0/18), un appareil dans l'inventaire des appareils, et `ecrans.on2go.ca` en HTTP 503 à 08:11:52Z. Le main reste `caddd560`. La coordination a actualisé et relu #46 et la fiche maître Drive, avec [UPDATE #105-c7510596216](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7510596216). Ces observations ne proviennent pas des fixtures de ce lot. Les preuves Skip/JET et de l'activation du 4 décembre, le rapprochement DoorDash et la réception effective en cuisine restent à établir dans [#46](https://github.com/takatakca/foodhubca/issues/46). Le routage NDG_6284 → SAINT_LEONARD reste bloqué sur le nom exact Clover ou la photo demandés à Matt ; aucune relance ni modification de ce routage.
+
+**Reprise précise.** La coordination publie le candidat, consigne son SHA et attend CI/image exactes ainsi que les suites Chromium obligatoires avant toute fusion. Après publication native éventuelle du main, vérifier le SHA réellement servi et la santé ; ne pas lancer de déploiement, installation ou configuration concurrente. Conserver les reçus/holds et rapprocher tout résultat connu ou incertain à la caisse d'origine. Continuer les preuves marchandes et le relais dans les notes GitHub et Drive ; le projet reste NON FINALISÉ.
+
+— signé : Taktak @ ChatGPT · 2026-12-08 08:15 UTC
+
+## 2026-12-05 22:14 HNE — Reprise de la livraison #327
+
+La reprise du fil « Résumé Uber Eats » conserve le code de #327 au SHA `55d3c219fbdac29815ae6513d016877626d737af`. La revue indépendante des deux fichiers applicatifs ne trouve pas de nouveau défaut bloquant. Les seules modifications de cette relève portent sur les deux journaux.
+
+**État public vérifié.** À 03:09 UTC le 6 décembre (22:09 HNE le 5), `https://foodhub.on2go.ca/api/release` sert `0101cf2d04b3653a492f856873603a93b9f4e9c8`, le main issu de #325. Le vérificateur public réussit 5/5 : version exacte, annuaire et CORS, santé HTTP 200 avec base disponible, connexion, commandes anonymes HTTP 401. Les sept composantes de santé sont `ok`. Les GET complémentaires des pages FR/EN et de leurs ressources ne révèlent aucun 404. Ce sont des preuves HTTP/HTML, pas une réception de commande en cuisine.
+
+**CI de la source.** Le [run 47576103388](https://github.com/takatakca/foodhubca/actions/runs/47576103388) du HEAD `55d3c219` a réussi 3 125 tests unitaires (20 ignorés), 650 contrôles intégrés, 37 reprises PostgreSQL, 27 scans d'accessibilité sans violation grave ou critique et 52 contrôles de réduction des animations. Le tree du commit de fusion temporaire testé `74dd0d1688a4f122bd555b0f7a08ef691132db38` est identique à celui du HEAD : `baa6bcbecf4e08df294d7431a7e75d533e1f74fd`. L'[image 47576103412](https://github.com/takatakca/foodhubca/actions/runs/47576103412) a démarré en environnement isolé ; elle n'était pas publiée par ce run de PR. La revue Claude automatique a été sautée faute de crédits et ne compte pas comme revue. Les vérifications locales de `CLAUDE.md` §3 sont reprises dans un worktree séparé avant fusion ; leur résultat et celui du HEAD documentaire courant sont consignés dans #327.
+
+**Prérequis SQL relu.** Deux lectures de catalogue en transaction `READ ONLY` du projet cloud FoodHub documenté, à 03:12 et 03:14 UTC, confirment les variantes à cinq et six arguments de `public.fh_apply_skip_lifecycle`. Le corps à cinq arguments a le MD5 attendu `fbf5a8ff7c4fbc543148f8461959d23d`; la définition à six arguments garde `ace17e7f51cc9312e208d2e9156c98cd`. Les deux fonctions restent `SECURITY INVOKER`, exécutables par `service_role`, refusées à `anon` et `authenticated`. Aucune migration, exécution de la RPC métier ou écriture de donnée marchande dans cette reprise. Cette lecture de catalogue ne constitue pas une nouvelle inspection des variables privées du runtime ni un appel PostgREST authentifié.
+
+**Coordination.** Cette session prend #327 et sa preuve LIVE. Le fil « Analyser Crash replay DoorDash » vérifie #325 et son miroir #310 ; le fil « Suivi déploiement et correctif » traite les correspondances marchandes et Skip dans #46. Le lot BMO #328 demeure hors déploiement. Les navigateurs accessibles demandent une connexion FoodHub et Coolify ; aucun code de connexion, message, appel, achat ni changement fournisseur n'a été déclenché par cette reprise.
+
+**Suite précise.** Après les gates de la tête courante, fusionner par PR et laisser le contrôleur natif Coolify publier le main. Vérifier son SHA complet avec `verify:live`, puis consigner le résultat dans [#327](https://github.com/takatakca/foodhubca/pull/327) et [#105](https://github.com/takatakca/foodhubca/issues/105). Ne pas relancer un déploiement concurrent. Un appel au résultat incertain garde sa réservation ; un arrêt avant dispatch ou un nettoyage impossible demande encore un rapprochement. Les avis Skip de statut gardent leur traitement différé existant après HTTP 200 : les 37 tests de reprise des commandes ne prouvent pas la persistance de ces avis de statut. Les preuves physiques de tablette, de ticket et de réception téléphonique restent dans #46.
+
+— signé : Taktak (reprise Résumé Uber Eats) @ ChatGPT · 2026-12-05 22:14 HNE
+
+## 2026-12-05 — Composition des derniers portages Watchtower et Skip (#277, #278)
+
+Le lot part de `main` **0101cf2d04b3653a492f856873603a93b9f4e9c8**, après la fusion de #325. Les parents historiques de #277 (`d0a684dc8e7fac93e20b1201395b8390c3591f92`) et #278 (`e27121e5ef00d1735a784487880863db9942e3d6`) sont conservés. La tête #310 (`642baf1f9670b752e1bb93a6e17f0435620ae755`) ajoute uniquement son historique : son delta depuis l’ancêtre commun avec ce main est vide. Aucun fichier runtime ancien n’est rétabli en bloc.
+
+Le premier appel d’écran ou de tablette reçoit un identifiant de réservation. Une réponse de base perdue avant dispatch déclenche seulement la libération de la valeur exacte de cette tentative. Une réservation ancienne, concurrente, ou associée à un envoi fournisseur incertain reste en place. Les contrôles actuels de catalogue, numéro de cuisine, configuration Voice, liaison de l’écran et déduplication du numéro sont conservés. `releaseKvIf` existait déjà dans main et n’a pas été remplacée. Le scénario des deux cuisines maintient des signaux de relais continus, conformément à la règle actuelle qui réinitialise l’attente après un trou de signal.
+
+Les avis Skip au format `restaurantID/status/reason/happenedAt` et au format historique par service sont ordonnés avec toutes les fractions de seconde. Une preuve datée n’est pas écrasée par une date ancienne, égale ou absente. Les avis futurs sont acquittés sans mutation, y compris à une fraction de milliseconde près, et une ancienne date future sauvegardée ne bloque pas une preuve actuelle. Les demandes manuelles `sending/queued/review`, leur confirmation fournisseur, leurs délais et le contrôle de liaison de main restent intacts. Aucun adaptateur d’écriture fournisseur n’est modifié.
+
+Validation locale : 3 scénarios #277 et 14 scénarios #278 échouaient avant correction ; les 156 contrôles ciblés de l’arbre composé passent. Chaque portage a passé TypeScript, ESLint et sa suite unitaire complète ; #277 a également passé la construction et les 650 contrôles intégrés simulés. Les tests Chromium du relais exigent la CI hébergée et ne sont pas présentés comme exécutés localement. Les contrôles CI, image, accessibilité et reprise PostgreSQL doivent être verts sur le SHA composé avant fusion.
+
+La migration additive Skip cinq arguments a déjà été appliquée en production par coordination à 21:59:08 UTC ; ce lot ne change aucun SQL. Après publication, la preuve attendue est le SHA réellement servi et les parcours live autorisés. Un arrêt avant l’envoi ou un nettoyage impossible peut encore laisser un appel à rapprocher manuellement ; un résultat fournisseur incertain ne doit pas provoquer de renvoi automatique. La preuve de tablette, téléphone et liaison marchande reste suivie dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Taktak Codex (foodhub_continuation) @ Work · 2026-12-05 22:15:35 UTC
+
+## 5 décembre 2026 — Réconciliation de #325 après les documents #326
+
+Le commit de fusion de branche conserve les parents `652f0733fd394e8724a2d60b52c2c39c698ab1d6` et `9581fbf8cb9530a6d3ac7a139badaee5fe147c99`. Le conflit est limité aux deux ajouts en tête de WORKLOG; ils sont tous deux gardés. Les documents de #326 sont repris avec leurs blobs d'origine. Aucun fichier applicatif, test, configuration de CI ou SQL de #325 ne change.
+
+Le prérequis de #325 reste la variante à cinq arguments de `fh_apply_skip_lifecycle`. Une migration additive extraite du corps exact de cette PR a été répétée sur PostgreSQL 17.11 : 28 contrôles réussis, notamment l'ACL, les rejeux, la coexistence avec les six arguments existants et le retrait sans suppression de données. Dix contrôles HTTP PostgREST 12.2.3 ont reproduit PGRST202 avant ajout, puis la résolution distincte des cinq et six arguments après rechargement du schéma, les refus anonyme/authenticated et le repli. Aucun fournisseur réel ni aucune écriture de données de production dans ces essais. Le préflight catalogue de production en READ ONLY a réussi; la coordination consigne séparément la migration réellement appliquée dans la conversation de #325.
+
+SHA-256 de la migration préparée : `94b00ff86c42b1e61f34ba2a5d987426282a97133c2dd25b1a022965f1fe011b`. Corps PL/pgSQL à cinq arguments : MD5 `fbf5a8ff7c4fbc543148f8461959d23d`. La définition à six arguments reste inchangée, MD5 `ace17e7f51cc9312e208d2e9156c98cd`. Refaire les gates GitHub sur le nouveau commit de branche. La réception réelle sur la tablette, Clover et la ligne cuisine demeure une recette distincte dans #46.
+
+— signé : Taktak Codex (foodhub_continuation) @ Work · 2026-12-05 21:56:23 UTC
+
+## 5 décembre 2026 — Correctif CI #325
+
+La reprise utilise le préfixe du reçu DoorDash lié pour lire la bonne collection, même lorsque le balayage transmet le type de reçu. Le test Uber injecte désormais l’annulation avant l’écriture conditionnelle réellement utilisée par le pipeline. Les deux branches partagent le même contenu résolu.
+
+## 3 décembre 2026 — La relève Skip précède la commande
+
+Au premier avis signé de commande ou de relève JET, les deux chemins réservent la même destination pour le couple restaurant/commande dans `fh_docs.skip_intake_routes`. Le reçu de relève dans `skip_lifecycle_inbox` conserve le restaurant, la marque, la cuisine et la caisse dans `skipRoute`. Une affectation absente est enregistrée comme telle. Un avis historique peut être rattaché à une vente ou à un reçu ordinaire antérieur documentant sa cuisine. Un avis en conflit ou sans preuve exploitable attend une revue à l’échelle du compte. Un identifiant de caisse explicitement différent empêche le rapprochement.
+
+Dans le banc signé, la version précédente montrait le reçu en B après un transfert A→B et y inscrivait le dossier de relève. Le correctif conserve en A la preuve du routage signalé par Skip. Le billet physique, le signal de la tablette et l’issue de l’appel demandent chacun leur observation chez le marchand.
+
+En cas de repli pendant ce scénario, isoler les traitements d’arrivée, de reprise et de rejeu ainsi que l’accès des gérants aux reçus de relève sur l’ancien serveur. Un ancien worker actif peut laisser un dossier rattaché à B jusque dans la version restaurée. Rapprocher les reçus en attente et déjà traités avec la cuisine d’origine avant de rétablir le trafic et les écrans des gérants. [Suivi marchand](https://github.com/takatakca/foodhubca/issues/46)
+
+## 2026-12-03 — Première destination d’une commande Skip signée (#310)
+
+Avant HTTP 202, Food Hub conserve le premier contenu signé, le magasin JET, la marque, la cuisine et la caisse Clover résolue. Un renvoi du même ordre conserve ce premier reçu. Un second identifiant de restaurant pour la même commande déclenche une réponse réessayable et laisse le premier reçu intact. La relève JET reste rattachée à la cuisine initiale même si son traitement précède celui de la commande. Si la destination change, le reçu attend un opérateur. Vérifier le billet sur la tablette et la caisse initiales avant de restaurer l’affectation et de rejouer. Une annulation ou un repli déjà attesté empêche l’envoi en caisse. Un ancien reçu dont la caisse initiale est inconnue nécessite un rapprochement manuel. Lorsqu’une commande est arrivée sous la gestion de Clover, consulter l’intégration Clover et sa tablette.
+
+**Déploiement et retour arrière.** La base conserve le reçu dans la collection `skip_order_inbox` et l’affectation d’un billet dans sa chronologie. Pendant une restauration, un ancien worker ignore cette collection, mais une ancienne route qui reçoit un renvoi HTTP JET peut créer un nouveau reçu sans affectation. Maintenir les routes et les workers Skip sur un binaire compatible, ou retenir le trafic avant la bascule avec une réponse réessayable. Préserver les reçus et examiner toute commande que l’ancienne route aurait acceptée avant de reprendre. La fonction SQL et les contrôles propriétaire décrits ci-dessous restent nécessaires pour les avis d’annulation et de relève.
+
+PostgREST compare une révision courte lors de chaque changement d’état, y compris pour les grands paniers. Une relivraison acquittée conserve son droit de traitement si le premier serveur perd la réponse de la base. Les essais simulés reproduisent le remappage après HTTP 202, les renvois concurrents, les pannes d’écriture et la réception des avis JET. La vérification du reçu sur la tablette physique et du billet en cuisine reste ouverte dans #46. Le contrat JET emploie `posLocationId` pour router les commandes. L’égalité avec l’identifiant d’un avis de relève doit encore être observée pour le restaurant marchand.
+
+## 2026-12-02 — Annulation Skip et avis de relève arrivés avant la commande (#310)
+
+Les routes JET d’annulation et de relève enregistrent l’avis signé avant de répondre. Un échec de persistance renvoie HTTP 503 et demande un nouvel essai. La réception ordinaire, la reprise et les décisions d’acceptation tiennent compte des avis déjà conservés, même si le processus chargé de les traiter s’est arrêté. Un avis de relève fournit une preuve de routage pour sa commande et son magasin. Une annulation empêche la mise en préparation. Si Clover a déjà répondu, la référence de la caisse d’origine reste au dossier. Après remise ou livraison, l’historique de l’annulation demande de rapprocher le billet, la preuve de remise et le versement avant une action sur la caisse.
+
+**Installation et retour arrière par le propriétaire.** Appliquer d’abord la fonction dédiée `public.fh_apply_skip_notice` de `supabase/foodhub.sql` (également incluse dans `supabase/INSTALL_ALL.sql`) et vérifier sa disponibilité pour `service_role` sur PostgREST. Son nom reste volontairement distinct de la RPC plus large `public.fh_apply_skip_lifecycle` déjà présente sur certaines bases. L’essai sur une base PostgreSQL 17 isolée a conservé les deux types d’avis et une seule trace de chaque type après interruption et rediffusion. Un ancien serveur ne traite pas la nouvelle collection `skip_lifecycle_inbox`. Il peut néanmoins acquitter un nouvel avis sans le conserver, ou rouvrir une commande annulée quand Skip lui renvoie la relève. La simulation avec le binaire de la révision de production `5d2ff67` a reproduit cette réouverture et le doublon dans l’historique. Restaurer le candidat et renvoyer des avis déjà marqués traités ne répare pas ce dossier.
+
+Pendant un retour à l’ancienne version, conserver les routes JET et le traitement des commandes Skip sur une version compatible, ou suspendre leur prise en charge avant bascule avec une réponse réessayable. Conserver la base et les reçus. Si l’ancienne version a accepté du trafic, comparer les commandes concernées, leur historique et leurs billets sur la caisse d’origine avant reprise. Laisser les opérations de rapprochement après remise au responsable de la cuisine.
+
+Les essais ont utilisé des données fictives. L’observation sur tablette physique, le billet en cuisine et l’issue d’un appel vers la ligne partagée restent suivis dans #46.
+
 ## 2026-12-02 — Réouverture des magasins après une panne de tablette (#293)
 
 Quand la tablette revient, que la garde est désactivée ou que la dernière tablette est révoquée, Food Hub suit chaque demande de réouverture. Un refus certain permet un nouvel essai pour le magasin concerné. Une réponse en attente, une réponse HTTP 202 ou la perte de la réponse demande de vérifier la fiche chez le fournisseur. Les modifications manuelles et les changements de cuisine ou de fiche gardent priorité. L’historique et le panneau Garde distinguent les opérations abouties, en attente et à vérifier.
@@ -153,6 +259,16 @@ Le relevé de la base reliée au site et la provenance des fiches historiques so
 Dans Restaurants → Statut maintenant, les magasins sans confirmation fournisseur portent une indication distincte. La cuisine affiche « Statut à vérifier » quand les heures locales ne suffisent pas à conclure à une fermeture et que des états fournisseur manquent. Une fermeture signalée par la plateforme garde son attribution. Les heures inscrites donnent une réouverture prévue. Une lecture de la liste de tablettes qui échoue affiche un état à vérifier. L’écran garde le dernier relevé en signalant un échec d’actualisation.
 Les essais couvrent les données fournisseur inconnues, les intentions locales, les fermetures, l’absence de liaison, les tablettes et les protections de magasin. La preuve marchande des trois fournisseurs et le rapprochement des écrans de relais restent suivis dans [la checklist #46](https://github.com/takatakca/foodhubca/issues/46).
 — signé : Codex @ cloud · 2026-11-30 03:02 Montréal
+## 2026-12-03 — Perte de confirmation avant le premier appel (#277)
+
+Sur `5d2ff67f`, la perte de la réponse de la base juste après l’écriture de la réservation laisse cette réservation en place avant tout envoi. La branche a été réconciliée avec cette version de production. Seul le journal de travail demandait une résolution manuelle. La libération de la réservation vérifie la valeur complète et l’identifiant de la tentative avant tout envoi.
+
+Dans le scénario de régression, une commande en attente sur un écran DoorDash et une tablette hors ligne appartiennent à deux cuisines différentes. La ligne commune reçoit d’abord la demande de l’écran. Le passage suivant reprend la réservation dont la confirmation a été perdue pour la tablette. Trois passages de surveillance ont produit deux demandes au fournisseur simulé et deux reçus, chacun lié au bon incident. Les 25 contrôles ciblés couvrent également un ancien format de réservation, une réservation concurrente, une panne pendant le nettoyage et une réponse incertaine du fournisseur après envoi.
+
+Pour le repli, rapprocher le dossier, la réservation et le reçu existants avant toute reprise. Un doute après envoi ou une impossibilité de confirmer le nettoyage garde la réservation. La décision de fusion ou de publication appartient au propriétaire. La remise à la tablette physique et la réception au téléphone restent suivies dans [#46](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-12-03 08:15 UTC
+
 ## 2026-12-01 — Cuisine proposée dans la découverte et la connexion Uber (#309)
 
 La découverte et la connexion conservent la rue, le complément, la ville, la province, le code postal et le pays fournis par Uber. La marque se rapproche du catalogue actif séparément de la cuisine. Une adresse doit correspondre à une seule cuisine active pour préremplir cette cuisine et sa caisse Clover. Une adresse absente, contradictoire ou non rapprochée laisse la destination vide. Les résultats limités à un gérant suivent la même règle de périmètre que les fiches historiques ; les caisses proposées restent dans ses cuisines.
@@ -178,6 +294,20 @@ Repli sans migration. Une page récente qui reçoit l’ancien format masque les
 Une liste complète peut ne contenir aucun magasin. Lorsque le format de réponse, les données de magasin ou la pagination empêchent de terminer la lecture, le tableau de correspondance invite à relancer la découverte. La connexion marchande demande une nouvelle session avant de permettre le choix des cuisines. Deux pages qui contiennent une ligne identique ne l’affichent qu’une fois.
 
 Les 47 tests ciblés couvrent entre autres une reprise de connexion après une réponse incomplète et la conservation du magasin déjà lié. Le changement porte sur la lecture de l’inventaire et son affichage. Le retour à la version précédente utilise les mêmes données et le même schéma. Après revue et publication par le propriétaire, il restera à comparer les identifiants marchands autorisés aux cuisines, puis à suivre une commande jusqu’au reçu de cuisine.
+
+## 2026-12-01 — Reprendre les avis du livreur Skip
+
+Lorsqu’un livreur arrive, emporte la commande ou la livre, Food Hub conserve désormais l’avis JET avant de répondre. Si l’enregistrement échoue, Skip reçoit HTTP 503 et peut renvoyer l’avis. Le suivi conserve l’heure rapportée et le même reçu après retransmission. Une commande absente reste à reprendre dans Réglages → Plateformes. Un gérant limité à une cuisine y retrouve uniquement les avis attribués à ses commandes Skip directes. Après une réponse de paiement Clover incertaine, comparer le règlement sur la caisse d’origine avant toute nouvelle action.
+
+Sur PostgreSQL 17 isolé, le code publié a perdu un avis synthétique après l’arrêt du serveur suivant sa réponse HTTP 200. Le candidat a retrouvé les avis enregistrés malgré le même arrêt. Un retour temporaire au code publié a laissé ces reçus intacts dans leur collection séparée. La reprise a conservé l’annulation, la référence Clover et l’historique de la bonne commande, puis appliqué le ramassage quand la commande attendue est arrivée. Le repli sur l’ancienne image rétablit son ancien comportement pour les nouveaux avis. Aucun changement de schéma SQL. La revue et le déploiement relèvent du propriétaire. La validation en restaurant reste suivie dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— Codex · 1er décembre 2026
+
+## 2026-12-01 — Vérifier la relève Skip en cuisine
+
+Une réponse de JET à la demande de relève confirme que Skip a reçu la demande. Son avis de routage de secours est un événement distinct. Dans le dossier de la commande, le personnel peut maintenant lire lequel a été enregistré et si Food Hub possède une référence Clover. La cuisine compare la commande affichée dans Partner Live Orders et le billet avant de préparer le repas. Un ancien dossier qui ne conserve que le statut d’échec invite à vérifier la relève.
+
+La simulation couvre les demandes manuelle et automatique, le refus, un avis signé après la demande et un avis pour un autre magasin. Un avis tardif après acceptation, préparation, remise, livraison ou annulation conserve le statut de la commande. Le deuxième avis laisse une seule entrée de routage, y compris après la perte de la réponse d’écriture du journal. Une réponse HTTP 202 laisse la demande en attente. L’approbation par NIP et le retour affiché au gérant nomment la demande de relève. Le rejeu d’un avis antérieur à la mise à jour conserve aussi la date et la ligne du premier avis signé. La revue puis la publication relèvent du propriétaire. La preuve en restaurant reste suivie dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46). Le repli utilise l’image précédente. Les nouveaux champs de la chronologie sont facultatifs.
 
 — signé : Codex @ cloud · 2026-12-01
 ## 2026-11-30 — Reprendre un accusé perdu pour un billet d’annulation Android
@@ -247,6 +377,89 @@ Pour le service Web, Uber Eats Orders s’ouvre dans Chrome. DoorDash s’ouvre 
 Le workflow **Windows restaurant accounts** produit le ZIP testé. Le propriétaire peut le publier depuis le workflow existant. Pour le changement de surveillance, publier d’abord le serveur et le mur, puis mettre à jour le relais. Pour revenir en arrière, rétablir le relais avant le serveur. Pour la preuve marchande, rapprocher une commande autorisée du ticket ou de la tablette de la cuisine et vérifier le reçu d’appel et l’attribution sur la ligne commune.
 
 — signé : Codex @ cloud · 2026-12-01
+## 2026-11-30 — Reprendre un accusé perdu pour un billet d’annulation Android
+
+Le nouveau client enregistre un identifiant aléatoire avant de réclamer un billet d’annulation. Le serveur confirme à nouveau le même identifiant pendant 24 heures, pour la même commande, la même source et la même installation. Le signataire de la demande doit toujours avoir accès à cette cuisine. Une demande enregistrée sous l’inscription d’une tablette ne se reprend que sous cette inscription encore active. Une session individuelle seule reprend uniquement sa propre demande. La commande doit toujours être annulée et la tablette doit avoir réclamé le billet initial. La file GET reste compatible avec les anciennes versions et continue d’omettre les annulations déjà réclamées.
+
+Android conserve la tentative avant l’envoi. Il rapproche ensuite cet accusé et le billet à imprimer dans une seule écriture persistante, y compris après redémarrage. Le délai local de deux heures reprend celui du bac d’impression. Une tentative périmée ou une réponse terminale sans confirmation va en revue de cuisine. Le numéro du billet reste visible à la reprise dans la cuisine autorisée. Les 33 tests JVM utilisent des commandes fictives.
+
+La réservation temporaire de #287 et les anciens reçus sans identifiant restent distincts de cette confirmation. Une reprise ne rejoue ni le marquage cuisine ni l’événement historique. Le texte des nouveaux événements indique que la tablette a réclamé le billet. La sortie physique exige toujours une observation séparée. Un ancien serveur conserve ses réponses de réclamation ordinaires et ne confirme pas de nouveau une annulation déjà réclamée. Aucun changement de schéma.
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Garde des tablettes hors ligne
+
+Une lecture interrompue des réglages pouvait rouvrir un magasin pendant une panne de tablette. La garde conserve désormais les pauses et décisions manuelles pendant cette interruption. Si les horaires sont indisponibles, un signal de retour de la tablette ou une désactivation explicite permet toujours de reprendre. Si les réglages sont illisibles, le formulaire propose de réessayer avant toute édition. Quatre cas reproduisaient le défaut sur la version en production. Les essais utilisent des cuisines et des connecteurs simulés. Le contrôle de la tablette, de la cuisine et de la ligne téléphonique réelle reste suivi dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Références et preuves des commandes importées de Clover
+
+Les quatre rapports par commande gardent leurs colonnes. Pour un import Clover, les colonnes d’identifiants fournisseur restent vides. Le rapport de transactions conserve la référence affichée et le numéro de commande Clover. Le paiement de l’import porte la mention « Not verified ». Le rapport d’étapes omet l’acceptation que l’importateur déduisait de l’heure de création Clover.
+
+Le détail FR/EN distingue l’import, la marque à confirmer, la demande d’impression et les événements reçus de la tablette. Le volet web distingue l’import, le paiement signalé par Clover et son marqueur d’impression. Le rapprochement d’une commande DoorDash exige encore le relevé marchand au niveau de la commande. [Observations dans #46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7287580832)
+
+— signé : Codex @ cloud · 2026-11-30
+
+## 2026-11-30 — Commandes de vérification Clover dans l’historique Uber
+
+L’enquête sur les anciennes commandes a identifié deux imports Uber provenant du test Clover intégré. Le correctif reconnaît les marqueurs produits par Food Hub avant l’import et conserve les commandes marchandes dont le code ressemble à un essai. Les anciens essais restent consultables avec leurs références et leur note. Les vues de vente, les opérations de cuisine et l’alerte de commande en attente écartent ces enregistrements. Le correctif ne nécessite aucune migration.
+
+Les essais de régression utilisent une caisse et des commandes synthétiques. Le suivi de terrain conserve les preuves du test Clover et les conditions restantes pour une commande marchande jusqu’au ticket. [Enquête sur les trois commandes historiques](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7274659428)
+
+— signé : Codex @ cloud · 2026-11-30
+
+## Comptes restaurants sur le PC Windows
+
+## 1er décembre 2026 — Vérifier le restaurant après une réaffectation
+
+Si la cuisine, l’adresse de la fenêtre de tablette ou la liste effective des magasins change, Food Hub ferme la surveillance de l’ancienne affectation. Pendant cette vérification, seuls les responsables autorisés obtiennent l’adresse de la fenêtre et peuvent la piloter depuis Food Hub. Sur le mur, un responsable ouvre le portail officiel, vérifie le nom et l’adresse du restaurant, puis confirme le restaurant affiché. Food Hub accepte le premier signal reçu après la confirmation. Une observation déjà en transit peut avoir été lue sur le poste juste avant la confirmation. La réception d’une commande réelle se vérifie en cuisine. Une absence de signal après confirmation déclenche la règle hors ligne pendant les heures d’ouverture. Les changements de nom et le réordre de la même liste conservent le suivi. Changer uniquement de plateforme demande un nouveau signal du fournisseur. Un transfert déjà en attente conserve l’exigence de confirmation.
+
+[Procédure de publication et de repli du relais](PLATFORM_SCREENS.md#changing-the-restaurant-assigned-to-a-screen). Une ancienne version du serveur ignore le marqueur de confirmation. Le repli dépend donc de l’état des affectations. La voix, les transferts et les comptes exercés sur cette branche sont simulés. L’acceptation terrain comprend toujours la commande dans la bonne cuisine et la réception sur la ligne commune.
+
+— Codex · 2026-12-01
+
+
+## 1er décembre 2026 — Changer la cuisine pendant qu’un relais envoie son état
+
+Un écran déplacé vers une autre cuisine ou une autre plateforme conserve sa nouvelle affectation lorsqu’un rapport du relais était déjà en cours. Une instruction d’ouverture destinée au nouveau fournisseur attend le prochain rapport. Deux rapports simultanés se partagent une seule instruction de recharge. Si le gérant retire l’écran, un rapport déjà parti laisse la fiche supprimée. Le serveur peut attribuer une instruction même si sa réponse au relais se perd. Au redémarrage, le relais retrouve le portail ouvert grâce à l’affectation officielle. La recharge ponctuelle n’a pas d’accusé d’exécution du navigateur. Vérifier la fenêtre du relais avant de redemander cette recharge.
+
+Le test local a utilisé deux processus et PostgreSQL 17 avec des écrans fictifs. Il a reproduit ces quatre cas avant le correctif, puis les a rejoués avec succès. Le serveur lit aussi les anciennes fiches. Aucune migration de données n’est nécessaire. En cas de repli, suspendre les modifications d’affectation le temps de remplacer les instances du serveur. L’ancien serveur peut écraser une modification concurrente. Le suivi de la réception en cuisine et des appels sur la ligne commune reste dans [la fiche de mise en service](https://github.com/takatakca/foodhubca/issues/46).
+
+— Codex · 2026-12-01
+
+## 1er décembre 2026 — Retrouver le portail après une réaffectation
+
+Lorsqu’un écran passe de DoorDash à Uber Eats, le relais Web demande à Food Hub la plateforme affectée avant son premier signal. Après un redémarrage de l’agent, il retrouve le portail déjà ouvert dans le profil de cet écran. Si deux fenêtres marchandes de la même plateforme sont candidates, le mur demande une vérification sur le PC. Fermer la fenêtre étrangère permet de reprendre la lecture de l’autre. Si la fenêtre attendue est absente, utiliser **Page de connexion** depuis l’écran concerné, puis vérifier le restaurant et son adresse dans le portail.
+
+Publier le serveur avant le relais. Le ZIP de **FoodHub-Comptes.exe** fournit l’application et le repérage des écrans. Sur un poste qui héberge le relais, mettre aussi à jour les scripts du kit identifiés par `kit.json` et les modules de l’agent du même commit. Garder les profils, `.env` et les fichiers `screen.json`. Pour le repli, restaurer d’abord les scripts et l’agent précédents, puis le serveur. Les anciens relais continuent de recevoir les commandes habituelles. Après un repli vers un ancien serveur, le démarrage retrouve les paramètres locaux d’installation. [Guide du relais Windows](../deploy/screens/windows/README-WINDOWS.md)
+
+— Codex · 2026-12-01
+
+
+Sur le PC qui héberge le relais, extraire **FoodHub-Comptes-Windows.zip**, ouvrir **FoodHub-Comptes.exe** et choisir **Retrouver mes écrans du relais**. Sélectionner la plateforme et l’identifiant de la succursale, puis **Afficher la fenêtre**. La recherche utilise également le lanceur de démarrage du relais pour retrouver un dossier personnalisé. Si plusieurs installations apparaissent, l’opérateur choisit la sienne. Le programme réaffiche le navigateur déjà ouvert pour cet écran. L’opérateur vérifie ensuite l’adresse et la succursale dans le portail officiel. Sur un nouveau poste, **Mes profils locaux** sert à préparer des sessions indépendantes. [Guide du programme Windows](../deploy/screens/windows/accounts/DEMARRER.txt)
+
+Pour le service Web, Uber Eats Orders s’ouvre dans Chrome. DoorDash s’ouvre dans son portail marchand. Le portail partenaire Skip sert à la gestion du compte et Skip oriente la cuisine vers **Partner Live Orders** pour recevoir les commandes. Un compteur de notifications sur une page de gestion ne permet pas de dire si une commande attend. [Uber Eats Orders](https://merchants.ubereats.com/orders) · [DoorDash](https://merchant-portal.doordash.com/) · [Skip Partner](https://partners.skipthedishes.com/)
+
+Le workflow **Windows restaurant accounts** produit le ZIP testé. Le propriétaire peut le publier depuis le workflow existant. Pour le changement de surveillance, publier d’abord le serveur et le mur, puis mettre à jour le relais. Pour revenir en arrière, rétablir le relais avant le serveur. Pour la preuve marchande, rapprocher une commande autorisée du ticket ou de la tablette de la cuisine et vérifier le reçu d’appel et l’attribution sur la ligne commune.
+
+— signé : Codex @ cloud · 2026-12-01
+
+## 30 novembre 2026 — Reprendre la connexion depuis le mur des tablettes
+
+Pendant une coupure, le mur affiche l’heure de la dernière lecture, retire les compteurs et permet de réessayer, y compris en plein écran. Un panier Clover en cours peut reprendre après la coupure si la même cuisine et les mêmes magasins sont toujours affectés à l’écran. Le mur efface le brouillon si l’accès a été refusé ou si l’affectation a changé.
+
+Sur le poste Windows qui héberge les applications, extraire le kit dans un dossier local. `Find-Screens.cmd` affiche les installations reconnues. `Check-Screens.cmd` enregistre l’inventaire local des processus et des ports du relais. Si plusieurs installations existent, choisir le dossier correspondant au poste. Garder le relevé dans le dossier privé du projet. [Guide du poste Windows](EXISTING_PC_RELAY.md)
+
+Publier d’abord la console et Watchtower, puis mettre à jour l’agent sur le poste. Lorsqu’un portail ouvre sa fenêtre de connexion officielle, le relais suit la fenêtre au premier plan. Une fenêtre de connexion ouverte en arrière-plan peut rester ouverte après le retour au portail. Si le premier plan est indéterminé, le mur invite à vérifier la fenêtre sur le PC. Watchtower conserve alors l’incident de la cuisine et suspend les relances jusqu’à une nouvelle observation. Une perte du signal du relais déclenche toujours la surveillance hors ligne. Si un retour à la version précédente est nécessaire, rétablir d’abord l’agent du navigateur, puis Watchtower et la console. Le kit de diagnostic peut s’utiliser indépendamment de ces mises à jour. Pour accepter le parcours en restaurant, rapprocher une commande autorisée du ticket de la bonne cuisine et vérifier le reçu d’un appel sur la ligne commune.
+
+— signé : Codex @ cloud · 2026-11-30 23:52 UTC
+
+## 2026-11-30 — Retrouver le relais existant et préserver la connexion Android
+
+Point d’entrée en production : [Magasins → Tablettes virtuelles](https://foodhub.on2go.ca/stores/screens). Le propriétaire a signalé une installation existante. Les enregistrements disponibles situent un essai du kit sur son PC Windows. Le nom du poste actuellement actif et les comptes effectivement ouverts restent à constater sur ce poste. Le kit Windows conserve des profils Chrome. Le mode Android héberge les applications marchandes dans des appareils virtuels persistants sur Linux.
+
+Le repérage du kit Windows sur le poste existant est décrit dans [le guide du PC](EXISTING_PC_RELAY.md). Le relais Android laisse la connexion officielle se terminer lorsqu’il reconnaît le passage vers un onglet d’authentification Chrome. À la fin, le signal reprend l’état observé de l’application marchande. Confirmer ensuite, sur le relais autorisé, la succursale, le retour dans l’application et le reçu de commande de la cuisine prévue.
 
 ## 30 novembre 2026 — Reprendre la connexion depuis le mur des tablettes
 
@@ -394,6 +607,26 @@ Les 114 essais ciblés couvrent le refus au niveau de l’application une fois p
 La passerelle Docker peut lire ses deux fichiers JavaScript en tant qu’utilisateur `node` même si les fichiers sources sont en mode `0600`. L’image de base échouait avec `EACCES` dans ce cas. L’image corrigée a démarré avec les mêmes modes et a acheminé les seize routes simulées en réseau isolé. L’accès anonyme et un identifiant absent ont été refusés. L’intégration réelle des plateformes, les tablettes physiques et l’installation sur le serveur restent à vérifier dans [l’issue #46](https://github.com/takatakca/foodhubca/issues/46).
 
 L’agent Web a reproduit le même refus. Avec les scripts appartenant à `node`, le conteneur a démarré et a transmis un signal signé au service de test local. L’essai a installé hors ligne l’archive officielle de Playwright Core 1.56.1, dont l’empreinte SHA‑512 correspond au fichier de verrouillage. Le registre npm en ligne a été bloqué par la chaîne de certificats du bac à sable. La commande npm existante reste en place. Les 36 essais ciblés sont passés.
+
+— signé : Codex @ cloud · 2026-11-29
+
+## 2026-11-29 — Réservation du premier appel Watchtower
+
+La PR #277 intègre `711b433` après les fusions #275 et #276. La réconciliation manuelle porte sur les deux journaux et conserve leurs entrées. Attendre la vérification du SHA exact avant revue du propriétaire.
+
+Sur `cab173a`, un essai signé avec PostgreSQL isolé a enregistré la réservation, puis perdu sa réponse avant le premier appel. La version déployée a ensuite fermé l’attente sans appel ni reçu. Le correctif donne un identifiant unique à chaque réservation. Si la réponse se perd avant l’envoi, Watchtower tente de supprimer uniquement la réservation exacte de cette tentative, puis réessaie au prochain passage. Les 44 essais ciblés couvrent la reprise, la conservation des anciennes réservations ou des réservations concurrentes, l’échec du nettoyage et une réponse téléphonique incertaine après envoi. L’attribution reste liée à la cuisine de l’incident et au numéro partagé configuré.
+
+La reprise dépend de l’accès à la base pendant le nettoyage. Un arrêt du processus entre la réservation et l’envoi, ou un échec du nettoyage avec une réservation persistante, peut encore exiger une vérification manuelle. Les essais locaux utilisent des données fictives. L’origine du cas en cuisine et la réception réelle de l’appel restent à établir dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
+
+— signé : Codex @ cloud · 2026-11-29
+
+## 2026-11-29 — Dernier avis de statut Skip daté
+
+Sur `cab173a`, un essai signé avec un magasin fictif a montré qu’un avis d’ouverture retardé pouvait effacer une mise hors ligne plus récente. Un second essai a reçu HTTP 400 pour le format JET Connect publié avec `restaurantID`, `status`, `reason` et `happenedAt`. Le changement accepte ce format et les avis historiques par service. Il confirme les avis valides en renvoyant le contenu reçu. Les avis documentés incomplets et les formats mélangés sont refusés avant toute mise à jour. [Schéma JET Connect](https://uk.api.just-eat.io/docs/openapi.yaml)
+
+Food Hub compare l’heure des deux formats en tenant compte du fuseau et de toutes les fractions de seconde. Lorsque l’avis enregistré porte une date reconnue, il conserve son statut si un avis valide porte une date plus ancienne, égale ou absente. La comparaison des avis historiques enregistrés utilise leur date d’origine même s’ils contiennent des champs supplémentaires. Les avis historiques sans date reconnue restent applicables avant la première date reconnue.
+
+La mise à jour conditionnelle conserve les changements concurrents sur le même magasin et abandonne l’avis si la liaison change. Elle conserve les indicateurs de protection du menu. Les 100 essais ciblés utilisent des avis signés et des comptes fictifs. Ils couvrent les deux formats, les écritures concurrentes et les changements de cuisine, de marque ou de caisse. Le rapprochement de la liaison Skip, le format envoyé par le compte marchand et le parcours réel restent suivis dans [la checklist marchande](https://github.com/takatakca/foodhubca/issues/46).
 
 — signé : Codex @ cloud · 2026-11-29
 

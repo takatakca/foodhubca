@@ -12,8 +12,7 @@ export default function TermsPage() {
   const i = legalInfo();
   const fees = feesText(i.pricing);
   const phoneFees = phoneFeesText(i.phonePricing);
-  const contactFr = i.supportEmail ?? '[courriel à compléter — FOODHUB_SUPPORT_EMAIL]';
-  const contactEn = i.supportEmail ?? '[email to be completed — FOODHUB_SUPPORT_EMAIL]';
+  const contact = [i.supportEmail?.trim(), i.supportPhone?.trim(), `${i.company}, ${i.address}`].filter(Boolean).join(' · ');
   return (
     <article>
       <H1>Conditions d’utilisation · Terms of use</H1>
@@ -63,7 +62,7 @@ export default function TermsPage() {
         <P>Pour les renseignements personnels de vos clients que le service traite pour vous (noms, numéros de téléphone, adresses, commandes, appels et textos), vous en demeurez responsable et nous agissons comme votre fournisseur de services. Nous les traitons uniquement pour fournir le service, selon vos instructions et notre <Link href={LEGAL_PATHS.privacy} className="underline">politique de confidentialité</Link> : nous ne les vendons pas, ne les utilisons pas à nos propres fins, les protégeons par des mesures de sécurité raisonnables et vous avisons sans délai de tout incident de confidentialité qui les touche. Vous êtes responsable d’informer vos clients et d’obtenir les consentements que la loi exige.</P>
 
         <H2>13. Nous joindre</H2>
-        <P>{contactFr}{i.supportPhone ? ` · ${i.supportPhone}` : ''} · {i.company}, {i.address}</P>
+        <P>{contact}</P>
       </LangBlock>
 
       <Divider />
@@ -93,7 +92,7 @@ export default function TermsPage() {
         <P><b>{i.phoneAppName}.</b> {phoneFees.en}</P>
 
         <H2>7. Intellectual property and licence</H2>
-        <P>We grant you a non-exclusive, non-transferable, revocable licence to use the service for your restaurant while it is connected. Your data stays yours; you allow us to process it to provide the service, as described in our <Link href={LEGAL_PATHS.privacy} className="underline">privacy policy</Link>.</P>
+        <P>We grant you a non-exclusive, non-transferable, revocable licence to use the service for your restaurant while it is connected. Your data stays yours; you allow us to process it to provide the service, as described in our <Link href={`${LEGAL_PATHS.privacy}#en`} className="underline">privacy policy</Link>.</P>
 
         <H2>8. Liability</H2>
         <P>To the extent permitted by law, the service is provided “as is” and our total liability is limited to the amounts you paid for the service (through Clover billing) in the last twelve months. We are not liable for indirect losses, orders lost because of a third-party outage, or decisions made by the platforms. Nothing here limits rights the law gives you that cannot be waived.</P>
@@ -108,10 +107,10 @@ export default function TermsPage() {
         <P>Clover is a trademark of Fiserv, Inc.; Uber Eats, DoorDash, SkipTheDishes and Too Good To Go belong to their respective owners. {i.appName} and {i.phoneAppName} are independent software: they are not made, sponsored or endorsed by those companies.</P>
 
         <H2>12. Your customers’ personal information</H2>
-        <P>For your customers’ personal information that the service processes for you (names, phone numbers, addresses, orders, calls and texts), you remain responsible and we act as your service provider. We process it only to provide the service, following your instructions and our <Link href={LEGAL_PATHS.privacy} className="underline">privacy policy</Link>: we do not sell it, we do not use it for our own purposes, we protect it with reasonable security measures and we tell you without delay about any confidentiality incident affecting it. You are responsible for informing your customers and obtaining the consents the law requires.</P>
+        <P>For your customers’ personal information that the service processes for you (names, phone numbers, addresses, orders, calls and texts), you remain responsible and we act as your service provider. We process it only to provide the service, following your instructions and our <Link href={`${LEGAL_PATHS.privacy}#en`} className="underline">privacy policy</Link>: we do not sell it, we do not use it for our own purposes, we protect it with reasonable security measures and we tell you without delay about any confidentiality incident affecting it. You are responsible for informing your customers and obtaining the consents the law requires.</P>
 
         <H2>13. Contact us</H2>
-        <P>{contactEn}{i.supportPhone ? ` · ${i.supportPhone}` : ''} · {i.company}, {i.address}</P>
+        <P>{contact}</P>
       </LangBlock>
     </article>
   );

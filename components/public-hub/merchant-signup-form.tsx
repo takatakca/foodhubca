@@ -24,7 +24,7 @@ const copy = {
     prepare: 'Gardez à portée de main la liste de vos comptes de livraison et les noms de vos établissements Clover.',
     done: 'Retour à Food Hub',
     invalidForm: 'Vérifiez les champs indiqués, puis renvoyez votre demande.',
-    required: 'Remplissez ce champ.', tooLong: 'Raccourcissez ce champ.', invalid: 'Vérifiez cette valeur.',
+    required: 'Remplissez ce champ.', tooShort: 'Saisissez au moins deux caractères.', tooLong: 'Raccourcissez ce champ.', invalid: 'Vérifiez cette valeur.',
     invalidEmail: 'Saisissez une adresse courriel valide.', invalidPhone: 'Saisissez un numéro de téléphone valide.',
     invalidBrands: 'Saisissez un nombre entier de 1 à 50.',
     rate: 'Trop de tentatives. Attendez quelques minutes avant de réessayer.',
@@ -48,7 +48,7 @@ const copy = {
     prepare: 'Have your delivery account list and Clover location names handy for the review.',
     done: 'Back to Food Hub',
     invalidForm: 'Review the highlighted fields and send your request again.',
-    required: 'Complete this field.', tooLong: 'Shorten this field.', invalid: 'Check this value.',
+    required: 'Complete this field.', tooShort: 'Enter at least two characters.', tooLong: 'Shorten this field.', invalid: 'Check this value.',
     invalidEmail: 'Enter a valid email address.', invalidPhone: 'Enter a valid phone number.',
     invalidBrands: 'Enter a whole number from 1 to 50.',
     rate: 'Too many attempts. Wait a few minutes and try again.',
@@ -103,7 +103,8 @@ interface Props {
 }
 
 function errorMessage(ui: (typeof copy)[Lang], field: Field, error: string) {
-  if (error === 'required') return ui.required;
+  if (error === 'too_short' || (error === 'required' && (field === 'restaurant' || field === 'contact' || field === 'city'))) return ui.tooShort;
+  if (error === 'required' || error === 'missing') return ui.required;
   if (error === 'too_long') return ui.tooLong;
   if (field === 'email') return ui.invalidEmail;
   if (field === 'phone') return ui.invalidPhone;
@@ -167,7 +168,7 @@ export function MerchantSignupForm({ lang, backPath, privacyPath, supportPath, l
       for (const name of INPUT_FIELDS) {
         const input = form.elements.namedItem(name) as HTMLInputElement;
         if (!input.validity.valid) {
-          fieldErrors[name] = input.validity.valueMissing || input.validity.tooShort ? 'required' : 'invalid';
+          fieldErrors[name] = input.validity.valueMissing ? 'missing' : input.validity.tooShort ? 'too_short' : 'invalid';
         }
       }
       showProblem('invalidForm', fieldErrors);

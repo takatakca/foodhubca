@@ -77,6 +77,25 @@ describe('parseLead (validation)', () => {
     if (bad.kind === 'invalid') expect(bad.errors).toEqual({ province: 'invalid' });
   });
 
+  it.each(['directory', 'foodhub'] as const)('checks the remaining city after removing a repeated province on %s', (channel) => {
+    for (const city of [', QC', 'X, qc']) {
+      expect(parseLead({ ...valid(), city, province: 'QC' }, channel)).toEqual({ kind: 'invalid', errors: { city: 'required' } });
+    }
+    expect(parseLead({ ...valid(), city: 'Montréal, qc', province: 'QC' }, channel)).toMatchObject({
+      kind: 'ok', lead: { city: 'Montréal', province: 'QC' },
+    });
+  });
+
+  it.each(['directory', 'foodhub'] as const)('accepts only numeric counts or decimal integer strings for brands on %s', (channel) => {
+    for (const brands of [true, [2], { toString: null }, '0x20', 0, '51', 1.5]) {
+      expect(parseLead({ ...valid(), brands }, channel)).toEqual({ kind: 'invalid', errors: { brands: 'invalid' } });
+    }
+    for (const brands of [1, '2', '50']) {
+      expect(parseLead({ ...valid(), brands }, channel)).toMatchObject({ kind: 'ok', lead: { brands: Number(brands) } });
+    }
+    expect(parseLead({ ...valid(), brands: '' }, channel)).toMatchObject({ kind: 'ok', lead: { brands: undefined } });
+  });
+
   it('single-line fields lose their line breaks (no second email header); restaurant, contact and city refuse links', () => {
     const ok = parseLead({ ...valid(), restaurant: 'Chez\r\nBcc: victim@example.com', city: 'Mont\nréal', message: 'ligne 1\r\nligne 2' });
     expect(ok.kind).toBe('ok');
@@ -105,6 +124,8 @@ describe('parseLead (validation)', () => {
 
   it('honeypot: any value in "company" is a bot', () => {
     expect(parseLead({ ...valid(), company: 'Acme' }).kind).toBe('honeypot');
+    expect(parseLead({ company: { toString: null } }, 'foodhub')).toEqual({ kind: 'honeypot' });
+    expect(parseLead({ company: [] })).toEqual({ kind: 'honeypot' });
     expect(parseLead({ ...valid(), company: ' ' }).kind).toBe('ok');
     expect(parseLead({ company: 'x' }).kind).toBe('honeypot'); // before validation: the bot sees no field errors
   });

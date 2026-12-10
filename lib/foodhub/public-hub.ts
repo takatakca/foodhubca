@@ -46,14 +46,23 @@ export const LOCALE: Record<Lang, string> = { fr: 'fr-CA', en: 'en-CA' };
 export const HUB_PRODUCTION_BASE = 'https://foodhub.on2go.ca';
 
 let warnedBase = false;
-/** The canonical base of the public pages. In production, a base that is not https (FOODHUB_PUBLIC_URL unset → the
- * localhost default, or a typo) would make every canonical, hreflang, sitemap entry and JSON-LD @id point elsewhere and
- * get the pages dropped: it falls back to HUB_PRODUCTION_BASE and logs a warning once. */
+/** Only advertise an HTTPS origin. Query strings, fragments or userinfo must never
+ * leak into public links or logs. Parse first to recognise alternate loopback forms. */
 export function hubBase(base = publicBaseUrl(), nodeEnv: string | undefined = process.env.NODE_ENV): string {
-  if (nodeEnv !== 'production' || /^https:\/\/[^/\s]+$/i.test(base)) return base;
+  if (nodeEnv !== 'production') return base;
+  if (/^https:\/\/[^/\\?#@\s]+\/?$/i.test(base)) {
+    try {
+      const url = new URL(base);
+      const host = url.hostname.replace(/\.$/, '');
+      const local = /(^|\.)localhost$|^127(?:\.\d{1,3}){3}$|^0\.0\.0\.0$|^\[::(?:1|ffff:7f[0-9a-f]{2}:[0-9a-f]+)?\]$/i.test(host);
+      if (host && !local && !url.username && !url.password && url.pathname === '/') return url.origin;
+    } catch {
+      // Invalid hostname or port. Use the same safe fallback as an unset base.
+    }
+  }
   if (!warnedBase) {
     warnedBase = true;
-    console.warn(`[public-hub] FOODHUB_PUBLIC_URL is "${base}" in production: the public pages use ${HUB_PRODUCTION_BASE} instead.`);
+    console.warn('[public-hub] Invalid FOODHUB_PUBLIC_URL in production. Using ' + HUB_PRODUCTION_BASE);
   }
   return HUB_PRODUCTION_BASE;
 }

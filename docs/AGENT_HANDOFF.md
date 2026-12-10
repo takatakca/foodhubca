@@ -1,3 +1,12 @@
+## 2026-12-10, 17 h 18 HNE — #155, parcours publics FR et EN
+
+Base [18fc0d06](https://github.com/takatakca/foodhubca/commit/18fc0d06e1f441f61dee80899d87bd75e1887081) après #343. [Prise en charge](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7602187934). Branche `fix/public-merchant-journey-20261210`.
+
+- Corriger les contacts absents sans les inventer, garder le statut de validation juridique et les règles d’indexation. Les liens anglais vont à la section anglaise des trois documents, y compris depuis l’inscription et la connexion. Contrôler l’origine des liens canoniques en production sans journaliser les valeurs rejetées.
+- Inscription, contrôler la ville après retrait du suffixe provincial, le nombre de marques et les types inattendus. Connexion, limiter les erreurs provenant de l’URL aux messages connus. Aucun changement de compte, de tarif, de routage ou de configuration fournisseur.
+- Essais locaux isolés avant CI. Validation des demandes 11/11 après correction contre 6/11 avant. Rendu React partiellement simulé, 15 combinaisons de contacts et 14 pages avec 42 liens de pied de page. Douze origines invalides rejetées. Ces contrôles ne prouvent aucun déploiement.
+- Suite, consulter la CI et le build image du commit de la PR, puis les reçus du déploiement automatique, la version publique, la santé et les parcours publics. Ne pas soumettre de demande réelle. La certification des 18 parcours reste suivie dans #46. L’état final de cette reprise sera consigné dans #155 et le journal Drive.
+
 ## 2026-12-08 09:22 UTC — Reprise 7 : pluriel des cartes et preuve de catalogue Skip
 
 **Point de départ.** La reprise 6 est close ; [#339 est fusionnée et validée](https://github.com/takatakca/foodhubca/pull/339#issuecomment-7511438734). Main de départ : `c30414411bc86397b57578285372fab4c51ec1e9`, arbre `2f52cc3af719bacea6ede66fd22d3637fe3a26b9`. Les états « prêt pour PR » de 08:15 UTC conservés plus bas sont historiques. CI main 48020701484 et image 48020701491 SUCCESS ; image publiée et manifeste anonyme vérifié, sans preuve du nouveau service LIVE. #333 reste ouverte en brouillon à `6cf435f1`, sans fusion/déploiement ; ses contrôles sur la composition alors courante sont conservés, sans les attribuer à une future nouvelle composition.

@@ -240,8 +240,10 @@ describe('page content', () => {
       expect(html).toContain(`lang="${lang === 'fr' ? 'fr-CA' : 'en-CA'}"`);
       const text = visibleText(html);
       for (const f of hubFaq(key, lang, ctx())) { expect(text, f.q).toContain(f.q); expect(text, f.q).toContain(f.a); }
-      expect(html).toContain('href="/legal/privacy"');
-      expect(html).toContain('href="/legal/terms"');
+      for (const path of ['privacy', 'terms', 'support']) {
+        expect(html).toContain(`href="/legal/${path}${lang === 'en' ? '#en' : ''}"`);
+      }
+      if (lang === 'en') expect(html).not.toMatch(/href="\/legal\/(privacy|terms|support)"/);
       expect(html).toContain(`href="${HUB_PATHS[key][lang === 'fr' ? 'en' : 'fr']}"`); // the language twin
       expect(banned(text), `${key}/${lang}`).toEqual([]);
       expect(banned(JSON.stringify(HUB_CONTENT[key][lang])), `${key}/${lang} content`).toEqual([]);
@@ -485,6 +487,16 @@ describe('structured data', () => {
     expect(hubBase('https://foodhub.on2go.ca', 'production')).toBe('https://foodhub.on2go.ca');
     expect(hubBase('https://staging.example.com', 'production')).toBe('https://staging.example.com');
     expect(hubBase('http://localhost:3000', 'development')).toBe('http://localhost:3000');
+  });
+  it('rejects unsafe or malformed production origins before composing public URLs', () => {
+    for (const origin of [
+      'https://editor:secret@staging.example.com', 'https://example.com?preview=1',
+      'https://example.com#preview', 'https://example.com/path', 'https://example.com:bad',
+      'https://localhost:3000', 'https://sub.localhost.', 'https://127.0.0.1', 'https://127.1',
+      'https://[::1]', 'https://[::ffff:127.0.0.1]', 'https://0.0.0.0',
+    ]) expect(hubBase(origin, 'production')).toBe(HUB_PRODUCTION_BASE);
+    expect(hubBase('https://staging.example.com:8443/', 'production')).toBe('https://staging.example.com:8443');
+    expect(hubBase('https://127.example.com', 'production')).toBe('https://127.example.com');
   });
   it('escapes the script content and parses addresses safely', () => {
     expect(jsonLdScript({ a: '</script><b>&' })).toBe('{"a":"\\u003c/script\\u003e\\u003cb\\u003e\\u0026"}');

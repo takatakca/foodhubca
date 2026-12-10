@@ -11,8 +11,8 @@ export const metadata: Metadata = { title: 'Politique de confidentialité · Pri
 // the Clover App Market. Company, address, phone, email and officer come from FOODHUB_* env (lib/foodhub/legal.ts).
 export default function PrivacyPage() {
   const i = legalInfo();
-  const contactFr = i.supportEmail ?? '[courriel à compléter — FOODHUB_SUPPORT_EMAIL]';
-  const contactEn = i.supportEmail ?? '[email to be completed — FOODHUB_SUPPORT_EMAIL]';
+  const email = i.supportEmail?.trim();
+  const phone = i.supportPhone?.trim();
   const officerFr = i.privacyOfficer || `la personne ayant la plus haute autorité au sein de ${i.company}`;
   const officerEn = i.privacyOfficer || `the person with the highest authority within ${i.company}`;
   return (
@@ -83,7 +83,7 @@ export default function PrivacyPage() {
         <P>Pour un marchand situé aux États-Unis, nous agissons comme fournisseur de services de ce marchand : nous traitons les renseignements de ses clients uniquement pour fournir le service, nous ne les vendons pas et ne les partageons pas à des fins de publicité ciblée. Les droits que vous accordent les lois de votre État (accès, correction, suppression) s’exercent en nous écrivant à l’adresse ci-dessous ; nous répondons dans les délais que ces lois prévoient.</P>
 
         <H2>11. Responsable et coordonnées</H2>
-        <P>Responsable de la protection des renseignements personnels : {officerFr}. Courriel : {contactFr}{i.supportPhone ? ` · Téléphone : ${i.supportPhone}` : ''}. Adresse : {i.company}, {i.address}.</P>
+        <P>Responsable de la protection des renseignements personnels : {officerFr}.{email && ` Courriel : ${email}.`}{phone && ` Téléphone : ${phone}.`} Adresse : {i.company}, {i.address}.</P>
 
         <H2>12. Modifications</H2>
         <P>Nous publierons toute modification sur cette page, avec sa date de mise à jour.</P>
@@ -153,7 +153,7 @@ export default function PrivacyPage() {
         <P>For a merchant located in the United States, we act as that merchant’s service provider: we process its customers’ information only to provide the service, we do not sell it and we do not share it for targeted advertising. You may exercise the rights your state’s laws give you (access, correction, deletion) by writing to us at the address below; we answer within the time those laws allow.</P>
 
         <H2>11. Privacy officer and contact</H2>
-        <P>Person in charge of the protection of personal information: {officerEn}. Email: {contactEn}{i.supportPhone ? ` · Phone: ${i.supportPhone}` : ''}. Address: {i.company}, {i.address}.</P>
+        <P>Person in charge of the protection of personal information: {officerEn}.{email && ` Email: ${email}.`}{phone && ` Phone: ${phone}.`} Address: {i.company}, {i.address}.</P>
 
         <H2>12. Changes</H2>
         <P>We will post any change on this page with its update date.</P>

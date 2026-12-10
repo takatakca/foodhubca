@@ -988,3 +988,8 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 1. Vérifier les exécutions CI + image de la [PR #49](https://github.com/takatakca/foodhubca/pull/49) et corriger tout échec sur cette branche, sans reprendre les tâches déjà attribuées aux PR #43/#45/#48.
 2. Après approbation/fusion propriétaire, réparer DNS/HTTPS et activer le pipeline Coolify selon `docs/DEPLOYMENT.md`, sans double consommateur webhooks.
 3. Exécuter `verify:live` avec le SHA de `main` effectivement déployé et coller uniquement le résultat PASS/FAIL, URL et SHA dans l'issue #46 ; entreprendre ensuite la première tâche NEXT de `TASK_QUEUE.md` non attribuée.
+
+
+## 2026-12-10 — DoorDash Developer integration inactive / same-integration reapply
+
+See docs/DOORDASH_REAPPLY_20261210.md. DoorDash's exact inactive notice was read in Gmail (2026-12-10 01:26:57 HNE; recipient ooeuf.ca@gmail.com; message 1a25ea235f66e13b). The pre-existing Developer account was created under takatak.ca@gmail.com (welcome email 2026-10-07); existing org is FoodHub By Takatak, Marketplace integration name ON2GO Hub, Developer UUID documented in historical case #774335185. Historic Marketplace refs #773992195 and #773996428. Reapplication was not submitted: no authenticated Developer Portal session and no interactive browser control. Do not create a new account or integration, alter architecture, or claim approval. Matt must sign in to the existing account and reapply on the existing Marketplace / ON2GO Hub entry. Follow-up must track real portal activity, review requests and written approval; never simulate traffic. — GPT-6.2 @ ChatGPT mode Chat · 2026-12-10

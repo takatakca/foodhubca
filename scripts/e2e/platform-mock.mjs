@@ -1,5 +1,5 @@
 // TAKATAK Food Hub — simulated platforms for the end-to-end checks: Uber Eats, DoorDash (+ Drive), SkipTheDishes
-// (JET Connect), Clover, Resend, Twilio, the team chat, the Order Relay partner and the Takatak MEV stand-in, plus the
+// (JET Connect), Clover, Twilio, the team chat, the Order Relay partner and the Takatak MEV stand-in, plus the
 // small HTTP helpers the checks use. Shared by `npm run verify:foodhub` (scripts/foodhub-e2e.mjs) and
 // `npm run verify:crash` (scripts/foodhub-crash-e2e.mjs). Moved here unchanged from foodhub-e2e.mjs; the three values
 // a check flips on purpose (Clover down, Uber refusing order fetches, the Uber report CSV) live on `mockState`.

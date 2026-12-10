@@ -51,7 +51,7 @@ Keys only through `npm run setup` or the hosting environment variables — never
 ```bash
 npm run check                              # typecheck + lint + 2 086 unit tests (vérifié 2026-11-13)
 npm run build && npm run verify:foodhub    # 644 end-to-end checks against simulated Uber Eats, DoorDash,
-                                           # Skip (JET Connect), Clover, Resend, Twilio and a team chat
+                                           # Skip (JET Connect), Clover, SMTP, Twilio and a team chat
 npm run demo:foodhub                       # same, then keeps running with a simulated order every 40 s
 npm run audit:prod                         # production dependencies carry no high/critical advisory
 ```
@@ -96,7 +96,7 @@ app/login, app/kitchen/lock, app/ticket
 app/api/foodhub/        API: auth (code, link, PIN, setup), devices, orders, stores, menu, recon, watch, incidents,
                         pulse, copilot, webhooks (Uber, DoorDash, Skip, TGTG, Clover), cron (sync, watch, reports, reopen)
 components/             ui kit, live (pop-up, cancel alarm, order drawer, pulse), shell, charts
-lib/foodhub/            adapters, Clover, pipeline, sync, identity (otp, pin, devices), policy, notify (SMTP or Resend, Twilio,
+lib/foodhub/            adapters, Clover, pipeline, sync, identity (otp, pin, devices), policy, notify (SMTP, Twilio,
                         chat), watch (Watchtower engine, AI explanations, customer contact), recon, reports
 lib/i18n/               French / English
 supabase/INSTALL_ALL.sql  one-paste database install (foodhub.sql + rc10.sql)

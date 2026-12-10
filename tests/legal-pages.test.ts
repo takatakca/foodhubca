@@ -69,7 +69,18 @@ describe('/legal is public', () => {
   });
 });
 
-describe('privacy policy (FR then EN)', () => {
+describe('privacy policy (FR, EN and ES)', () => {
+  it('links Spanish readers to all twelve sections, the officer and the configured contact', () => {
+    process.env.FOODHUB_SUPPORT_EMAIL = 'privacy@example.test';
+    const html = renderToStaticMarkup(createElement(PrivacyPage));
+    expect(html).toContain('href="#es"');
+    const es = html.split('<section id="es" lang="es"')[1];
+    expect(es).toBeDefined();
+    for (let i = 1; i <= 12; i++) expect(section(es, i)).toBeTruthy();
+    expect(section(es, 4)).toContain('SMTP');
+    expect(section(es, 11)).toContain('Pierre Lévesque');
+    expect(section(es, 11)).toContain('privacy@example.test');
+  });
   it('§1–2 cover the phone lines, texts, courier page and direct orders', () => {
     const { fr, en } = halves(PrivacyPage);
     for (const s of ['lignes téléphoniques', 'textos', 'livreurs', 'commandes directes', 'Clover Online Ordering', 'messagerie vocale', 'remboursements', 'adresse et ville du marchand']) expect(fr).toContain(s);
@@ -96,7 +107,8 @@ describe('privacy policy (FR then EN)', () => {
     const { fr, en } = halves(PrivacyPage);
     for (const half of [fr, en]) {
       const s4 = section(half, 4);
-      for (const s of ['Twilio', 'Anthropic', 'Google', 'Amazon (Polly)', 'Deepgram', 'MochaHost', 'Resend', 'Too Good To Go', 'DoorDash Drive', 'Uber Direct', 'SkipTheDishes', 'Supabase', 'Contabo', 'Slack']) expect(s4).toContain(s);
+      for (const s of ['Twilio', 'Anthropic', 'Google', 'Amazon (Polly)', 'Deepgram', 'MochaHost', 'SMTP', 'Too Good To Go', 'DoorDash Drive', 'Uber Direct', 'SkipTheDishes', 'Supabase', 'Contabo', 'Slack']) expect(s4).toContain(s);
+      expect(s4).not.toContain('Resend');
     }
     // No third-party aggregator is named as a provider (owner's rule: direct platform links only).
     for (const half of [fr, en]) expect(section(half, 4)).not.toContain('Deliverect');

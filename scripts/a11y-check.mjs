@@ -75,7 +75,7 @@ const A11Y_MENU = {
   ],
 };
 
-// ---------------- local stand-in for every outside service (platforms, Clover, Twilio, Resend…) ----------------
+// ---------------- local stand-in for every outside service (platforms, Clover, Twilio, SMTP…) ----------------
 const outside = [];
 const signInDeliveries = [];
 const smtp = await startSmtpSink(m => { if(m.to.includes('signin-a11y@takatak.example')) signInDeliveries.push({channel:'email',text:m.subject}); });
@@ -192,8 +192,12 @@ try {
     } });
     assert.equal(user.status, 200, 'create scoped sign-in fixture');
 
-    for (const lang of ['fr', 'en']) {
-      const fr = lang === 'fr';
+    const signInLabels = {
+      fr: ['Courriel ou cellulaire', 'Recevoir mon code', 'Entrez le code', 'Chiffre'],
+      en: ['Email or cell number', 'Send me a code', 'Enter the code', 'Digit'],
+      es: ['Correo electrónico o celular', 'Recibir mi código', 'Introduce el código', 'Dígito'],
+    };
+    for (const [lang, [contactLabel, submitLabel, codeTitle, digitLabel]] of Object.entries(signInLabels)) {
       for (const channel of ['email', 'sms']) {
         const label = `Sign-in code · ${lang.toUpperCase()} · ${channel}`;
         const ctx = await browser.newContext({ locale: 'fr-CA', viewport: { width: 375, height: 812 }, serviceWorkers: 'block' });
@@ -202,18 +206,19 @@ try {
           const page = await ctx.newPage();
           await page.goto(`${APP}/login?next=/orders`);
           // The login header and global switcher both expose "Langue"; choose the login control.
-          if (!fr) await page.getByTestId('login-language').selectOption('en');
+          if (lang !== 'fr') await page.getByTestId('login-language').selectOption(lang);
           const before = signInDeliveries.length;
-          await page.getByRole('textbox', { name: fr ? 'Courriel ou cellulaire' : 'Email or cell number' }).fill(channel === 'email' ? 'signin-a11y@takatak.example' : '+15145550142');
-          await page.getByRole('button', { name: fr ? 'Recevoir mon code' : 'Send me a code' }).click();
-          await page.getByRole('heading', { name: fr ? 'Entrez le code' : 'Enter the code', exact: true }).waitFor();
+          await page.getByRole('textbox', { name: contactLabel }).fill(channel === 'email' ? 'signin-a11y@takatak.example' : '+15145550142');
+          await page.getByRole('button', { name: submitLabel }).click();
+          await page.getByRole('heading', { name: codeTitle, exact: true }).waitFor();
           const fields = page.locator('input[inputmode="numeric"]');
           assert.equal(await fields.count(), 6, `${label}: expected six digit fields`);
-          const names = await Promise.all(Array.from({ length: 6 }, (_, i) => page.getByRole('textbox', { name: `${fr ? 'Chiffre' : 'Digit'} ${i + 1}`, exact: true }).count()));
+          const names = await Promise.all(Array.from({ length: 6 }, (_, i) => page.getByRole('textbox', { name: `${digitLabel} ${i + 1}`, exact: true }).count()));
           if (names.some((count) => count !== 1)) problems.push(`${label}: digit fields do not have the six localized accessible names`);
           const delivery = signInDeliveries[before];
           const code = /\b\d{6}\b/.exec(delivery?.text ?? '')?.[0];
           assert.ok(delivery?.channel === channel && code, `${label}: the local ${channel} sink did not receive a code`);
+          if (lang === 'es') assert.match(delivery.text, /tu código/i, label);
           const wrong = code === '000000' ? '111111' : '000000';
           const denied = page.waitForResponse((r) => r.url() === `${APP}/api/foodhub/auth/verify`);
           await fields.first().fill(wrong);
@@ -222,6 +227,7 @@ try {
             const first = document.querySelector('input[autocomplete="one-time-code"]');
             return first && first.value === '' && document.activeElement === first;
           });
+          if (lang === 'es') await page.getByText('El código es incorrecto o ha caducado.', { exact: true }).waitFor();
           await fields.first().fill(code);
           await page.waitForURL(`${APP}/orders`);
           const me = await ctx.request.get(`${APP}/api/foodhub/auth/me`);

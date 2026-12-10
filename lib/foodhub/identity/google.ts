@@ -1,3 +1,4 @@
+import { isLang, type Lang } from '@/lib/i18n';
 // "Continue with Google": OpenID Connect sign-in, server side only.
 //   - /api/auth/google/start sends the browser to Google with state + PKCE + nonce, kept in a short httpOnly cookie.
 //   - /api/auth/google/callback exchanges the code, verifies the id_token against Google's JWKS (signature, iss, aud,
@@ -41,7 +42,7 @@ export interface GoogleState {
   verifier: string;
   nonce: string;
   next: string;
-  lang: 'fr' | 'en';
+  lang: Lang;
   exp: number;
 }
 
@@ -55,7 +56,7 @@ export function decodeState(raw: string | null | undefined): GoogleState | null 
     const s = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as Partial<GoogleState>;
     if (typeof s.state !== 'string' || typeof s.verifier !== 'string' || typeof s.nonce !== 'string' || typeof s.exp !== 'number') return null;
     if (s.exp * 1000 < Date.now()) return null;
-    return { state: s.state, verifier: s.verifier, nonce: s.nonce, next: safeNext(s.next), lang: s.lang === 'en' ? 'en' : 'fr', exp: s.exp };
+    return { state: s.state, verifier: s.verifier, nonce: s.nonce, next: safeNext(s.next), lang: isLang(s.lang) ? s.lang : 'fr', exp: s.exp };
   } catch {
     return null;
   }
@@ -76,7 +77,7 @@ export function beginGoogleSignIn(opts: { next?: unknown; lang?: unknown } = {})
     verifier: b64url(crypto.randomBytes(48)), // 64 chars: within RFC 7636's 43–128
     nonce: b64url(crypto.randomBytes(24)),
     next: safeNext(opts.next),
-    lang: opts.lang === 'en' ? 'en' : 'fr',
+    lang: optisLang(s.lang) ? s.lang : 'fr',
     exp: Math.floor(Date.now() / 1000) + STATE_TTL_S,
   };
   const u = new URL(GOOGLE_AUTH_URL);
@@ -162,9 +163,9 @@ export async function verifyGoogleIdToken(idToken: string, expected: { clientId:
 // ---------- Step 2: the callback ----------
 
 export type GoogleFinish =
-  | { ok: true; user: FoodHubUser; next: string; lang: 'fr' | 'en' }
+  | { ok: true; user: FoodHubUser; next: string; lang: Lang }
   /** `not_on_team`: Google verified the email, but nobody with it is on the team. Shown as a friendly page, never a 500. */
-  | { ok: false; reason: 'not_on_team' | 'unverified' | 'state' | 'google' | 'locked' | 'disabled'; error: string; next?: string; lang?: 'fr' | 'en' };
+  | { ok: false; reason: 'not_on_team' | 'unverified' | 'state' | 'google' | 'locked' | 'disabled'; error: string; next?: string; lang?: Lang };
 
 const BAD_STATE = 'La connexion Google a expiré ou ne vient pas d’ici. Réessayez. / The Google sign-in expired or did not start here. Try again.';
 

@@ -12,7 +12,7 @@ import { startSmtpSink } from './e2e/smtp-sink.mjs';
 // orders removed), Clover → platforms 86/price sync, couriers, Skip missing items + backup flow, scheduled
 // orders, payouts & reconciliation (Uber Reporting API, DoorDash/Skip statements, disputes, deposits,
 // internal ledger), Too Good To Go bag log, French menus and the installable kitchen app — and RC10: sign-in by
-// code or one-tap link (email via Resend, SMS via Twilio), kitchen tablets with staff PINs, manager approvals,
+// code or one-tap link (email via SMTP, SMS via Twilio), kitchen tablets with staff PINs, manager approvals,
 // the cancellation alarm and the Watchtower (incidents, kitchen-phone call, SMS / call / chat tests, copilot).
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -71,7 +71,8 @@ try {
       check('"/" with tracking parameters lands on /hub (query kept), not on /login', [302, 307].includes(q.status) && to.pathname === '/hub' && to.search === '?utm_source=x&fbclid=y', `${q.status} ${q.location}`); }
     { const dd = await call('GET', '/hub/integrations/doordash-clover', { auth: false });
       const uber = await call('GET', '/hub/integrations/uber-eats-clover', { auth: false });
-      check('integration in certification (DoorDash) is noindex, a live one (Uber Eats) is indexable', dd.status === 200 && /<meta name="robots" content="noindex, follow"/.test(dd.text) && dd.text.includes('en cours de certification') && uber.status === 200 && !/noindex/.test(uber.text), `${dd.status} ${uber.status}`); }
+      // FOODHUB_PUBLIC_LIVE_PLATFORMS is unset here: no platform is live, so Uber Eats waits « en certification » too.
+      check('integrations in certification (DoorDash, and Uber Eats while none is listed) are noindex', dd.status === 200 && /<meta name="robots" content="noindex, follow"/.test(dd.text) && dd.text.includes('en cours de certification') && uber.status === 200 && /<meta name="robots" content="noindex, follow"/.test(uber.text) && uber.text.includes('en cours de certification avec Uber Eats'), `${dd.status} ${uber.status}`); }
     { const legal = await call('GET', '/legal/terms', { auth: false });
       check('draft legal pages are noindex (follow) until approved', legal.status === 200 && /<meta name="robots" content="noindex, follow"/.test(legal.text), String(legal.status)); }
     const robots = await call('GET', '/robots.txt', { auth: false });

@@ -8,7 +8,7 @@
 //                            "under review by Clover" (both apps submitted on 2026-10-17), no Offer.
 //   FOODHUB_APP_MARKET_STATUS "soon" brings back "coming soon to the Clover App Market" (only if a listing is
 //                            withdrawn); anything else = "under review". Ignored once FOODHUB_APP_MARKET_URL is set.
-//   FOODHUB_PUBLIC_LIVE_PLATFORMS  the platforms that approved the integration (uber,doordash,skip; unset = uber). The
+//   FOODHUB_PUBLIC_LIVE_PLATFORMS  the platforms that approved the integration (uber,doordash,skip; unset = none). The
 //                            others show "in certification" and their pages stay out of the index, sitemap and llms.txt.
 //   FOODHUB_PUBLIC_SAME_AS   comma-separated public profile links (LinkedIn, YouTube…) for the Organization's sameAs.
 //   FOODHUB_PUBLIC_URL       the canonical base (https://foodhub.on2go.ca), shared with the rest of the app. In

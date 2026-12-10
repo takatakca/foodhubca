@@ -34,7 +34,7 @@ export function legalInfo(): LegalInfo {
     supportEmail: process.env.FOODHUB_SUPPORT_EMAIL || null,
     supportPhone: process.env.FOODHUB_SUPPORT_PHONE || null,
     supportHours: hours ? { fr: hours, en: hours } : SUPPORT_HOURS_DEFAULT,
-    privacyOfficer: process.env.FOODHUB_PRIVACY_OFFICER || '',
+    privacyOfficer: process.env.FOODHUB_PRIVACY_OFFICER?.trim() || 'Pierre Lévesque',
     updated: process.env.FOODHUB_LEGAL_UPDATED || '2026-10-16',
     approved: process.env.FOODHUB_LEGAL_APPROVED === 'true',
     pricing: {
@@ -94,6 +94,7 @@ export function phoneFeesText(p: LegalInfo['phonePricing']): { fr: string; en: s
 export const TOKEN_DELETION = {
   fr: 'sont supprimés lorsque Clover nous avise de la désinstallation de l’application, ou sur demande',
   en: 'are deleted when Clover notifies us that the app was uninstalled, or on request',
+  es: 'se eliminan cuando Clover nos notifica la desinstalación de la aplicación o cuando se solicita',
 } as const;
 
 export const LEGAL_PATHS = { index: '/legal', privacy: '/legal/privacy', terms: '/legal/terms', support: '/legal/support' } as const;

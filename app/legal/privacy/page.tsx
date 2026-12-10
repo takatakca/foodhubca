@@ -3,7 +3,7 @@ import { legalInfo, TOKEN_DELETION } from '@/lib/foodhub/legal';
 import { Divider, H1, H2, LangBlock, LangSwitch, P, UL } from '../prose';
 
 export const dynamic = 'force-dynamic';
-export const metadata: Metadata = { title: 'Politique de confidentialité · Privacy policy — TAKATAK Food Hub · TAKATAK Phone AI' };
+export const metadata: Metadata = { title: 'Politique de confidentialité · Privacy policy · Política de privacidad — TAKATAK Food Hub · TAKATAK Phone AI' };
 
 // Privacy policy (French first — Charter of the French language; Québec Law 25 and PIPEDA topics covered).
 // DRAFT until FOODHUB_LEGAL_APPROVED=true: it describes what the code actually does (orders, Clover, phone lines,
@@ -13,13 +13,11 @@ export default function PrivacyPage() {
   const i = legalInfo();
   const contactFr = i.supportEmail ?? '[courriel à compléter — FOODHUB_SUPPORT_EMAIL]';
   const contactEn = i.supportEmail ?? '[email to be completed — FOODHUB_SUPPORT_EMAIL]';
-  const officerFr = i.privacyOfficer || `la personne ayant la plus haute autorité au sein de ${i.company}`;
-  const officerEn = i.privacyOfficer || `the person with the highest authority within ${i.company}`;
   return (
     <article>
-      <H1>Politique de confidentialité · Privacy policy</H1>
+      <H1>Politique de confidentialité · Privacy policy · Política de privacidad</H1>
       <P>{i.appName} · {i.phoneAppName} — {i.company}. Mise à jour · Updated : {i.updated}</P>
-      <LangSwitch />
+      <LangSwitch spanish />
 
       <LangBlock id="fr">
         <H2>1. Qui sommes-nous</H2>
@@ -56,7 +54,7 @@ export default function PrivacyPage() {
               <li>Twilio : appels, conversion de la parole en texte, enregistrements de la messagerie vocale et textos (connexion, commandes, liens de paiement) ;</li>
               <li>par l’intermédiaire de Twilio : Amazon (Polly) et Google pour les voix de l’assistant téléphonique ; Google et, lorsqu’il est activé, Deepgram pour la reconnaissance de la parole ;</li>
               <li>Anthropic (Claude) : l’assistant téléphonique, qui comprend la demande de l’appelant et y répond, et, si le propriétaire l’active, l’assistant d’analyse, qui reçoit un résumé des données de l’entreprise. Ni l’un ni l’autre n’approuve de remboursement ou de paiement ;</li>
-              <li>envoi des courriels (Resend, ou le serveur de courriel de l’entreprise hébergé chez MochaHost) ;</li>
+              <li>envoi des courriels (serveur SMTP de l’entreprise hébergé chez MochaHost) ;</li>
               <li>réception des commandes Too Good To Go : la boîte de courriel de l’entreprise qui reçoit les courriels de commande (lue en lecture seule) ;</li>
               <li>alertes de l’équipe dans sa messagerie d’équipe (par exemple Slack, Microsoft Teams, Google Chat ou Discord), si le restaurant les active.</li>
             </UL>
@@ -83,7 +81,7 @@ export default function PrivacyPage() {
         <P>Pour un marchand situé aux États-Unis, nous agissons comme fournisseur de services de ce marchand : nous traitons les renseignements de ses clients uniquement pour fournir le service, nous ne les vendons pas et ne les partageons pas à des fins de publicité ciblée. Les droits que vous accordent les lois de votre État (accès, correction, suppression) s’exercent en nous écrivant à l’adresse ci-dessous ; nous répondons dans les délais que ces lois prévoient.</P>
 
         <H2>11. Responsable et coordonnées</H2>
-        <P>Responsable de la protection des renseignements personnels : {officerFr}. Courriel : {contactFr}{i.supportPhone ? ` · Téléphone : ${i.supportPhone}` : ''}. Adresse : {i.company}, {i.address}.</P>
+        <P>Responsable de la protection des renseignements personnels : {i.privacyOfficer}. Courriel : {contactFr}{i.supportPhone ? ` · Téléphone : ${i.supportPhone}` : ''}. Adresse : {i.company}, {i.address}.</P>
 
         <H2>12. Modifications</H2>
         <P>Nous publierons toute modification sur cette page, avec sa date de mise à jour.</P>
@@ -126,7 +124,7 @@ export default function PrivacyPage() {
               <li>Twilio: calls, speech-to-text, voicemail recordings and texts (sign-in, orders, payment links);</li>
               <li>through Twilio: Amazon (Polly) and Google for the phone assistant’s voices; Google and, when turned on, Deepgram for speech recognition;</li>
               <li>Anthropic (Claude): the phone assistant, which understands and answers the caller’s request, and, if the owner turns it on, the analysis assistant, which receives a summary of business data. Neither one approves refunds or payments;</li>
-              <li>email delivery (Resend, or the company’s own mail server hosted by MochaHost);</li>
+              <li>email delivery (the company’s SMTP server hosted by MochaHost);</li>
               <li>receiving Too Good To Go orders: the company mailbox that receives the order emails (read-only);</li>
               <li>team alerts in the team’s chat (for example Slack, Microsoft Teams, Google Chat or Discord), when the restaurant turns them on.</li>
             </UL>
@@ -153,10 +151,52 @@ export default function PrivacyPage() {
         <P>For a merchant located in the United States, we act as that merchant’s service provider: we process its customers’ information only to provide the service, we do not sell it and we do not share it for targeted advertising. You may exercise the rights your state’s laws give you (access, correction, deletion) by writing to us at the address below; we answer within the time those laws allow.</P>
 
         <H2>11. Privacy officer and contact</H2>
-        <P>Person in charge of the protection of personal information: {officerEn}. Email: {contactEn}{i.supportPhone ? ` · Phone: ${i.supportPhone}` : ''}. Address: {i.company}, {i.address}.</P>
+        <P>Person in charge of the protection of personal information: {i.privacyOfficer}. Email: {contactEn}{i.supportPhone ? ` · Phone: ${i.supportPhone}` : ''}. Address: {i.company}, {i.address}.</P>
 
         <H2>12. Changes</H2>
         <P>We will post any change on this page with its update date.</P>
+      </LangBlock>
+      <Divider />
+      <LangBlock id="es">
+        <H2>1. Quiénes somos</H2>
+        <P>{i.appName} («Food Hub») es el sistema de gestión de pedidos de {i.company} ({i.address}). Reúne los pedidos de Uber Eats, DoorDash, SkipTheDishes y Too Good To Go, los envía a la caja Clover del restaurante, actualiza menús y existencias y concilia los pagos. Esta política cubre el sitio web, los pedidos directos por web, teléfono y Clover Online Ordering, las líneas telefónicas, los mensajes de texto, la página de repartidores y las aplicaciones Clover {i.appName} y {i.phoneAppName}. La segunda responde llamadas, toma pedidos y envía por SMS un enlace de pago de Clover. Los datos que trata se describen a continuación.</P>
+        <H2>2. Información que tratamos</H2>
+        <UL>
+          <li><b>Comercios Clover.</b> Identificador, nombre, dirección y ciudad, inventario (artículos, categorías, opciones, precios y existencias), pedidos y pagos que creamos, pedidos en línea y nombre del cliente, pagos, reembolsos y ventas del día para la conciliación. Los tokens de acceso se conservan en nuestro servidor y nunca se muestran ni se comparten con terceros. Para preparar la página de bienvenida consultamos la suscripción en Clover App Market y leemos cuántos artículos, categorías, tipos de pedido, formas de pago y dispositivos tiene la caja.</li>
+          <li><b>Pedidos de plataformas.</b> Nombre del cliente, teléfono facilitado por la plataforma (a menudo un número intermediario), dirección si se facilita, artículos, instrucciones, importes, estado y datos del repartidor.</li>
+          <li><b>Llamadas y buzón de voz.</b> Número, transcripción, pedido o consulta, duración y resultado. Si se deja un mensaje, conservamos la grabación y su transcripción. La persona puede marcar 0 para hablar con alguien.</li>
+          <li><b>Pedidos directos.</b> Nombre, teléfono, correo electrónico si se facilita, dirección de entrega, artículos, importe, estado del pago y SMS de confirmación, seguimiento o pago. El pago se realiza en la página segura de Clover.</li>
+          <li><b>Repartidores.</b> Nombre, teléfono, disponibilidad, cocinas atendidas, entregas y su estado. DoorDash Drive, Uber Direct o SkipTheDishes pueden facilitarnos nombre, teléfono, vehículo, ubicación durante la entrega y estado del envío.</li>
+          <li><b>Equipo del restaurante.</b> Nombre, correo o celular para los códigos de acceso, función, PIN de gerente almacenado como valor hash, registro de acciones e intentos de acceso y estado de las tabletas de cocina.</li>
+          <li>Nunca pedimos el número de tarjeta, ni en línea ni por teléfono. Clover y las plataformas procesan los pagos. Food Hub solo registra en Clover el medio de pago y el importe.</li>
+        </UL>
+        <H2>3. Para qué usamos la información</H2>
+        <P>Recibimos, aceptamos, preparamos, entregamos y seguimos pedidos, y los enviamos a la caja y a la impresora de cocina. Atendemos llamadas, tomamos pedidos telefónicos, transmitimos mensajes de voz al restaurante y enviamos SMS sobre el pedido. Publicamos menús, precios, horarios y artículos agotados en las plataformas conectadas. Comprobamos pagos, preparamos informes y el registro interno sin aprobar ni contabilizar operaciones automáticamente. Protegemos el acceso y registramos actividad y anomalías. No vendemos información personal ni la usamos para publicidad.</P>
+        <H2>4. Con quién compartimos la información</H2>
+        <P>Compartimos con Clover y las plataformas conectadas (Uber Eats, DoorDash, SkipTheDishes / Just Eat Takeaway y Too Good To Go) los datos necesarios para pedidos, pagos y menús. Para pedidos directos, DoorDash Drive, Uber Direct o SkipTheDishes reciben nombre, teléfono, correo, dirección y contenido del pedido únicamente para entregarlo. Entregamos información a las autoridades cuando la ley lo exige.</P>
+        <UL>
+          <li>Nuestros proveedores técnicos tienen obligaciones de confidencialidad. Contabo aloja el servidor y Supabase la base de datos.</li>
+          <li>Twilio gestiona llamadas, transcripción, grabaciones del buzón y SMS de acceso, pedidos y pago. A través de Twilio, Amazon (Polly) y Google proporcionan las voces. Google y, cuando se habilita, Deepgram reconocen la voz.</li>
+          <li>Anthropic (Claude) procesa la solicitud de quien llama y prepara la respuesta. Si el propietario habilita el asistente de análisis, este recibe un resumen de los datos del negocio. Ninguno aprueba reembolsos ni pagos.</li>
+          <li>El servidor SMTP de la empresa alojado en MochaHost envía los correos. El buzón de pedidos de Too Good To Go se consulta en modo de solo lectura.</li>
+          <li>Si el restaurante activa las alertas, se envían al chat del equipo (por ejemplo, Slack, Microsoft Teams, Google Chat o Discord).</li>
+        </UL>
+        <H2>5. Dónde se trata la información</H2>
+        <P>La base de datos se aloja en Montreal (Canadá). El servidor de la aplicación y los servicios de Twilio, Anthropic, Google, Amazon y Deepgram tratan información en Estados Unidos. Los demás proveedores de la sección 4 también pueden tratarla fuera de Quebec, principalmente en Estados Unidos. Clover, las plataformas y los servicios de entrega la tratan conforme a sus propias políticas.</P>
+        <H2>6. Plazos de conservación</H2>
+        <P>Conservamos la información durante el tiempo necesario para estos fines. Si solicitas su eliminación, la borramos en un plazo de 30 días, incluidas las transcripciones y grabaciones del buzón, salvo los datos de ventas que debamos conservar por motivos contables y fiscales (generalmente seis años). Los tokens de acceso Clover de un comercio {TOKEN_DELETION.es}.</P>
+        <H2>7. Seguridad</H2>
+        <P>Solo el personal autorizado tiene acceso, mediante códigos de un solo uso, funciones y permisos. Las comunicaciones usan HTTPS, los secretos permanecen en el servidor y se registran las acciones importantes. Si un incidente de confidencialidad supone riesgo de perjuicio grave, avisamos a las personas afectadas y a la Commission d’accès à l’information du Québec.</P>
+        <H2>8. Tus derechos</H2>
+        <P>Puedes solicitar acceso, rectificación, eliminación o portabilidad de tus datos, retirar tu consentimiento, pedir que dejemos de difundirlos o presentar una queja. Escribe a la persona responsable indicada en la sección 11. Respondemos por escrito en un plazo de 30 días. Por teléfono, marca 0 para hablar con una persona. Si la respuesta no te satisface, puedes dirigirte a la Commission d’accès à l’information du Québec o a la Oficina del Comisionado de Privacidad de Canadá.</P>
+        <H2>9. Cookies</H2>
+        <P>Food Hub usa las cookies necesarias para funcionar: una de sesión firmada para el acceso, una para la tableta de cocina y otra de idioma. No utiliza cookies publicitarias ni herramientas de análisis de terceros.</P>
+        <H2>10. Comercios y usuarios en Estados Unidos</H2>
+        <P>Tratamos los datos de los clientes de un comercio estadounidense como proveedor de servicios y solo para prestar el servicio. No los vendemos ni los compartimos para publicidad dirigida. Puedes ejercer los derechos reconocidos por tu estado (acceso, rectificación, eliminación) escribiéndonos a la dirección indicada abajo. Respondemos dentro de los plazos previstos por esas leyes.</P>
+        <H2>11. Responsable de privacidad y contacto</H2>
+        <P>Responsable de la protección de datos personales: {i.privacyOfficer}. Correo electrónico: {i.supportEmail ?? '[correo pendiente de confirmar]'}{i.supportPhone ? ` · Teléfono: ${i.supportPhone}` : ''}. Dirección: {i.company}, {i.address}.</P>
+        <H2>12. Cambios</H2>
+        <P>Publicaremos cualquier cambio en esta página con la fecha de actualización.</P>
       </LangBlock>
     </article>
   );

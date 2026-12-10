@@ -27,9 +27,12 @@ const ctx = (over: Partial<HubContext> = {}): HubContext => ({
   address: '6280, av. Somerled, Montréal (Québec) H3X 2B6, Canada', marketStatus: 'review', livePlatforms: ['uber'], ...over,
 });
 const ALL_LIVE = ['uber', 'doordash', 'skip'] as HubContext['livePlatforms'];
-/** Pages about a platform that has not approved the integration yet (default: only Uber Eats is live). */
+/** Pages about a platform that has not approved the integration yet (in these tests' ctx(), only Uber Eats is live). */
 const PENDING_KEYS = ['doordash', 'skip'];
 const INDEXED_KEYS = HUB_PAGE_KEYS.filter((k) => !PENDING_KEYS.includes(k));
+/** With FOODHUB_PUBLIC_LIVE_PLATFORMS unset (the default), no platform is live: all three platform pages wait. */
+const DEFAULT_PENDING_KEYS = ['uber', 'doordash', 'skip'];
+const DEFAULT_INDEXED_KEYS = HUB_PAGE_KEYS.filter((k) => !DEFAULT_PENDING_KEYS.includes(k));
 const render = (page: (typeof HUB_PAGE_KEYS)[number], lang: 'fr' | 'en', c = ctx()) => renderToStaticMarkup(createElement(HubPage, { page, lang, ctx: c }));
 const ldOf = (html: string) => {
   const m = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
@@ -218,7 +221,8 @@ describe('metadata', () => {
       expect(m.alternates?.languages).toEqual({ 'fr-CA': `${BASE}${HUB_PATHS[key].fr}`, 'en-CA': `${BASE}${HUB_PATHS[key].en}`, 'x-default': `${BASE}${HUB_PATHS[key].fr}` });
       expect((m.twitter as { card?: string }).card).toBe('summary_large_image');
       expect(JSON.stringify(m.openGraph)).toContain(`${BASE}/og/hub-${lang}.png`);
-      expect(m.robots, `${key}/${lang}`).toEqual({ index: !PENDING_KEYS.includes(key), follow: true });
+      expect(m.robots, `${key}/${lang}`).toEqual({ index: !DEFAULT_PENDING_KEYS.includes(key), follow: true });
+      expect(hubMetadata(key, lang, { base: BASE, livePlatforms: ['uber'] }).robots).toEqual({ index: !PENDING_KEYS.includes(key), follow: true });
       expect(hubMetadata(key, lang, { base: BASE, livePlatforms: ALL_LIVE }).robots).toEqual({ index: true, follow: true });
       const alt = (m.openGraph as { images: Array<{ alt: string }> }).images[0].alt;
       expect(alt).toBe(`TAKATAK Food Hub${lang === 'fr' ? ' : ' : ': '}${c.label}`);
@@ -368,7 +372,9 @@ describe('page content', () => {
     expect(withBadges).not.toMatch(/<script(?! type="application\/ld\+json")/);
   });
   it('DoorDash and SkipTheDishes show « in certification » until FOODHUB_PUBLIC_LIVE_PLATFORMS lists them', () => {
-    expect(livePlatforms(undefined)).toEqual(['uber']);
+    expect(livePlatforms(undefined)).toEqual([]); // fail closed: no platform is presented as live until listed
+    expect(livePlatforms('')).toEqual([]);
+    expect(livePlatforms('uber')).toEqual(['uber']);
     expect(livePlatforms('uber, doordash')).toEqual(['uber', 'doordash']);
     expect(livePlatforms('skip,nope')).toEqual(['skip']);
     expect(hubIndexable('doordash', ctx())).toBe(false);
@@ -380,6 +386,11 @@ describe('page content', () => {
     const landing = visibleText(render('landing', 'fr'));
     expect(landing).toContain('L’intégration avec DoorDash et SkipTheDishes est en cours de certification.');
     expect(landing).toContain('En certification'); // badge on the links to the two pending pages
+    // Nothing listed (the default): even Uber Eats is shown « in certification » and kept out of the index.
+    const none = ctx({ livePlatforms: [] });
+    expect(hubIndexable('uber', none)).toBe(false);
+    expect(visibleText(render('uber', 'fr', none))).toContain('Intégration en cours de certification avec Uber Eats.');
+    expect(visibleText(render('landing', 'fr', none))).toMatch(/Uber Eats[^.]*DoorDash[^.]*SkipTheDishes est en cours de certification\./);
     const faq = hubFaq('landing', 'en', ctx()).find((f) => f.q === 'Which platforms are supported?')!;
     expect(faq.a).toContain('The DoorDash and SkipTheDishes integration is in certification.');
     const allLive = visibleText(render('landing', 'fr', ctx({ livePlatforms: ALL_LIVE })));
@@ -496,8 +507,12 @@ describe('robots.txt, sitemap.xml and llms.txt', () => {
   it('the sitemap lists every live hub page in both languages with language links; legal pages and pending platforms wait', async () => {
     delete process.env.FOODHUB_LEGAL_APPROVED;
     const map = (await import('../app/sitemap')).default();
-    expect(map.length).toBe(INDEXED_KEYS.length * 2);
-    expect(map.some((e) => /doordash|skipthedishes/.test(e.url))).toBe(false); // integrations in certification are not promoted
+    expect(map.length).toBe(DEFAULT_INDEXED_KEYS.length * 2);
+    expect(map.some((e) => /uber-eats|doordash|skipthedishes/.test(e.url))).toBe(false); // integrations in certification are not promoted
+    process.env.FOODHUB_PUBLIC_LIVE_PLATFORMS = 'uber';
+    try {
+      expect((await import('../app/sitemap')).default().length).toBe(INDEXED_KEYS.length * 2);
+    } finally { delete process.env.FOODHUB_PUBLIC_LIVE_PLATFORMS; }
     process.env.FOODHUB_PUBLIC_LIVE_PLATFORMS = 'uber,doordash,skip';
     try {
       expect((await import('../app/sitemap')).default().length).toBe(HUB_PAGE_KEYS.length * 2);
@@ -507,11 +522,12 @@ describe('robots.txt, sitemap.xml and llms.txt', () => {
     process.env.FOODHUB_LEGAL_APPROVED = 'true';
     try {
       const approved = (await import('../app/sitemap')).default();
-      expect(approved.length).toBe(INDEXED_KEYS.length * 2 + 3);
+      expect(approved.length).toBe(DEFAULT_INDEXED_KEYS.length * 2 + 3);
       expect(approved.map((e) => e.url)).toEqual(expect.arrayContaining([`${BASE}/legal/privacy`, `${BASE}/legal/terms`, `${BASE}/legal/support`]));
     } finally { delete process.env.FOODHUB_LEGAL_APPROVED; }
-    expect(hubSitemap(BASE, false).length).toBe(INDEXED_KEYS.length * 2);
-    expect(hubSitemap(BASE, true).length).toBe(INDEXED_KEYS.length * 2 + 3);
+    expect(hubSitemap(BASE, false).length).toBe(DEFAULT_INDEXED_KEYS.length * 2);
+    expect(hubSitemap(BASE, true).length).toBe(DEFAULT_INDEXED_KEYS.length * 2 + 3);
+    expect(hubSitemap(BASE, true, ['uber']).length).toBe(INDEXED_KEYS.length * 2 + 3);
     expect(hubSitemap(BASE, true, ALL_LIVE).length).toBe(HUB_PAGE_KEYS.length * 2 + 3);
     expect(map.find((e) => e.url === `${BASE}/hub/tarifs`)?.alternates?.languages).toMatchObject({ 'en-CA': `${BASE}/en/hub/pricing` });
     expect(map.every((e) => !('lastModified' in e))).toBe(true);
@@ -539,7 +555,9 @@ describe('robots.txt, sitemap.xml and llms.txt', () => {
     expect(text).toContain(`TAKATAK Phone AI (téléphone IA) : application Clover distincte`);
     expect(text).toContain(PHONE_PRICING_STATEMENT.en);
     expect(text).not.toContain('/integrations/doordash-clover'); // pending integrations are not promoted
-    expect(text).toContain('L’intégration avec DoorDash et SkipTheDishes est en cours de certification.');
+    expect(text).not.toContain('/integrations/uber-eats-clover'); // nothing listed: Uber Eats is not promoted either
+    expect(text).toMatch(/L’intégration avec Uber Eats[^.]*DoorDash[^.]*SkipTheDishes est en cours de certification\./);
+    expect(hubLlmsTxt(ctx())).toContain('L’intégration avec DoorDash et SkipTheDishes est en cours de certification.'); // Uber listed
     expect(text).toContain(`${BASE}/hub/tarifs`);
     expect(text).toContain('TAKATAK Food Hub');
     expect(text).toContain('# TAKATAK Food Hub');

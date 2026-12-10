@@ -1,3 +1,4 @@
+import { translator, type Lang } from '@/lib/i18n';
 // Passwordless sign-in: type your email or cell number → get a 6-digit code (and a one-tap link).
 // Codes and links expire after 10 minutes, work once, and allow 5 tries. Only hashes are stored.
 import crypto from 'node:crypto';
@@ -64,7 +65,7 @@ export type StartResult =
   | { ok: true; challengeId: string; channel: 'email' | 'sms'; sentTo: string; expiresAt: string; devCode?: string; devLink?: string; delivered: boolean }
   | { ok: false; status: number; error: string };
 
-export async function startChallenge(raw: string, opts: { next?: string; origin?: string; lang?: 'fr' | 'en' } = {}): Promise<StartResult> {
+export async function startChallenge(raw: string, opts: { next?: string; origin?: string; lang?: Lang } = {}): Promise<StartResult> {
   const c = parseContact(raw);
   if (!c) return { ok: false, status: 400, error: 'Entrez un courriel ou un numéro de cellulaire valide. / Enter a valid email or cell number.' };
   const repo = getRepo();
@@ -92,22 +93,25 @@ export async function startChallenge(raw: string, opts: { next?: string; origin?
 
   const base = process.env.FOODHUB_PUBLIC_URL ? publicBaseUrl() : (opts.origin || publicBaseUrl());
   const link = `${base}/api/foodhub/auth/link?c=${id}&t=${token}`;
-  const fr = (opts.lang ?? user.prefs?.lang ?? 'fr') === 'fr';
+  const lang = opts.lang ?? user.prefs?.lang ?? 'fr';
+  const t = translator(lang);
   let delivered = false;
   if (ch.channel === 'email') {
     const first = user.name.split(' ')[0];
     const r = await sendEmail({
       to: c.value,
-      subject: fr ? `Votre code TAKATAK : ${code}` : `Your TAKATAK code: ${code}`,
-      text: fr
-        ? `Bonjour ${first},\n\nVotre code de connexion : ${code}\n\nOu connectez-vous en un clic : ${link}\n\nLe code expire dans 10 minutes. Vous n'avez rien demandé ? Ignorez ce courriel.\n\n— TAKATAK Food Hub`
-        : `Hi ${first},\n\nYour sign-in code: ${code}\n\nOr sign in with one tap: ${link}\n\nThe code expires in 10 minutes. Didn't ask for it? Ignore this email.\n\n— TAKATAK Food Hub`,
-      html: emailHtml(first, code, link, fr),
+      subject: t(`Votre code TAKATAK : ${code}`, `Your TAKATAK code: ${code}`, `Tu código TAKATAK: ${code}`),
+      text: t(
+        `Bonjour ${first},\n\nVotre code de connexion : ${code}\n\nOu connectez-vous en un clic : ${link}\n\nLe code expire dans 10 minutes. Vous n'avez rien demandé ? Ignorez ce courriel.\n\n— TAKATAK Food Hub`,
+        `Hi ${first},\n\nYour sign-in code: ${code}\n\nOr sign in with one tap: ${link}\n\nThe code expires in 10 minutes. Didn't ask for it? Ignore this email.\n\n— TAKATAK Food Hub`,
+        `Hola, ${first}:\n\nTu código de acceso: ${code}\n\nTambién puedes iniciar sesión con este enlace: ${link}\n\nEl código vence en 10 minutos. Si no lo solicitaste, ignora este correo.\n\n— TAKATAK Food Hub`,
+      ),
+      html: emailHtml(first, code, link, lang),
     }, { purpose: 'sign_in', secret: true });
     delivered = r.ok;
   } else {
     const host = (() => { try { return new URL(base).host; } catch { return ''; } })();
-    const r = await sendSms({ to: c.value, body: `${fr ? 'TAKATAK : votre code est' : 'TAKATAK: your code is'} ${code} (10 min).\n${link}${host ? `\n\n@${host} #${code}` : ''}` }, { purpose: 'sign_in', secret: true });
+    const r = await sendSms({ to: c.value, body: `${t('TAKATAK : votre code est', 'TAKATAK: your code is', 'TAKATAK: tu código es')} ${code} (10 min).\n${link}${host ? `\n\n@${host} #${code}` : ''}` }, { purpose: 'sign_in', secret: true });
     delivered = r.ok;
   }
   if (!delivered && !showCodesOnScreen()) {
@@ -189,15 +193,16 @@ export async function createFirstOwner(input: { name: string; email?: string; ph
   return { ok: true, user };
 }
 
-function emailHtml(first: string, code: string, link: string, fr: boolean) {
+function emailHtml(first: string, code: string, link: string, lang: Lang) {
+  const t = translator(lang);
   const esc = (s: string) => s.replace(/[<>&"]/g, (ch) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[ch]!));
-  return `<!doctype html><html><body style="margin:0;background:#f4f4f2;font-family:Helvetica,Arial,sans-serif;color:#141414">
+  return `<!doctype html><html lang="${lang}"><body style="margin:0;background:#f4f4f2;font-family:Helvetica,Arial,sans-serif;color:#141414">
 <div style="max-width:440px;margin:32px auto;background:#fff;border-radius:16px;padding:32px;border:1px solid #e6e5df">
 <div style="font-weight:800;letter-spacing:.08em;font-size:13px;color:#ff5b14">TAKATAK</div>
-<p style="font-size:16px;margin:20px 0 8px">${fr ? 'Bonjour' : 'Hi'} ${esc(first)},</p>
-<p style="font-size:15px;color:#55534d;margin:0 0 20px">${fr ? 'Votre code de connexion :' : 'Your sign-in code:'}</p>
+<p style="font-size:16px;margin:20px 0 8px">${t('Bonjour', 'Hi', 'Hola')} ${esc(first)},</p>
+<p style="font-size:15px;color:#55534d;margin:0 0 20px">${t('Votre code de connexion :', 'Your sign-in code:', 'Tu código de acceso:')}</p>
 <div style="font-size:36px;font-weight:800;letter-spacing:.3em;text-align:center;background:#f7f6f2;border-radius:12px;padding:18px 0">${code}</div>
-<p style="text-align:center;margin:24px 0"><a href="${esc(link)}" style="display:inline-block;background:#141414;color:#fff;text-decoration:none;font-weight:700;padding:14px 24px;border-radius:12px">${fr ? 'Me connecter en un clic' : 'Sign in with one tap'}</a></p>
-<p style="font-size:13px;color:#8a877f;margin:0">${fr ? "Expire dans 10 minutes. Vous n'avez rien demandé ? Ignorez ce courriel." : "Expires in 10 minutes. Didn't ask for it? Ignore this email."}</p>
+<p style="text-align:center;margin:24px 0"><a href="${esc(link)}" style="display:inline-block;background:#141414;color:#fff;text-decoration:none;font-weight:700;padding:14px 24px;border-radius:12px">${t('Me connecter en un clic', 'Sign in with one tap', 'Iniciar sesión con el enlace')}</a></p>
+<p style="font-size:13px;color:#8a877f;margin:0">${t("Expire dans 10 minutes. Vous n'avez rien demandé ? Ignorez ce courriel.", "Expires in 10 minutes. Didn't ask for it? Ignore this email.", 'Vence en 10 minutos. Si no lo solicitaste, ignora este correo.')}</p>
 </div></body></html>`;
 }

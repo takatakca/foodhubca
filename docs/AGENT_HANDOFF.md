@@ -1,3 +1,11 @@
+## 2026-12-10 — Écran 6, FoodHub — PR #333 en validation
+
+La branche reprend main `18fc0d06` après #343. Les écrans de configuration et les instructions courantes présentaient à tort une clé Resend comme une configuration valide. Le brouillon les aligne sur SMTP. Le parcours de connexion, les messages de code et les libellés accessibles ont été adaptés en espagnol. La politique en espagnol conserve les douze sections de la version de travail. La validation juridique et l’expéditeur SMTP réel restent à confirmer. Les tests de connexion emploient un serveur SMTP local et un service SMS simulé.
+
+Audit des comptes A–I du 10 décembre, déjà consigné dans Drive et reporté ici sous forme agrégée. À 15 h 20 UTC, sept liaisons Uber ont été refusées pour le droit eats.store. La réapplication DoorDash de l’intégration existante et les identifiants Skip restent à confirmer par les opérateurs. À 22 h 13 UTC, lecture SQL du projet FoodHub : aucun écran, un appareil, deux commandes DoorDash et deux Uber historiques, dernière création le 27 novembre. Aucune preuve individuelle de caisse et de ticket de cuisine pour les 18 parcours. L’accès Opera demande une réauthentification. La branche BMO #328 reste en brouillon, dans l’attente de la décision R-87 et des validations de la banque et du comptable. Ne pas présenter la CI de cette branche comme une certification de production.
+
+— signé : Codex (écran 6) @ ChatGPT · 2026-12-10
+
 ## 2026-12-08 09:22 UTC — Reprise 7 : pluriel des cartes et preuve de catalogue Skip
 
 **Point de départ.** La reprise 6 est close ; [#339 est fusionnée et validée](https://github.com/takatakca/foodhubca/pull/339#issuecomment-7511438734). Main de départ : `c30414411bc86397b57578285372fab4c51ec1e9`, arbre `2f52cc3af719bacea6ede66fd22d3637fe3a26b9`. Les états « prêt pour PR » de 08:15 UTC conservés plus bas sont historiques. CI main 48020701484 et image 48020701491 SUCCESS ; image publiée et manifeste anonyme vérifié, sans preuve du nouveau service LIVE. #333 reste ouverte en brouillon à `6cf435f1`, sans fusion/déploiement ; ses contrôles sur la composition alors courante sont conservés, sans les attribuer à une future nouvelle composition.

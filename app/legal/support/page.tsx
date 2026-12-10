@@ -31,7 +31,7 @@ export default function SupportPage() {
           {email && <li>Courriel : <a className="underline" href={`mailto:${email}`}>{email}</a></li>}
           {phone && tel && <li>Téléphone : <a className="underline" href={tel}>{phone}</a></li>}
           {!email && <li>Adresse postale : {i.company}, {i.address}</li>}
-          <li>Heures : {i.supportHours.fr}. Réponse en français ou en anglais, en général le jour ouvrable même.</li>
+          {(email || tel) && <li>Heures : {i.supportHours.fr}. Réponse en français ou en anglais, en général le jour ouvrable même.</li>}
           <li>En cas de problème avec une commande en cours, suivez-la sur la tablette de la plateforme concernée en attendant notre réponse.</li>
         </UL>
         <H2>Ce qu’il faut nous dire</H2>
@@ -74,7 +74,7 @@ export default function SupportPage() {
           {email && <li>Email: <a className="underline" href={`mailto:${email}`}>{email}</a></li>}
           {phone && tel && <li>Phone: <a className="underline" href={tel}>{phone}</a></li>}
           {!email && <li>Mailing address: {i.company}, {i.address}</li>}
-          <li>Hours: {i.supportHours.en}. We answer in French or English, usually the same business day.</li>
+          {(email || tel) && <li>Hours: {i.supportHours.en}. We answer in French or English, usually the same business day.</li>}
           <li>If you have trouble with an order in progress, follow the order on the platform’s tablet while you wait for our answer.</li>
         </UL>
         <H2>What to tell us</H2>

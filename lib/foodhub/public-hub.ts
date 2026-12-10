@@ -54,7 +54,7 @@ export function hubBase(base = publicBaseUrl(), nodeEnv: string | undefined = pr
     try {
       const url = new URL(base);
       const host = url.hostname.replace(/\.$/, '');
-      const local = /(^|\.)localhost$|^127\.|^0\.0\.0\.0$|^\[::(?:1|ffff:7f[0-9a-f]{2}:[0-9a-f]+)?\]$/i.test(host);
+      const local = /(^|\.)localhost$|^127(?:\.\d{1,3}){3}$|^0\.0\.0\.0$|^\[::(?:1|ffff:7f[0-9a-f]{2}:[0-9a-f]+)?\]$/i.test(host);
       if (host && !local && !url.username && !url.password && url.pathname === '/') return url.origin;
     } catch {
       // Invalid hostname or port. Use the same safe fallback as an unset base.

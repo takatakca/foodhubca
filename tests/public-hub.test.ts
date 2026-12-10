@@ -496,6 +496,7 @@ describe('structured data', () => {
       'https://[::1]', 'https://[::ffff:127.0.0.1]', 'https://0.0.0.0',
     ]) expect(hubBase(origin, 'production')).toBe(HUB_PRODUCTION_BASE);
     expect(hubBase('https://staging.example.com:8443/', 'production')).toBe('https://staging.example.com:8443');
+    expect(hubBase('https://127.example.com', 'production')).toBe('https://127.example.com');
   });
   it('escapes the script content and parses addresses safely', () => {
     expect(jsonLdScript({ a: '</script><b>&' })).toBe('{"a":"\\u003c/script\\u003e\\u003cb\\u003e\\u0026"}');

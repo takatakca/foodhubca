@@ -298,7 +298,7 @@ describe('env-driven details and the draft banner', () => {
     for (const page of [PrivacyPage, TermsPage, SupportPage]) {
       for (const half of Object.values(halves(page))) {
         expect(half).toContain('1 Test Street, Testville');
-        expect(half).not.toMatch(/FOODHUB_|à compléter|to be completed|href="(?:tel|mailto):/);
+        expect(half).not.toMatch(/FOODHUB_|à compléter|to be completed|href="(?:tel|mailto):|same business day|jour ouvrable même/);
       }
     }
   });
@@ -306,6 +306,7 @@ describe('env-driven details and the draft banner', () => {
     process.env.FOODHUB_SUPPORT_EMAIL = '  help@example.test ';
     for (const half of Object.values(halves(SupportPage))) {
       expect(half).toContain('href="mailto:help@example.test"');
+      expect(half).toMatch(/same business day|jour ouvrable même/);
       expect(half).not.toContain('href="tel:');
     }
     delete process.env.FOODHUB_SUPPORT_EMAIL;

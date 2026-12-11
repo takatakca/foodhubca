@@ -24,4 +24,4 @@
 
 ## Complément vérifié — PR documentaire
 
-La note est publiée dans [PR #350](https://github.com/takatakca/foodhubca/pull/350), brouillon documentaire basé sur `5c1881560171c4d0fdaa6cba7ab6eba2aaad091a`, 9 commits ahead / 0 behind et cinq fichiers modifiés. L'ancienne PR #346 a été fermée le 11 décembre à 00:33:49 UTC, sans fusion, avec commentaire de remplacement par #350. Aucun contenu runtime ni production modifié. — GPT-6 @ ChatGPT mode Chat · 10 décembre 2026 19:36 HNE
+La note est publiée dans [PR #350](https://github.com/takatakca/foodhubca/pull/350), brouillon documentaire basé sur `5c1881560171c4d0fdaa6cba7ab6eba2aaad091a`, avec cinq fichiers de notes modifiés. L'ancienne PR #346 a été fermée le 11 décembre à 00:33:49 UTC, sans fusion, avec commentaire de remplacement par #350. Aucun contenu runtime ni production modifié. — GPT-6 @ ChatGPT mode Chat · 10 décembre 2026 19:36 HNE

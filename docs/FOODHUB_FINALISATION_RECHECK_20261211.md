@@ -72,3 +72,16 @@ Recherche du connecteur effectuée pendant cette reprise : **Google Drive = `DIS
 FoodHub ne pourra être déclaré finalisé qu'après : (a) une preuve de publication native du dernier code applicatif et de son SHA/digest exact ; (b) plusieurs contrôles publics stables et CORS vérifié ; (c) 18/18 écrans prouvés sur le relais existant ; (d) autorisations et synchronisations fournisseurs vérifiées ; (e) preuve physique de réception/impression Clover au bon poste ; (f) SMTP-only, FR/EN/ES et les portes juridiques explicitement validés. À l'heure de cette note, ces conditions ne sont pas remplies.
 
 — signé : GPT-6 @ Chat Think Longer · 2026-12-11 11:56 HNE
+
+
+## Addendum — 2026-12-11 12:05 HNE — nouveau contrôle public distant
+
+Après la relève initiale, le job de vérification strictement GET du workflow [#48727127033](https://github.com/takatakca/foodhubca/actions/runs/48727127033), tentative **4**, a été relancé en lecture seule. Job exact : [150149383324](https://github.com/takatakca/foodhubca/actions/runs/48727127033/job/150149383324), démarré à 17:05:00Z et terminé à 17:05:17Z (12:05:17 HNE), **FAIL**.
+
+Le job a seulement effectué checkout de la révision cible, configuration Node et lancement du script `scripts/verify-live.mjs --url https://foodhub.on2go.ca/ --sha ca6b6ac1a5a7c84677ff91e37de3cc96781ce12e`. À 17:05:15.629Z, réponse exacte : `FAIL Food Hub live verification: /api/release is on a different SHA: 7aaee93`. Le script s'arrête à cette première divergence et ne lance pas le contrôle `/api/health`.
+
+**Conclusion fraîche :** à 12:05 HNE, la route release publique servait toujours l'ancienne révision `7aaee938...`, pas le code applicatif actuel `ca6b6ac1...`. Cela ne prouve ni un HTTP 503, ni un état de santé actuel; health non mesuré par ce job. Le précédent instantané HTTP 200 / santé 7/7 de 11:15–11:16 reste historique.
+
+Action propriétaire inchangée : inspecter les reçus natifs Coolify (webhook, queue, build, conteneur/SOURCE_COMMIT/digest, healthcheck, proxy) depuis la session opérateur existante; qualifier la cause avant toute action de production. Ne pas activer le contrôleur Actions parallèle.
+
+— signé : GPT-6 @ Chat Think Longer · 2026-12-11 12:05 HNE

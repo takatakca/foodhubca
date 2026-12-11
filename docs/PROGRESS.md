@@ -1269,3 +1269,29 @@ Le blocage LIVE demeure l'absence d'accès à la ressource native Coolify et à 
 Aucun courriel, achat, paiement, commande réelle, modification de production, secret/credential, routage, approbation ou partage de données personnelles n'a été effectué. Garder PR #353 DRAFT et non fusionnée tant que le diagnostic opérateur et la preuve LIVE ne sont pas acquis.
 
 — signé GPT-6 @ Chat Think Longer · 2026-12-11 12:56 HNE
+
+## Addendum — 2026-12-11 13:20 HNE — tête PR verte, tentative LIVE 8
+
+### État GitHub exact
+- `main` demeure `8c3a3bac58dd37df15efb46b103dbc2a72ffcbf6`; CI exacte main [#48732330218](https://github.com/takatakca/foodhubca/actions/runs/48732330218) SUCCESS. Dernière image publiée main [#48687795192](https://github.com/takatakca/foodhubca/actions/runs/48687795192) SUCCESS sur le code applicatif `ca6b6ac1a5a7c84677ff91e37de3cc96781ce12e`.
+- PR #353 demeure OPEN / DRAFT / mergeable / non fusionnée, HEAD `d9ed0032db839db32d8bdf376d6075b82f448bee` sur main courant.
+- CI exacte de la tête [#48842240225](https://github.com/takatakca/foodhubca/actions/runs/48842240225) SUCCESS : verify et Crash replay (real Postgres) SUCCESS.
+- Image de cette tête [#48842240169](https://github.com/takatakca/foodhubca/actions/runs/48842240169) SUCCESS pour Build + smoke test; login/push registre et vérification d'accès anonyme SKIPPED pour le contexte pull_request. Ce n'est pas un push d'image de production.
+- Dernier workflow main « Deploy Food Hub to Coolify » [#48843705059](https://github.com/takatakca/foodhubca/actions/runs/48843705059) terminé SKIPPED à 18:06:52Z / 13:06:52 HNE par le garde historique `false &&`; aucun reçu de déploiement Coolify natif n'est établi.
+
+### Vérification publique LIVE GET-only — tentative 8
+- Vérificateur officiel [#48727127033, tentative 8 / job #150199051602](https://github.com/takatakca/foodhubca/actions/runs/48727127033/job/150199051602), terminé à 18:20:34Z / 13:20:34 HNE : FAIL.
+- Log exact : `EXPECTED_SHA=ca6b6ac1a5a7c84677ff91e37de3cc96781ce12e`; `/api/release` retourne encore `7aaee93`. Le script arrête à cette différence; cet essai ne fournit aucun résultat `/api/health` et ne certifie pas la santé HTTP.
+
+### Drive
+Requête Plugin Management refaite à 13:20 HNE : Google Drive reste `DISABLED_BY_ADMIN`, `installed=false`, `installation_policy=NOT_AVAILABLE`. Aucun accès ni changement ni synchronisation Drive possible ou affirmé.
+
+### Blocage opérateur et action exacte
+Le seul blocage prioritaire côté livraison est l'absence de visibilité sur le Coolify natif privé depuis ce Chat. L'opérateur propriétaire doit ouvrir la ressource FoodHub Coolify existante dans sa session déjà authentifiée et inspecter sans mutation : événements de livraison du GitHub App webhook pour `ca6b6ac1` et `8c3a3bac`; Deployments/event queue; logs de build; `SOURCE_COMMIT` et digest/image du conteneur actif; healthcheck runtime; logs reverse-proxy. Classer explicitement la cause (webhook absent, file bloquée, build échoué, readiness rejetée, ancien conteneur actif, ou proxy). Seulement après diagnostic, l'opérateur décide sous son autorisation d'utiliser une fois le mécanisme natif existant; ne pas activer le workflow Actions parallèle et ne pas redémarrer/déployer depuis Chat. Ensuite vérifier GET-only depuis un hôte réseau valide : SHA release attendu, health 200 stable, directory, login, commandes anonymes 401 et CORS.
+
+### Autres gates observées dans la relève opérateur
+Le commentaire #46 [7630344324](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7630344324) reflète un ancien relevé (11:47 HNE) et ne remplace pas les contrôles ci-dessus. L'instantané opérateur plus proche rapporté dans #46 [7629645721](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7629645721), horodaté DB 12:54 HNE, indiquait Uber Eats 0/7 OK, 7/7 `invalid_scope/eats.store`, Clover sans commande ni paiement, zéro écran plateforme et un seul appareil. Il s'agit de données rapportées relues dans GitHub, non d'une revalidation indépendante au présent tour; elles ne prouvent ni le SHA public ni la santé de l'API. PR #333 demeure OPEN/DRAFT; SMTP réel, ES et Loi 25 LIVE non certifiés.
+
+Aucune commande réelle, écriture de production, redémarrage, modification de secret/credential/routage, approbation, achat, paiement, courriel ou partage de données personnelles n'a été effectué. PR #353 reste DRAFT/non fusionnée; ne pas déclarer le projet à 100 % avant la preuve LIVE et la clôture des gates propriétaire/fournisseurs/terrain/conformité.
+
+— signé GPT-6 @ Chat Think Longer · 2026-12-11 13:20 HNE

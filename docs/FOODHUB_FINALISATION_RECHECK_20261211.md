@@ -1,0 +1,74 @@
+# FoodHub multicanal — relève de finalisation et preuve LIVE
+
+**État au 2026-12-11 11:56 HNE : NON FINALISÉ à 100 %.** Cette note sépare les faits GitHub, la dernière preuve publique disponible et les interventions externes encore nécessaires. Aucun déploiement, redémarrage, changement de secret, de compte, de routage ou d'état marchand n'a été effectué pendant cette reprise.
+
+## 1. Source, PR et CI
+
+- Dépôt : `takatakca/foodhubca`; branche `main` : **`8c3a3bac58dd37df15efb46b103dbc2a72ffcbf6`**.
+- PR [#352](https://github.com/takatakca/foodhubca/pull/352) est fusionnée et documentaire seulement : ajout de `docs/INSTRUCTIONS-MATT.md`. Son parent applicatif reste **`ca6b6ac1a5a7c84677ff91e37de3cc96781ce12e`**. Aucun code d'exécution n'a changé dans #352.
+- CI exacte de la tête `8c3a3bac` : [run #48732330218](https://github.com/takatakca/foodhubca/actions/runs/48732330218), **SUCCESS**. Les jobs `verify` et `Crash replay (real Postgres)` ont réussi. Les étapes audit, typecheck, lint, tests, build, axe/accessibilité, `verify:foodhub`, garde tablette PostgreSQL et replay de concurrence/reprise ont réussi.
+- Dernière image publiée par un push sur `main` : [run #48687795192](https://github.com/takatakca/foodhubca/actions/runs/48687795192), **SUCCESS** au code applicatif `ca6b6ac1`. C'est cohérent : `image.yml` ignore les changements exclusivement `docs/**` / Markdown. Le build d'image de PR #352 [#48731072665](https://github.com/takatakca/foodhubca/actions/runs/48731072665) était un build de pull request, pas une publication main.
+- Le contrôleur Actions historique [#48732208428](https://github.com/takatakca/foodhubca/actions/runs/48732208428) est **SKIPPED** : le job contient explicitement `false &&`. `.github/workflows/coolify-deploy.yml` le décrit comme contrôleur historique désactivé parce que l'application GitHub native de Coolify est l'unique auteur de production. **Ne pas supprimer ce verrou ni lancer un second contrôleur en parallèle.**
+- Le vérificateur programmé [#48812040825](https://github.com/takatakca/foodhubca/actions/runs/48812040825) est **SKIPPED** parce que l'opt-in `FOODHUB_PRODUCTION_VERIFY_ENABLED` n'est pas actif. La relance manuelle du vérificateur distant [#48727127033](https://github.com/takatakca/foodhubca/actions/runs/48727127033), tentative 3 / job `150115336898`, a échoué à 11:14:23 HNE : cible applicative attendue `ca6b6ac1...`, réponse `/api/release` = `7aaee93...`. Le script s'est arrêté sur le SHA différent avant de mesurer /api/health.
+- PR documentaire #350 reste ouverte et brouillon, mais sa branche est maintenant divergente de main (13 commits ahead / 6 behind, merge-base `5c188156`). **Ne pas la fusionner telle quelle** ; cette relève part d'une branche fraîche basée sur le main actuel.
+
+## 2. Dernière preuve publique disponible
+
+La dernière lecture publique répétée consignée dans #46 / #105 a été faite le **11 décembre 2026, entre 11:15 et 11:16 HNE** (GET anonymes, sans mutation) :
+
+| Route | Résultat observé |
+| --- | --- |
+| `GET /api/release` | HTTP 200 à trois reprises ; SHA complet `7aaee938f88cbe80bec84d81681bc35288ff971f` à chaque réponse |
+| `GET /api/health` | HTTP 200 à trois reprises ; `ok=true`, `status=ok`, 7/7 contrôles |
+| `GET /api/public/directory` | HTTP 200 ; version 1, source live, 17 marques, 2 cuisines, 13 catégories |
+| `GET /login` | HTTP 200 |
+| `GET /api/foodhub/orders` sans session | HTTP 401 attendu |
+| CORS avec `Origin: https://on2go.ca` | **NON VÉRIFIÉ** : l'outil de mesure ne permettait pas d'ajouter cet en-tête |
+
+**Interprétation exacte :** à cette mesure, le site répondait et ses contrôles de santé publics étaient verts, mais le runtime servait encore `7aaee938`, antérieur au dernier code applicatif de main (`ca6b6ac1`). Ce n'est donc pas une preuve de livraison du code courant. La santé publique 7/7 n'inclut pas les autorisations fournisseurs Uber ni les preuves physiques des cuisines.
+
+Cette session n'a pas obtenu une nouvelle lecture HTTP indépendante : le lecteur web refuse les URL publiques de FoodHub et le navigateur connecté n'expose aucun onglet FoodHub/Coolify authentifié. Cela constitue une limite d'accès à la mesure, **pas une preuve de panne ou de rétablissement actuel**. La dernière observation 11:15–11:16 est historique, et aucun nouvel état public ne doit être extrapolé au-delà.
+
+Références de coordination : [#46 — relevé 11:20 HNE](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7627040425), [#105 — état et relève](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7627042210).
+
+## 3. Blocage opérateur exact : Coolify natif
+
+Le dépôt indique que l'application native GitHub App de Coolify est le seul mécanisme de production. La session Chat ne voit ni son événement webhook, ni sa file, ni le build Contabo, ni les journaux du conteneur/proxy. Un GET anonyme antérieur sur la ressource aboutissait à l'écran de connexion ; aucune session n'a été modifiée.
+
+**Prochaine action propriétaire/opérateur, dans la session Coolify déjà autorisée et authentifiée (Windows B / ÉCRAN 10) :**
+
+1. Ouvrir en lecture seule la ressource FoodHub existante et inspecter `Deployments`, l'événement GitHub App après les commits `ca6b6ac1` / `8c3a3bac`, la file et les résultats de build.
+2. Lire sans exposer de secrets le commit `SOURCE_COMMIT`, le digest/image et l'identité du conteneur actif, le résultat du healthcheck configuré (`node /app/scripts/check-runtime.mjs`) et les journaux du proxy.
+3. Classer la cause avec preuve : webhook absent, job en attente, build échoué, readiness rejetée, ancien conteneur conservé ou problème proxy. La documentation historique du dépôt n'est pas une preuve de réglage actuel.
+4. Après diagnostic, laisser l'opérateur propriétaire utiliser **le seul chemin natif existant** s'il faut terminer la livraison ; ne pas activer `coolify-deploy.yml` (le `false &&` est volontaire) et ne pas lancer de second déploiement concurrent.
+5. Depuis un hôte ayant un accès réseau, lancer le vérificateur officiel en lecture seule contre le SHA d'application réellement construit. Réconcilier le marqueur `SOURCE_COMMIT` avec le commit de code `ca6b6ac1` et le commit documentaire `8c3a3bac` avant de fixer la cible. Exiger plusieurs lectures stables de release, health 200, annuaire 200 + CORS, login 200 et commandes anonymes 401. Consigner chaque heure, SHA et résultat.
+
+## 4. Garde fonctionnelle et multicanale
+
+Dernière photographie opérationnelle documentée à 11:16 HNE (11 décembre), en lecture seule :
+
+- **Écrans / relais :** base = 0 enregistrement d'écran sur 18 attendus, 1 appareil. Aucun résultat physique ne certifie 18/18 sessions. L'opérateur doit joindre le PC relais Windows existant, inventorier les sessions en lecture seule (`Find-Screens`, puis `Status-Screens -EvidenceJson`) et fournir les preuves par écran. Ne pas recréer de profils ou sessions et ne pas activer la capture sans la procédure propriétaire.
+- **Uber Eats :** 7 liaisons, 0/7 OK ; 7/7 en `invalid_scope` avec mention du droit `eats.store`. Action propriétaire/fournisseur : autoriser le scope de production sur l'intégration OAuth existante, puis recontrôler la synchronisation. Ne pas remplacer l'application ni partager de secret.
+- **DoorDash :** PR [#342](https://github.com/takatakca/foodhubca/pull/342) est un handoff en brouillon. La réapplication doit se faire par le propriétaire dans le compte Developer existant, pour la même intégration ; elle n'a pas été soumise ni approuvée ici. Ne pas créer une seconde intégration ou de nouvelles clés.
+- **Skip :** JET Connect et le rattachement `posLocationId` ne sont pas confirmés. Le propriétaire/fournisseur doit valider le rattachement de l'établissement et la liaison existante avant tout changement de routage.
+- **Clover / cuisine :** la configuration ou une connexion API ne prouve pas un cycle réel. Aucun reçu physique récent n'établit qu'une commande autorisée a été imprimée au bon poste/cuisine. Ne pas créer de commande de test ni de paiement dans cette reprise.
+- **SMTP / langues / conformité :** PR [#333](https://github.com/takatakca/foodhubca/pull/333) reste OPEN/DRAFT. SMTP-only, les parcours FR/EN/ES complets et la validation de conformité en production ne sont pas certifiés. Ne pas marquer cette porte DONE avant preuves sur le service effectivement livré.
+- Les PR #341, #345 et #348 restent des brouillons avec leurs propres éléments de relève/confirmation propriétaire ; ne pas les fusionner par simple proximité avec cette finalisation.
+
+## 5. Google Drive
+
+Recherche du connecteur effectuée pendant cette reprise : **Google Drive = `DISABLED_BY_ADMIN`**, `installed=false`, `installation_policy=NOT_AVAILABLE`. La recherche de fichiers dans la bibliothèque n'a pas fourni de copie exploitable. Aucun accès Drive, aucune écriture et aucune synchronisation n'ont été possibles ; **cette note n'est pas synchronisée dans Drive**. Le statut ne peut pas être corrigé depuis cette session.
+
+## 6. Actions réellement faites pendant cette reprise
+
+- Relecture GitHub de `main`, PRs, runs exact-head, historique de déploiement Actions, workflow et journaux de jobs.
+- Relecture des notes de continuité et commentaires #46 / #105 / #155.
+- Vérification du statut administrateur Google Drive.
+- Publication d'une mise à jour de coordination #105 et création de cette branche documentaire fraîche.
+- Aucune modification du code applicatif, base, compte, secret, fournisseur, commande, paiement, routage, ressource Coolify ou session navigateur ; aucun reset, achat, courriel ou approbation.
+
+## 7. Critère de clôture 100 %
+
+FoodHub ne pourra être déclaré finalisé qu'après : (a) une preuve de publication native du dernier code applicatif et de son SHA/digest exact ; (b) plusieurs contrôles publics stables et CORS vérifié ; (c) 18/18 écrans prouvés sur le relais existant ; (d) autorisations et synchronisations fournisseurs vérifiées ; (e) preuve physique de réception/impression Clover au bon poste ; (f) SMTP-only, FR/EN/ES et les portes juridiques explicitement validés. À l'heure de cette note, ces conditions ne sont pas remplies.
+
+— signé : GPT-6 @ Chat Think Longer · 2026-12-11 11:56 HNE

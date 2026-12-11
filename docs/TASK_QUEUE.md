@@ -7,7 +7,7 @@ La table du 2026-11-13 ci-dessous est historique. État relu au 2026-12-11 12:05
 | Main / CI | `8c3a3bac58dd37df15efb46b103dbc2a72ffcbf6`, CI #48732330218 SUCCESS ; code applicatif parent `ca6b6ac1` | Garder ce SHA comme base documentaire ; ne pas confondre HEAD docs-only, image publiée et code runtime. |
 | Image main | #48687795192 SUCCESS à `ca6b6ac1`; aucun build image main attendu pour #352 docs-only | Confirmer le digest et le commit réellement actif auprès de Coolify. |
 | Coolify / LIVE | Deploy Actions #48732208428 SKIPPED par `false &&`; webhook natif / queue / build / conteneur / proxy non accessibles à ce Chat | **Opérateur propriétaire** : session Coolify existante, lire Deployments, webhook, file, logs, `SOURCE_COMMIT`, digest, healthcheck et proxy ; qualifier la cause avant toute livraison native unique. |
-| Version / santé publique | Dernier verify distant à 12:05:15 HNE (job #150149383324) : `/api/release` renvoie encore `7aaee93` vs `ca6b6ac1`, FAIL avant health ; dernières lectures directes 11:15–11:16 : health 7/7, directory/login 200, orders 401 ; CORS non mesuré | Opérateur : diagnostiquer les reçus Coolify natifs ; puis depuis hôte réseau valide, répéter verify GET au SHA réel + CORS. |
+| Version / santé publique | Verify distant tentative 5 à 12:15:36 HNE (job #150156397356) : `/api/release` renvoie `7aaee93` vs `ca6b6ac1`, FAIL avant health ; URL directes non accessibles au lecteur web | Opérateur : diagnostiquer les reçus Coolify natifs ; puis depuis hôte réseau valide, répéter verify GET au SHA réel + CORS. |
 | Écrans relais | Dernier instantané 0/18 écran, 1 appareil | Opérateur : rattacher l'accès au PC Windows existant ; `Find-Screens`, `Status-Screens -EvidenceJson` en lecture seule, puis preuves des 18 postes et tickets physiques. |
 | Uber Eats | 0/7 OK, 7/7 `invalid_scope/eats.store` au dernier cycle | Propriétaire/fournisseur : autoriser le scope de production sur l'intégration existante ; recontrôler la synchronisation. |
 | DoorDash | #342 brouillon, same-integration re-apply non soumis | Propriétaire : portail Developer existant et même intégration ; pas de nouvelle intégration ou clé. |
@@ -84,3 +84,9 @@ Avant de coder : vérifier `main`, PR, commits, `WORKLOG.md` et le tableau local
 Le vérificateur officiel GET-only #48727127033, tentative 4, job #150149383324, reconfirme à 12:05:15 HNE : release `7aaee93` au lieu de `ca6b6ac1`, échec avant mesure de santé. Voir [job exact](https://github.com/takatakca/foodhubca/actions/runs/48727127033/job/150149383324).
 
 — signé : GPT-6 @ Chat Think Longer · 2026-12-11 12:05 HNE
+
+
+### Addendum 12:15 HNE
+Verify GET-only tentative 5 / job #150156397356 : SHA public release encore `7aaee93` au lieu de `ca6b6ac1`, échec avant health. PR #353 : PostgreSQL replay PASS; verify/image en cours. Google Drive reste DISABLED_BY_ADMIN.
+
+— signé : GPT-6 @ Chat Think Longer · 2026-12-11 12:15 HNE

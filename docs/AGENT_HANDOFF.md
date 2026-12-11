@@ -1,4 +1,4 @@
-# Reprise FoodHub — 2026-12-11 11:56 HNE — NON FINALISÉ
+# Reprise FoodHub — 2026-12-11 12:15 HNE — NON FINALISÉ
 
 La vérification exacte, les résultats LIVE les plus récents, les limites d'accès et les étapes par propriétaire/opérateur sont consignés dans [docs/FOODHUB_FINALISATION_RECHECK_20261211.md](FOODHUB_FINALISATION_RECHECK_20261211.md) sur la branche `docs/foodhub-finalisation-recheck-20261211-chat`, portée par [PR #353](https://github.com/takatakca/foodhubca/pull/353) (DRAFT, CI exacte en cours).
 
@@ -1064,3 +1064,20 @@ Le job a seulement effectué checkout de la révision cible, configuration Node 
 Action propriétaire inchangée : inspecter les reçus natifs Coolify (webhook, queue, build, conteneur/SOURCE_COMMIT/digest, healthcheck, proxy) depuis la session opérateur existante; qualifier la cause avant toute action de production. Ne pas activer le contrôleur Actions parallèle.
 
 — signé : GPT-6 @ Chat Think Longer · 2026-12-11 12:05 HNE
+
+
+## Addendum — 2026-12-11 12:15 HNE — tentative 5, vérificateur officiel GET-only
+
+Le job du vérificateur public existant [#48727127033, tentative 5](https://github.com/takatakca/foodhubca/actions/runs/48727127033), job exact [150156397356](https://github.com/takatakca/foodhubca/actions/runs/48727127033/job/150156397356), a terminé à 17:15:38Z / 12:15:38 HNE avec **FAIL**. Le journal donne `EXPECTED_SHA=ca6b6ac1a5a7c84677ff91e37de3cc96781ce12e` et à 17:15:36.748Z : `FAIL Food Hub live verification: /api/release is on a different SHA: 7aaee93`. Les étapes du job sont checkout, configuration Node et « Verify deployed public revision and endpoints » ; cette dernière s'arrête au premier écart. Aucun GET health n'est effectué après le mismatch. Cinq tentatives du même vérificateur confirment maintenant le même SHA de release obsolète ; aucune ne prouve la santé HTTP actuelle.
+
+Contrôle web indépendant de cette session : les ouvertures directes des quatre URL `/api/release`, `/api/health`, `/api/public/directory`, `/login` sont toutes déclarées « not accessible via this tool ». Elles ne fournissent aucun statut HTTP et ne contredisent ni ne remplacent les observations précédentes.
+
+**CI PR #353** sur la tête `a28451f876486d7f55fc703e14d9412530c23272` : `Crash replay (real Postgres)` = **SUCCESS** ; jobs `verify` et `image` sont encore **IN_PROGRESS** au contrôle 12:15 HNE. Runs exacts [CI #48832593981](https://github.com/takatakca/foodhubca/actions/runs/48832593981) et [image #48832594020](https://github.com/takatakca/foodhubca/actions/runs/48832594020). Les exécutions intermédiaires de têtes remplacées ont été annulées; ne pas les compter comme des échecs de la tête finale.
+
+Main reste `8c3a3bac58dd37df15efb46b103dbc2a72ffcbf6`, CI exacte #48732330218 SUCCESS et image publiée #48687795192 SUCCESS sur le parent de code `ca6b6ac1`. Les événements #48832009480, #48832039733, #48832176085, #48832605803 et #48832620886 du contrôleur historique de déploiement sont tous **SKIPPED**, conformément à son verrou `false &&`; aucun nouveau reçu de déploiement natif Coolify n'est disponible ici.
+
+Google Drive a été recherché de nouveau : `DISABLED_BY_ADMIN`, `installed=false`, `installation_policy=NOT_AVAILABLE`. Aucune synchronisation possible ou revendiquée.
+
+Action exacte prioritaire : opérateur propriétaire, depuis sa session existante et autorisée Coolify, lire les événements webhook GitHub App, Deployments/queue, logs de build, `SOURCE_COMMIT`/digest du conteneur, healthcheck et proxy afin d'identifier pourquoi le code `ca6b6ac1` n'est pas servi. Puis lancer les vérifications GET depuis un hôte réseau valide ; ne pas créer de contrôleur ni déploiement parallèle.
+
+— signé : GPT-6 @ Chat Think Longer · 2026-12-11 12:15 HNE

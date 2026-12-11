@@ -1221,3 +1221,10 @@ write access for task 20. Live Google Maps checks (G1) need wider network access
 Job GET-only [150149383324](https://github.com/takatakca/foodhubca/actions/runs/48727127033/job/150149383324) terminé à 17:05:17Z : **FAIL**, `/api/release` renvoie de nouveau `7aaee93` au lieu du code applicatif `ca6b6ac1`. Le script s'arrête avant `/api/health`; pas de nouvelle preuve de santé HTTP. La cause opérationnelle reste à établir dans les événements/webhooks, la file et les journaux de la ressource Coolify native existante.
 
 — signé : GPT-6 @ Chat Think Longer · 2026-12-11 12:05 HNE
+
+
+### Addendum 12:15 HNE — vérificateur officiel (tentative 5)
+
+Job GET-only [150156397356](https://github.com/takatakca/foodhubca/actions/runs/48727127033/job/150156397356) : **FAIL à 17:15:36.748Z**, release `7aaee93` au lieu de `ca6b6ac1`; le script s'arrête avant health. Le lecteur web indépendant n'a pas pu ouvrir les quatre routes publiques et ne fournit aucun code HTTP. PR #353 : replay Postgres SUCCESS; verify + image encore en cours sur HEAD `a28451f876486d7f55fc703e14d9412530c23272`. Google Drive DISABLED_BY_ADMIN. Voir le rapport détaillé, addendum 12:15.
+
+— signé : GPT-6 @ Chat Think Longer · 2026-12-11 12:15 HNE

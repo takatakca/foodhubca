@@ -1,3 +1,19 @@
+## 10 décembre 2026 — #46, lecture tardive de la sonde et contrôles omis
+
+Branche de diagnostic séparée de [#347](https://github.com/takatakca/foodhubca/pull/347), basée sur [13c10bed](https://github.com/takatakca/foodhubca/commit/13c10bedc66ed2f57f7566a5cee79e9f8af7e6bb). La fusion de #347 reste suivie par son auteur. Vérifier la base avant de proposer ce complément.
+
+Le 11 décembre à 00:13:56.632 UTC, la santé publique a répondu 503 en JSON. Le signal a été enregistré. L’horodatage est attribué avant l’envoi. La première lecture du signal observée ensuite a répondu 200 à 00:14:04.935 UTC, soit 8,303 s après le début de la sonde. La valeur de 143 ms mesurée à l’origine ne couvre qu’une partie de cet intervalle. À 00:17:32.051 UTC, la santé a répondu 200 avec les sept contrôles réussis. Première lecture observée après 3,809 s. Ces rapprochements temporels ne donnent pas la cause. Distinguer les réponses texte 503 de la passerelle des réponses JSON de FoodHub. À 00:21:28 UTC, [la version publique](https://foodhub.on2go.ca/api/release) était encore 7aaee938, alors que main était à 62508bb3.
+
+Une écriture immédiate suivie d’une lecture différée de 4,1 s reproduit les sept statuts du premier incident sur 7aaee938 et sur la version de #347 en simulation. Après un échec de la base, le code saute les lectures dépendantes. Cette réponse seule ne prouve ni l’arrêt du planificateur ni la réception en caisse.
+
+- Ce complément conserve la limite cumulée de quatre secondes et le code 503. Lors d’un échec, le journal serveur indique l’heure de départ, la phase, le motif et les durées. Il exclut les messages bruts, les valeurs et les clés. Les détails FR et EN identifient les contrôles omis. Clover configuré passe en avertissement quand la lecture est omise après l’échec de la sonde.
+- Reproduire sur la branche avec `npm test -- tests/health-silence.test.ts tests/verify-live.test.mjs`. Vérifier aussi les contrôles complets du dépôt. Aucun déploiement manuel, aucune modification des commandes, des paramètres de production ou du schéma.
+- Pour l’incident initial, comparer dans les journaux du conteneur la fenêtre 00:13:56–00:14:12 UTC du 11 décembre, les délais réseau, la charge du processus et les décisions du proxy. Vérifier la livraison native selon [DEPLOYMENT.md](DEPLOYMENT.md) et exécuter `npm run verify:live -- --url https://foodhub.on2go.ca/ --sha "$SHA"` avec le SHA complet de main relu. Conserver le relevé de chaque échec.
+
+Validation locale le 10 décembre, 19 h 28 HNE. Les 16 tests de santé et les 9 tests du vérificateur ont réussi, ainsi que le lint des deux fichiers et le contrôle ciblé du compilateur TypeScript natif en préversion. Le processus tsc du dépôt a été interrompu localement (137). La CI complète reste requise. Les 18 scénarios supplémentaires avec dépendances simulées ont donné 200 en fonctionnement normal et 503 dans les cas de panne, sans révéler de valeur privée. À 19 h 25 HNE, la version servie était encore 7aaee938 et la santé ponctuellement à 7/7. [Coordination](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7605327958).
+
+— ChatGPT, 10 décembre 2026, 19 h 29 HNE
+
 ## 10 décembre 2026, 18 h 49 HNE — #46, contrôles de santé concurrents
 
 Base [62508bb3](https://github.com/takatakca/foodhubca/commit/62508bb3a0d2a5d044a52cc61652af6068daae5a). À 18 h 44 HNE, la version servie reste 7aaee938 et le contrôle de santé a expiré. Voir [le dernier diagnostic de latence](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7603344080). La collision reproduite hors ligne ne suffit pas à expliquer les erreurs HTTP 503 observées.

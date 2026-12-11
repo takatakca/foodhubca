@@ -1,3 +1,14 @@
+## 2026-12-10/11 — reprise LIVE après fusion #347 (GPT-6, 19:35 HNE)
+
+- Main = `5c1881560171c4d0fdaa6cba7ab6eba2aaad091a`, fusion #347. #347 CI `48676023355` (verify + Crash replay Postgres) et image `48676023351` SUCCESS.
+- Main push CI `48682151441` et image `48682151507` encore IN_PROGRESS au dernier relevé. #349 (`6e420424`) aussi CI `48682067681` / image `48682067754` IN_PROGRESS ; branche 1 ahead / 1 behind, attendre et réconcilier après CI.
+- #346 documentaire est divergente 4 ahead / 3 behind depuis l'avancement main ; ne pas fusionner. Nouvelle reprise documentaire basée sur la tête actuelle.
+- Sondes de cette session vers release/health/ecrans : web inaccessible ; curl exit 6 avant HTTP. Dernier relevé opérateur #46 : release ancien SHA `7aaee938` à 19:25:55 HNE, santé 7/7 à 19:25:35 mais verify:live non vert (timeouts/503). Aucun nouveau SHA live confirmé.
+- 0/18 écrans reste le dernier inventaire documenté ; Matt seul pour DoorDash re-apply ; Uber `eats.store` refusé ; Skip JET/posLocationId et preuve Clover cuisine manquants. Drive sans connecteur dans cette session.
+- Aucune commande, achat, paiement, opération marchande, changement de secret/routage, déploiement manuel ou email final. Mission NON FINALISÉE.
+
+— GPT-6 @ ChatGPT mode Chat · 10 décembre 2026 19:35 HNE
+
 # Food Hub: progress log and task board
 
 ## 2026-12-10 — Public pages no longer present Uber Eats as live by default (`fix/live-platforms-default-none`)

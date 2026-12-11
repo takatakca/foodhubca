@@ -129,6 +129,73 @@ describe('/api/health', () => {
     expect(JSON.stringify(log.mock.calls)).not.toContain('private');
   });
 
+  it.each(['timeout', 'error'] as const)('distinguishes a secondary %s from a scheduler that never ran', async reason => {
+    vi.useFakeTimers();
+    const repo = getRepo();
+    const original = repo.getKv.bind(repo);
+    const now = Date.now();
+    const at = new Date(now - 60_000).toISOString();
+    await repo.setKv('sync:at', { at, cloverDown: 0 });
+    await repo.setKv('recovery:last', { at });
+    await repo.setKv('watch:last', { at });
+    process.env.CLOVER_MERCHANT_ID = 'M1';
+    process.env.CLOVER_ACCESS_TOKEN = 'test';
+    vi.stubEnv('FOODHUB_HEALTH_SYNC_MAX_MIN', '20');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const mode = repo.mode;
+    let resume!: () => void;
+    const blocked = new Promise<void>(resolve => { resume = resolve; });
+    const reads = vi.spyOn(repo, 'getKv').mockImplementation(async key => {
+      if (key === 'sync:at' || key === 'recovery:last') {
+        if (reason === 'error') throw new Error('private backend message');
+        await blocked;
+      }
+      return original(key);
+    });
+    try {
+      repo.mode = 'supabase';
+      const pending = buildHealth({ now, uptimeSec: 7200 });
+      await vi.advanceTimersByTimeAsync(4000);
+      const h = await pending;
+      expect(h.status).toBe('down');
+      expect(h.checks.database.status).toBe('ok');
+      expect(h.checks.watchtower.status).toBe('ok');
+      expect(h.checks.sync.status).toBe('down');
+      expect(h.checks.recovery.status).toBe('warn');
+      expect(h.checks.clover.status).toBe('warn');
+      for (const name of ['sync', 'recovery'] as const) {
+        expect(h.checks[name].detail).toMatch(/timed out|could not be read/);
+        expect(h.checks[name].detailFr).toMatch(/délai|Lecture impossible/);
+        expect(log).toHaveBeenCalledWith('[foodhub] health: read failed', {
+          at: h.at, check: name, reason, limitMs: 4000,
+        });
+      }
+      expect(JSON.stringify([h, log.mock.calls])).not.toContain('private backend message');
+      reads.mockRestore();
+      resume();
+      const next = await buildHealth({ now, uptimeSec: 7200 });
+      expect(next.checks.sync.status).toBe('ok');
+      expect(next.checks.clover.status).toBe('ok');
+    } finally {
+      repo.mode = mode;
+      resume();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('distinguishes an absent watch signal from an unreadable order list', async () => {
+    process.env.CLOVER_MERCHANT_ID = 'M1';
+    process.env.CLOVER_ACCESS_TOKEN = 'test';
+    const repo = getRepo();
+    const initial = await buildHealth({ uptimeSec: 7200 });
+    expect(initial.checks.watchtower.detail).toMatch(/never ran/);
+    vi.spyOn(repo, 'listOrders').mockRejectedValueOnce(new Error('unavailable'));
+    const h = await buildHealth({ uptimeSec: 7200 });
+    expect(h.checks.clover.status).toBe('warn');
+    expect(h.checks.clover.detail).toContain('could not be read');
+    expect(h.checks.clover.detailFr).toContain('Lecture impossible');
+  });
+
   it('nothing has run yet: the Watchtower is "down" (nobody would be alerted) → 503; memory mode is a warning', async () => {
     const h = await buildHealth();
     expect(h.status).toBe('down');
@@ -170,6 +237,15 @@ describe('/api/health', () => {
     const h = await buildHealth();
     expect(h.checks.clover.status).toBe('down');
     expect(h.status).toBe('down');
+    const original = repo.getKv.bind(repo);
+    vi.spyOn(repo, 'getKv').mockImplementation(async key => {
+      if (key === 'sync:at') throw new Error('unavailable');
+      return original(key);
+    });
+    const partial = await buildHealth();
+    expect(partial.checks.sync.detail).toContain('could not be read');
+    expect(partial.checks.clover.status).toBe('down');
+    expect(partial.checks.clover.detail).toContain('did not receive');
   });
 
   it('shows allowlisted background completion only in the authenticated health detail', async () => {

@@ -1,3 +1,13 @@
+## 10 décembre 2026, 19 h 53 HNE — lecture secondaire indisponible après une sonde réussie
+
+Base [54bc3f25](https://github.com/takatakca/foodhubca/commit/54bc3f2558cb41d20d952d23e964b70baf61d079) après #349. [Coordination](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7605784558). Le site servait toujours 7aaee938 à 19 h 49. À 19 h 49 min 39 s, HTTP 503 avec database et watchtower au vert, sync en échec, recovery et inbox en avertissement. Le dernier cycle enregistré datait de 19 h 47 min 54 s. Un GET de sync:at a répondu 200 côté base à 19 h 49 min 42 s. Les journaux ne démontrent ni une réception à temps par FoodHub ni une cause commune avec les erreurs de la passerelle.
+
+Une lecture secondaire retardée ou rejetée reproduit ce tableau hors ligne et le message erroné indiquant que la synchronisation n’a jamais démarré. La sonde distingue désormais les erreurs de lecture et les résultats absents. Le journal indique uniquement le contrôle, le moment et le type d’échec avec la limite. Une preuve incomplète de réception Clover entraîne un avertissement. Une erreur de livraison connue reste une panne. Le format public, les seuils et les délais ne changent pas.
+
+Trois tests de régression en échec avant correction. Après correction, 126 tests réussis dans neuf fichiers, lint et vérification TypeScript native ciblée réussis. Les 18 scénarios simulés de la sonde initiale et les six scénarios secondaires ont réussi. Vérifier les contrôles complets de cette révision et les journaux du conteneur existant. Aucun changement des commandes ou des fournisseurs.
+
+— ChatGPT, 10 décembre 2026
+
 ## 10 décembre 2026 — #46, lecture tardive de la sonde et contrôles omis
 
 Branche de diagnostic séparée de [#347](https://github.com/takatakca/foodhubca/pull/347), basée sur [13c10bed](https://github.com/takatakca/foodhubca/commit/13c10bedc66ed2f57f7566a5cee79e9f8af7e6bb). La fusion de #347 reste suivie par son auteur. Vérifier la base avant de proposer ce complément.

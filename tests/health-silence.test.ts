@@ -55,16 +55,78 @@ describe('/api/health', () => {
     let resume!: () => void;
     const blocked = new Promise<void>(resolve => { resume = resolve; });
     const writes = vi.spyOn(repo, 'setKv').mockImplementationOnce(() => blocked);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const first = buildHealth();
     try {
       await vi.advanceTimersByTimeAsync(4_000);
       expect((await first).checks.database.status).toBe('down');
+      expect(log).toHaveBeenCalledWith('[foodhub] health: database check failed',
+        expect.objectContaining({ phase: 'write', reason: 'timeout', limitMs: 4_000 }));
       expect((await buildHealth()).checks.database.status).toBe('warn');
       const keys = writes.mock.calls.map(([key]) => key).filter(key => key.startsWith('health:ping:'));
       expect(new Set(keys).size).toBe(2);
     } finally {
       resume();
     }
+  });
+
+  it('marks skipped checks when a saved ping cannot be read back before the deadline', async () => {
+    vi.useFakeTimers();
+    process.env.CLOVER_MERCHANT_ID = 'M1';
+    process.env.CLOVER_ACCESS_TOKEN = 'test';
+    const repo = getRepo();
+    const mode = repo.mode;
+    const now = Date.now();
+    const at = new Date(now).toISOString();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const orders = vi.spyOn(repo, 'listOrders');
+    const stores = vi.spyOn(repo, 'listStores');
+    const writes = vi.spyOn(repo, 'setKv');
+    let finish!: () => void;
+    const late = new Promise<void>(resolve => { finish = resolve; });
+    const reads = vi.spyOn(repo, 'getKv').mockImplementationOnce(async () => { await late; return { at }; });
+    try {
+      // The in-memory adapter exercises the production fallback without any remote requests.
+      repo.mode = 'supabase';
+      const pending = buildHealth({ now, uptimeSec: 7_200, includeWatchBackgroundCompletion: true });
+      await vi.advanceTimersByTimeAsync(4_000);
+      const h = await pending;
+      expect(writes).toHaveBeenCalledWith(expect.stringMatching(/^health:ping:/), { at });
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(stores).not.toHaveBeenCalled();
+      expect(orders).not.toHaveBeenCalled();
+      expect(h.status).toBe('down');
+      expect(h.checks.database.status).toBe('down');
+      expect(h.checks.watchtower.status).toBe('down');
+      expect(h.checks.clover.status).toBe('warn');
+      for (const name of ['sync', 'watchtower', 'recovery', 'inbox', 'clover'] as const) {
+        expect(h.checks[name].detail).toContain('Not checked');
+        expect(h.checks[name].detailFr).toContain('Contrôle omis');
+      }
+      expect(log).toHaveBeenCalledWith('[foodhub] health: database check failed',
+        { at, phase: 'read-back', reason: 'timeout', elapsedMs: 4_000, limitMs: 4_000 });
+      expect(JSON.stringify(h)).not.toContain('elapsedMs');
+    } finally {
+      repo.mode = mode;
+      finish();
+    }
+  });
+
+  it('logs the failing stage without disclosing exception messages or stale values', async () => {
+    const repo = getRepo();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(repo, 'setKv').mockRejectedValueOnce(new Error('private write details'));
+    expect((await buildHealth()).checks.database.status).toBe('down');
+    const reads = vi.spyOn(repo, 'getKv').mockRejectedValueOnce(new Error('private read details'));
+    expect((await buildHealth()).checks.database.status).toBe('down');
+    // The memory adapter can perform other reads during a check. Arm the next ping only now.
+    reads.mockResolvedValueOnce({ at: 'private stale data' });
+    expect((await buildHealth()).checks.database.status).toBe('down');
+    const failures = log.mock.calls.filter(([msg]) => msg === '[foodhub] health: database check failed');
+    expect(failures.map(([, event]) => [event.phase, event.reason])).toEqual([
+      ['write', 'error'], ['read-back', 'error'], ['read-back', 'mismatch'],
+    ]);
+    expect(JSON.stringify(log.mock.calls)).not.toContain('private');
   });
 
   it('nothing has run yet: the Watchtower is "down" (nobody would be alerted) → 503; memory mode is a warning', async () => {

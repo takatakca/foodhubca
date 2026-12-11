@@ -25,6 +25,48 @@ afterEach(() => {
 });
 
 describe('/api/health', () => {
+  it('isolates overlapping checks and reuses their keys once the reads finish', async () => {
+    const writes = vi.spyOn(getRepo(), 'setKv');
+    const now = Date.now();
+    const reports = await Promise.all([
+      buildHealth({ now }), buildHealth({ now: now + 1, includeWatchBackgroundCompletion: true }),
+    ]);
+    expect(reports.map(h => h.checks.database.status)).toEqual(['warn', 'warn']);
+    const keys = () => writes.mock.calls.map(([key]) => key).filter(key => key.startsWith('health:ping:'));
+    expect(new Set(keys()).size).toBe(2);
+    expect(keys()).not.toContain(`health:ping:${process.pid}`);
+    await buildHealth({ now: now + 2 });
+    expect(keys()).toHaveLength(3);
+    expect(new Set(keys()).size).toBe(2);
+  });
+
+  it('continues to report a failed read-back or write as down', async () => {
+    const repo = getRepo();
+    vi.spyOn(repo, 'getKv').mockResolvedValueOnce({ at: 'stale' });
+    expect((await buildHealth()).checks.database.status).toBe('down');
+    vi.spyOn(repo, 'setKv').mockRejectedValueOnce(new Error('offline'));
+    expect((await buildHealth()).checks.database.status).toBe('down');
+    expect((await buildHealth()).checks.database.status).toBe('warn');
+  });
+
+  it('keeps a timed-out key reserved until the underlying write settles', async () => {
+    vi.useFakeTimers();
+    const repo = getRepo();
+    let resume!: () => void;
+    const blocked = new Promise<void>(resolve => { resume = resolve; });
+    const writes = vi.spyOn(repo, 'setKv').mockImplementationOnce(() => blocked);
+    const first = buildHealth();
+    try {
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect((await first).checks.database.status).toBe('down');
+      expect((await buildHealth()).checks.database.status).toBe('warn');
+      const keys = writes.mock.calls.map(([key]) => key).filter(key => key.startsWith('health:ping:'));
+      expect(new Set(keys).size).toBe(2);
+    } finally {
+      resume();
+    }
+  });
+
   it('nothing has run yet: the Watchtower is "down" (nobody would be alerted) → 503; memory mode is a warning', async () => {
     const h = await buildHealth();
     expect(h.status).toBe('down');

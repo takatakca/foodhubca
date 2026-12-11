@@ -1,3 +1,4 @@
+- 2026-12-10 | ChatGPT écran 10 | fix/isolate-health-probes-20261210 | en revue | #46 isoler les sondes de santé simultanées | vérifier échecs, délai, CI et SHA servi
 - 2026-12-10 | Écran 10 | #333, validation du brouillon après #344 | Compatibilité b8fb40df et 62508bb3. Contrôler la CI et les trois langues avant toute décision. Aucune publication en production de ce lot.
 - 2026-12-10 | ChatGPT écran 10 | fix/public-merchant-journey-20261210 | en revue | #155 liens FR/EN, contacts manquants, formulaire marchand, erreurs de connexion et URL canoniques | CI complète puis vérifier la version servie et les parcours publics
 - 2026-12-10 | Codex écran 6 @ ChatGPT | fix/smtp-only-i18n-es-20261207 → #333 | brouillon en validation | réconcilié avec main 18fc0d06 après #343, corrections des indications SMTP, connexion et confidentialité en espagnol, parcours mobile par courriel et SMS dans la CI | obtenir les résultats du nouveau SHA, puis recette opérateur.

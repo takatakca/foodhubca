@@ -13,6 +13,7 @@
 // Status: "down" (HTTP 503) when an order could be missed or nobody would be alerted; "degraded" (200) for a warning.
 // The public answer (anyone can call it) is computed at most once per HEALTH_CACHE_MS on Supabase, callers in flight
 // share it, and every database read is time-bounded — a burst of requests never becomes a burst of reads.
+import { randomUUID } from 'node:crypto';
 import { CHANNEL_KEYS, getAdapter } from './adapters';
 import { CHANNEL_LABELS } from './config';
 import { screensRelayWanted, serviceHealth, tgtgMailWanted, type ServiceHealth } from './connections';
@@ -21,7 +22,7 @@ import { inboxSummary } from './inbox';
 import { lastOrderTimes } from './order-retry';
 import { cloverReadiness } from './pos/clover';
 import { lastRecoveryRun } from './recovery';
-import { getRepo } from './repo';
+import { getRepo, type FoodHubRepo } from './repo';
 import { listScreens } from './screens';
 import { sessionSecretSource } from './session';
 import { lastSyncAt } from './sync';
@@ -74,6 +75,22 @@ function within<T>(p: Promise<T>, ms = HEALTH_DB_TIMEOUT_MS): Promise<T> {
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
 
+// Containers can have the same PID. Public and detailed checks can also overlap in one
+// process. Keep a separate key per concurrent round trip, reusing it only after the
+// underlying I/O settles. A timeout in within() does not cancel an outstanding write.
+const idlePingKeys: string[] = [];
+
+async function databasePing(repo: Pick<FoodHubRepo, 'setKv' | 'getKv'>, at: string) {
+  const key = idlePingKeys.pop() ?? `health:ping:${randomUUID()}`;
+  try {
+    await repo.setKv(key, { at });
+    const back = await repo.getKv<{ at: string }>(key);
+    return back?.at === at;
+  } finally {
+    idlePingKeys.push(key);
+  }
+}
+
 let shared: { at: number; p: Promise<HealthReport> } | null = null;
 
 /**
@@ -98,11 +115,9 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number; incl
   // Database: a real write and read-back, within HEALTH_DB_TIMEOUT_MS.
   try {
     const stamp = new Date(now).toISOString();
-    // One key per process. A rolling update runs two containers, and they used to overwrite the same health:ping
-    // between the write and the read-back, so the new container saw a mismatch and reported the database down.
-    const pingKey = `health:ping:${process.pid}`;
-    const back = await within((async () => { await repo.setKv(pingKey, { at: stamp }); return repo.getKv<{ at: string }>(pingKey); })());
-    checks.database = back?.at !== stamp
+    const matched = await within(databasePing(repo, stamp));
+    if (!matched) console.error('[foodhub] health: database read-back mismatch');
+    checks.database = !matched
       ? { status: 'down', detail: 'Database write could not be read back.', detailFr: 'Écriture dans la base de données non relue.' }
       : repo.mode !== 'memory'
         ? { status: 'ok', detail: 'Database reads and writes.', detailFr: 'La base de données lit et écrit.' }

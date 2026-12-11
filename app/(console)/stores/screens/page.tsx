@@ -93,7 +93,8 @@ function WindowsAccountDownload() {
 }
 
 export default function PlatformScreensPage() {
-  const { t, lang } = useI18n();
+  const { t, lang: selectedLang } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const { can, locations, locName } = useViewer();
   const { site, setSite } = usePulse();
   const toast = useToast();

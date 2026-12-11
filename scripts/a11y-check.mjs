@@ -1,3 +1,4 @@
+import { startSmtpSink } from './e2e/smtp-sink.mjs';
 // Automated accessibility check (docs/ACCESSIBILITY.md) — MASTER PLAN Phase 3 "Lighthouse accessibility >= 95".
 //
 // Starts the BUILT app the way scripts/foodhub-e2e.mjs does (`next start`, memory mode, every platform pointed at a
@@ -74,26 +75,23 @@ const A11Y_MENU = {
   ],
 };
 
-// ---------------- local stand-in for every outside service (platforms, Clover, Twilio, Resend…) ----------------
+// ---------------- local stand-in for every outside service (platforms, Clover, Twilio, SMTP…) ----------------
 const outside = [];
 const signInDeliveries = [];
+const smtp = await startSmtpSink(m => { if(m.to.includes('signin-a11y@takatak.example')) signInDeliveries.push({channel:'email',text:m.subject}); });
 const mock = http.createServer(async (req, res) => {
   const p = new URL(req.url, MOCK).pathname;
-  const mail = req.method === 'POST' && p === '/resend/emails';
   const sms = req.method === 'POST' && p.endsWith('/Messages.json');
   let payload = '';
   for await (const chunk of req) {
-    if (mail || sms) payload += chunk;
+    if (sms) payload += chunk;
   }
-  if (mail) {
-    const { to, subject } = JSON.parse(payload);
-    if (to?.[0] === 'signin-a11y@takatak.example') signInDeliveries.push({ channel: 'email', text: subject });
-  } else if (sms) {
+  if (sms) {
     const fields = new URLSearchParams(payload);
     if (fields.get('To') === '+15145550142') signInDeliveries.push({ channel: 'sms', text: fields.get('Body') });
   }
   outside.push(`${req.method} ${p}`);
-  const body = p.startsWith('/clover/') ? { elements: [] } : p.startsWith('/twilio/') ? { sid: 'SM_a11y', status: 'queued' } : p.startsWith('/resend/') ? { id: 're_a11y' } : {};
+  const body = p.startsWith('/clover/') ? { elements: [] } : p.startsWith('/twilio/') ? { sid: 'SM_a11y', status: 'queued' } : {};
   res.writeHead(200, { 'content-type': 'application/json' });
   res.end(JSON.stringify(body));
 });
@@ -132,8 +130,7 @@ const env = {
   SKIP_JET_BASE_URL: `${MOCK}/skip`, SKIP_JET_API_KEY: 'jet-api-key-a11y', SKIP_WEBHOOK_HMAC_SECRET: 'skip-hmac-a11y', SKIP_WEBHOOK_API_KEY: 'skip-notify-a11y',
   CLOVER_BASE_URL: `${MOCK}/clover`, CLOVER_MERCHANT_ID: 'MAINMERCHANT', CLOVER_ACCESS_TOKEN: 'clover-token-a11y',
   FOODHUB_MEDIA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'fh-a11y-media-')),
-  RESEND_API_KEY: 're_a11y', REPORT_EMAIL_FROM: 'TAKATAK Reports <reports@takatak.example>', RESEND_BASE_URL: `${MOCK}/resend`,
-  SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', // Always use the loopback Resend stand-in for the sign-in fixture.
+  REPORT_EMAIL_FROM: 'TAKATAK Reports <reports@takatak.example>', ...smtp.env,
   AUTH_EMAIL_FROM: 'TAKATAK <connexion@takatak.example>',
   TWILIO_ACCOUNT_SID: 'AC_a11y', TWILIO_AUTH_TOKEN: 'tw-a11y', TWILIO_FROM: '+15140000000', TWILIO_BASE_URL: `${MOCK}/twilio`,
   ALERT_WEBHOOK_URL: `${MOCK}/chat`,
@@ -144,7 +141,7 @@ for (const k of ['NEXT_PUBLIC_SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'UBER_
 
 if (!fs.existsSync(path.join('.next', 'BUILD_ID'))) {
   console.error('No build found: run `npm run build` (or `npx next build --webpack`) first.');
-  mock.close();
+  smtp.close(); mock.close();
   process.exit(1);
 }
 const app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', String(APP_PORT), '-H', '127.0.0.1'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -152,7 +149,7 @@ let appLog = '';
 app.stdout.on('data', (d) => { appLog += d; });
 app.stderr.on('data', (d) => { appLog += d; });
 const up = await waitFor(async () => { try { return (await fetch(`${APP}/api/foodhub/channels`)).status > 0; } catch { return false; } }, 30000);
-if (!up) { console.error('App did not start.\n', appLog); app.kill('SIGTERM'); mock.close(); process.exit(1); }
+if (!up) { console.error('App did not start.\n', appLog); app.kill('SIGTERM'); smtp.close(); mock.close(); process.exit(1); }
 
 let browser;
 let exitCode = 0;
@@ -195,8 +192,12 @@ try {
     } });
     assert.equal(user.status, 200, 'create scoped sign-in fixture');
 
-    for (const lang of ['fr', 'en']) {
-      const fr = lang === 'fr';
+    const signInLabels = {
+      fr: ['Courriel ou cellulaire', 'Recevoir mon code', 'Entrez le code', 'Chiffre'],
+      en: ['Email or cell number', 'Send me a code', 'Enter the code', 'Digit'],
+      es: ['Correo electrónico o celular', 'Recibir mi código', 'Introduce el código', 'Dígito'],
+    };
+    for (const [lang, [contactLabel, submitLabel, codeTitle, digitLabel]] of Object.entries(signInLabels)) {
       for (const channel of ['email', 'sms']) {
         const label = `Sign-in code · ${lang.toUpperCase()} · ${channel}`;
         const ctx = await browser.newContext({ locale: 'fr-CA', viewport: { width: 375, height: 812 }, serviceWorkers: 'block' });
@@ -204,18 +205,20 @@ try {
         try {
           const page = await ctx.newPage();
           await page.goto(`${APP}/login?next=/orders`);
-          if (!fr) await page.getByRole('button', { name: 'English', exact: true }).click();
+          // The login header and global switcher both expose "Langue"; choose the login control.
+          if (lang !== 'fr') await page.getByTestId('login-language').selectOption(lang);
           const before = signInDeliveries.length;
-          await page.getByRole('textbox', { name: fr ? 'Courriel ou cellulaire' : 'Email or cell number' }).fill(channel === 'email' ? 'signin-a11y@takatak.example' : '+15145550142');
-          await page.getByRole('button', { name: fr ? 'Recevoir mon code' : 'Send me a code' }).click();
-          await page.getByRole('heading', { name: fr ? 'Entrez le code' : 'Enter the code', exact: true }).waitFor();
+          await page.getByRole('textbox', { name: contactLabel }).fill(channel === 'email' ? 'signin-a11y@takatak.example' : '+15145550142');
+          await page.getByRole('button', { name: submitLabel }).click();
+          await page.getByRole('heading', { name: codeTitle, exact: true }).waitFor();
           const fields = page.locator('input[inputmode="numeric"]');
           assert.equal(await fields.count(), 6, `${label}: expected six digit fields`);
-          const names = await Promise.all(Array.from({ length: 6 }, (_, i) => page.getByRole('textbox', { name: `${fr ? 'Chiffre' : 'Digit'} ${i + 1}`, exact: true }).count()));
+          const names = await Promise.all(Array.from({ length: 6 }, (_, i) => page.getByRole('textbox', { name: `${digitLabel} ${i + 1}`, exact: true }).count()));
           if (names.some((count) => count !== 1)) problems.push(`${label}: digit fields do not have the six localized accessible names`);
           const delivery = signInDeliveries[before];
           const code = /\b\d{6}\b/.exec(delivery?.text ?? '')?.[0];
           assert.ok(delivery?.channel === channel && code, `${label}: the local ${channel} sink did not receive a code`);
+          if (lang === 'es') assert.match(delivery.text, /tu código/i, label);
           const wrong = code === '000000' ? '111111' : '000000';
           const denied = page.waitForResponse((r) => r.url() === `${APP}/api/foodhub/auth/verify`);
           await fields.first().fill(wrong);
@@ -224,6 +227,7 @@ try {
             const first = document.querySelector('input[autocomplete="one-time-code"]');
             return first && first.value === '' && document.activeElement === first;
           });
+          if (lang === 'es') await page.getByText('El código es incorrecto o ha caducado.', { exact: true }).waitFor();
           await fields.first().fill(code);
           await page.waitForURL(`${APP}/orders`);
           const me = await ctx.request.get(`${APP}/api/foodhub/auth/me`);
@@ -710,6 +714,6 @@ New DoorDash order on a test store: ${alertUp ? 'received' : `NOT received (stor
 } finally {
   await browser?.close().catch(() => {});
   app.kill('SIGTERM');
-  mock.close();
+  smtp.close(); mock.close();
 }
 process.exit(exitCode);

@@ -1,3 +1,4 @@
+import { isLang } from '@/lib/i18n';
 import { errorResponse } from '@/lib/foodhub/auth';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
 import { createFirstOwner, firstRunNeeded, startChallenge } from '@/lib/foodhub/identity/otp';
@@ -19,7 +20,7 @@ export async function POST(req: Request) {
     const b = await readJson(req);
     const r = await createFirstOwner({ name: b.name, email: b.email, phone: b.phone, setupKey: b.setupKey });
     if (!r.ok) return fail(r.error, r.status);
-    const s = await startChallenge(String(r.user.email || r.user.phone), { next: b.next, origin: new URL(req.url).origin, lang: b.lang === 'en' ? 'en' : 'fr' });
+    const s = await startChallenge(String(r.user.email || r.user.phone), { next: b.next, origin: new URL(req.url).origin, lang: isLang(b.lang) ? b.lang : 'fr' });
     if (!s.ok) return fail(s.error, s.status);
     return ok({ challengeId: s.challengeId, channel: s.channel, sentTo: s.sentTo, expiresAt: s.expiresAt, ...(s.devCode ? { devCode: s.devCode, devLink: s.devLink } : {}) });
   } catch (e) {

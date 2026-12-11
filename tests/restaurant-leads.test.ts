@@ -444,11 +444,11 @@ describe('listing and follow-up', () => {
       const withoutFrom = await read();
       expect(await withoutFrom.json()).toMatchObject({ supportEmail: null, emailConfigured: false });
       vi.stubEnv('REPORT_EMAIL_FROM', 'synthetic-sender@example.test');
-      const resend = await read();
-      expect(await resend.json()).toMatchObject({
+      const legacy = await read();
+      expect(await legacy.json()).toMatchObject({
         leads: [{ id: lead.id, status: 'contacted', notes: 'Reviewed privately' }],
         supportEmail: null,
-        emailConfigured: true,
+        emailConfigured: false,
       });
 
       vi.stubEnv('RESEND_API_KEY', undefined);

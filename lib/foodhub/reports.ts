@@ -220,9 +220,9 @@ export function renderReport(t: TableData | ReportTable, format: 'csv' | 'xlsx')
     : { body: toCsv(t), contentType: 'text/csv; charset=utf-8', filename: `${t.filename}.csv` };
 }
 
-// ---------- email (SMTP or Resend, see notify/email.ts) ----------
+// ---------- email (SMTP only, see notify/email.ts) ----------
 
-/** True when a mail provider (SMTP_HOST + SMTP_USER + SMTP_PASS, or RESEND_API_KEY) and a From address (REPORT_EMAIL_FROM, else AUTH_EMAIL_FROM) are set. */
+/** True when a mail provider (SMTP_HOST + SMTP_USER + SMTP_PASS) and a From address (REPORT_EMAIL_FROM, else AUTH_EMAIL_FROM) are set. */
 export function emailConfigured(): boolean {
   return mailConfigured('report');
 }

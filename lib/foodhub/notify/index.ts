@@ -1,4 +1,4 @@
-// Outbound messages: email (SMTP or Resend, see email.ts), SMS + voice calls (Twilio), team chat (Slack / Teams / Discord /
+// Outbound messages: email (SMTP only, see email.ts), SMS + voice calls (Twilio), team chat (Slack / Teams / Discord /
 // Google Chat incoming webhook). Every attempt is written to the "messages" outbox (recipient masked),
 // so the owner can see what was sent, to whom and whether it worked. Nothing here ever throws.
 import crypto from 'node:crypto';
@@ -97,7 +97,7 @@ export async function sendEmail(input: { to: string; subject: string; text: stri
     if (m.ok) r = { ok: true, channel: 'email', message: 'Sent', ref: m.ref };
     else {
       const f = m.failure;
-      r = { ok: false, channel: 'email', message: f.kind === 'http' ? `Resend HTTP ${f.status}: ${f.detail}`.trim() : f.kind === 'smtp' ? `SMTP error: ${f.detail}` : f.kind === 'network' ? `Network error: ${f.detail}` : f.detail };
+      r = { ok: false, channel: 'email', message: f.kind === 'http' ? `Email HTTP ${f.status}: ${f.detail}`.trim() : f.kind === 'smtp' ? `SMTP error: ${f.detail}` : f.kind === 'network' ? `Network error: ${f.detail}` : f.detail };
     }
   }
   await record({ channel: 'email', to: to ? maskEmail(to) : String(input.to).slice(0, 3), purpose: meta.purpose, ok: r.ok, skipped: r.skipped, message: r.message, ref: r.ref, incidentId: meta.incidentId, orderId: meta.orderId, by: meta.by, preview: meta.secret ? undefined : input.subject });

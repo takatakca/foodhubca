@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { startSmtpSink } from './e2e/smtp-sink.mjs';
 // TAKATAK Food Hub — end-to-end verification against simulated platforms (no aggregator).
 // Run:  npm run build && npm run verify:foodhub        (add --demo to keep it running and click around)
 // Starts mock Uber Eats / DoorDash / SkipTheDishes (JET Connect) / Clover servers, boots the real
@@ -11,7 +12,7 @@
 // orders removed), Clover → platforms 86/price sync, couriers, Skip missing items + backup flow, scheduled
 // orders, payouts & reconciliation (Uber Reporting API, DoorDash/Skip statements, disputes, deposits,
 // internal ledger), Too Good To Go bag log, French menus and the installable kitchen app — and RC10: sign-in by
-// code or one-tap link (email via Resend, SMS via Twilio), kitchen tablets with staff PINs, manager approvals,
+// code or one-tap link (email via SMTP, SMS via Twilio), kitchen tablets with staff PINs, manager approvals,
 // the cancellation alarm and the Watchtower (incidents, kitchen-phone call, SMS / call / chat tests, copilot).
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -38,7 +39,8 @@ function check(name, cond, detail = '') {
 
 // ---------------- run ----------------
 await new Promise((r) => mock.listen(MOCK_PORT, '127.0.0.1', r));
-const env = appEnv();
+const smtp = await startSmtpSink(body => log.push({method:'POST',path:'/smtp/emails',body}));
+const env = {...appEnv(), ...smtp.env};
 const app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', String(APP_PORT), '-H', '127.0.0.1'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 let appLog = '';
 app.stdout.on('data', (d) => { appLog += d; });
@@ -597,14 +599,14 @@ try {
   const actCsv = await call('GET', `/api/foodhub/reports/store_actions?format=csv&from=${today}&to=${today}`);
   check('Store Action Report has the 86 and the pause with who did it', actCsv.text.includes("86'd: Frites") && /Owner,dashboard,store_status,pause/.test(actCsv.text));
   const em = await call('POST', '/api/foodhub/reports/email', { body: { report: 'order_transactions', emails: 'owner@takatak.example', format: 'xlsx', query: { from: today, to: today } } });
-  const mail = sent('POST', /^\/resend\/emails$/).pop();
-  check('"Email now" → Resend with the Excel attached', em.json?.ok === true && mail?.body?.to?.[0] === 'owner@takatak.example' && mail.body.attachments?.[0]?.filename?.endsWith('.xlsx') && Buffer.from(mail.body.attachments[0].content, 'base64').subarray(0, 2).toString() === 'PK', JSON.stringify(em.json));
+  const mail = sent('POST', /^\/smtp\/emails$/).pop();
+  check('"Email now" → SMTP with the Excel attached', em.json?.ok === true && mail?.body?.to?.[0] === 'owner@takatak.example' && mail.body.attachments?.[0]?.filename?.endsWith('.xlsx') && Buffer.from(mail.body.attachments[0].content, 'base64').subarray(0, 2).toString() === 'PK', JSON.stringify(em.json));
   const sc = await call('POST', '/api/foodhub/reports/schedules', { body: { report: 'items_summary', frequency: 'daily', emails: 'owner@takatak.example', format: 'csv' } });
   check('daily report schedule saved', !!sc.json?.schedule?.id);
-  const mailsBefore = sent('POST', /^\/resend\/emails$/).length;
+  const mailsBefore = sent('POST', /^\/smtp\/emails$/).length;
   const cr1 = await call('GET', '/api/foodhub/cron/reports', { auth: false, headers: { authorization: 'Bearer cron-e2e' } });
   const due = localHour() >= 8 ? 1 : 0;
-  check(`report cron sends due schedules (${due ? 'after 8:00 → sent' : 'before 8:00 → waits'})`, cr1.json?.ok === true && cr1.json.reportsSent === due && sent('POST', /^\/resend\/emails$/).length === mailsBefore + due, JSON.stringify(cr1.json));
+  check(`report cron sends due schedules (${due ? 'after 8:00 → sent' : 'before 8:00 → waits'})`, cr1.json?.ok === true && cr1.json.reportsSent === due && sent('POST', /^\/smtp\/emails$/).length === mailsBefore + due, JSON.stringify(cr1.json));
   const cr2 = await call('GET', '/api/foodhub/cron/reports', { auth: false, headers: { authorization: 'Bearer cron-e2e' } });
   check('report cron never sends the same period twice', cr2.json?.reportsSent === 0);
   check('report cron rejects a missing CRON_SECRET', (await call('GET', '/api/foodhub/cron/reports', { auth: false })).status === 401);
@@ -877,7 +879,7 @@ try {
   console.log('\n36. RC10 — sign-in by code, kitchen tablets, staff PINs, manager approvals, cancellation alarm, Watchtower');
   const twilioMsgs = () => log.filter((e) => e.method === 'POST' && e.path.endsWith('/Messages.json')).map((e) => Object.fromEntries(new URLSearchParams(String(e.body || ''))));
   const twilioCalls = () => log.filter((e) => e.method === 'POST' && e.path.endsWith('/Calls.json')).map((e) => Object.fromEntries(new URLSearchParams(String(e.body || ''))));
-  const mails = () => log.filter((e) => e.path === '/resend/emails').map((e) => e.body);
+  const mails = () => log.filter((e) => e.path === '/smtp/emails').map((e) => e.body);
   check('first-run owner setup is closed once accounts exist', (await call('GET', '/api/foodhub/auth/setup', { auth: false })).json?.needed === false);
 
   // --- people
@@ -1661,7 +1663,7 @@ try {
 } finally {
   if (!DEMO || failed) {
     app.kill('SIGTERM');
-    mock.close();
+    smtp.close(); mock.close();
   }
 }
 
@@ -1679,7 +1681,7 @@ if (DEMO && !failed) {
     } catch { /* demo only */ }
   };
   const timer = setInterval(tick, 40_000);
-  const stop = () => { clearInterval(timer); app.kill('SIGTERM'); mock.close(); process.exit(0); };
+  const stop = () => { clearInterval(timer); app.kill('SIGTERM'); smtp.close(); mock.close(); process.exit(0); };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   await new Promise(() => {});

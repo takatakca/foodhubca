@@ -19,7 +19,8 @@ import { useI18n } from '@/lib/i18n/client';
 export function CancelAlarm() {
   const { pulse } = usePulse();
   const { can, locName } = useViewer();
-  const { t, lang, loc } = useI18n();
+  const { t, lang: selectedLang, loc } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const { run, busy } = useOrderActions();
   const [gone, setGone] = useState<Record<string, true>>({});
   const stop = useRef<null | (() => void)>(null);

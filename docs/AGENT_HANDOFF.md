@@ -1081,3 +1081,18 @@ Google Drive a été recherché de nouveau : `DISABLED_BY_ADMIN`, `installed=fal
 Action exacte prioritaire : opérateur propriétaire, depuis sa session existante et autorisée Coolify, lire les événements webhook GitHub App, Deployments/queue, logs de build, `SOURCE_COMMIT`/digest du conteneur, healthcheck et proxy afin d'identifier pourquoi le code `ca6b6ac1` n'est pas servi. Puis lancer les vérifications GET depuis un hôte réseau valide ; ne pas créer de contrôleur ni déploiement parallèle.
 
 — signé : GPT-6 @ Chat Think Longer · 2026-12-11 12:15 HNE
+
+
+### Addendum 12:34 HNE — CI exacte PR et preuve LIVE relues
+
+- Main confirmé à `8c3a3bac58dd37df15efb46b103dbc2a72ffcbf6`; CI #48732330218 SUCCESS. Dernière image publiée main #48687795192 SUCCESS sur le commit applicatif parent `ca6b6ac1a5a7c84677ff91e37de3cc96781ce12e` (le merge #352 est documentaire).
+- PR #353 toujours OPEN / DRAFT / mergeable / non fusionnée, HEAD exact `9103153f5884306f82512fca8feaf217d61c1324`. CI exacte #48834607975 SUCCESS : verify et crash replay PostgreSQL réussis. Image PR #48834607933 SUCCESS pour build + smoke test; publication registre (login/push) SKIPPED sur le contexte PR : ce n'est pas une nouvelle image publiée en production.
+- Le vérificateur public officiel GET-only #48727127033, tentative 6 / job [150168912066](https://github.com/takatakca/foodhubca/actions/runs/48727127033/job/150168912066), a échoué à 17:34:23Z / 12:34:23 HNE : `/api/release` renvoie toujours `7aaee93` plutôt que `ca6b6ac1`. Le contrôle s'arrête à cet écart et ne vérifie pas `/api/health`; aucune santé HTTP fraîche n'est déduite.
+- Le run de déploiement Actions sur main #48836019022 est SKIPPED par le verrou délibéré `false &&`. Le contrôleur historique ne doit pas être activé; Coolify natif reste le seul mécanisme de production documenté, mais son reçu/webhook/queue/build/conteneur/proxy privé n'est pas accessible à ce Chat.
+- Google Drive est encore `DISABLED_BY_ADMIN`, `installed=false`, politique `NOT_AVAILABLE`; aucune modification ni synchronisation Drive n'a été faite ou revendiquée.
+
+**Blocage exact / prochaine action propriétaire :** dans sa session authentifiée existante, l'opérateur ouvre la ressource Coolify FoodHub native et inspecte en lecture seule la livraison du webhook GitHub App pour `ca6b6ac1` puis `8c3a3bac`, la file/Deployment, les logs de build, `SOURCE_COMMIT` et digest du conteneur actif, le healthcheck runtime et les logs proxy. Il classe la cause (webhook absent, événement en file, build échoué, readiness rejetée, conteneur ancien ou proxy) et choisit ensuite, sous sa seule autorisation, l'action native adéquate. Après preuve du SHA effectivement livré, relancer le vérificateur GET-only depuis un hôte ayant accès au domaine; vérifier release, health, directory, login, orders anonymes 401 et CORS. Aucun déploiement, redémarrage, secret, routage, paiement, commande, achat, approbation, courriel ou partage de données personnelles depuis ce Chat.
+
+**Autres portes** : derniers instantanés seulement (11:16 HNE, non retestés ici) : écrans 0/18; Uber Eats 7/7 `invalid_scope` / `eats.store`; DoorDash #342 DRAFT; liaison Skip/JET/`posLocationId` à confirmer; preuve physique Clover manquante; #333 SMTP seulement et parcours FR/EN/ES/compliance non certifiés. Garder PR #353 DRAFT/non fusionnée tant que diagnostic natif et preuve LIVE ne sont pas obtenus.
+
+— signé : GPT-6 @ Chat Think Longer · 2026-12-11 12:34 HNE

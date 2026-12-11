@@ -1,3 +1,27 @@
+## 2026-12-11 — Override de la relève historique — FoodHub NON FINALISÉ
+
+La table du 2026-11-13 ci-dessous est historique. État relu au 2026-12-11 11:56 HNE :
+
+| Gate | Statut observé | Responsable / prochaine action exacte |
+|---|---|---|
+| Main / CI | `8c3a3bac58dd37df15efb46b103dbc2a72ffcbf6`, CI #48732330218 SUCCESS ; code applicatif parent `ca6b6ac1` | Garder ce SHA comme base documentaire ; ne pas confondre HEAD docs-only, image publiée et code runtime. |
+| Image main | #48687795192 SUCCESS à `ca6b6ac1`; aucun build image main attendu pour #352 docs-only | Confirmer le digest et le commit réellement actif auprès de Coolify. |
+| Coolify / LIVE | Deploy Actions #48732208428 SKIPPED par `false &&`; webhook natif / queue / build / conteneur / proxy non accessibles à ce Chat | **Opérateur propriétaire** : session Coolify existante, lire Deployments, webhook, file, logs, `SOURCE_COMMIT`, digest, healthcheck et proxy ; qualifier la cause avant toute livraison native unique. |
+| Version / santé publique | Dernière preuve 11:15–11:16 HNE : release `7aaee938` (obsolète vs code main `ca6b6ac1`), health 7/7, directory/login 200, orders sans session 401 ; CORS non mesuré | Depuis un hôte réseau valide, rejouer le vérificateur GET au SHA de code/digest constaté ; plusieurs passes stables + CORS obligatoire. |
+| Écrans relais | Dernier instantané 0/18 écran, 1 appareil | Opérateur : rattacher l'accès au PC Windows existant ; `Find-Screens`, `Status-Screens -EvidenceJson` en lecture seule, puis preuves des 18 postes et tickets physiques. |
+| Uber Eats | 0/7 OK, 7/7 `invalid_scope/eats.store` au dernier cycle | Propriétaire/fournisseur : autoriser le scope de production sur l'intégration existante ; recontrôler la synchronisation. |
+| DoorDash | #342 brouillon, same-integration re-apply non soumis | Propriétaire : portail Developer existant et même intégration ; pas de nouvelle intégration ou clé. |
+| Skip | JET Connect / `posLocationId` non confirmé | Propriétaire/fournisseur : valider la liaison existante et le magasin visé avant toute modification. |
+| Clover | Aucune preuve récente de reçu physique au bon poste | Opérateur cuisine : prouver une commande déjà autorisée jusqu'à l'écran et au billet papier ; pas de commande de test dans cette reprise. |
+| SMTP / langues / conformité | #333 OPEN/DRAFT ; SMTP-only, parcours FR/EN/ES et revue de conformité LIVE non certifiés | Terminer gates techniques + validation propriétaire avant état DONE. |
+| Notes Drive | `DISABLED_BY_ADMIN`, installation `NOT_AVAILABLE` | Aucun agent ne peut écrire/synchroniser tant que l'administrateur n'a pas réactivé le connecteur. |
+
+Détails et horodatages : [docs/FOODHUB_FINALISATION_RECHECK_20261211.md](FOODHUB_FINALISATION_RECHECK_20261211.md).
+
+— signé : GPT-6 @ Chat Think Longer · 2026-12-11 11:56 HNE
+
+---
+
 ## Relève 2026-11-13 — état réel du tableau (audit TAKATAK, vérifié en direct)
 
 Le tableau du 2026-10-14 ci-dessous est **historique** ; voici l'état vérifié de chaque item au 2026-11-13 :

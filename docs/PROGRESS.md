@@ -1,3 +1,17 @@
+## 2026-12-11 2026-12-11 11:56 HNE — Finalisation FoodHub multicanal — NON FINALISÉ
+
+Main `8c3a3bac58dd37df15efb46b103dbc2a72ffcbf6` est la fusion documentaire #352 au-dessus du code applicatif `ca6b6ac1`. CI exacte #48732330218 SUCCESS. Dernière image publiée main #48687795192 SUCCESS sur ca6b6ac1 ; image PR #352 ≠ publication main. Déploiement Actions historique #48732208428 SKIPPED par `false &&`, volontairement pour laisser Coolify GitHub App comme unique producteur. Verify programmé #48812040825 SKIPPED, opt-in absent. Run manuel #48727127033 échoue à 11:14 HNE : `/api/release` retourne `7aaee93`, pas le code attendu `ca6b6ac1`.
+
+Dernière preuve publique directe disponible (11:15–11:16 HNE) : release HTTP 200 trois fois, SHA `7aaee938...` trois fois ; health 200 et 7/7 trois fois ; directory 200, login 200, commandes anonymes 401 ; CORS non mesuré. Elle prouve un site accessible et sain à cet instant, mais un code en retard. Aucun contrôle plus récent n'a pu être effectué depuis cette session.
+
+Portes encore ouvertes : Coolify natif/queue/build/conteneur/proxy ; 0/18 écrans (1 appareil) ; Uber 0/7 OK, 7/7 invalid_scope/eats.store ; DoorDash same-integration re-apply propriétaire seulement ; Skip JET/posLocationId à confirmer ; ticket physique Clover absent ; #333 SMTP-only/ES/FR-EN encore brouillon. Google Drive = DISABLED_BY_ADMIN, installation impossible, aucune synchronisation.
+
+**Next owner/operator:** ouvrir la ressource Coolify FoodHub existante dans la session déjà authentifiée, inspecter webhook GitHub App, Deployments/queue, build, SHA/digest du conteneur, healthcheck et proxy ; attribuer la cause, puis utiliser uniquement le mécanisme natif existant. Ensuite vérificateur GET au SHA réel depuis un hôte réseau valide et preuves de chaque porte. Détails/actions exacts : [note de relève](FOODHUB_FINALISATION_RECHECK_20261211.md).
+
+— signé : GPT-6 @ Chat Think Longer · 2026-12-11 11:56 HNE
+
+---
+
 # Food Hub: progress log and task board
 
 ## 2026-12-10 — Public pages no longer present Uber Eats as live by default (`fix/live-platforms-default-none`)

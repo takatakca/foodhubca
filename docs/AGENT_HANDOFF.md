@@ -4,7 +4,7 @@ La vérification exacte, les résultats LIVE les plus récents, les limites d'ac
 
 - `main` = `8c3a3bac58dd37df15efb46b103dbc2a72ffcbf6` (#352, documentation uniquement) ; code applicatif parent = `ca6b6ac1a5a7c84677ff91e37de3cc96781ce12e`.
 - CI exacte main #48732330218 SUCCESS ; image main #48687795192 SUCCESS pour ca6b6ac1 ; workflow Actions de déploiement #48732208428 SKIPPED par `false &&` (contrôleur historique, laisser désactivé) ; vérification programmée #48812040825 SKIPPED car opt-in absent.
-- Dernière preuve publique disponible : 11:15–11:16 HNE, release `7aaee938...` (ancienne), health 7/7, directory/login 200, commandes anonymes 401 ; CORS non mesuré. Aucune nouvelle mesure fiable de cette session.
+- Dernière preuve HTTP directe connue : 11:15–11:16 HNE, release `7aaee938...` (ancienne), health 7/7, directory/login 200, commandes anonymes 401 ; CORS non mesuré. **Recontrôle distant frais** à 12:05:15 HNE, job #150149383324 (tentative 4 du #48727127033), confirme encore `/api/release` = `7aaee93` vs code `ca6b6ac1`, FAIL avant `/api/health` ; health actuel non mesuré.
 - Blocage prioritaire : opérateur propriétaire dans la session Coolify native existante — lire webhook/queue/build/conteneur `SOURCE_COMMIT`/digest/healthcheck/proxy, puis vérifier depuis un hôte réseau valide. Ne pas créer de second contrôleur ni déployer depuis ce Chat.
 - Dernières portes multicanales : 0/18 écrans, un appareil ; Uber 7/7 `invalid_scope/eats.store` ; DoorDash même intégration re-apply réservé au propriétaire ; Skip JET/posLocationId non confirmé ; preuve physique Clover absente ; #333 SMTP-only/ES/FR-EN non fusionnée/non LIVE.
 - Google Drive confirmé `DISABLED_BY_ADMIN`, installation indisponible : aucune écriture ni synchronisation Drive.
@@ -1051,3 +1051,16 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 1. Vérifier les exécutions CI + image de la [PR #49](https://github.com/takatakca/foodhubca/pull/49) et corriger tout échec sur cette branche, sans reprendre les tâches déjà attribuées aux PR #43/#45/#48.
 2. Après approbation/fusion propriétaire, réparer DNS/HTTPS et activer le pipeline Coolify selon `docs/DEPLOYMENT.md`, sans double consommateur webhooks.
 3. Exécuter `verify:live` avec le SHA de `main` effectivement déployé et coller uniquement le résultat PASS/FAIL, URL et SHA dans l'issue #46 ; entreprendre ensuite la première tâche NEXT de `TASK_QUEUE.md` non attribuée.
+
+
+## Addendum — 2026-12-11 12:05 HNE — nouveau contrôle public distant
+
+Après la relève initiale, le job de vérification strictement GET du workflow [#48727127033](https://github.com/takatakca/foodhubca/actions/runs/48727127033), tentative **4**, a été relancé en lecture seule. Job exact : [150149383324](https://github.com/takatakca/foodhubca/actions/runs/48727127033/job/150149383324), démarré à 17:05:00Z et terminé à 17:05:17Z (12:05:17 HNE), **FAIL**.
+
+Le job a seulement effectué checkout de la révision cible, configuration Node et lancement du script `scripts/verify-live.mjs --url https://foodhub.on2go.ca/ --sha ca6b6ac1a5a7c84677ff91e37de3cc96781ce12e`. À 17:05:15.629Z, réponse exacte : `FAIL Food Hub live verification: /api/release is on a different SHA: 7aaee93`. Le script s'arrête à cette première divergence et ne lance pas le contrôle `/api/health`.
+
+**Conclusion fraîche :** à 12:05 HNE, la route release publique servait toujours l'ancienne révision `7aaee938...`, pas le code applicatif actuel `ca6b6ac1...`. Cela ne prouve ni un HTTP 503, ni un état de santé actuel; health non mesuré par ce job. Le précédent instantané HTTP 200 / santé 7/7 de 11:15–11:16 reste historique.
+
+Action propriétaire inchangée : inspecter les reçus natifs Coolify (webhook, queue, build, conteneur/SOURCE_COMMIT/digest, healthcheck, proxy) depuis la session opérateur existante; qualifier la cause avant toute action de production. Ne pas activer le contrôleur Actions parallèle.
+
+— signé : GPT-6 @ Chat Think Longer · 2026-12-11 12:05 HNE

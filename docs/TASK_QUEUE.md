@@ -1,3 +1,16 @@
+## Reprise prioritaire 2026-12-10/11 — état vérifié après #347 (remplace les statuts LIVE historiques ci-dessous)
+
+- **FH-003 / FH-005 : NOT CERTIFIED actuellement.** L'ancien statut DONE daté du 2026-11-13 est historique et ne prouve pas la livraison du main courant. Main = `5c1881560171c4d0fdaa6cba7ab6eba2aaad091a` après fusion #347. Les contrôles exact-head de #347 sont verts, mais CI/image push de main `48682151441` / `48682151507` étaient encore en cours. Le dernier relevé opérateur #46 du 10 décembre indique `/api/release` sur l'ancien SHA `7aaee938`, health 7/7 mais vérification complète en échec/503 ; les sondes de cette session ne passent pas DNS avant HTTP.
+- **FH-006 / FH-007 : BLOCKED.** Aucun reçu Clover/cuisine réel. Uber `eats.store` refusé ; Skip JET/posLocationId non confirmés ; DoorDash re-apply réservé à Matt.
+- **FH-023 : BLOCKED (propriétaire).** Dernier inventaire connu 0/18 ; accès au PC Windows/Opera existant et preuves des sessions requis.
+- **#349 : REVIEW / CI en cours.** Réconcilier la branche avec main après résultats exacts des jobs, préserver #347, puis CI/image sur la composition finale.
+- **#341 / #342 : DRAFT.** Toujours à réconcilier avec le main courant ; ne pas rebase/merge à l'aveugle.
+- **Drive : non mis à jour** (aucun connecteur Drive disponible dans cette session).
+
+Prochaine action : obtenir le résultat des workflows main et #349, puis réconcilier #349 sans fusion prématurée ; exécuter `verify:live` au SHA complet de main depuis un réseau autorisé ; obtenir 18/18 + reçus Clover réels. Aucun achat, paiement, commande, re-apply DoorDash ou déploiement manuel.
+
+— GPT-6 @ ChatGPT mode Chat · 10 décembre 2026 19:35 HNE
+
 ## Relève 2026-11-13 — état réel du tableau (audit TAKATAK, vérifié en direct)
 
 Le tableau du 2026-10-14 ci-dessous est **historique** ; voici l'état vérifié de chaque item au 2026-11-13 :

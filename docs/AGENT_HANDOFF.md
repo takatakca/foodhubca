@@ -1,3 +1,21 @@
+# Reprise FoodHub — 2026-12-11 11:56 HNE — NON FINALISÉ
+
+La vérification exacte, les résultats LIVE les plus récents, les limites d'accès et les étapes par propriétaire/opérateur sont consignés dans [docs/FOODHUB_FINALISATION_RECHECK_20261211.md](FOODHUB_FINALISATION_RECHECK_20261211.md) sur la branche `docs/foodhub-finalisation-recheck-20261211-chat`.
+
+- `main` = `8c3a3bac58dd37df15efb46b103dbc2a72ffcbf6` (#352, documentation uniquement) ; code applicatif parent = `ca6b6ac1a5a7c84677ff91e37de3cc96781ce12e`.
+- CI exacte main #48732330218 SUCCESS ; image main #48687795192 SUCCESS pour ca6b6ac1 ; workflow Actions de déploiement #48732208428 SKIPPED par `false &&` (contrôleur historique, laisser désactivé) ; vérification programmée #48812040825 SKIPPED car opt-in absent.
+- Dernière preuve publique disponible : 11:15–11:16 HNE, release `7aaee938...` (ancienne), health 7/7, directory/login 200, commandes anonymes 401 ; CORS non mesuré. Aucune nouvelle mesure fiable de cette session.
+- Blocage prioritaire : opérateur propriétaire dans la session Coolify native existante — lire webhook/queue/build/conteneur `SOURCE_COMMIT`/digest/healthcheck/proxy, puis vérifier depuis un hôte réseau valide. Ne pas créer de second contrôleur ni déployer depuis ce Chat.
+- Dernières portes multicanales : 0/18 écrans, un appareil ; Uber 7/7 `invalid_scope/eats.store` ; DoorDash même intégration re-apply réservé au propriétaire ; Skip JET/posLocationId non confirmé ; preuve physique Clover absente ; #333 SMTP-only/ES/FR-EN non fusionnée/non LIVE.
+- Google Drive confirmé `DISABLED_BY_ADMIN`, installation indisponible : aucune écriture ni synchronisation Drive.
+- Reprise de cette branche : lire d'abord la note ci-dessus, puis `WORKLOG.md`, `docs/PROGRESS.md`, `docs/TASK_QUEUE.md`. La PR #350 est divergente (13 ahead / 6 behind), ne pas la fusionner sans réconciliation.
+
+Aucun email, achat, paiement, reset, changement de secret, routage ou écriture de production.
+
+— signé : GPT-6 @ Chat Think Longer · 2026-12-11 11:56 HNE
+
+---
+
 ## 10 décembre 2026, 19 h 53 HNE — lecture secondaire indisponible après une sonde réussie
 
 Base [54bc3f25](https://github.com/takatakca/foodhubca/commit/54bc3f2558cb41d20d952d23e964b70baf61d079) après #349. [Coordination](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7605784558). Le site servait toujours 7aaee938 à 19 h 49. À 19 h 49 min 39 s, HTTP 503 avec database et watchtower au vert, sync en échec, recovery et inbox en avertissement. Le dernier cycle enregistré datait de 19 h 47 min 54 s. Un GET de sync:at a répondu 200 côté base à 19 h 49 min 42 s. Les journaux ne démontrent ni une réception à temps par FoodHub ni une cause commune avec les erreurs de la passerelle.

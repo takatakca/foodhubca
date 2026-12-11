@@ -105,3 +105,29 @@ Verify GET-only tentative 5 / job #150156397356 : SHA public release encore `7aa
 **Autres portes** : derniers instantanés seulement (11:16 HNE, non retestés ici) : écrans 0/18; Uber Eats 7/7 `invalid_scope` / `eats.store`; DoorDash #342 DRAFT; liaison Skip/JET/`posLocationId` à confirmer; preuve physique Clover manquante; #333 SMTP seulement et parcours FR/EN/ES/compliance non certifiés. Garder PR #353 DRAFT/non fusionnée tant que diagnostic natif et preuve LIVE ne sont pas obtenus.
 
 — signé : GPT-6 @ Chat Think Longer · 2026-12-11 12:34 HNE
+
+
+## Addendum — 2026-12-11 12:56 HNE — CI PR exacte et tentative LIVE 7
+
+### GitHub / build
+- `main` reste `8c3a3bac58dd37df15efb46b103dbc2a72ffcbf6`; CI exacte main [#48732330218](https://github.com/takatakca/foodhubca/actions/runs/48732330218) **SUCCESS**. Le dernier code applicatif parent est `ca6b6ac1a5a7c84677ff91e37de3cc96781ce12e`; l'image publiée main demeure [#48687795192](https://github.com/takatakca/foodhubca/actions/runs/48687795192) **SUCCESS** sur ce SHA.
+- PR #353 reste **OPEN / DRAFT / mergeable / non fusionnée**, HEAD exact `05c850810835478f22f2cae590317c247b4405c3`, base main actuelle.
+- CI exacte PR [#48838318809](https://github.com/takatakca/foodhubca/actions/runs/48838318809) : jobs `verify` et `Crash replay (real Postgres)` **SUCCESS**.
+- Image PR [#48838318805](https://github.com/takatakca/foodhubca/actions/runs/48838318805) : build + smoke test **SUCCESS** ; authentification registre, push et vérification d'accès anonyme **SKIPPED** dans ce contexte PR. Ce n'est pas une publication d'image de production.
+- Dernier run main du contrôleur Actions « Deploy Food Hub to Coolify » [#48839913653](https://github.com/takatakca/foodhubca/actions/runs/48839913653), créé à 17:46:10Z / 12:46:10 HNE : **SKIPPED** par le verrou explicite `false &&`. Il ne prouve aucun déploiement natif Coolify.
+
+### Preuve publique LIVE — GET-only
+- Vérificateur officiel [#48727127033, tentative 7 / job #150183440437](https://github.com/takatakca/foodhubca/actions/runs/48727127033/job/150183440437), terminé à 17:56:36Z / 12:56:36 HNE : **FAIL**.
+- Log exact : `EXPECTED_SHA=ca6b6ac1a5a7c84677ff91e37de3cc96781ce12e`; `/api/release` retourne toujours le préfixe `7aaee93`. Le vérificateur s'arrête à ce décalage et ne mesure pas `/api/health`. Ne pas déclarer la santé ou la version LIVE actuelle certifiée.
+
+### Relevé opérationnel tiers consigné dans #46 — fraîcheur explicitée
+La relève ÉCRAN 8 [commentaire #7629645721](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7629645721) rapporte un instant DB à 17:54:55Z / 12:54:55 HNE : Uber Eats 0/7 OK, 7/7 HTTP 400 `invalid_scope/eats.store`; Clover configuré et lecture du marchand OK, mais zéro commande site, zéro commande plateforme et zéro paiement; inventaire à zéro `platform_screens`, un appareil, zéro commande sur sept jours. Ce relevé est une note d'opérateur consultée ici, pas une vérification indépendante de ce Chat; il ne prouve ni le SHA LIVE ni la santé Coolify. PR #333 reste OPEN/DRAFT; SMTP réel, ES et Loi 25 LIVE ne sont pas certifiés.
+
+### Drive / blocage opérateur
+Google Drive a été re-recherché et reste `DISABLED_BY_ADMIN`, `installed=false`, `installation_policy=NOT_AVAILABLE`. Aucune lecture/écriture/synchronisation Drive n'a été possible ou revendiquée.
+
+Le blocage LIVE demeure l'absence d'accès à la ressource native Coolify et à ses événements privés. L'opérateur propriétaire, dans sa session Coolify existante et autorisée, doit inspecter en lecture seule : livraison du webhook GitHub App pour `ca6b6ac1` puis `8c3a3bac`, Deployments/file, journaux de build, `SOURCE_COMMIT` et digest du conteneur actif, healthcheck runtime et logs proxy. Il classe ensuite la cause (webhook absent, événement en file, build échoué, readiness rejetée, ancien conteneur ou proxy) et décide, sous son autorisation, d'une action via le seul mécanisme natif existant. Après preuve du SHA réellement servi, exécuter le vérificateur GET-only depuis un hôte réseau valide et vérifier release, health, directory, login, commandes anonymes 401 et CORS. Ne pas activer le contrôleur Actions historique ni déployer/redémarrer depuis Chat.
+
+Aucun courriel, achat, paiement, commande réelle, modification de production, secret/credential, routage, approbation ou partage de données personnelles n'a été effectué. Garder PR #353 DRAFT et non fusionnée tant que le diagnostic opérateur et la preuve LIVE ne sont pas acquis.
+
+— signé GPT-6 @ Chat Think Longer · 2026-12-11 12:56 HNE

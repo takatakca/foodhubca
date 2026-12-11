@@ -145,11 +145,27 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number; incl
   const dbDown = checks.database.status === 'down' && repo.mode !== 'memory';
 
   // A database that did not answer is not asked again for each check below.
-  const read = <T,>(p: () => Promise<T>, fallback: T): Promise<T> => (dbDown ? Promise.resolve(fallback) : within(p()).catch(() => fallback));
+  // A failed read is not evidence that a scheduled task has never run. Track each
+  // error for this report only, independently of other public or authenticated probes.
+  type ReadCheck = 'sync' | 'watchtower' | 'recovery' | 'inbox' | 'clover';
+  const unavailable = new Map<ReadCheck, 'timeout' | 'error'>();
+  const read = async <T,>(p: () => Promise<T>, fallback: T, check?: ReadCheck): Promise<T> => {
+    if (dbDown) return fallback;
+    try {
+      return await within(p());
+    } catch (error) {
+      if (check) {
+        const reason = error instanceof HealthTimeout ? 'timeout' : 'error';
+        unavailable.set(check, reason);
+        console.error('[foodhub] health: read failed', { at: stamp, check, reason, limitMs: HEALTH_DB_TIMEOUT_MS });
+      }
+      return fallback;
+    }
+  };
   const [sync, watch, recovery, stores, last, watchBackground] = await Promise.all([
-    read(() => lastSyncAt(), null),
-    read(() => repo.getKv<{ at: string }>('watch:last'), null),
-    read(() => lastRecoveryRun(), null),
+    read(() => lastSyncAt(), null, 'sync'),
+    read(() => repo.getKv<{ at: string }>('watch:last'), null, 'watchtower'),
+    read(() => lastRecoveryRun(), null, 'recovery'),
     read(() => repo.listStores(), []),
     read(() => lastOrderTimes(), {} as Partial<Record<ChannelKey, string>>),
     opts.includeWatchBackgroundCompletion ? read(() => repo.getKv<WatchBackgroundCompletion>(WATCH_BACKGROUND_COMPLETION_KEY), null) : undefined,
@@ -190,7 +206,7 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number; incl
     ? { status: 'warn', detail: 'Order recovery (Clover retries, webhook inbox) has not run yet.', detailFr: 'La reprise des commandes (essais Clover, boîte de réception) n’a pas encore roulé.', at: null, ageS: null }
     : { status: recAge <= 5 * 60 ? 'ok' : recAge <= 15 * 60 ? 'warn' : 'down', detail: `Order recovery ran ${mins(recAge)} ago.`, detailFr: `Reprise des commandes il y a ${mins(recAge)}.`, at: recovery!.at, ageS: recAge };
 
-  const inbox = await read(() => inboxSummary({ now }), null);
+  const inbox = await read(() => inboxSummary({ now }), null, 'inbox');
   checks.inbox = !inbox
     ? { status: 'warn', detail: 'Webhook inbox unreadable.', detailFr: 'Boîte de réception illisible.' }
     : inbox.stuck || inbox.failed
@@ -198,7 +214,7 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number; incl
       : { status: 'ok', detail: `Every webhook processed${inbox.waiting ? ` (${inbox.waiting} retry scheduled)` : ''}.`, detailFr: `Tous les messages traités${inbox.waiting ? ` (${inbox.waiting} nouvel essai prévu)` : ''}.`, at: inbox.lastAt };
 
   const clover = cloverReadiness();
-  const open = await read(() => repo.listOrders({ statuses: ['new', 'accepted'], limit: 500 }), []);
+  const open = await read(() => repo.listOrders({ statuses: ['new', 'accepted'], limit: 500 }), [], 'clover');
   const notInClover = open.filter((o) => o.posError && !o.posOrderId && !o.viaPos);
   const gaveUp = notInClover.filter((o) => !o.timeline?.posRetry?.nextAt);
   const merchantsDown = sync?.cloverDown ?? 0;
@@ -220,6 +236,19 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number; incl
       check.detail = 'Not checked because the database check failed.';
       check.detailFr = 'Contrôle omis après l’échec du test de la base de données.';
     }
+  }
+
+  for (const [name, reason] of unavailable) {
+    if (name === 'clover' && !clover.configured) continue;
+    const check = checks[name];
+    if (check.status === 'ok') check.status = 'warn';
+    check.detail = reason === 'timeout' ? 'The status read timed out.' : 'The status could not be read.';
+    check.detailFr = reason === 'timeout' ? 'Le délai de lecture de l’état a expiré.' : 'Lecture impossible de l’état.';
+  }
+  // A sync report also supplies merchant failures. Keep any known delivery failure.
+  if (unavailable.has('sync') && checks.clover.status === 'ok') {
+    checks.clover = { status: 'warn', detail: 'Clover status is incomplete because the sync report is unavailable.',
+      detailFr: 'État de Clover incomplet, rapport de synchronisation indisponible.' };
   }
 
   // The same two conditions proxy.ts answers "Locked" for: then no screen opens, nobody can accept or pause anything.

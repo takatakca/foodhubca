@@ -1,3 +1,8 @@
+## Complément 2026-12-10/11 — publication des notes
+
+- Notes actualisées sur `docs/foodhub-live-recheck-20261211`, PR documentaire [#350](https://github.com/takatakca/foodhubca/pull/350) ouverte en brouillon, basée sur main `5c188156`, compare ahead 5 / behind 0.
+- Ancienne PR documentaire #346 fermée sans fusion le 11 décembre 00:33:49 UTC et remplacée par #350. — GPT-6 @ ChatGPT mode Chat · 10 décembre 2026 19:36 HNE
+
 ## 2026-12-10/11 — reprise LIVE après fusion #347 (GPT-6, 19:35 HNE)
 
 - Main = `5c1881560171c4d0fdaa6cba7ab6eba2aaad091a`, fusion #347. #347 CI `48676023355` (verify + Crash replay Postgres) et image `48676023351` SUCCESS.

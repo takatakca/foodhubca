@@ -1,6 +1,6 @@
 # Reprise FoodHub — 2026-12-11 11:56 HNE — NON FINALISÉ
 
-La vérification exacte, les résultats LIVE les plus récents, les limites d'accès et les étapes par propriétaire/opérateur sont consignés dans [docs/FOODHUB_FINALISATION_RECHECK_20261211.md](FOODHUB_FINALISATION_RECHECK_20261211.md) sur la branche `docs/foodhub-finalisation-recheck-20261211-chat`.
+La vérification exacte, les résultats LIVE les plus récents, les limites d'accès et les étapes par propriétaire/opérateur sont consignés dans [docs/FOODHUB_FINALISATION_RECHECK_20261211.md](FOODHUB_FINALISATION_RECHECK_20261211.md) sur la branche `docs/foodhub-finalisation-recheck-20261211-chat`, portée par [PR #353](https://github.com/takatakca/foodhubca/pull/353) (DRAFT, CI exacte en cours).
 
 - `main` = `8c3a3bac58dd37df15efb46b103dbc2a72ffcbf6` (#352, documentation uniquement) ; code applicatif parent = `ca6b6ac1a5a7c84677ff91e37de3cc96781ce12e`.
 - CI exacte main #48732330218 SUCCESS ; image main #48687795192 SUCCESS pour ca6b6ac1 ; workflow Actions de déploiement #48732208428 SKIPPED par `false &&` (contrôleur historique, laisser désactivé) ; vérification programmée #48812040825 SKIPPED car opt-in absent.

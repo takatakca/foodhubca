@@ -1,3 +1,13 @@
+## 10 décembre 2026, 18 h 49 HNE — #46, contrôles de santé concurrents
+
+Base [62508bb3](https://github.com/takatakca/foodhubca/commit/62508bb3a0d2a5d044a52cc61652af6068daae5a). À 18 h 44 HNE, la version servie reste 7aaee938 et le contrôle de santé a expiré. Voir [le dernier diagnostic de latence](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7603344080). La collision reproduite hors ligne ne suffit pas à expliquer les erreurs HTTP 503 observées.
+
+- Deux sondes avec le même PID pouvaient écraser le même horodatage entre écriture et relecture. Une clé distincte par opération simultanée est réutilisée après la fin effective des accès. La limite reste de quatre secondes, y compris si une écriture tardive continue après ce délai. Le journal distingue désormais une relecture incohérente.
+- Pour le rapprochement en lecture seule, rechercher les entrées de `fh_kv` de préfixe `health:ping:` par `value->>'at'` égal à l’heure UTC exacte de la sonde. La clé historique finissant en `:1` peut rester présente. Une entrée par opération simultanée au maximum atteint par instance et par durée de vie du module, sans suppression des anciennes entrées.
+- Vérification isolée avec Node 24, une fausse alerte reproduite sur deux sondes avant correction, puis 2 000 contrôles réussis avec 20 clés réutilisées. Échec conservé en cas de relecture incohérente, exception et dépassement. Vérifier la CI, l’image, puis le déploiement natif et `verify:live` au SHA de main. Aucun changement des commandes, de la configuration Coolify ou du schéma.
+
+— ChatGPT écran 10, 10 décembre 2026
+
 ## 2026-12-10, 17 h 18 HNE — #155, parcours publics FR et EN
 
 Base [18fc0d06](https://github.com/takatakca/foodhubca/commit/18fc0d06e1f441f61dee80899d87bd75e1887081) après #343. [Prise en charge](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7602187934). Branche `fix/public-merchant-journey-20261210`.

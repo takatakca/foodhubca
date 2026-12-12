@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 
 import { storefrontRequestLang } from '@/lib/foodhub/storefront/request-language';
+import { LEGAL_PATHS } from '@/lib/foodhub/legal';
+import { StorefrontPrivacyLink } from './privacy-link';
 import { StorefrontLanguages } from './languages';
 
 export const dynamic = 'force-dynamic';
@@ -28,10 +30,14 @@ background:var(--sf-bg);color:var(--sf-ink);min-height:100dvh;-webkit-tap-highli
 `;
 
 export default async function CommanderLayout({ children }: { children: ReactNode }) {
+  const lang = await storefrontRequestLang();
   return (
     <div className="sf font-sans antialiased">
       <style dangerouslySetInnerHTML={{ __html: TOKENS }} />
-      <StorefrontLanguages lang={await storefrontRequestLang()} />
+      <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-x-4 px-4">
+        <StorefrontPrivacyLink lang={lang} privacyPath={LEGAL_PATHS.privacy} />
+        <StorefrontLanguages lang={lang} />
+      </div>
       {children}
     </div>
   );

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { build } from 'vite';
 import { expect, it } from 'vitest';
+import { LEGAL_PATHS } from '../lib/foodhub/legal';
 import { buildPublicMenu } from '../lib/foodhub/storefront/catalog';
 import { at, BRAND, everyDay, fixtureMenu, LOC, SLUG } from './helpers/storefront-fixture';
 
@@ -43,7 +44,7 @@ async function bundleOrderingPage() {
           import { StorefrontLanguages } from '@/app/commander/languages';
           const lang = new URLSearchParams(location.search).get('lang');
           createRoot(document.querySelector('main')).render(h(Fragment, null,
-            h(StorefrontLanguages, {lang}), h(OrderClient, {menu: ${JSON.stringify(menu)}, lang, src: 'table-7'})));`;
+            h(StorefrontLanguages, {lang}), h(OrderClient, {menu: ${JSON.stringify(menu)}, lang, src: 'table-7', privacyPath: ${JSON.stringify(LEGAL_PATHS.privacy)}})));`;
       },
     }],
     build: { write: false, lib: { entry: 'fixture-page', formats: ['iife'], name: 'StorefrontFixture' } },
@@ -57,15 +58,17 @@ it.skipIf(!chrome && process.env.REQUIRE_RELAY_CHROMIUM !== '1')('keeps the Span
   const script = await bundleOrderingPage();
   const browser = await chromium.launch({ executablePath: chrome });
   try {
-    const page = await browser.newPage();
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const page = await context.newPage();
     page.on('pageerror', (error) => console.error('Storefront fixture page error', error));
     const trackingPath = orderingPath + '/suivi/fixture-token';
     const attempts: { body: unknown; language: string }[] = [];
-    await page.route('**/*', async (route) => {
+    await context.route('**/*', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
       if (url.origin !== 'https://fixture.test') return route.abort();
-      if (url.pathname === orderingPath) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><main></main><script src="/fixture.js"></script>' });
+      if (url.pathname === orderingPath) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><main></main><script src="/fixture.js"></script>' });
+      if (url.pathname === '/legal/privacy') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<main>Política de privacidad</main>' });
       if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: script });
       if (url.pathname === '/api/storefront/checkout' && request.method() === 'POST') {
         attempts.push({ body: request.postDataJSON(), language: request.headers()['accept-language'] });
@@ -88,6 +91,10 @@ it.skipIf(!chrome && process.env.REQUIRE_RELAY_CHROMIUM !== '1')('keeps the Span
     const english = new URL(page.url());
     expect(english.pathname).toBe(orderingPath);
     expect(Object.fromEntries(english.searchParams)).toEqual({ lang: 'en', src: 'qr', table: '7' });
+    await page.getByRole('button', { name: /View cart · 1/ }).click();
+    const englishCart = page.getByRole('dialog', { name: 'Cart' });
+    expect(await englishCart.getByRole('link', { name: /Privacy policy/i }).getAttribute('href')).toBe('/legal/privacy#en');
+    await englishCart.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('navigation', { name: 'Language' }).getByRole('link', { name: 'Español' }).click();
     await page.getByRole('button', { name: /Ver el carrito · 1/ }).click();
     const spanish = new URL(page.url());
@@ -99,6 +106,20 @@ it.skipIf(!chrome && process.env.REQUIRE_RELAY_CHROMIUM !== '1')('keeps the Span
     await cart.getByLabel('Nombre y apellido').fill('Cliente de prueba');
     await cart.getByLabel('Teléfono').fill('5145550100');
     await cart.getByLabel('Correo electrónico (opcional)').fill('cliente@example.test');
+    const policy = cart.getByRole('link', { name: 'Política de privacidad (se abre en otra pestaña)', exact: true });
+    expect(await policy.getAttribute('href')).toBe('/legal/privacy');
+    const nameField = cart.getByLabel('Nombre y apellido');
+    await nameField.focus();
+    await page.keyboard.press('Shift+Tab');
+    expect(await policy.evaluate((link) => link === document.activeElement)).toBe(true);
+    const [policyTab] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('Enter')]);
+    await policyTab.waitForURL('https://fixture.test/legal/privacy');
+    await policyTab.getByText('Política de privacidad').waitFor();
+    await policyTab.close();
+    expect(await nameField.inputValue()).toBe('Cliente de prueba');
+    expect(await cart.getByLabel('Teléfono').inputValue()).toBe('5145550100');
+    expect(await cart.getByLabel('Correo electrónico (opcional)').inputValue()).toBe('cliente@example.test');
+    expect(attempts).toHaveLength(0);
     const persisted = await page.evaluate(() => JSON.stringify(localStorage));
     expect(persisted).toContain('i-juice');
     for (const value of ['Cliente de prueba', '5145550100', 'cliente@example.test']) expect(persisted).not.toContain(value);

@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PublicCategory, PublicGroup, PublicItem, PublicMenu } from '@/lib/foodhub/storefront/catalog';
 import { clockLabel, opensLabel, priceLabel, sfLocale, sfText, type SfLang } from '@/lib/foodhub/storefront/i18n';
+import { StorefrontPrivacyLink } from '../privacy-link';
 import { storefrontHref } from '@/lib/foodhub/storefront/language';
 
 type Picks = Record<string, Record<string, number>>;
@@ -36,7 +37,7 @@ function groupOk(g: PublicGroup, picks: Picks): boolean {
   return n >= g.min && n <= g.max;
 }
 
-export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lang: SfLang; src: string | null }) {
+export default function OrderClient({ menu, lang, src, privacyPath }: { menu: PublicMenu; lang: SfLang; src: string | null; privacyPath: string }) {
   const t = sfText(lang);
   const slug = menu.slug;
   const items = useMemo(() => new Map(menu.categories.flatMap((c) => c.items.map((i) => [i.ref, i] as const))), [menu]);
@@ -287,6 +288,7 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
               </dl>
               <form className="mt-5 grid gap-3" onSubmit={(e) => { e.preventDefault(); if (formOk && !busy) void submit(pay); }}>
                 <h3 className="text-lg font-extrabold">{t.yourInfo}</h3>
+                <div><StorefrontPrivacyLink lang={lang} privacyPath={privacyPath} newTab /></div>
                 <label className="text-sm font-bold">{t.name}<input className="sf-input mt-1" autoComplete="name" required maxLength={60} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
                 <label className="text-sm font-bold">{t.phone}<input className="sf-input mt-1" type="tel" inputMode="tel" autoComplete="tel" required maxLength={30} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /><span className="mt-1 block text-xs font-normal sf-muted">{t.phoneHint}</span></label>
                 <label className="text-sm font-bold">{t.email}<input className="sf-input mt-1" type="email" autoComplete="email" maxLength={120} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>

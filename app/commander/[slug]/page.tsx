@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { LEGAL_PATHS } from '@/lib/foodhub/legal';
 import { getHours } from '@/lib/foodhub/hours';
 import { publicMenu } from '@/lib/foodhub/storefront/catalog';
 import { cleanSrc } from '@/lib/foodhub/storefront/cart';
@@ -38,7 +39,7 @@ export default async function CommanderPage({ params, searchParams }: Props) {
   return (
     <>
       {ld && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdScript(ld) }} />}
-      <OrderClient menu={menu} lang={lang} src={src ?? null} />
+      <OrderClient menu={menu} lang={lang} src={src ?? null} privacyPath={LEGAL_PATHS.privacy} />
     </>
   );
 }

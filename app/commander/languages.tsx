@@ -8,7 +8,7 @@ export function StorefrontLanguages({ lang }: { lang: SfLang }) {
   const path = usePathname();
   const search = useSearchParams();
   return (
-    <nav data-storefront-language-selector aria-label={sfText(lang).languageLabel} className="mx-auto flex max-w-3xl flex-wrap justify-end gap-x-4 px-4 text-sm">
+    <nav data-storefront-language-selector aria-label={sfText(lang).languageLabel} className="flex flex-wrap gap-x-4 text-sm">
       {(Object.keys(STOREFRONT_LANG_NAMES) as SfLang[]).map((choice) => {
         const query = new URLSearchParams(search.toString());
         query.set('lang', choice);

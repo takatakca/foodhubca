@@ -184,3 +184,19 @@ carries **no amount** (the SEV's invoice is the only paper with amounts — same
   device id would not survive a reinstall either (that is why the kitchen-wide mark is used, not the enrolled id).
 - `window.print()` inside the WebView does nothing (Android WebView); the app prints through its own queue.
 - Tablets without Google Play still need Android 8+ and Chrome's WebView.
+
+### Native app pairing + live orders (2026-12-12)
+
+The store build of the native FoodHub app (Java, no WebView) cannot reuse the browser
+enrollment, so it pairs with a one-time code:
+
+- `POST /api/foodhub/devices/pair-code` — manager (`stores:map`, same approval gate as
+  enrolling a browser tablet): `{ name, locationCode }` → `{ code, expiresAt }`, 8 characters,
+  15 minutes, single use, only its SHA-256 is stored (`lib/foodhub/identity/pairing.ts`).
+- `POST /api/foodhub/devices/pair` — tablet: `{ code }` → enrolled device + the same signed
+  `takatak_device` cookie as a browser tablet, also returned as `deviceToken` for the native
+  app's storage. Wrong codes are throttled like PIN tries.
+- Then the app polls `GET /api/foodhub/kitchen/print-queue` every 15 s (new order → native
+  alarm + notification), posts `/api/foodhub/devices/heartbeat` and reads
+  `GET /api/foodhub/kitchen/channels` (live per-channel store/online/last-order state for its
+  kitchen only, no secrets — the manager view stays `/api/foodhub/channels`).

@@ -23,7 +23,9 @@ const PUBLIC_PREFIXES = [
   '/api/foodhub/mev/clover-device/', // TAKATAK MEV device app: the merchant's own Clover token is the credential, checked with Clover (mev/clover-device.ts)
   '/api/foodhub/mev/clover-merchant', // TAKATAK MEV welcome page "check my set-up": the signed TAKATAK MEV welcome ticket is the credential (mev/clover-merchants.ts)
   '/api/foodhub/auth/', '/api/foodhub/devices/heartbeat',
+  '/api/foodhub/devices/pair', // native tablet app pairing: the one-time code is the credential, throttled (identity/pairing.ts); pair-code next to it enforces its own staff permission in the route
   '/api/foodhub/kitchen/print-queue', // tablet app print queue: the route itself needs a staff session or an enrolled tablet's signed device cookie, 401 otherwise (lib/foodhub/kitchen/print-queue.ts)
+  '/api/foodhub/kitchen/channels', // native tablet app live channels: same staff-session-or-enrolled-tablet rule as print-queue, no secrets
   '/api/foodhub/screens/orders', // orders captured by a screen's relay agent: same Bearer credential, off until FOODHUB_SCREEN_CAPTURE_CHANNELS is set (lib/foodhub/screen-capture.ts)
   '/api/foodhub/screens/heartbeat', // screen relay agent: Bearer FOODHUB_SCREENS_AGENT_TOKEN is the credential (lib/foodhub/screens.ts)
   '/api/suite/', // TAKATAK Suite apps: each call is signed with that app's own secret (lib/foodhub/suite/auth.ts)

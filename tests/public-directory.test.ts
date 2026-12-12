@@ -25,6 +25,16 @@ afterEach(() => {
 });
 
 describe('seed', () => {
+  it('keeps Pizza Inntime listed without advertising the cake shop as a live pizza website', () => {
+    // Recheck the destination before re-enabling it. Website status does not disable the order channels.
+    const directory = buildPublicDirectory(DIRECTORY_SEED);
+    const pizza = directory.brands.find((brand) => brand.id === 'pizza-inntime');
+    expect(pizza?.website).toEqual({ url: 'https://inntime.ca/', live: false });
+    expect(pizza?.locations.length).toBeGreaterThan(0);
+    expect(pizza?.dishes.length).toBeGreaterThan(0);
+    expect(directory.brands.find((brand) => brand.id === 'ppp-pizzeria')?.website.live).toBe(true);
+  });
+
   it('17 real brands in the two kitchens, 10–12 highlight dishes each, every dish known', () => {
     expect(DIRECTORY_SEED.brands).toHaveLength(17);
     expect(DIRECTORY_SEED.kitchens.map((k) => k.id)).toEqual(['ndg', 'saint-leonard']);

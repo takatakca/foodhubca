@@ -87,7 +87,7 @@ describe('proxy.ts with a sign-in configured', () => {
   const get = (path: string, headers: Record<string, string> = {}) => proxy(new NextRequest(`http://hub.local${path}`, { headers }));
 
   it('lets the public pages through without a session, with their language fixed by the path', async () => {
-    for (const [path, lang] of [['/hub', 'fr'], ['/hub/tarifs', 'fr'], ['/en/hub', 'en'], ['/en/hub/integrations/doordash-clover', 'en']] as const) {
+    for (const [path, lang] of [['/hub', 'fr'], ['/hub/tarifs', 'fr'], ['/en/hub', 'en'], ['/en/hub/integrations/doordash-clover', 'en'], ['/es/hub/registro', 'es']] as const) {
       const res = await get(path, { cookie: `${LANG_COOKIE}=${lang === 'fr' ? 'en' : 'fr'}` }); // a cookie that disagrees with the path
       expect(res.headers.get('x-middleware-next'), path).toBe('1');
       expect(res.headers.get(`x-middleware-request-${PUBLIC_LANG_HEADER}`), path).toBe(lang);
@@ -113,7 +113,7 @@ describe('proxy.ts with a sign-in configured', () => {
     expect((await get('/login?lang=en')).headers.get(`x-middleware-request-${PUBLIC_LANG_HEADER}`)).toBeNull();
   });
   it('keeps look-alikes and the API private', async () => {
-    for (const path of ['/hubx', '/hub-admin', '/en/hubx']) {
+    for (const path of ['/hubx', '/hub-admin', '/en/hubx', '/es/hub/registro-extra', '/es/hub/registro/private']) {
       const res = await get(path);
       expect(res.status, path).toBe(307);
       expect(res.headers.get('location'), path).toContain('/login?next=');

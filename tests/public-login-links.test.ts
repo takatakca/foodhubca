@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { LoginView } from '../app/login/login-view';
 import { loginLinkError } from '../app/login/link-error';
 import { I18nProvider } from '../lib/i18n/client';
+import { PUBLIC_MERCHANT_SIGNUP_PATHS } from '../lib/foodhub/public-merchant-signup';
 import { LEGAL_PATHS } from '../lib/foodhub/legal';
 
 describe('public login links', () => {
@@ -13,6 +14,7 @@ describe('public login links', () => {
     });
     const html = renderToStaticMarkup(createElement(I18nProvider, { lang } as ComponentProps<typeof I18nProvider>, children));
     expect(html).toContain(lang === 'en' ? 'href="/en/hub"' : 'href="/hub"');
+    expect(html).toContain('href="' + PUBLIC_MERCHANT_SIGNUP_PATHS[lang] + '"');
     expect(html).not.toContain('GOOGLE_OAUTH_CLIENT_ID');
     if (lang === 'es') expect(html).toContain('El acceso con Google está desactivado.');
     const section = lang === 'en' ? '#en' : '';

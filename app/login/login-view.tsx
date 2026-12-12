@@ -211,7 +211,7 @@ export function LoginView({ next, error, firstRun, recovery, needsKey, legalLink
                 </form>
                 {recovery && <button type="button" onClick={() => { setErr(null); setStep('recovery'); }} className={styles.recovery}><KeyRound size={16} aria-hidden />{t('Connexion de secours du propriétaire', 'Owner recovery sign-in', 'Acceso de recuperación del propietario')}</button>}
                 <div className={styles.enrol}>
-                  <a href={PUBLIC_MERCHANT_SIGNUP_PATHS[lang === 'es' ? 'fr' : lang]}>{t('Inscrire un restaurant', 'Register a restaurant', 'Registrar un restaurante')}<ArrowRight size={17} aria-hidden /></a>
+                  <a href={PUBLIC_MERCHANT_SIGNUP_PATHS[lang]}>{t('Inscrire un restaurant', 'Register a restaurant', 'Registrar un restaurante')}<ArrowRight size={17} aria-hidden /></a>
                 </div>
               </div>
             )}

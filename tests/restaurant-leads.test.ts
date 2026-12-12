@@ -273,6 +273,30 @@ describe('POST /api/public/restaurant-leads', () => {
     expect(await listLeads()).toHaveLength(2);
   });
 
+  it('keeps Spanish from Food Hub signup through storage and acknowledgment, including a retry', async () => {
+    const { POST: signup } = await import('../app/api/public/foodhub-signup/route');
+    const body = { ...valid(), lang: 'es', requestId: '12345678-1234-4abc-8def-123456789abc' };
+    const mail = vi.spyOn(leadApi, 'notifyLead').mockResolvedValue({
+      support: null, reply: { ok: true, skipped: true, message: '' },
+    });
+    try {
+      expect((await signup(post(body))).status).toBe(202);
+      expect((await signup(post(body))).status).toBe(202);
+      const rows = await listLeads();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ lang: 'es', source: FOOD_HUB_SIGNUP_SOURCE });
+      expect(leadAutoReplyText(rows[0])).toMatchObject({
+        subject: 'TAKATAK Food Hub ha recibido tu solicitud de registro',
+        text: expect.stringContaining('Hola, Mimi Tremblay:'),
+      });
+      expect(leadNotificationText(rows[0]).text).toContain('Langue : español');
+      expect(mail).toHaveBeenCalledTimes(1);
+      expect(parseLead({ ...body, lang: 'es' }, 'directory')).toEqual({ kind: 'invalid', errors: { lang: 'invalid' } });
+    } finally {
+      mail.mockRestore();
+    }
+  });
+
   it('requires a request ID on the Food Hub endpoint and deduplicates the same application across both intake routes', async () => {
     const { POST: signup } = await import('../app/api/public/foodhub-signup/route');
     const { POST: directory } = await import('../app/api/public/restaurant-leads/route');

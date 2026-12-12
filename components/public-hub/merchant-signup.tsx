@@ -2,10 +2,12 @@ import type { Metadata } from 'next';
 import { ArrowLeft, ArrowRight, ArrowUpRight } from 'lucide-react';
 import { TakatakMark } from '@/components/brand/takatak-mark';
 import { LEGAL_PATHS } from '@/lib/foodhub/legal';
-import { EXTRA_BRAND_PLATFORM_CAD, formatCadLabel, STANDARD_MONTHLY_CAD, TRIAL_DAYS, type Lang } from '@/lib/foodhub/pricing';
-import { HUB_NAME, HUB_PATHS, LOCALE, OG_IMAGE, hubBase } from '@/lib/foodhub/public-hub';
+import { EXTRA_BRAND_PLATFORM_CAD, formatCadLabel, STANDARD_MONTHLY_CAD, TRIAL_DAYS } from '@/lib/foodhub/pricing';
+import { HUB_NAME, HUB_PATHS, OG_IMAGE, hubBase } from '@/lib/foodhub/public-hub';
+import { locale, type Lang } from '@/lib/i18n';
 import { PUBLIC_MERCHANT_SIGNUP_PATHS } from '@/lib/foodhub/public-merchant-signup';
 import { LEAD_LIMITS, LEAD_PROVINCES } from '@/lib/foodhub/restaurant-leads';
+import { SignupLanguageLinks } from './signup-language-links';
 import { MerchantSignupForm } from './merchant-signup-form';
 import styles from './merchant-signup.module.css';
 
@@ -50,6 +52,25 @@ const copy = {
     privacy: 'Privacy',
     support: 'Support',
   },
+  es: {
+    title: 'Registra tu restaurante',
+    description: 'Solicita acceso a TAKATAK Food Hub para conectar tus plataformas de reparto con tu punto de venta Clover y tu cocina.',
+    intro: 'Indica qué plataformas de reparto quieres conectar a Clover. Antes de activar el servicio, comprobaremos contigo que tu equipo sea compatible.',
+    back: 'Volver a Food Hub (en francés)',
+    form: 'Tu solicitud de registro',
+    pricing: 'Ver las tarifas completas (en francés)',
+    perMonth: '/ mes',
+    trial: `Después de una prueba gratuita de ${TRIAL_DAYS} días al instalar la aplicación a través de Clover.`,
+    included: (extra: string) => `La primera marca está incluida. Cada marca adicional cuesta ${extra} al mes por plataforma conectada. Se aplican impuestos. Clover se encarga de la facturación.`,
+    planLink: 'Tarifas de Food Hub',
+    nextTitle: 'Después de enviar tu solicitud',
+    reviewTitle: 'Revisaremos tus conexiones',
+    review: 'Nos pondremos en contacto contigo para revisar tus cuentas de reparto y tus establecimientos registrados en Clover.',
+    checkTitle: 'Probaremos el equipo de tu cocina',
+    check: 'Antes de activar el servicio, comprobaremos contigo que el pedido llegue a la caja, la pantalla y la impresora correctas.',
+    privacy: 'Privacidad',
+    support: 'Asistencia (en francés)',
+  },
 };
 
 export function merchantSignupMetadata(lang: Lang): Metadata {
@@ -66,6 +87,7 @@ export function merchantSignupMetadata(lang: Lang): Metadata {
       languages: {
         'fr-CA': base + PUBLIC_MERCHANT_SIGNUP_PATHS.fr,
         'en-CA': base + PUBLIC_MERCHANT_SIGNUP_PATHS.en,
+        es: base + PUBLIC_MERCHANT_SIGNUP_PATHS.es,
         'x-default': base + PUBLIC_MERCHANT_SIGNUP_PATHS.fr,
       },
     },
@@ -73,33 +95,32 @@ export function merchantSignupMetadata(lang: Lang): Metadata {
       title: pageTitle,
       description,
       url: canonical,
-      locale: LOCALE[lang].replace('-', '_'),
+      locale: lang === 'es' ? 'es_CA' : locale(lang).replace('-', '_'),
       siteName: SITE_NAME,
       type: 'website',
-      images: [base + OG_IMAGE[lang]],
+      images: [base + (lang === 'es' ? '/icons/icon-512.png' : OG_IMAGE[lang])],
     },
   };
 }
 
 export function MerchantSignup({ lang }: { lang: Lang }) {
   const ui = copy[lang];
-  const legalSection = lang === 'en' ? '#en' : '';
-  const other = lang === 'fr' ? 'en' : 'fr';
+  const hubLang = lang === 'es' ? 'fr' : lang;
+  const privacyPath = LEGAL_PATHS.privacy + (lang === 'fr' ? '' : '#' + lang);
+  const supportPath = LEGAL_PATHS.support + (lang === 'en' ? '#en' : '');
 
   return (
-    <div className={styles.signup} lang={LOCALE[lang]}>
+    <div className={styles.signup} lang={locale(lang)}>
       <header className={styles.header}>
-        <a className={styles.brand} href={HUB_PATHS.landing[lang]}>
+        <a className={styles.brand} href={HUB_PATHS.landing[hubLang]}>
           <TakatakMark size="sm" />
           <span>{SITE_NAME}</span>
         </a>
-        <a className={styles.language} href={PUBLIC_MERCHANT_SIGNUP_PATHS[other]} hrefLang={LOCALE[other]} lang={LOCALE[other]}>
-          {other === 'fr' ? 'Français' : 'English'}
-        </a>
+        <SignupLanguageLinks lang={lang} />
       </header>
       <main className={styles.layout}>
         <section className={styles.intro} aria-labelledby="signup-title">
-          <a className={styles.back} href={HUB_PATHS.landing[lang]}><ArrowLeft size={16} aria-hidden="true" />{ui.back}</a>
+          <a className={styles.back} href={HUB_PATHS.landing[hubLang]}><ArrowLeft size={16} aria-hidden="true" />{ui.back}</a>
           <h1 id="signup-title">{ui.title}</h1>
           <p>{ui.intro}</p>
           <a className={styles.mobilePlan} href="#signup-pricing">{ui.planLink}<ArrowRight size={16} aria-hidden="true" /></a>
@@ -108,9 +129,9 @@ export function MerchantSignup({ lang }: { lang: Lang }) {
           <h2 id="signup-form-title">{ui.form}</h2>
           <MerchantSignupForm
             lang={lang}
-            backPath={HUB_PATHS.landing[lang]}
-            privacyPath={LEGAL_PATHS.privacy + legalSection}
-            supportPath={LEGAL_PATHS.support + legalSection}
+            backPath={HUB_PATHS.landing[hubLang]}
+            privacyPath={privacyPath}
+            supportPath={supportPath}
             limits={LEAD_LIMITS}
             provinces={LEAD_PROVINCES}
           />
@@ -121,7 +142,7 @@ export function MerchantSignup({ lang }: { lang: Lang }) {
             <p className={styles.price}><strong>{formatCadLabel(STANDARD_MONTHLY_CAD, lang)}</strong> {ui.perMonth}</p>
             <p className={styles.trial}>{ui.trial}</p>
             <p>{ui.included(formatCadLabel(EXTRA_BRAND_PLATFORM_CAD, lang))}</p>
-            <a className={styles.priceLink} href={HUB_PATHS.pricing[lang]}>{ui.pricing}<ArrowUpRight size={16} aria-hidden="true" /></a>
+            <a className={styles.priceLink} href={HUB_PATHS.pricing[hubLang]}>{ui.pricing}<ArrowUpRight size={16} aria-hidden="true" /></a>
           </section>
           <section className={styles.next} aria-labelledby="signup-next-title">
             <h2 id="signup-next-title">{ui.nextTitle}</h2>
@@ -134,8 +155,8 @@ export function MerchantSignup({ lang }: { lang: Lang }) {
       </main>
       <footer className={styles.footer}>
         <span>{SITE_NAME}</span>
-        <a href={LEGAL_PATHS.privacy + legalSection}>{ui.privacy}</a>
-        <a href={LEGAL_PATHS.support + legalSection}>{ui.support}</a>
+        <a href={privacyPath}>{ui.privacy}</a>
+        <a href={supportPath}>{ui.support}</a>
       </footer>
     </div>
   );

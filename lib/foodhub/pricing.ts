@@ -36,7 +36,10 @@ export const PRICING = {
 } as const;
 
 /** "50 $ CA" (French, Canada) / "CAD $50" (English); "0,25 $ CA" / "CAD $0.25". */
-export function formatCadLabel(amount: number, lang: Lang): string {
+export function formatCadLabel(amount: number, lang: Lang | 'es'): string {
+  if (lang === 'es') return new Intl.NumberFormat('es-CA', {
+    style: 'currency', currency: 'CAD', currencyDisplay: 'code', minimumFractionDigits: 0, maximumFractionDigits: 2,
+  }).format(amount);
   const text = formatCad(amount, lang);
   return lang === 'fr' ? `${text} CA` : `CAD ${text}`;
 }

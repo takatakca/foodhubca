@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { publicBaseUrl } from '@/lib/foodhub/config';
 import { allowedOrigin } from '@/lib/foodhub/public-directory';
 import { placeStorefrontOrder } from '@/lib/foodhub/storefront/checkout';
+import { preferredStorefrontLang } from '@/lib/foodhub/storefront/language';
 import { sfText } from '@/lib/foodhub/storefront/i18n';
 import { clientIp } from '@/lib/foodhub/session';
 
@@ -18,7 +19,6 @@ export const maxDuration = 30;
 // validated (zod), priced again on the server and rate-limited (address, phone, page); a filled honeypot is refused.
 const MAX_BYTES = 32 * 1024;
 const NO_STORE = { 'Cache-Control': 'no-store' };
-const fr = sfText('fr');
 
 function hostOf(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -67,24 +67,25 @@ export async function OPTIONS(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const t = sfText(preferredStorefrontLang(null, undefined, req.headers.get('accept-language')));
   const headers = { ...NO_STORE, ...cors(req) };
   const refuse = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status, headers });
   const type = (req.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-  if (type !== 'application/json') return refuse(fr.errors.invalid, 415);
-  if (!trustedOrigin(req)) return refuse(fr.errors.forbidden, 403);
+  if (type !== 'application/json') return refuse(t.errors.invalid, 415);
+  if (!trustedOrigin(req)) return refuse(t.errors.forbidden, 403);
   const declared = Number(req.headers.get('content-length') ?? 0);
-  if (declared > MAX_BYTES) return refuse(fr.errors.tooBig, 413);
+  if (declared > MAX_BYTES) return refuse(t.errors.tooBig, 413);
   let raw: string | null;
-  try { raw = await readCapped(req, MAX_BYTES); } catch { return refuse(fr.errors.invalid, 400); }
-  if (raw === null) return refuse(fr.errors.tooBig, 413);
+  try { raw = await readCapped(req, MAX_BYTES); } catch { return refuse(t.errors.invalid, 400); }
+  if (raw === null) return refuse(t.errors.tooBig, 413);
   let body: unknown;
-  try { body = JSON.parse(raw); } catch { return refuse(fr.errors.invalid, 400); }
+  try { body = JSON.parse(raw); } catch { return refuse(t.errors.invalid, 400); }
   try {
     const r = await placeStorefrontOrder(body, clientIp(req.headers));
     const { status, ...out } = r;
     return NextResponse.json(out, { status, headers: { ...headers, ...(!r.ok && r.retryAfterSec ? { 'Retry-After': String(r.retryAfterSec) } : {}) } });
   } catch (e) {
     console.error('[foodhub] storefront checkout error:', e);
-    return refuse(fr.errors.generic, 500);
+    return refuse(t.errors.generic, 500);
   }
 }

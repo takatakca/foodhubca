@@ -2,8 +2,9 @@
 // open / closed / paused (after-midnight slots), protected and "Do not touch" stores ignored, no private fields.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { saveHours } from '../lib/foodhub/hours';
-import { FORBIDDEN_STORE_IDS } from '../lib/foodhub/public-directory';
+import { DIRECTORY_SEED, FORBIDDEN_STORE_IDS } from '../lib/foodhub/public-directory';
 import { getRepo } from '../lib/foodhub/repo';
+import { storefrontBrandCopyEs } from '../lib/foodhub/storefront/brand-copy-es';
 import { buildPublicMenu, clearStorefrontCache, isForbiddenStore, openState, pausedByStores, publicMenu } from '../lib/foodhub/storefront/catalog';
 import { opensLabel } from '../lib/foodhub/storefront/i18n';
 import { brandForSlug, getStorefrontSettings, resolveSettings, saveStorefrontSettings, slugify, type StorefrontBrand } from '../lib/foodhub/storefront/settings';
@@ -31,6 +32,25 @@ beforeEach(() => {
 });
 
 describe('public menu: what a customer may order', () => {
+  it('provides Spanish descriptions and cuisine labels for each directory brand independently of the ordering slug', () => {
+    for (const entry of DIRECTORY_SEED.brands) {
+      const spanish = storefrontBrandCopyEs[entry.id];
+      expect(spanish?.description, entry.id).toBeTruthy();
+      expect(spanish?.description, entry.id).not.toBe(entry.description.en);
+      expect(spanish?.cuisine, entry.id).toHaveLength(entry.cuisine.en.length);
+      // Directory-only brands have no ordering page or merchant mapping.
+      if (!entry.foodhubBrandNames.length) continue;
+      const { menu } = build({ brandName: entry.foodhubBrandNames[0], slug: 'cuisine-locale' });
+      expect(menu.brand.description?.es).toBe(spanish?.description);
+      expect(menu.brand.cuisine.es).toEqual(spanish?.cuisine);
+      expect(menu.brand.cuisine.fr).toEqual(entry.cuisine.fr);
+      expect(menu.brand.description?.en).toBe(entry.description.en);
+    }
+    const unlisted = build({ brandName: 'Fixture independent kitchen' }).menu.brand;
+    expect(unlisted.description).toBeNull();
+    expect(unlisted.cuisine.es).toBeUndefined();
+  });
+
   it('hides 86’d and unavailable items, unavailable options, alcohol, and items whose required choice has nothing left', () => {
     const { menu } = build();
     const refs = menu.categories.flatMap((c) => c.items.map((i) => i.ref));

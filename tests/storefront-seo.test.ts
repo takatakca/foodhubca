@@ -39,6 +39,22 @@ describe('JSON-LD', () => {
     for (const secret of ['CLV-', 'MID-FIXTURE', 'operator only note', 'Beer', 'Bière']) expect(text).not.toContain(secret);
   });
 
+  it('carries Spanish and the Google source into the order action and preserves merchant names and prices', () => {
+    const ld = storefrontJsonLd(menu(), { hours: HOURS, brandName: BRAND, locationCode: LOC, lang: 'es' }) as any;
+    const url = 'https://hub.example.test/commander/pi-pita?lang=es';
+    expect(ld.url).toBe(url);
+    expect(ld.hasMenu).toMatchObject({ url, inLanguage: 'es', name: 'Pi Pita — Menú' });
+    expect(ld.description).toMatch(/comida callejera libanesa/);
+    expect(ld.servesCuisine).toContain('Cocina libanesa');
+    expect(ld.hasMenu.hasMenuSection[0].hasMenuItem[0]).toMatchObject({
+      name: 'Chicken pita', offers: { price: '12.50', priceCurrency: 'CAD' },
+    });
+    const action = new URL(ld.potentialAction.target.urlTemplate);
+    expect(action.searchParams.get('lang')).toBe('es');
+    expect(action.searchParams.get('src')).toBe('google');
+    expect(ld.potentialAction.target.inLanguage).toBe('es');
+  });
+
   it('no opening hours when unknown, and never a whole-day schedule', () => {
     const none = storefrontJsonLd(menu(), { hours: { locations: {}, brands: {}, holidays: [] }, brandName: BRAND, locationCode: LOC }) as any;
     expect(none.openingHoursSpecification).toBeUndefined();
@@ -59,16 +75,24 @@ describe('metadata and sitemap', () => {
     const fr = storefrontMetadata(menu(), 'fr');
     expect(fr.title).toBe('Pi Pita: Commander en ligne');
     expect(fr.alternates?.canonical).toBe('https://hub.example.test/commander/pi-pita');
-    expect(fr.alternates?.languages).toMatchObject({ 'fr-CA': 'https://hub.example.test/commander/pi-pita', 'en-CA': 'https://hub.example.test/commander/pi-pita?lang=en' });
+    expect(fr.alternates?.languages).toMatchObject({ 'fr-CA': 'https://hub.example.test/commander/pi-pita?lang=fr', 'x-default': 'https://hub.example.test/commander/pi-pita', 'en-CA': 'https://hub.example.test/commander/pi-pita?lang=en' });
     expect((fr.openGraph as any).images[0].url).toBe('https://hub.example.test/media/pita.jpg');
     expect((fr.twitter as any).card).toBe('summary_large_image');
     expect(storefrontMetadata(menu(), 'en').title).toBe('Pi Pita: Order online');
+    const es = storefrontMetadata(menu(), 'es');
+    const esUrl = 'https://hub.example.test/commander/pi-pita?lang=es';
+    expect(es.title).toBe(`Pi Pita: ${SF_TEXT.es.orderOnline}`);
+    expect(es.alternates?.canonical).toBe(esUrl);
+    expect(fr.alternates?.languages?.es).toBe(esUrl);
+    expect(es.openGraph).toMatchObject({ url: esUrl, locale: 'es_CA' });
   });
 
   it('sitemap lists the given live pages with their English alternate', () => {
     const xml = sitemapXml([{ slug: 'pi-pita', lastmod: '2026-10-16' }]);
     expect(xml).toContain('<loc>https://hub.example.test/commander/pi-pita</loc>');
+    expect(xml).toContain('hreflang="fr-CA" href="https://hub.example.test/commander/pi-pita?lang=fr"');
     expect(xml).toContain('hreflang="en-CA" href="https://hub.example.test/commander/pi-pita?lang=en"');
+    expect(xml).toContain('hreflang="es" href="https://hub.example.test/commander/pi-pita?lang=es"');
     expect(sitemapXml([])).not.toContain('<url>');
   });
 });

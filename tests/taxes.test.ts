@@ -75,10 +75,10 @@ describe('the public menu carries its kitchen taxes', () => {
     const { fixtureMenu, everyDay, at, BRAND, SLUG, LOC } = await import('./helpers/storefront-fixture');
     const base = { slug: SLUG, brandName: BRAND, brandActive: true, menu: fixtureMenu(), stores: [], now: at(13) };
     const qc = buildPublicMenu({ ...base, cfg: { enabled: true, slug: SLUG, locationCode: LOC, payOnline: false, payAtPickup: true, pickupMaxTotal: 150 }, hours: { locations: { [LOC]: everyDay('11:00', '23:00') }, brands: {}, holidays: [] }, location: null });
-    expect(qc.menu.taxes).toEqual({ province: 'QC', rate: 0.14975, label: { fr: 'Taxes (TPS + TVQ)', en: 'Taxes (GST + QST)' } });
+    expect(qc.menu.taxes).toEqual({ province: 'QC', rate: 0.14975, label: { fr: 'Taxes (TPS + TVQ)', en: 'Taxes (GST + QST)', es: 'Impuestos (GST + QST)' } });
     const on = buildPublicMenu({ ...base, cfg: { enabled: true, slug: SLUG, locationCode: 'TORONTO', payOnline: false, payAtPickup: true, pickupMaxTotal: 150 }, hours: { locations: { TORONTO: everyDay('11:00', '23:00') }, brands: {}, holidays: [] }, location: { name: 'Toronto', address: '1 Front St W', city: 'Toronto', postalCode: 'M5V 3L9' } });
     expect(on.menu.location.region).toBe('ON');
-    expect(on.menu.taxes).toEqual({ province: 'ON', rate: 0.13, label: { fr: 'Taxes (TVH)', en: 'Taxes (HST)' } });
+    expect(on.menu.taxes).toEqual({ province: 'ON', rate: 0.13, label: { fr: 'Taxes (TVH)', en: 'Taxes (HST)', es: 'Impuestos (HST)' } });
     const bc = buildPublicMenu({ ...base, cfg: { enabled: true, slug: SLUG, locationCode: 'VAN', payOnline: false, payAtPickup: true, pickupMaxTotal: 150 }, hours: { locations: { VAN: everyDay('11:00', '23:00') }, brands: {}, holidays: [] }, location: { name: 'Vancouver', address: '1 Main', city: 'Vancouver', province: 'BC', postalCode: '' } });
     expect(bc.menu.taxes.rate).toBe(0.05);
   });

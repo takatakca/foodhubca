@@ -23,6 +23,8 @@ import { getRepo } from '../repo';
 import { foodTaxLabel, foodTaxRate, locationProvince, parseProvince, type Province } from '../taxes';
 import { foodhubTimeZone } from '../time';
 import type { ChannelStore, HoursConfig, MasterMenu, MenuItem, MenuModifier, MenuModifierGroup, WeeklyHours } from '../types';
+import { storefrontBrandCopyEs } from './brand-copy-es';
+import type { SfLang } from './i18n';
 import { brandForSlug, brandLive, seedBrandOf, seedKitchenOf, type StorefrontBrand } from './settings';
 
 export interface PublicOption { ref: string; name: string; nameFr?: string; price: number }
@@ -47,12 +49,14 @@ export interface PublicState {
   closesAt?: string;
   nextOpenAt?: string;
 }
+type BrandCopy<T> = { fr: T; en: T; es?: T };
+
 export interface PublicMenu {
   slug: string;
-  brand: { name: string; color: string; cuisine: { fr: string[]; en: string[] }; description: { fr: string; en: string } | null };
+  brand: { name: string; color: string; cuisine: BrandCopy<string[]>; description: BrandCopy<string> | null };
   location: { name: { fr: string; en: string }; street: string; city: string; region: string; postalCode: string; geo: { lat: number; lng: number } | null };
   /** Sales taxes of the kitchen's province on prepared food: the rate the cart shows before the server prices it, and the receipt line's label. */
-  taxes: { province: Province; rate: number; label: { fr: string; en: string } };
+  taxes: { province: Province; rate: number; label: Record<SfLang, string> };
   state: PublicState;
   pay: { online: boolean; atPickup: boolean };
   note: { fr?: string; en?: string };
@@ -186,6 +190,7 @@ export function buildPublicMenu(input: {
     return { ref: c.ref, name: c.name, ...(c.nameFr ? { nameFr: c.nameFr } : {}), ...st, items };
   }).filter((c) => c.items.length > 0);
   const seed = seedBrandOf(brandName);
+  const spanish = seed && storefrontBrandCopyEs[seed.id];
   const kitchen = seedKitchenOf(loc);
   const province = parseProvince(kitchen?.address.region) ?? locationProvince(input.location);
   const state = openState(input.hours, brandName, loc, now);
@@ -194,13 +199,18 @@ export function buildPublicMenu(input: {
     source,
     menu: {
       slug,
-      brand: { name: seed?.name ?? brandName, color: /^#[0-9a-f]{6}$/i.test(seed?.color ?? '') ? seed!.color : '#1565d8', cuisine: { fr: seed?.cuisine.fr ?? [], en: seed?.cuisine.en ?? [] }, description: seed ? { fr: seed.description.fr, en: seed.description.en } : null },
+      brand: {
+        name: seed?.name ?? brandName,
+        color: /^#[0-9a-f]{6}$/i.test(seed?.color ?? '') ? seed!.color : '#1565d8',
+        cuisine: { fr: seed?.cuisine.fr ?? [], en: seed?.cuisine.en ?? [], ...(spanish ? { es: spanish.cuisine } : {}) },
+        description: seed ? { ...seed.description, ...(spanish ? { es: spanish.description } : {}) } : null,
+      },
       location: {
         name: kitchen?.name ?? { fr: input.location?.name ?? loc, en: input.location?.name ?? loc },
         street: kitchen?.address.street ?? input.location?.address ?? '', city: kitchen?.address.city ?? input.location?.city ?? '',
         region: province, postalCode: kitchen?.address.postalCode ?? input.location?.postalCode ?? '', geo: kitchen?.geo ?? null,
       },
-      taxes: { province, rate: foodTaxRate(province), label: { fr: foodTaxLabel(province, 'fr'), en: foodTaxLabel(province, 'en') } },
+      taxes: { province, rate: foodTaxRate(province), label: { fr: foodTaxLabel(province, 'fr'), en: foodTaxLabel(province, 'en'), es: foodTaxLabel(province, 'es') } },
       state: { ...state, paused },
       pay: { online: cfg.payOnline && input.payOnlineReady !== false, atPickup: cfg.payAtPickup },
       note: { ...(cfg.noteFr ? { fr: cfg.noteFr } : {}), ...(cfg.noteEn ? { en: cfg.noteEn } : {}) },

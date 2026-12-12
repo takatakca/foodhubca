@@ -31,7 +31,7 @@ export function isPublicSitePath(pathname: string): boolean {
  * to the root layout, so <html lang> matches what the customer reads instead of the console's language cookie.
  */
 export function storefrontPageLang(pathname: string, search: URLSearchParams): PublicLang | null {
-  if (!pathname.startsWith('/commander/')) return null;
+  if (pathname !== '/commander' && !pathname.startsWith('/commander/')) return null;
   return String(search.get('lang') ?? '').toLowerCase().startsWith('en') ? 'en' : 'fr';
 }
 

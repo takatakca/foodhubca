@@ -54,8 +54,10 @@ describe('builtInLogo', () => {
   it('gives the path for the exact brand name only', () => {
     expect(builtInLogo('Pi Pita')).toBe('/brand-logos/pi-pita.png');
     expect(builtInLogo('OCRÊPE')).toBe('/brand-logos/ocrepe.png');
+    expect(builtInLogo('Poulet Poulet')).toBe('/brand-logos/poulet-poulet.png');
+    expect(builtInLogo('Crèmerie Bin Molle Bin Dure')).toBe('/brand-logos/bmbd-cremerie.png');
     for (const path of Object.keys(BUILT_IN_BRAND_LOGOS).map(builtInLogo)) expect(path).toMatch(BUILT_IN_LOGO_RE);
-    for (const other of ['pi pita', 'Pi Pita ', 'Pita', 'Po Poulet', 'Poulet Poulet', '', 'constructor', '__proto__', 'toString', null, undefined, 7, {}]) {
+    for (const other of ['pi pita', 'Pi Pita ', 'Pita', 'Po Poulet', 'Poulet poulet', 'Bin molle & Bin Dure', '', 'constructor', '__proto__', 'toString', null, undefined, 7, {}]) {
       expect(builtInLogo(other), String(other)).toBeNull();
     }
   });

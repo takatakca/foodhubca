@@ -108,7 +108,13 @@ describe('proxy.ts with a sign-in configured', () => {
       expect(res.headers.get(`x-middleware-request-${PUBLIC_LANG_HEADER}`), path).toBe(lang);
     }
     expect(storefrontPageLang('/commander/pi-pita', new URLSearchParams('lang=en'))).toBe('en');
-    for (const path of ['/commander', '/commanderx/pi-pita', '/orders', '/api/storefront/menu']) expect(storefrontPageLang(path, new URLSearchParams('lang=en')), path).toBeNull();
+    // The index of the ordering pages (/commander, no restaurant) is a storefront page too: public, in the address's language.
+    expect(storefrontPageLang('/commander', new URLSearchParams('lang=en'))).toBe('en');
+    expect(storefrontPageLang('/commander', new URLSearchParams())).toBe('fr');
+    const index = await get('/commander');
+    expect(index.headers.get('x-middleware-next')).toBe('1');
+    expect(index.headers.get(`x-middleware-request-${PUBLIC_LANG_HEADER}`)).toBe('fr');
+    for (const path of ['/commanderx/pi-pita', '/orders', '/api/storefront/menu']) expect(storefrontPageLang(path, new URLSearchParams('lang=en')), path).toBeNull();
     // A console page never gets the header from ?lang: its language stays the signed-in person's choice.
     expect((await get('/login?lang=en')).headers.get(`x-middleware-request-${PUBLIC_LANG_HEADER}`)).toBeNull();
   });

@@ -1,5 +1,21 @@
 # Food Hub: progress log and task board
 
+## 2026-12-12 — Small defects of the customer journey and two more brand logos (`fix/small-defects-and-logos-20261211`)
+
+- Production, read only (2026-12-11 15:15 UTC): `/api/release` served `7aaee93`, which contains #335 to #338; `/api/health`
+  7/7 ok; `/commander/<unknown>` answers the new translated 404; `/brand-logos/pi-pita.png` is served; the screen-capture
+  route answers 401 without the relay token (capture is off). Nothing deployed by hand.
+- `/commander` (no restaurant in the address) now lists the live ordering pages in the customer's language, or says none is
+  open, instead of sending the customer to the console's sign-in. `lib/foodhub/storefront/settings.ts` `liveOrderingPages`.
+- Kitchen screen: « Prêtes — attendent le livreur » became « Prêtes — à remettre » (the column also holds pickup orders).
+- Payment badge of an ordering-page order held for online payment: « Paiement en ligne attendu » (no link was texted).
+- Online-payment readiness reasons in Settings → Ordering pages are shown in French in the French console
+  (`reasonFr` next to the English `reason`).
+- « 1 items » on the kitchen screen was already fixed on main (`bb87a8c4`); the 375 px console header was left alone (shared shell).
+- Logos (Drive folder « TAKATAK — Logos et images officiels / Logos »): Crèmerie Bin Molle Bin Dure (same file as the
+  official logo of bmbd.ca, SHA-256 checked) and Poulet Poulet added; both looked at. Still not shipped, and why, in `docs/BRAND_KIT.md`.
+- Checks: typecheck, lint 0, 3263 tests, `next build --webpack`, `verify:foodhub` 660/660.
+
 ## 2026-12-10 — Public pages no longer present Uber Eats as live by default (`fix/live-platforms-default-none`)
 
 - Go-live checklist step N.4. `FOODHUB_PUBLIC_LIVE_PLATFORMS` unset used to mean "uber", so the public Uber Eats page

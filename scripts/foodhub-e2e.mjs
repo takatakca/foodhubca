@@ -1651,7 +1651,13 @@ try {
     const nope = await call('GET', '/commander/cette-page-nexiste-pas', { auth: false });
     const nopeEn = await call('GET', '/commander/cette-page-nexiste-pas?lang=en', { auth: false });
     check('an unknown ordering address answers 404 in the customer\'s language', nope.status === 404 && nope.text.includes('Cette page de commande n’existe pas.') && nopeEn.status === 404 && nopeEn.text.includes('This ordering page does not exist.'), `${nope.status} ${nopeEn.status}`);
+    // /commander with no restaurant: a public list of the live pages, never the console's sign-in screen.
+    const index = await call('GET', '/commander', { auth: false, redirect: 'manual' });
+    const indexEn = await call('GET', '/commander?lang=en', { auth: false, redirect: 'manual' });
+    check('/commander lists the live ordering pages to a customer who is not signed in', index.status === 200 && index.text.includes(`href="/commander/${slug}"`) && lang(index.text) === 'fr-CA' && indexEn.status === 200 && indexEn.text.includes(`href="/commander/${slug}?lang=en"`) && lang(indexEn.text) === 'en-CA', `${index.status} ${indexEn.status}`);
     await call('PUT', '/api/foodhub/storefront/settings', { body: { enabled: false, brands: { [SF_BRAND]: { enabled: false, slug, locationCode: brand?.locationCode, payOnline: false, payAtPickup: true, pickupMaxTotal: brand?.pickupMaxTotal } } } });
+    const none = await call('GET', '/commander', { auth: false, redirect: 'manual' });
+    check('/commander says so when no ordering page is open', none.status === 200 && none.text.includes('Aucune page de commande en ligne'), String(none.status));
   }
 
   await sleep(300);

@@ -70,6 +70,30 @@ describe('/legal is public', () => {
 });
 
 describe('privacy policy (FR, EN and ES)', () => {
+  it('links each rights section to a focusable contact heading in its own language', () => {
+    process.env.FOODHUB_SUPPORT_EMAIL = 'rights+privacy@example.test';
+    const html = renderToStaticMarkup(createElement(PrivacyPage));
+    for (const lang of ['fr', 'en', 'es']) {
+      const block = html.split(`<section id="${lang}"`)[1].split('</section>')[0];
+      expect(section(block, 8)).toContain(`href="#contact-${lang}"`);
+      const contact = section(block, 11);
+      expect(contact).toMatch(new RegExp(`<h2[^>]*id="contact-${lang}"[^>]*tabindex="-1"`, 'i'));
+      expect(contact).toContain('href="mailto:rights+privacy@example.test"');
+    }
+  });
+  it('keeps phone and postal contact without a mail link when the configured address is invalid', () => {
+    process.env.FOODHUB_SUPPORT_EMAIL = 'broken@example.test?bcc=another@example.test';
+    process.env.FOODHUB_SUPPORT_PHONE = '514-555-0100';
+    process.env.FOODHUB_LEGAL_ADDRESS = '1 Test Street';
+    const html = renderToStaticMarkup(createElement(PrivacyPage));
+    expect(html).not.toContain('mailto:');
+    for (const lang of ['fr', 'en', 'es']) {
+      const block = html.split(`<section id="${lang}"`)[1].split('</section>')[0];
+      const contact = section(block, 11);
+      expect(contact).toContain('514-555-0100');
+      expect(contact).toContain('1 Test Street');
+    }
+  });
   it('links Spanish readers to all twelve sections, the officer and the configured contact', () => {
     process.env.FOODHUB_SUPPORT_EMAIL = 'privacy@example.test';
     const html = renderToStaticMarkup(createElement(PrivacyPage));

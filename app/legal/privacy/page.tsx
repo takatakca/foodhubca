@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { z } from 'zod';
 import { legalInfo, TOKEN_DELETION } from '@/lib/foodhub/legal';
 import { Divider, H1, H2, LangBlock, LangSwitch, P, UL } from '../prose';
 
@@ -11,7 +12,8 @@ export const metadata: Metadata = { title: 'Politique de confidentialité · Pri
 // the Clover App Market. Company, address, phone, email and officer come from FOODHUB_* env (lib/foodhub/legal.ts).
 export default function PrivacyPage() {
   const i = legalInfo();
-  const email = i.supportEmail?.trim();
+  const email = z.email().safeParse(i.supportEmail);
+  const emailLink = email.success ? <a className="underline" href={`mailto:${email.data}`}>{email.data}</a> : null;
   const phone = i.supportPhone?.trim();
   return (
     <article>
@@ -72,7 +74,7 @@ export default function PrivacyPage() {
         <P>L’accès est réservé aux membres de l’équipe autorisés (codes de connexion à usage unique, rôles et permissions), les échanges se font en HTTPS, les secrets restent sur le serveur et chaque action importante est journalisée. En cas d’incident de confidentialité présentant un risque de préjudice sérieux, nous avisons la Commission d’accès à l’information et les personnes concernées.</P>
 
         <H2>8. Vos droits</H2>
-        <P>Vous pouvez demander l’accès à vos renseignements, leur rectification, leur suppression, leur portabilité, retirer votre consentement ou demander la fin de leur diffusion, et nous adresser une plainte, en écrivant à notre responsable de la protection des renseignements personnels (coordonnées à la section 11). Nous répondons par écrit dans les 30 jours. Au téléphone, faites le 0 pour parler à une personne. Si vous n’êtes pas satisfait de notre réponse, vous pouvez vous adresser à la Commission d’accès à l’information du Québec ou au Commissariat à la protection de la vie privée du Canada.</P>
+        <P>Vous pouvez demander l’accès à vos renseignements, leur rectification, leur suppression, leur portabilité, retirer votre consentement ou demander la fin de leur diffusion, et nous adresser une plainte, en écrivant à notre responsable de la protection des renseignements personnels (<a className="underline" href="#contact-fr">coordonnées à la section 11</a>). Nous répondons par écrit dans les 30 jours. Au téléphone, faites le 0 pour parler à une personne. Si vous n’êtes pas satisfait de notre réponse, vous pouvez vous adresser à la Commission d’accès à l’information du Québec ou au Commissariat à la protection de la vie privée du Canada.</P>
 
         <H2>9. Témoins (cookies)</H2>
         <P>Food Hub n’utilise que des témoins nécessaires à son fonctionnement : un témoin de session signé (connexion), un témoin de tablette de cuisine et un témoin de langue. Aucun témoin publicitaire ni outil de mesure d’audience de tiers n’est utilisé.</P>
@@ -80,8 +82,8 @@ export default function PrivacyPage() {
         <H2>10. Marchands et utilisateurs aux États-Unis</H2>
         <P>Pour un marchand situé aux États-Unis, nous agissons comme fournisseur de services de ce marchand : nous traitons les renseignements de ses clients uniquement pour fournir le service, nous ne les vendons pas et ne les partageons pas à des fins de publicité ciblée. Les droits que vous accordent les lois de votre État (accès, correction, suppression) s’exercent en nous écrivant à l’adresse ci-dessous ; nous répondons dans les délais que ces lois prévoient.</P>
 
-        <H2>11. Responsable et coordonnées</H2>
-        <P>Responsable de la protection des renseignements personnels : {i.privacyOfficer}.{email && ` Courriel : ${email}.`}{phone && ` Téléphone : ${phone}.`} Adresse : {i.company}, {i.address}.</P>
+        <H2 id="contact-fr">11. Responsable et coordonnées</H2>
+        <P>Responsable de la protection des renseignements personnels : {i.privacyOfficer}.{emailLink && <> Courriel : {emailLink}.</>}{phone && ` Téléphone : ${phone}.`} Adresse : {i.company}, {i.address}.</P>
 
         <H2>12. Modifications</H2>
         <P>Nous publierons toute modification sur cette page, avec sa date de mise à jour.</P>
@@ -142,7 +144,7 @@ export default function PrivacyPage() {
         <P>Access is limited to authorized team members (one-time sign-in codes, roles and permissions), traffic uses HTTPS, secrets stay on the server and every important action is logged. If a confidentiality incident presents a risk of serious injury, we notify the Commission d’accès à l’information and the people concerned.</P>
 
         <H2>8. Your rights</H2>
-        <P>You may ask to access, correct, delete or port your information, withdraw consent or ask us to stop disseminating it, and make a complaint, by writing to our privacy officer (contact details in section 11). We answer in writing within 30 days. On the phone, press 0 to speak with a person. If you are not satisfied with our answer, you may contact the Commission d’accès à l’information du Québec or the Office of the Privacy Commissioner of Canada.</P>
+        <P>You may ask to access, correct, delete or port your information, withdraw consent or ask us to stop disseminating it, and make a complaint, by writing to our privacy officer (<a className="underline" href="#contact-en">contact details in section 11</a>). We answer in writing within 30 days. On the phone, press 0 to speak with a person. If you are not satisfied with our answer, you may contact the Commission d’accès à l’information du Québec or the Office of the Privacy Commissioner of Canada.</P>
 
         <H2>9. Cookies</H2>
         <P>Food Hub only uses cookies it needs to work: a signed session cookie (sign-in), a kitchen-tablet cookie and a language cookie. No advertising cookies and no third-party analytics are used.</P>
@@ -150,8 +152,8 @@ export default function PrivacyPage() {
         <H2>10. Merchants and users in the United States</H2>
         <P>For a merchant located in the United States, we act as that merchant’s service provider: we process its customers’ information only to provide the service, we do not sell it and we do not share it for targeted advertising. You may exercise the rights your state’s laws give you (access, correction, deletion) by writing to us at the address below; we answer within the time those laws allow.</P>
 
-        <H2>11. Privacy officer and contact</H2>
-        <P>Person in charge of the protection of personal information: {i.privacyOfficer}.{email && ` Email: ${email}.`}{phone && ` Phone: ${phone}.`} Address: {i.company}, {i.address}.</P>
+        <H2 id="contact-en">11. Privacy officer and contact</H2>
+        <P>Person in charge of the protection of personal information: {i.privacyOfficer}.{emailLink && <> Email: {emailLink}.</>}{phone && ` Phone: ${phone}.`} Address: {i.company}, {i.address}.</P>
 
         <H2>12. Changes</H2>
         <P>We will post any change on this page with its update date.</P>
@@ -188,13 +190,13 @@ export default function PrivacyPage() {
         <H2>7. Seguridad</H2>
         <P>Solo el personal autorizado tiene acceso, mediante códigos de un solo uso, funciones y permisos. Las comunicaciones usan HTTPS, los secretos permanecen en el servidor y se registran las acciones importantes. Si un incidente de confidencialidad supone riesgo de perjuicio grave, avisamos a las personas afectadas y a la Commission d’accès à l’information du Québec.</P>
         <H2>8. Tus derechos</H2>
-        <P>Puedes solicitar acceso, rectificación, eliminación o portabilidad de tus datos, retirar tu consentimiento, pedir que dejemos de difundirlos o presentar una queja. Escribe a la persona responsable indicada en la sección 11. Respondemos por escrito en un plazo de 30 días. Por teléfono, marca 0 para hablar con una persona. Si la respuesta no te satisface, puedes dirigirte a la Commission d’accès à l’information du Québec o a la Oficina del Comisionado de Privacidad de Canadá.</P>
+        <P>Puedes solicitar acceso, rectificación, eliminación o portabilidad de tus datos, retirar tu consentimiento, pedir que dejemos de difundirlos o presentar una queja. Escribe a la <a className="underline" href="#contact-es">persona responsable indicada en la sección 11</a>. Respondemos por escrito en un plazo de 30 días. Por teléfono, marca 0 para hablar con una persona. Si la respuesta no te satisface, puedes dirigirte a la Commission d’accès à l’information du Québec o a la Oficina del Comisionado de Privacidad de Canadá.</P>
         <H2>9. Cookies</H2>
         <P>Food Hub usa las cookies necesarias para funcionar: una de sesión firmada para el acceso, una para la tableta de cocina y otra de idioma. No utiliza cookies publicitarias ni herramientas de análisis de terceros.</P>
         <H2>10. Comercios y usuarios en Estados Unidos</H2>
         <P>Tratamos los datos de los clientes de un comercio estadounidense como proveedor de servicios y solo para prestar el servicio. No los vendemos ni los compartimos para publicidad dirigida. Puedes ejercer los derechos reconocidos por tu estado (acceso, rectificación, eliminación) escribiéndonos a la dirección indicada abajo. Respondemos dentro de los plazos previstos por esas leyes.</P>
-        <H2>11. Responsable de privacidad y contacto</H2>
-        <P>Responsable de la protección de datos personales: {i.privacyOfficer}.{email && ` Correo electrónico: ${email}.`}{phone && ` Teléfono: ${phone}.`} Dirección: {i.company}, {i.address}.</P>
+        <H2 id="contact-es">11. Responsable de privacidad y contacto</H2>
+        <P>Responsable de la protección de datos personales: {i.privacyOfficer}.{emailLink && <> Correo electrónico: {emailLink}.</>}{phone && ` Teléfono: ${phone}.`} Dirección: {i.company}, {i.address}.</P>
         <H2>12. Cambios</H2>
         <P>Publicaremos cualquier cambio en esta página con la fecha de actualización.</P>
       </LangBlock>

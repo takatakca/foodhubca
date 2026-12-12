@@ -37,7 +37,8 @@ const ROLE_TONE: Record<Role, 'dark' | 'brand' | 'neutral' | 'violet' | 'info'> 
 const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase()).join('') || '?';
 
 export default function TeamPage() {
-  const { t, lang } = useI18n();
+  const { t, lang: selectedLang } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const { viewer, can, locations, locName } = useViewer();
   const toast = useToast();
   const [users, setUsers] = useState<User[]>([]);

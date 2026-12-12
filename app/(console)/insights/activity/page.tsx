@@ -18,7 +18,8 @@ import { useI18n } from '@/lib/i18n/client';
 import type { ActivityEntry } from '@/lib/foodhub/types';
 
 export default function ActivityPage() {
-  const { t, loc, lang } = useI18n();
+  const { t, loc, lang: selectedLang } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const { locations, locName } = useViewer();
   const { scope } = usePulse();
   const { filters, set, query } = useFilters('today', scope);

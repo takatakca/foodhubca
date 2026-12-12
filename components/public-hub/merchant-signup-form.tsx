@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { ArrowRight, CircleCheck } from 'lucide-react';
 import { FOOD_HUB_SIGNUP_ENDPOINT } from '@/lib/foodhub/public-merchant-signup';
-import type { Lang } from '@/lib/foodhub/pricing';
+import type { Lang } from '@/lib/i18n';
 import type { LEAD_LIMITS, LeadProvince } from '@/lib/foodhub/restaurant-leads';
 import styles from './merchant-signup.module.css';
 
@@ -56,6 +56,30 @@ const copy = {
     help: 'Contact support',
     enableScripts: 'Enable JavaScript in your browser to send this form.',
   },
+  es: {
+    requiredFields: 'Los campos con asterisco son obligatorios.',
+    setupSection: 'Datos del restaurante', contactSection: 'Tus datos de contacto', needsSection: 'Tus necesidades',
+    restaurant: 'Nombre del restaurante', contact: 'Tu nombre', email: 'Correo electrónico de trabajo', phone: 'Teléfono',
+    city: 'Ciudad', province: 'Provincia o territorio', provincePrompt: 'Selecciona una opción', optional: 'opcional',
+    platforms: 'Plataformas que quieres conectar', brands: 'Número de marcas',
+    message: 'Información adicional',
+    messageHint: 'Por ejemplo, indica cuántos locales tienes o qué modelo de caja Clover utilizas.',
+    privacy: 'Usamos tus datos para responder a tu solicitud.',
+    privacyLink: 'Política de privacidad',
+    submit: 'Enviar mi solicitud', pending: 'Enviando…',
+    accepted: 'Solicitud recibida',
+    next: 'Nuestro equipo se pondrá en contacto contigo para revisar las conexiones de tu restaurante.',
+    prepare: 'Ten a mano la lista de tus cuentas de reparto y los nombres de tus establecimientos en Clover.',
+    done: 'Volver a Food Hub (en francés)',
+    invalidForm: 'Revisa los campos indicados y vuelve a enviar tu solicitud.',
+    required: 'Completa este campo.', tooShort: 'Introduce al menos dos caracteres.', tooLong: 'Acorta este texto.', invalid: 'Revisa este valor.',
+    invalidEmail: 'Introduce una dirección de correo electrónico válida.', invalidPhone: 'Introduce un número de teléfono válido.',
+    invalidBrands: 'Introduce un número entero del 1 al 50.',
+    rate: 'Has hecho demasiados intentos. Espera unos minutos y vuelve a intentarlo.',
+    failed: 'No pudimos confirmar tu solicitud. Vuelve a intentarlo en unos instantes.',
+    help: 'Contactar con asistencia (en francés)',
+    enableScripts: 'Activa JavaScript en tu navegador para enviar este formulario.',
+  },
 };
 
 const subscribeToHydration = () => () => {};
@@ -72,20 +96,20 @@ const INPUTS = {
 } as const;
 
 const PLATFORMS = { uber: 'Uber Eats', doordash: 'DoorDash', skip: 'SkipTheDishes' } as const;
-const PROVINCE_NAMES: Record<LeadProvince, [en: string, fr: string]> = {
-  AB: ['Alberta', 'Alberta'],
-  BC: ['British Columbia', 'Colombie-Britannique'],
-  MB: ['Manitoba', 'Manitoba'],
-  NB: ['New Brunswick', 'Nouveau-Brunswick'],
-  NL: ['Newfoundland and Labrador', 'Terre-Neuve-et-Labrador'],
-  NT: ['Northwest Territories', 'Territoires du Nord-Ouest'],
-  NS: ['Nova Scotia', 'Nouvelle-Écosse'],
-  NU: ['Nunavut', 'Nunavut'],
-  ON: ['Ontario', 'Ontario'],
-  PE: ['Prince Edward Island', 'Île-du-Prince-Édouard'],
-  QC: ['Quebec', 'Québec'],
-  SK: ['Saskatchewan', 'Saskatchewan'],
-  YT: ['Yukon', 'Yukon'],
+const PROVINCE_NAMES: Record<LeadProvince, Record<Lang, string>> = {
+  AB: { en: 'Alberta', fr: 'Alberta', es: 'Alberta' },
+  BC: { en: 'British Columbia', fr: 'Colombie-Britannique', es: 'Columbia Británica' },
+  MB: { en: 'Manitoba', fr: 'Manitoba', es: 'Manitoba' },
+  NB: { en: 'New Brunswick', fr: 'Nouveau-Brunswick', es: 'Nuevo Brunswick' },
+  NL: { en: 'Newfoundland and Labrador', fr: 'Terre-Neuve-et-Labrador', es: 'Terranova y Labrador' },
+  NT: { en: 'Northwest Territories', fr: 'Territoires du Nord-Ouest', es: 'Territorios del Noroeste' },
+  NS: { en: 'Nova Scotia', fr: 'Nouvelle-Écosse', es: 'Nueva Escocia' },
+  NU: { en: 'Nunavut', fr: 'Nunavut', es: 'Nunavut' },
+  ON: { en: 'Ontario', fr: 'Ontario', es: 'Ontario' },
+  PE: { en: 'Prince Edward Island', fr: 'Île-du-Prince-Édouard', es: 'Isla del Príncipe Eduardo' },
+  QC: { en: 'Quebec', fr: 'Québec', es: 'Quebec' },
+  SK: { en: 'Saskatchewan', fr: 'Saskatchewan', es: 'Saskatchewan' },
+  YT: { en: 'Yukon', fr: 'Yukon', es: 'Yukón' },
 };
 
 type Field = (typeof INPUT_FIELDS)[number] | 'province' | 'platforms' | 'message';
@@ -134,7 +158,7 @@ export function MerchantSignupForm({ lang, backPath, privacyPath, supportPath, l
   const [problem, setProblem] = useState<{ kind: Problem }>();
   const [errors, setErrors] = useState<FieldErrors>({});
   const provinceLabels = provinces
-    .map((province) => ({ province, name: PROVINCE_NAMES[province][lang === 'fr' ? 1 : 0] }))
+    .map((province) => ({ province, name: PROVINCE_NAMES[province][lang] }))
     .sort((a, b) => a.name.localeCompare(b.name, lang));
 
   useEffect(() => {

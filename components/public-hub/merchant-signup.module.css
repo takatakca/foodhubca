@@ -45,6 +45,13 @@
   font-weight: 730;
 }
 
+.languages {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .4rem;
+}
+
 .language {
   padding-inline: .75rem;
   border: 1px solid #4d6485;

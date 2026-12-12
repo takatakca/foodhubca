@@ -29,7 +29,8 @@ const POLL_MS = 15_000;
 type TabletForm = { name: string; locationCode: string };
 
 export default function DevicesPage() {
-  const { t, lang, loc } = useI18n();
+  const { t, lang: selectedLang, loc } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const { can, locations, locName } = useViewer();
   const toast = useToast();
   const router = useRouter();

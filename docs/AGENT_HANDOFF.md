@@ -36,6 +36,9 @@ Base [62508bb3](https://github.com/takatakca/foodhubca/commit/62508bb3a0d2a5d044
 
 ## 2026-12-10, 17 h 18 HNE — #155, parcours publics FR et EN
 
+**Suivi du 11 décembre, inscription marchand (#354).** Le lien espagnol de la connexion ouvre `/es/hub/registro`. Le formulaire traite les erreurs, la confirmation et la préférence de langue en espagnol. Le tarif provient du barème partagé et le texte de confidentialité pointe vers la section espagnole. Les liens vers les pages disponibles en français le précisent. Les 81 tests ciblés ont réussi. La CI du dernier commit, la revue de Matt et la vérification après publication sont consignées dans la [PR #354](https://github.com/takatakca/foodhubca/pull/354).
+
+
 Base [18fc0d06](https://github.com/takatakca/foodhubca/commit/18fc0d06e1f441f61dee80899d87bd75e1887081) après #343. [Prise en charge](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7602187934). Branche `fix/public-merchant-journey-20261210`.
 
 - Corriger les contacts absents sans les inventer, garder le statut de validation juridique et les règles d’indexation. Les liens anglais vont à la section anglaise des trois documents, y compris depuis l’inscription et la connexion. Contrôler l’origine des liens canoniques en production sans journaliser les valeurs rejetées.

@@ -1,9 +1,10 @@
 // The public, indexable part of foodhub.on2go.ca: the ON2GO.ca pages (/hub in French, /en/hub in English), robots.txt,
 // sitemap.xml, llms.txt, the share images (/og/), the landing's console stills (/hub-media/) and the favicon. Everything else stays behind the sign-in (proxy.ts)
 // and carries "X-Robots-Tag: noindex" so the console never lands in a search engine, even through a stray link.
-// No imports: proxy.ts loads this file on every request.
+import { PUBLIC_MERCHANT_SIGNUP_PATHS } from './public-merchant-signup';
+import type { Lang } from '../i18n';
 
-export type PublicLang = 'fr' | 'en';
+export type PublicLang = Lang;
 
 /** Request header set by proxy.ts on the public pages: getLang() honours it first, so /en/hub is English whatever the cookie. */
 export const PUBLIC_LANG_HEADER = 'x-fh-public-lang';
@@ -13,8 +14,9 @@ export const HUB_HOME = '/hub';
 
 const PUBLIC_SITE_FILES = new Set(['/robots.txt', '/sitemap.xml', '/llms.txt', '/favicon.ico']);
 
-/** Language of a public hub page from its path: /hub… = French, /en/hub… = English, anything else = null. */
+/** The French and English hubs and the Spanish signup page have path-based languages. */
 export function publicSiteLang(pathname: string): PublicLang | null {
+  if (pathname === PUBLIC_MERCHANT_SIGNUP_PATHS.es) return 'es';
   if (pathname === '/hub' || pathname.startsWith('/hub/')) return 'fr';
   if (pathname === '/en/hub' || pathname.startsWith('/en/hub/')) return 'en';
   return null;

@@ -46,16 +46,16 @@ const MAILBOX_LATE_MS = 15 * 60_000;
 function emailRow(): ServiceHealth {
   const provider = emailProvider();
   if (emailConfigured('auth')) {
-    const how = provider === 'smtp' ? 'SMTP' : 'Resend';
+    const how = 'SMTP';
     return { key: 'email', status: 'ok', detail: `Sign-in codes and reports are e-mailed (${how}).`, detailFr: `Les codes de connexion et les rapports partent par courriel (${how}).`, missing: [] };
   }
   if (provider) return { key: 'email', status: 'warn', detail: 'The mailbox is set, but not the sender address.', detailFr: 'La boîte d’envoi est réglée, pas l’adresse d’expéditeur.', missing: ['AUTH_EMAIL_FROM'] };
-  // SMTP started: only what it still lacks. Nothing yet: the SMTP trio (Resend is the other way, said in the text).
+  // SMTP started: only what it still lacks. Nothing yet: the SMTP trio.
   const smtp = isSet('SMTP_HOST') ? unset(['SMTP_USER', 'SMTP_PASS']) : ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS'];
   return {
     key: 'email', status: 'off',
-    detail: 'Not set up: no sign-in code or report can be e-mailed (an SMTP mailbox, or Resend).',
-    detailFr: 'Pas branché : aucun code ni rapport ne peut partir par courriel (une boîte SMTP, ou Resend).',
+    detail: 'Not set up: no sign-in code or report can be e-mailed (an SMTP mailbox).',
+    detailFr: 'Pas branché : aucun code ni rapport ne peut partir par courriel (une boîte SMTP).',
     missing: [...smtp, ...unset(['AUTH_EMAIL_FROM'])],
   };
 }

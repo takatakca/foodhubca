@@ -39,8 +39,10 @@ Switching the owner switch off (or removing a kitchen from the list) stops **new
 has a receipt still gets its credit note or corrected receipt, and sales already in the outbox still go out (they are
 owed: their invoice is due at payment). Only `FOODHUB_MEV=off` stops everything.
 
-`on` is refused unless QCMEV's `GET /health` answers `environment=PROD` and `certified=true`. `simulator` is refused
-when QCMEV answers `PROD`: training sales never reach a production SEV. With `FOODHUB_MEV=off` Food Hub does not even
+`on` is refused unless QCMEV's `GET /health` answers `environment=PROD` and `certified=true`. `simulator` requires
+an explicit `SIMULATOR` response before each mutation; unavailable, malformed, unknown, DEV, ESSAI and PROD responses
+are refused. The job stays pending without a submission attempt. DEV/ESSAI official testing requires a separate
+reviewed workflow; this local simulator mode is deliberately narrower. With `FOODHUB_MEV=off` Food Hub does not even
 read the other settings.
 
 ## 3. Transport and signature

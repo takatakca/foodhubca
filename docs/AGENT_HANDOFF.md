@@ -1,3 +1,9 @@
+## 12 décembre 2026 — MEV simulator gate (review only)
+
+FoodHub main `52999cb7`, QCMEV receiver `fc277e61`. Receiver contract lists SIMULATOR, DEV, ESSAI, PROD. Training flag maps to FOR; receiver sale path does not itself establish client environment intent. Candidate: simulator accepts only explicit SIMULATOR, fresh before each POST; malformed/missing/unknown health holds job without submission attempt. Synthetic tests cover blocked cases, recovery and cached environment change; existing uncertain POST tests remain distinct. No production, fiscal or provider calls; no merge/deploy. CI pending; official fiscal certification separate.
+
+— signé : ChatGPT · 2026-12-12
+
 ## 10 décembre 2026, 19 h 53 HNE — lecture secondaire indisponible après une sonde réussie
 
 Base [54bc3f25](https://github.com/takatakca/foodhubca/commit/54bc3f2558cb41d20d952d23e964b70baf61d079) après #349. [Coordination](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7605784558). Le site servait toujours 7aaee938 à 19 h 49. À 19 h 49 min 39 s, HTTP 503 avec database et watchtower au vert, sync en échec, recovery et inbox en avertissement. Le dernier cycle enregistré datait de 19 h 47 min 54 s. Un GET de sync:at a répondu 200 côté base à 19 h 49 min 42 s. Les journaux ne démontrent ni une réception à temps par FoodHub ni une cause commune avec les erreurs de la passerelle.

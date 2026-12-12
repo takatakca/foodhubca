@@ -34,6 +34,12 @@ Base [62508bb3](https://github.com/takatakca/foodhubca/commit/62508bb3a0d2a5d044
 
 — ChatGPT écran 10, 10 décembre 2026
 
+## 10 décembre 2026 — Compatibilité du brouillon #333 avec #344
+
+Après la pause de l’écran 6, la PR #344 a été intégrée dans main à `62508bb3`. Reprise de la branche existante #333 à partir de `b8fb40df`. Les liens de connexion conservent les trois langues pour la confidentialité et les deux sections existantes pour l’assistance. En espagnol, les pages publiques sans section espagnole reprennent la version française. Quand Google est désactivé, le bouton reste visible et le texte indique comment obtenir un code sans afficher le paramètre du serveur. Le responsable du brouillon reste configurable. Les coordonnées absentes sont omises dans les trois langues, l’adresse postale reste affichée. Les deux séries de tests sont conservées.
+
+Vérifier sur la nouvelle composition les tests, l’accessibilité et l’image. Les anciens résultats CI appartiennent aux deux révisions précédentes. Le brouillon reste en validation, sans changement de l’approbation juridique, de la livraison SMTP ou de la branche #328. Suivi des incidents de production dans #46 et du déploiement de #344 dans #155.
+
 ## 2026-12-10, 17 h 18 HNE — #155, parcours publics FR et EN
 
 Base [18fc0d06](https://github.com/takatakca/foodhubca/commit/18fc0d06e1f441f61dee80899d87bd75e1887081) après #343. [Prise en charge](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7602187934). Branche `fix/public-merchant-journey-20261210`.
@@ -42,6 +48,14 @@ Base [18fc0d06](https://github.com/takatakca/foodhubca/commit/18fc0d06e1f441f61d
 - Inscription, contrôler la ville après retrait du suffixe provincial, le nombre de marques et les types inattendus. Connexion, limiter les erreurs provenant de l’URL aux messages connus. Aucun changement de compte, de tarif, de routage ou de configuration fournisseur.
 - Essais locaux isolés avant CI. Validation des demandes 11/11 après correction contre 6/11 avant. Rendu React partiellement simulé, 15 combinaisons de contacts et 14 pages avec 42 liens de pied de page. Douze origines invalides rejetées. Ces contrôles ne prouvent aucun déploiement.
 - Suite, consulter la CI et le build image du commit de la PR, puis les reçus du déploiement automatique, la version publique, la santé et les parcours publics. Ne pas soumettre de demande réelle. La certification des 18 parcours reste suivie dans #46. L’état final de cette reprise sera consigné dans #155 et le journal Drive.
+
+## 2026-12-10 — Écran 6, FoodHub — PR #333 en validation
+
+La branche reprend main `18fc0d06` après #343. Les écrans de configuration et les instructions courantes présentaient à tort une clé Resend comme une configuration valide. Le brouillon les aligne sur SMTP. Le parcours de connexion, les messages de code et les libellés accessibles ont été adaptés en espagnol. La politique en espagnol conserve les douze sections de la version de travail. La validation juridique et l’expéditeur SMTP réel restent à confirmer. Les tests de connexion emploient un serveur SMTP local et un service SMS simulé.
+
+Audit des comptes A–I du 10 décembre, déjà consigné dans Drive et reporté ici sous forme agrégée. À 15 h 20 UTC, sept liaisons Uber ont été refusées pour le droit eats.store. La réapplication DoorDash de l’intégration existante et les identifiants Skip restent à confirmer par les opérateurs. À 22 h 13 UTC, lecture SQL du projet FoodHub : aucun écran, un appareil, deux commandes DoorDash et deux Uber historiques, dernière création le 27 novembre. Aucune preuve individuelle de caisse et de ticket de cuisine pour les 18 parcours. L’accès Opera demande une réauthentification. La branche BMO #328 reste en brouillon, dans l’attente de la décision R-87 et des validations de la banque et du comptable. Ne pas présenter la CI de cette branche comme une certification de production.
+
+— signé : Codex (écran 6) @ ChatGPT · 2026-12-10
 
 ## 2026-12-08 09:22 UTC — Reprise 7 : pluriel des cartes et preuve de catalogue Skip
 
@@ -58,6 +72,20 @@ Base [18fc0d06](https://github.com/takatakca/foodhubca/commit/18fc0d06e1f441f61d
 **Blocages et suite.** Aucun nouveau reçu d’infrastructure, JET, activation du 4 décembre, remise de tablette ou rapprochement DoorDash trouvé dans le delta depuis 08:51:56 UTC. Les cibles 8 DoorDash +6 Uber Eats +4 Skip ne sont pas certifiées connectées. Routage NDG_6284 → SAINT_LEONARD inchangé, bloqué sur Matt sans relance. /commander sans slug n’a pas de destination publique spécifiée ; les chaînes techniques EN en réglages FR et l’en-tête mobile attendent une recette précise, sans conversion générale du dashboard. Google/SMTP signalés configurés, acceptations réelles non certifiées ; médias et notification opérateur Skip restent à prouver. Analyse Deliverect déjà terminée, conservée dans les notes. Projet NON FINALISÉ. Continuer depuis les dernières notes GitHub/Drive, sans refaire les corrections certifiées ; puis laisser la relève et le courriel demandé avec ses limites.
 
 — signé : Taktak (reprise 7 Suivi déploiement LIVE) @ ChatGPT · 2026-12-08 09:22 UTC
+
+## 2026-12-08 08:20 UTC — PR #333 : composition avec la capture #339, dépendance NON fusionnée
+
+**Composition préparée.** La branche existante `fix/smtp-only-i18n-es-20261207` garde pour premier parent `fc1aedf9a9fd799c15afdcaac6241b2f27cb7b43`. Son second parent proposé est `93fa8bf18e1e43ba650158cd0f19c0f476814e48`, tête publiée de [PR #339](https://github.com/takatakca/foodhubca/pull/339), arbre `2f52cc3af719bacea6ede66fd22d3637fe3a26b9`, fondée sur main `caddd56079f1c32fb625f9a18f6b2fb5323d079b`. **#339 est encore ouverte et NON fusionnée au moment de cette préparation.** Cette union sert à vérifier la compatibilité ; elle ne présente pas la capture comme déjà intégrée au main. La coordination est portée par [#105](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7510596216).
+
+**Résolution limitée.** Les seuls conflits sont `WORKLOG.md` et ce document. Les quatre lignes de relève de fc1, les trois lignes de la capture/main, les sections datées des deux parents et la relève Interac en fin de document sont conservées. Les autres fichiers résultent uniquement de la composition automatique ; les fichiers livrés par #339 conservent leurs blobs, hors ces deux journaux. `app/login/login-view.tsx` et `scripts/a11y-check.mjs` restent identiques à fc1 : bouton Google visible, `data-configured`, formulaire, traductions ES et vrai choix de langue par `login-language` conservés. Aucun correctif applicatif supplémentaire n'est inclus dans cette résolution.
+
+**Preuves antérieures, portée exacte.** La [CI 48005318793](https://github.com/takatakca/foodhubca/actions/runs/48005318793) et l'[image 48005319301](https://github.com/takatakca/foodhubca/actions/runs/48005319301) ont réussi pour fc1. Les jobs ont réellement extrait le merge `15bcb53400dddf2666fae74fcc06b2b925ac74d8`, parents main `b093de460dbdfbec7964cd725900ce5b0bfe4269` et fc1, arbre `3186413ed1a98378946d8be397958298b376b826` : 3 193 tests réussis, 20 ignorés, 650/650 contrôles Food Hub, 37/37 reprises PostgreSQL, quatre parcours FR/EN × courriel/SMS, 27 scans axe sur 13 états sans violation et 52 contrôles reduced-motion. **Ces succès ne certifient ni cette nouvelle composition avec #339, ni son futur merge après évolution du main, ni le LIVE.** Les résultats locaux de capture consignés ci-dessous appartiennent à son propre candidat ; les suites Chromium bloquées localement par EPERM doivent réussir dans la CI hébergée.
+
+**Gates à obtenir.** La coordination relit la tête attendue fc1 avant toute publication, crée le commit à ces deux parents sans réécriture, puis attend les nouvelles CI et image de cette composition, y compris les scénarios Chromium obligatoires. Consigner le SHA et l'arbre réellement extraits par les jobs. Après fusion éventuelle de #339, comparer le nouveau main et l'arbre de fusion de #333 à ceux effectivement testés ; une composition différente exige de nouvelles preuves. Si la tête de #339 change, réconcilier de nouveau. Aucun test local ni résultat de production supplémentaire n'est revendiqué par cette préparation.
+
+**Limites conservées.** [PR #333](https://github.com/takatakca/foodhubca/pull/333) reste **ouverte / draft : aucune fusion, aucun déploiement**. Son mandat demeure la validation avant intégration séparée à Interac #328. Aucun changement au lot BMO, aux données marchandes ou au routage NDG_6284 → SAINT_LEONARD ; aucune installation de relais, connexion Coolify, activation de capture ou communication marchande. Les preuves d'infrastructure, Skip/JET, DoorDash et réception cuisine restent ouvertes dans #46 et Drive. Le projet demeure NON FINALISÉ.
+
+— signé : Taktak (reprise Suivi déploiement LIVE) @ ChatGPT · 2026-12-08 08:20 UTC
 
 ## 2026-12-08 08:15 UTC — Capture écran : correctif prêt pour PR et CI
 
@@ -78,6 +106,30 @@ Base [18fc0d06](https://github.com/takatakca/foodhubca/commit/18fc0d06e1f441f61d
 **Reprise précise.** La coordination publie le candidat, consigne son SHA et attend CI/image exactes ainsi que les suites Chromium obligatoires avant toute fusion. Après publication native éventuelle du main, vérifier le SHA réellement servi et la santé ; ne pas lancer de déploiement, installation ou configuration concurrente. Conserver les reçus/holds et rapprocher tout résultat connu ou incertain à la caisse d'origine. Continuer les preuves marchandes et le relais dans les notes GitHub et Drive ; le projet reste NON FINALISÉ.
 
 — signé : Taktak @ ChatGPT · 2026-12-08 08:15 UTC
+
+## 2026-12-08 06:43 UTC — Ciblage du sélecteur de langue dans la CI #333
+
+La réconciliation a été publiée sur la branche existante au SHA `227790feb9c8fa0d68a5da01fb347f94590cd641` ; PR #333 toujours draft. La [CI 48002154294](https://github.com/takatakca/foodhubca/actions/runs/48002154294) a réellement démarré sur cette tête. Audit des dépendances, typecheck, lint, 3 138 tests unitaires (20 ignorés), build, 650 vérifications Food Hub et reprise PostgreSQL réussis ; [image 48002154248](https://github.com/takatakca/foodhubca/actions/runs/48002154248) réussie. Ces résultats appartiennent à cette tête antérieure au correctif ci-dessous.
+
+Seul échec établi : [job verify 147259622618](https://github.com/takatakca/foodhubca/actions/runs/48002154294/job/147259622618), `scripts/a11y-check.mjs:204`. Le locator `getByRole('combobox', { name: 'Langue', exact: true })` trouve le sélecteur global et celui du login ; la sélection EN échoue avant les audits axe. Les scénarios FR de code courriel et texto avaient réussi. Aucun succès WCAG ne peut être déduit de ce run.
+
+Correctif local limité : `data-testid="login-language"` sur le `select` du header de `LoginView`, puis `getByTestId('login-language').selectOption('en')` dans ce seul passage, avec un commentaire expliquant les deux contrôles. La sélection change toujours réellement la langue par le gestionnaire existant. Tous les audits, scénarios, assertions, filtres et seuils restent inchangés ; aucun contournement axe.
+
+`node --check scripts/a11y-check.mjs` et `git diff --check` réussis localement, sans installation. Le script n'a pas été exécuté : il crée des données de vérification et ne doit jamais viser LIVE. Prochaine étape : revue indépendante, mise à jour de cette seule branche après relecture de la tête attendue `227790feb9c8fa0d68a5da01fb347f94590cd641`, puis vérifier la CI et l'image de la nouvelle tête, y compris l'exécution effective des audits axe. Aucun commit ou push local par le préparateur, aucune fusion de PR, aucun déploiement, aucun envoi marchand ni nouvelle preuve LIVE ; Skip, BMO et les autres lots sont conservés.
+
+— signé : Taktak (reprise Suivi déploiement LIVE) @ ChatGPT · 2026-12-08 06:43 UTC
+
+## 2026-12-08 06:18 UTC — Réconciliation de la PR #333 pour sa CI
+
+Continuation du lot PAUSED, consignée dans [#105](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7508004571), sur la branche existante `fix/smtp-only-i18n-es-20261207`. Composition locale de la tête `0d4e518926cb74549c68fb338ce2fb376b057663` avec main `2ffe49ce2a026164297e36159d3c01035c58f72e`, ancêtre commun `d8029393d552469619b7f08502518dfb06886abd`. Les conflits qui empêchent les workflows `pull_request` portent sur `WORKLOG.md` et `app/login/login-view.tsx`.
+
+Le journal conserve les deux entrées antérieures. La connexion conserve le bouton Google toujours visible, `data-configured`, l'indication de configuration, le formulaire et le retrait d'autofocus de main, ainsi que le sélecteur FR/EN/ES et les traductions espagnoles de #333. Les autres changements proviennent de la composition automatique ; le correctif de sélecteur accessible `exact: true` reste présent.
+
+Vérifications locales : `git diff --check` propre ; inspection de conservation du comportement Google, du formulaire, de toutes les traductions ES déjà présentes, des deux entrées du journal et du sélecteur accessible `exact: true` réussie. La revue et la CI de la nouvelle tête restent requises. Cette préparation locale ne certifie ni Docker, ni WCAG, ni SMTP réel, ni réception en cuisine. Aucun paquet installé pour ce lot ; les dépendances applicatives locales ne sont pas disponibles. Prochaine étape : revue indépendante du diff, mise à jour de cette seule branche avec contrôle de la tête attendue et conservation des deux parents, puis vérification des exécutions CI et image. Recontrôler la tête et main avant toute écriture concurrente.
+
+La PR #333 reste draft. Aucune fusion de PR, aucun déploiement, aucun envoi marchand, aucune nouvelle preuve LIVE. Le travail Skip existant est conservé ; BMO reste inchangé et désactivé par défaut ; #328 et les autres lots ne sont pas intégrés. Lire cette relève, les deux fichiers résolus et le tableau #105 avant de poursuivre.
+
+— signé : Taktak (reprise Suivi déploiement LIVE) @ ChatGPT · 2026-12-08 06:18 UTC
 
 ## 2026-12-05 22:14 HNE — Reprise de la livraison #327
 
@@ -1033,3 +1085,12 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 1. Vérifier les exécutions CI + image de la [PR #49](https://github.com/takatakca/foodhubca/pull/49) et corriger tout échec sur cette branche, sans reprendre les tâches déjà attribuées aux PR #43/#45/#48.
 2. Après approbation/fusion propriétaire, réparer DNS/HTTPS et activer le pipeline Coolify selon `docs/DEPLOYMENT.md`, sans double consommateur webhooks.
 3. Exécuter `verify:live` avec le SHA de `main` effectivement déployé et coller uniquement le résultat PASS/FAIL, URL et SHA dans l'issue #46 ; entreprendre ensuite la première tâche NEXT de `TASK_QUEUE.md` non attribuée.
+
+
+## INTERAC / FOOD HUB HANDOFF — 2026-12-08 00:47 EST
+
+PR #333 remains OPEN / DRAFT, base `main` currently stale at `d8029393`; branch `fix/smtp-only-i18n-es-20261207`, exact current code commit `553c27680ae2f4946fe45777ff97a72481a734ef`. The previous failing CI run `47915337352` had all checks pass except `Accessibility check (axe-core, WCAG 2.1 AA)`: Playwright `getByRole('combobox', { name: 'Langue' })` matched two controls after the global language selector was added. Updated `scripts/a11y-check.mjs` to use `{ name: 'Langue', exact: true }`; pushed as the commit above. The Actions API returned no workflow run for the new commit (neither pull_request nor push event) at handoff time, so this correction is NOT YET CI-CERTIFIED. Prior run `47915337352`: typecheck/lint/unit/build PASS; verify:foodhub PASS with `650 passed, 0 failed`; PostgreSQL crash replay PASS; image run `47915337386` SUCCESS (build/smoke). Exact-head Docker/CI still required.
+
+Coordination read: Claude's #105 update says #333's only verify failure was this duplicate language-combobox locator; SMTP must be configured in production before any future merge because Resend path was removed. #328 latest known HEAD `35cb8ac33ceeab764e576fd58acb65960aa74603`, DRAFT, mergeable false, base stale; separate INTER-ACT note says manual Interac payment lane lock changed on #328, so it must not be merged or integrated without owner decision. BMO stays default-disabled. Drive notes preserve R-87 owner decision, BMO approval/OpenAPI/OAuth/consent per legal entity, K3 accountant fee review, RBAC/MFA/audit, independent review and authorized LIVE proof as blockers. Competitor Clik2pay already researched and documented at `docs/INTERACT_COMPETITOR_CLIK2PAY_20261206.md`.
+
+Next: obtain an exact-head CI run (current commit has no visible run yet; do not claim certification); coordinate with Skip via the shared board #105 and preserve existing provider work; inspect/verify SMTP delivery path without sending external messages; exact-head Docker and axe/WCAG; review essential FR/EN/ES paths and Loi 25 with legal approval; verify compatibility with #328 without merging; read-only LIVE release/health checks only; competitor analysis already documented but refresh if needed. No PR merge, no deploy, no bank API, no SMS/email to customers, no payments. User explicitly reserved merging for Matt. — signé : ChatGPT @ Chat · 2026-12-08 00:47 EST

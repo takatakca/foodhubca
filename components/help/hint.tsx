@@ -47,7 +47,8 @@ export function Hint({ id, children }: { id: string; children: ReactNode }) {
 /** The card next to the control (rendered once by the console shell). */
 export function CoachMark() {
   const help = useHelp();
-  const { lang, t } = useI18n();
+  const { lang: selectedLang, t } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const [pos, setPos] = useState<{ top: number; left: number; above: boolean } | null>(null);
   const card = useRef<HTMLDivElement>(null);
   const mark = help.mark;

@@ -18,7 +18,7 @@ const order = {
   placedAt: '2026-11-25T12:00:00Z', createdAt: '2026-11-25T12:00:00Z', updatedAt: '2026-11-25T12:00:00Z', events: [],
 } satisfies DirectOrder;
 
-function render(lang: Lang, changes: Partial<DirectOrder>) {
+function render(lang: Exclude<Lang, 'es'>, changes: Partial<DirectOrder>) {
   const viewer = {
     username: 'fixture', name: 'Fixture', role: 'owner', locations: [], permissions: ['view', 'orders:act'],
     builtin: true, hasPin: false, email: null, phone: null, device: null, lang,

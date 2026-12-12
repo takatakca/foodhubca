@@ -27,7 +27,8 @@ const STATUS_TONE: Record<Status, Tone> = { new: 'brand', contacted: 'info', won
 const PLATFORM: Record<string, string> = { uber: 'Uber Eats', doordash: 'DoorDash', skip: 'SkipTheDishes', tgtg: 'Too Good To Go', direct: 'Direct', phone: 'Phone' };
 
 export default function LeadsPage() {
-  const { t, lang } = useI18n();
+  const { t, lang: selectedLang } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const { can } = useViewer();
   const toast = useToast();
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -187,7 +188,8 @@ export default function LeadsPage() {
 function LeadDetails({ lead, draft, onDraftChange, onSave }: {
   lead: Lead; draft?: string; onDraftChange: (notes: string | undefined) => void; onSave: (notes: string) => Promise<void>;
 }) {
-  const { t, lang } = useI18n();
+  const { t, lang: selectedLang } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const [busy, setBusy] = useState(false);
   const notes = draft ?? lead.notes;
   const dirty = notes !== lead.notes;

@@ -8,7 +8,7 @@
 //   FOODHUB_MEV_URL, FOODHUB_MEV_SECRET, FOODHUB_MEV_TIMEOUT_MS (8000), FOODHUB_MEV_RETRY_S (15,60,300)
 //
 // A sale is sent for a kitchen only when ALL of these say yes. "on" is refused unless QCMEV's /health says PROD and
-// certified; "simulator" is refused when QCMEV says PROD (test sales never reach a production SEV).
+// certified; "simulator" requires an explicit SIMULATOR response (unknown, DEV, ESSAI and PROD are refused).
 import { logActivity, type Actor } from '../activity';
 import { getCatalog } from '../catalog';
 import { featureOn } from '../expansion/features';
@@ -134,7 +134,11 @@ export function healthRefusal(mode: MevMode, health: { environment?: string; cer
     if (!health) return 'QCMEV /health not readable';
     if (String(health.environment).toUpperCase() !== 'PROD' || health.certified !== true) return 'FOODHUB_MEV=on needs QCMEV in PROD and certified';
   }
-  if (mode === 'simulator' && health && String(health.environment).toUpperCase() === 'PROD') return 'FOODHUB_MEV=simulator never sends test sales to a PROD QCMEV';
+  if (mode === 'simulator') {
+    if (!health) return 'QCMEV /health not readable';
+    if (health.environment === 'PROD') return 'FOODHUB_MEV=simulator never sends test sales to a PROD QCMEV';
+    if (health.environment !== 'SIMULATOR') return 'FOODHUB_MEV=simulator needs QCMEV in SIMULATOR';
+  }
   return null;
 }
 

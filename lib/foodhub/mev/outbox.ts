@@ -314,7 +314,9 @@ export async function runMevOutbox(opts: { now?: number; trigger?: string; onlyB
       if (next.result?.status === 'accepted') touched.set(j.baseKey, j.order);
       continue;
     }
-    if (!health && (mode === 'on' || mode === 'simulator')) health = await mevHealth().catch(() => null);
+    // A cached success cannot authorize a new simulator mutation after a health outage or environment change.
+    if (mode === 'simulator') health = await mevHealth({ force: true }).catch(() => null);
+    else if (!health && mode === 'on') health = await mevHealth().catch(() => null);
     const refusal = healthRefusal(mode, health?.health ?? null);
     if (refusal) {
       await putJob({ ...j, status: 'pending', claim: undefined, claimedAt: undefined, wait: 'not_certified', lastError: refusal, nextAt: new Date(now + 300_000).toISOString() });

@@ -105,11 +105,52 @@ describe('off by default', () => {
     expect(healthRefusal('on', { environment: 'PROD', certified: true })).toBeNull();
     expect(healthRefusal('simulator', { environment: 'PROD', certified: true })).toMatch(/never/);
     expect(healthRefusal('simulator', { environment: 'SIMULATOR' })).toBeNull();
+    expect(healthRefusal('simulator', null)).not.toBeNull();
+    for (const environment of [undefined, '', 'UNKNOWN', 'DEV', 'ESSAI', 'simulator', 'SIMULATOR ', ['SIMULATOR'], 123]) {
+      expect(healthRefusal('simulator', { environment } as { environment?: string })).not.toBeNull();
+    }
   });
 });
 
 describe('platform orders through QCMEV', () => {
   beforeEach(async () => { env('simulator'); await setSevOfRecord('E2E_A', 'qcmev', ACTOR); });
+
+  it.each([
+    ['unavailable', 503, '{}'],
+    ['empty', 200, ''],
+    ['malformed JSON', 200, '{'],
+    ['missing environment', 200, '{}'],
+    ['array environment', 200, '{"environment":["SIMULATOR"]}'],
+    ['unknown environment', 200, '{"environment":"UNKNOWN"}'],
+    ['DEV', 200, '{"environment":"DEV"}'],
+    ['ESSAI', 200, '{"environment":"ESSAI"}'],
+    ['PROD', 200, '{"environment":"PROD","certified":true}'],
+  ] as const)('simulator refuses %s health without a POST and recovers once confirmed', async (_label, status, body) => {
+    const fallback = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      if (String(input) === BASE + '/api/v1/integrations/foodhub/health') return new Response(body, { status });
+      return fallback(input, init);
+    });
+    const o = await accept(await platformOrder());
+    expect(posts()).toHaveLength(0);
+    expect(mock.state.transactions).toHaveLength(0);
+    const [job] = await jobsFor(storedBaseKey(o));
+    expect(job).toMatchObject({ status: 'pending', wait: 'not_certified', attempts: 0 });
+    globalThis.fetch = fallback;
+    await runMevOutbox({ now: Date.parse(job.nextAt!) + 1 });
+    expect(posts()).toHaveLength(1);
+    expect(mock.state.transactions).toHaveLength(1);
+  });
+
+  it('simulator does not reuse a healthy cache after an environment change', async () => {
+    await accept(await platformOrder());
+    expect(posts()).toHaveLength(1);
+    mock.state.environment = 'PROD';
+    mock.state.certified = true;
+    const o = await accept(await platformOrder());
+    expect(posts()).toHaveLength(1);
+    expect((await jobsFor(storedBaseKey(o)))[0]).toMatchObject({ status: 'pending', wait: 'not_certified', attempts: 0 });
+  });
 
   it('writes the optional receipt note on the confirmed Clover register after remapping', async () => {
     const cloverBase = 'https://clover.example.test';
@@ -175,8 +216,8 @@ describe('platform orders through QCMEV', () => {
     expect(posts().length).toBe(2);
   });
 
-  it('cancelled before anything was sent → nothing reaches QCMEV', async () => {
-    mock.state.down = true;
+  it('cancelled after an uncertain POST → credit waits for the sale', async () => {
+    mock.state.postDown = true;
     const o = await accept(await platformOrder());
     const jobs = await jobsFor(storedBaseKey(o));
     expect(jobs[0]).toMatchObject({ status: 'pending', wait: 'qcmev_unreachable', attempts: 1 });
@@ -201,12 +242,12 @@ describe('platform orders through QCMEV', () => {
     expect(mev?.mentions).toContain('Facture corrigée');
   });
 
-  it('QCMEV down: the job waits, then goes with the same key, body and event id (one invoice)', async () => {
-    mock.state.down = true;
+  it('QCMEV POST fails after healthy environment: retry keeps key, body and event id (one invoice)', async () => {
+    mock.state.postDown = true;
     const o = await accept(await platformOrder());
     expect((await jobsFor(storedBaseKey(o)))[0].status).toBe('pending');
     expect((await getRepo().getOrder(o.id))!.timeline?.mev?.status).toBe('pending');
-    mock.state.down = false;
+    mock.state.postDown = false;
     await runMevOutbox({ now: Date.now() + 5_000 });
     const sales = mock.state.calls.filter((c: any) => c.method === 'POST' && c.path.endsWith('/sales'));
     expect(sales.length).toBe(2);

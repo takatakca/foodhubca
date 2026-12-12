@@ -108,24 +108,34 @@ export async function runMevScenarios(h) {
   const s3 = saleFor('fh:takatak:stored:skip:skip-mev-failed-1')[0]?.body;
   check('S3 Skip tablet order (tax 0 in the feed) → tax computed from the base', !!m3 && s3?.flags?.taxComputed === true && s3.amounts.gstCents === 125 && s3.amounts.qstCents === 249 && s3.amounts.totalCents === 2871, JSON.stringify(s3?.amounts));
 
-  // S4 — phone pickup, cash at the counter, tip $2; Takatak MEV stopped while the invoice is due
+  // S4 — phone pickup, cash at the counter, tip $2; healthy preflight, POST-only failure.
+  // S4b below separately proves a total health outage blocks submission.
   const ph = await call('POST', '/api/foodhub/delivery', { body: { source: 'phone', locationCode: LOC, brandName: 'Po Poulet', customer: { name: 'Client Essai' }, fulfillment: 'pickup', tip: 2, items: [{ name: 'Poulet Grillé', quantity: 1, price: 14.99 }, { name: 'Frites', quantity: 2, price: 4.99 }] } });
   const phId = ph.json?.order?.id;
   await call('POST', `/api/foodhub/delivery/${phId}`, { body: { action: 'picked_up' } });
   const w4 = await waitFor(async () => { const m = await directMev(phId); return m?.reason === 'tender_unknown' ? m : null; }, 10000);
   check('S4 picked up, Clover payment unreadable → the invoice waits for the tender (never sent as INC)', !!w4 && w4.status === 'pending' && saleFor(`fh:takatak:direct:phone:${phId}`).length === 0, JSON.stringify(w4));
-  st.down = true;
+  st.postDown = true;
   const tender = await call('POST', `/api/foodhub/mev/orders/${phId}`, { body: { model: 'direct', action: 'tender', tender: 'ARG' } });
   const p4 = await waitFor(async () => { const j = (await call('GET', `/api/foodhub/mev/orders/${phId}?model=direct`)).json?.jobs?.[0]; return j?.wait === 'qcmev_unreachable' ? j : null; }, 10000);
   const q4 = (await call('GET', '/api/foodhub/mev')).json?.outbox;
-  check('S4 Takatak MEV stopped: the invoice waits in the outbox (pending), nothing lost', tender.status === 200 && !!p4 && p4.status === 'pending' && q4?.pending >= 1 && (await directMev(phId))?.status === 'pending', JSON.stringify({ p4, q4 }));
-  st.down = false;
+  check('S4 healthy preflight, POST failure: invoice waits with an attempted submission', tender.status === 200 && !!p4 && p4.status === 'pending' && p4.attempts >= 1 && saleFor(`fh:takatak:direct:phone:${phId}`).length >= 1 && q4?.pending >= 1 && (await directMev(phId))?.status === 'pending', JSON.stringify({ p4, q4 }));
+  st.postDown = false;
   await sleep(1300);
   await call('POST', '/api/foodhub/mev', { body: { action: 'run' } });
   const m4 = await waitFor(async () => { const m = await directMev(phId); return m?.status === 'accepted' ? m : null; }, 10000);
   const s4 = saleFor(`fh:takatak:direct:phone:${phId}`).map((c) => c.body);
   const tx4 = st.transactions.filter((t) => t.key === `fh:takatak:direct:phone:${phId}`);
   check('S4 back up → sent with the same key and event id, one transaction: CMP, ARG, pourb 2,00 $', !!m4 && tx4.length === 1 && tx4[0].noTrans === m4.noTrans && s4.length >= 2 && new Set(saleFor(`fh:takatak:direct:phone:${phId}`).map((c) => c.headers['x-event-id'])).size === 1 && s4[0].serviceType === 'CMP' && s4[0].payment.mode === 'ARG' && s4[0].amounts.tipCents === 200, JSON.stringify({ n: tx4.length, posts: s4.length, p: s4[0]?.payment, tip: s4[0]?.amounts?.tipCents }));
+  const s4calls = saleFor(`fh:takatak:direct:phone:${phId}`);
+  check('S4 retry preserves exact request body and idempotency key; receipt amounts match', s4calls.length >= 2
+    && new Set(s4calls.map((c) => JSON.stringify(c.body))).size === 1
+    && s4calls.every((c) => c.headers['idempotency-key'] === c.body.saleKey)
+    && tx4.length === 1 && tx4[0].tipCents === 200
+    && tx4[0].subtotalCents === s4[0]?.amounts.subtotalCents
+    && tx4[0].gstCents === s4[0]?.amounts.gstCents
+    && tx4[0].qstCents === s4[0]?.amounts.qstCents
+    && tx4[0].totalCents === s4[0]?.amounts.totalCents);
   report.scenarios.S4 = { noTrans: m4?.noTrans, attempts: s4.length };
 
   // S5 — website own delivery paid online, $4.99 fee; MEV-WEB down → offline receipt, then numbered
@@ -239,6 +249,27 @@ export async function runMevScenarios(h) {
   report.counts = counts;
   report.chain = chain;
   report.transactions = st.transactions.map((t) => ({ key: t.key, kind: t.kind, noTrans: t.noTrans, datTrans: t.datTrans, utc: t.utc, typServ: t.typServ, totalCents: t.totalCents, mevStatus: t.mevStatus, signatureLength: t.signa.actu.length }));
+
+  // S4b — a distinct disposable order at the end of the suite: a health outage must not make a POST.
+  // Do not shorten the runtime 300-second safety deferral or wait five minutes in CI.
+  // Recovery of a held job is covered with an injected clock by tests/mev-outbox.test.ts.
+  const beforeHealthOutage = st.calls.length;
+  st.down = true;
+  try {
+    const hold = await call('POST', '/api/foodhub/delivery', { body: { source: 'phone', locationCode: LOC, brandName: 'Po Poulet', customer: { name: 'Health outage fixture' }, fulfillment: 'pickup', items: [{ name: 'Repas offert', quantity: 1, price: 0 }] } });
+    const holdId = hold.json?.order?.id;
+    await call('POST', `/api/foodhub/delivery/${holdId}`, { body: { action: 'mark_paid' } });
+    const held = await waitFor(async () => { const j = (await call('GET', `/api/foodhub/mev/orders/${holdId}?model=direct`)).json?.jobs?.[0]; return j?.wait === 'not_certified' ? j : null; }, 10000);
+    const holdKey = `fh:takatak:direct:phone:${holdId}`;
+    check('S4b health outage: checked health, retained pending job, zero POST attempts or transactions', !!holdId && !!held && held.status === 'pending' && held.attempts === 0
+      && Date.parse(held.nextAt) > Date.now()
+      && st.calls.slice(beforeHealthOutage).some((c) => c.method === 'GET' && c.path.endsWith('/health'))
+      && saleFor(holdKey).length === 0 && !st.transactions.some((t) => t.key === holdKey)
+      && st.transactions.length === counts.transactions, JSON.stringify({ status: held?.status, wait: held?.wait, attempts: held?.attempts }));
+    report.scenarios.S4b = { status: held?.status, wait: held?.wait, attempts: held?.attempts };
+  } finally {
+    st.down = false;
+  }
 
   await call('PUT', '/api/foodhub/expansion', { body: { key: 'mev', on: false } });
   await call('PUT', '/api/foodhub/expansion', { body: { key: 'delivery', on: false } });

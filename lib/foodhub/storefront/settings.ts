@@ -142,6 +142,12 @@ export function anyPageLive(settings: StorefrontSettings): boolean {
   return Object.values(settings.brands).some((cfg) => brandLive(settings, cfg));
 }
 
+/** The live ordering pages as the public index (/commander) lists them: brand name and public slug, sorted by name. */
+export function liveOrderingPages(settings: StorefrontSettings): Array<{ brandName: string; slug: string }> {
+  return Object.entries(settings.brands).filter(([, cfg]) => brandLive(settings, cfg))
+    .map(([brandName, cfg]) => ({ brandName, slug: cfg.slug })).sort((a, b) => a.brandName.localeCompare(b.brandName, 'fr'));
+}
+
 /**
  * The live pages as the public directory feed (ON2GO.ca) lists them: directory brand id, public slug and the directory
  * kitchen of the page's location. Pure; brands unknown to the directory are left out. Sorted for a stable feed.

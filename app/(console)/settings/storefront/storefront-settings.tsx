@@ -18,7 +18,7 @@ import { TechDetails } from '../tech-details';
 
 interface BrandRow {
   name: string; enabled: boolean; slug: string; locationCode: string; payOnline: boolean; payAtPickup: boolean; pickupMaxTotal: number; noteFr?: string; noteEn?: string;
-  url: string; color: string | null; hoursSet: boolean; payReady: { ok: boolean; reason?: string };
+  url: string; color: string | null; hoursSet: boolean; payReady: { ok: boolean; reason?: string; reasonFr?: string };
 }
 interface View {
   settings: { enabled: boolean; updatedAt: string | null; updatedBy: string | null };
@@ -118,7 +118,7 @@ export default function StorefrontSettings() {
                       </label>
                     )}
                     <p className="text-[13px] sm:col-span-2">
-                      {b.payOnline ? (b.payReady.ok ? <span className="font-semibold text-go-2">{t('Paiement en ligne prêt pour cette cuisine.', 'Online payment ready for this kitchen.')}</span> : <span className="text-ink-3">{t('Paiement en ligne pas prêt', 'Online payment not ready')} : {b.payReady.reason}</span>) : <span className="text-ink-3">{t('Paiement en ligne désactivé pour cette marque.', 'Online payment turned off for this brand.')}</span>}
+                      {b.payOnline ? (b.payReady.ok ? <span className="font-semibold text-go-2">{t('Paiement en ligne prêt pour cette cuisine.', 'Online payment ready for this kitchen.')}</span> : <span className="text-ink-3">{t('Paiement en ligne pas prêt', 'Online payment not ready')} : {t(b.payReady.reasonFr ?? b.payReady.reason ?? '', b.payReady.reason ?? '')}</span>) : <span className="text-ink-3">{t('Paiement en ligne désactivé pour cette marque.', 'Online payment turned off for this brand.')}</span>}
                       {!b.hoursSet && <span className="block font-semibold text-wait-2">{t('Heures non définies (Réglages → Heures) : la page affichera « fermé ».', 'Hours not set (Settings → Hours): the page will show "closed".')}</span>}
                     </p>
                     <label className="text-xs font-bold text-ink-3">{t('Note affichée (français)', 'Note shown (French)')}<Input maxLength={280} value={b.noteFr ?? ''} disabled={!editable} onChange={(e) => patch(b.name, { noteFr: e.target.value })} /></label>

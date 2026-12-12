@@ -1,0 +1,62 @@
+# Finalization audit — 2026-12-06
+
+Signed: Taktak. Read-only audit plus documentation-only competitive review. No production deployment, provider mutation, order, payment, refund, external email/SMS, purchase, subscription, secret change or database write was performed.
+
+## Current GitHub state observed
+
+- Repository: `takatakca/foodhubca`; default branch `main`.
+- Current main at audit time: `5520dd15a5f6fcb0867b9b4c93c0f35532f212ff`.
+- Main's latest commit removes the temporary self-applying Skip RPC workflow. Its push has no matching Food Hub CI run; the related workflow_run deployment records are `skipped`.
+- The GitHub Actions Coolify deploy workflow is deliberately disabled by an unconditional `false && ...` job condition. The workflow comments say the existing Coolify GitHub App is the sole production writer. Its native deployment journal was not accessible from this session.
+- #327 is merged. #310 is closed without merge. #277 and #278 are already marked merged in GitHub; #327's merge history includes their changes. This conflicts with the owner's standing instruction that #277 and #278 must never be merged. Do not rewrite history or revert blindly; owner decision is required for any remediation.
+- #329 is merged and its one-shot workflow was removed from main.
+- #330 is open and mergeable, with Food Hub CI and image workflows successful on head `cb41f1c10f64112b289b084d72d23ed935f2cc6f`. It is a narrow production-compatibility correction: the five-argument notice worker calls `fh_apply_skip_notice`, while the six-argument `fh_apply_skip_lifecycle` contract is preserved.
+- Important exact-head finding: current main's `lib/foodhub/repo.ts` still calls the five-argument `fh_apply_skip_lifecycle`; current main's SQL still defines that five-argument name. The #330 branch changes both to `fh_apply_skip_notice`. Therefore #330 is not yet delivered to main and must remain a pre-deploy gate. Do not merge it from this agent: the shared agent board says only the owner touches main.
+- #331 is this documentation-only competitive review and finalization handoff; owner review required.
+
+## Production and integration evidence
+
+The newest direct production evidence available in the existing GitHub/Drive record is dated 2026-12-05, not a fresh read in this session:
+- The last recorded release marker served `0101cf2d04b3653a492f856873603a93b9f4e9c8`; health was 7/7 and HTTP 200.
+- That evidence predates current main `5520dd15`. A fresh HTTP read of `https://foodhub.on2go.ca/api/release` and `/api/health` could not be obtained from this session; public web retrieval was inaccessible and no connected authenticated browser/Coolify session was available. Do not claim the current main SHA is live.
+- Latest production merchant audit in issue #46 (2026-12-05) recorded seven Uber links, all failing OAuth with `invalid_scope` for `eats.store`; zero direct DoorDash links; zero Skip links, JET sessions or pending JET requests; no explicit Clover destination for Saint-Léonard; one enrolled kitchen tablet with no authenticated heartbeat. Historical Uber order reports were not matched to a Food Hub order, Clover receipt or kitchen ticket.
+- Drive's 2026-12-05 records report the PostgreSQL Coolify endpoint `rest.foodhub.on2go.ca` was still HTTP 503 at the latest recorded check. The migration from the existing cloud database to self-hosted PostgreSQL Coolify has not been approved by the owner. The current live runtime's database target and backup/restore proof need a fresh owner-authorized read.
+- Clover App Market status was recorded as Pending, with no verified production OAuth installation. Six Skip tablet contracts/shipments are not proof of physical receipt, JET authorization or kitchen delivery.
+- The latest integration status explicitly says no real end-to-end platform order is certified. Do not turn on `LIVE_CONNECTORS_GLOBAL_ENABLED` or claim 100% live completion without partner authorization and independently observed natural merchant traffic, kitchen receipt and POS evidence.
+
+## Owner-only dependencies — isolate, do not bypass
+
+1. Choose and authorize the canonical database target. Do not migrate or write production data until the owner approves the target and the service has a proven backup/restore path.
+2. Provide/obtain Uber Eats production scope `eats.store` and verify each real store identity and destination Clover merchant before changing mappings.
+3. Obtain DoorDash production credentials/webhook authorization and reconcile the real store IDs to locations, tills and tablets.
+4. Obtain Skip JET API credentials and each real restaurant ID, tablet assignment and activation evidence.
+5. Resolve Clover App Market review, production OAuth installation and merchant consent.
+6. Identify the physical Saint-Léonard Clover merchant/register/printer and confirm all real kitchen device assignments.
+7. Resolve tablet certificate compatibility without uninstalling or erasing existing enrolled devices.
+8. Obtain the Contabo/Coolify incident cause, native deployment journal, current release SHA, current health and external backup/restore evidence.
+9. Keep BMO #328 separate and NO DEPLOY until the official BMO contract, approval, OAuth/consent and owner decision are present.
+10. The owner must resolve the historical #277/#278 merge-policy conflict. No branch rewrite/revert is authorized here.
+
+## Work that can proceed without owner credentials
+
+- Review #330 exact diff and CI; keep it narrow and preserve both RPC contracts. Do not deploy the SQL change until the owner-authorized database is identified and the pre-deploy read-only catalog check is complete.
+- Continue static code/security review, docs, FR/EN accessibility/performance checks, API contract validation, deterministic recovery tooling and partner onboarding documentation.
+- Keep the Deliverect competitor review and Revenue Recovery Evidence Workbench proposal in #331. The proposal is a native, no-subscription, draft-only evidence assembler using existing Disputes/Money/Watchtower records. It must never invent evidence or submit claims/refunds/messages automatically. This is a proposed feature, not implemented or live-validated.
+
+## Competitor: Deliverect Canada
+
+Deliverect's official Canada product pages describe centralized orders and menus, cross-channel stock/86, multi-location analytics, an operational Delivery Manager App, 1,000+ advertised integrations, and broader APIs/modules for ordering, payments, loyalty, CRM, dispatch, KDS, coupons, gift cards and upsells. It also markets Sentinel revenue-protection features such as guest-sentiment analysis and intelligent refund-dispute handling.
+
+Food Hub already has core order management, menus/86, Watchtower, insights, Money, reconciliation, disputes and multi-location workspaces. The most useful additive gap is not another order board: it is a provenance-preserving Revenue Recovery Evidence Workbench that turns existing event/receipt/ticket/contact records into a bilingual, auditable draft evidence packet for a human to review.
+
+First-party competitor sources:
+- https://www.deliverect.com/en-ca/deliverect-restaurants
+- https://www.deliverect.com/en-ca/delivery-manager-app
+- https://www.deliverect.com/en-ca
+- https://developers.deliverect.com/
+
+## Completion statement
+
+**Not complete at 100%.** This audit verifies GitHub metadata, current source files, PR state and prior dated production records. It does not verify the current live release, the current database endpoint, partner authorizations, real order flow, physical tablet heartbeat, kitchen print, Clover receipt, production backup/restore or the owner-only approvals above.
+
+— signé : Taktak · 2026-12-06

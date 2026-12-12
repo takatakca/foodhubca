@@ -3,31 +3,32 @@ import { notFound } from 'next/navigation';
 import { getHours } from '@/lib/foodhub/hours';
 import { publicMenu } from '@/lib/foodhub/storefront/catalog';
 import { cleanSrc } from '@/lib/foodhub/storefront/cart';
-import { sfLang } from '@/lib/foodhub/storefront/i18n';
+import { storefrontRequestLang } from '@/lib/foodhub/storefront/request-language';
+import { sfText } from '@/lib/foodhub/storefront/i18n';
 import { jsonLdScript, storefrontJsonLd, storefrontMetadata } from '@/lib/foodhub/storefront/seo';
 import { brandForSlug } from '@/lib/foodhub/storefront/settings';
 import OrderClient from './order-client';
 
 export const dynamic = 'force-dynamic';
 
-// The public ordering page of one brand: /commander/<slug> (French), ?lang=en (English), ?src=google|instagram|… for
+// The public ordering page of one brand: /commander/<slug>, ?lang=fr|en|es for a language choice, ?src=google|instagram|… for
 // attribution, ?src=qr&table=12 from a table QR code. 404 while the switch or the brand is off.
 type Props = { params: Promise<{ slug: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
-export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
-  const lang = sfLang(one((await searchParams).lang));
+  const lang = await storefrontRequestLang();
   const menu = await publicMenu(slug);
-  if (!menu) return { title: lang === 'fr' ? 'Page introuvable' : 'Page not found', robots: { index: false, follow: false } };
+  if (!menu) return { title: sfText(lang).pageNotFound, robots: { index: false, follow: false } };
   return storefrontMetadata(menu, lang);
 }
 
 export default async function CommanderPage({ params, searchParams }: Props) {
   const { slug } = await params;
   const sp = await searchParams;
-  const lang = sfLang(one(sp.lang));
+  const lang = await storefrontRequestLang();
   const menu = await publicMenu(slug);
   if (!menu) notFound();
   const hit = await brandForSlug(slug);

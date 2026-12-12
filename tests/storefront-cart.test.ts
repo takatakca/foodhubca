@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { QC_TAX_RATE } from '../lib/foodhub/delivery/orders';
 import { cartSchema, cleanCustomer, cleanSrc, priceCart, storefrontPhone } from '../lib/foodhub/storefront/cart';
+import { sfText } from '../lib/foodhub/storefront/i18n';
 import { buildPublicMenu } from '../lib/foodhub/storefront/catalog';
 import { BRAND, LOC, SLUG, at, everyDay, fixtureMenu } from './helpers/storefront-fixture';
 
@@ -31,6 +32,25 @@ describe('server pricing', () => {
     expect(r.subtotal).toBe(33);
     expect(r.tax).toBe(Math.round(33 * QC_TAX_RATE * 100) / 100); // 4.94
     expect(r.total).toBe(37.94);
+  });
+
+  it('accepts Spanish checkout for both payment methods and keeps the source, totals and kitchen lines', () => {
+    const order = {
+      slug: SLUG, src: 'table-12', customer: { name: 'Test', phone: '5145550199' },
+      lines: [pita([{ group: 'g-size', ref: 'm-lg' }])],
+    };
+    const menu = sellable();
+    const expected = priceCart(menu, cartSchema.parse({ ...order, lang: 'en' }));
+    expect(expected.ok).toBe(true);
+    for (const pay of ['pickup', 'online']) {
+      const cart = cartSchema.parse({ ...order, pay, lang: 'es' });
+      expect(cart).toMatchObject({ lang: 'es', src: 'table-12', pay });
+      expect(priceCart(menu, cart)).toEqual(expected);
+      expect(cleanCustomer(cart.customer, cart.lang)).toMatchObject({ ok: true, customer: { lang: 'es' } });
+    }
+    expect(priceCart(menu, { lang: 'es', lines: [pita([])] })).toMatchObject({
+      ok: false, error: sfText('es').errors.groupMin('Size', 1, 'Chicken pita'),
+    });
   });
 
   it('enforces each group’s min and max (FR / EN messages)', () => {

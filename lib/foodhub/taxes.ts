@@ -103,8 +103,9 @@ export function foodTaxes(province: Province, amount: number): { province: Provi
 }
 
 /** « Taxes (TPS + TVQ) » / « Taxes (HST) » / « Taxes (GST) »: the receipt line's label. */
-export function foodTaxLabel(province: Province, lang: 'fr' | 'en'): string {
-  return `Taxes (${foodTaxComponents(province).map((c) => c.label[lang]).join(' + ')})`;
+export function foodTaxLabel(province: Province, lang: 'fr' | 'en' | 'es'): string {
+  const codes = foodTaxComponents(province).map((c) => c.label[lang === 'fr' ? 'fr' : 'en']);
+  return `${lang === 'es' ? 'Impuestos' : 'Taxes'} (${codes.join(' + ')})`;
 }
 
 /** Splits a combined tax amount into its components in their rate proportions (reports that only have one tax column); the last component takes the rounding. */

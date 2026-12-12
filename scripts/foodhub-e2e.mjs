@@ -1655,6 +1655,16 @@ try {
     const index = await call('GET', '/commander', { auth: false, redirect: 'manual' });
     const indexEn = await call('GET', '/commander?lang=en', { auth: false, redirect: 'manual' });
     check('/commander lists the live ordering pages to a customer who is not signed in', index.status === 200 && index.text.includes(`href="/commander/${slug}"`) && lang(index.text) === 'fr-CA' && indexEn.status === 200 && indexEn.text.includes(`href="/commander/${slug}?lang=en"`) && lang(indexEn.text) === 'en-CA', `${index.status} ${indexEn.status}`);
+    const indexEs = await call('GET', '/commander?src=qr&table=12', { auth: false, headers: { 'accept-language': 'es-MX, en;q=0.5' } });
+    check('the browser can select a restaurant in Spanish and keep table attribution', indexEs.status === 200 && lang(indexEs.text) === 'es' && indexEs.text.includes('Elija un restaurante.') && indexEs.text.includes(`href="/commander/${slug}?lang=es&amp;src=qr&amp;table=12"`));
+    const menuEs = await call('GET', `/commander/${slug}`, { auth: false, headers: { cookie: 'sf_lang=es; fh_lang=fr' } });
+    check('the menu reads the saved Spanish choice with no query', lang(menuEs.text) === 'es' && menuEs.text.includes('Solo para recoger'));
+    const missingEs = await call('GET', '/commander/cette-page-nexiste-pas?lang=es', { auth: false });
+    check('the Spanish menu 404 is localized', missingEs.status === 404 && missingEs.text.includes('Esta página de pedidos no existe.'));
+    const trackingEs = await call('GET', `${placed.json?.trackUrl}?lang=es&src=google`, { auth: false });
+    check('the existing fixture order can be tracked in Spanish', trackingEs.status === 200 && lang(trackingEs.text) === 'es' && trackingEs.text.includes('Seguimiento de su pedido') && trackingEs.text.includes(`href="/commander/${slug}?lang=es&amp;src=google"`));
+    const otherLanguage = trackingEs.text.match(/<a[^>]*href="([^"]*lang=en[^"]*)"[^>]*>/g) ?? [];
+    check('changing language keeps the tracking token and source', otherLanguage.some((a) => a.includes(`${placed.json?.trackUrl}?lang=en&amp;src=google`)));
     await call('PUT', '/api/foodhub/storefront/settings', { body: { enabled: false, brands: { [SF_BRAND]: { enabled: false, slug, locationCode: brand?.locationCode, payOnline: false, payAtPickup: true, pickupMaxTotal: brand?.pickupMaxTotal } } } });
     const none = await call('GET', '/commander', { auth: false, redirect: 'manual' });
     check('/commander says so when no ordering page is open', none.status === 200 && none.text.includes('Aucune page de commande en ligne'), String(none.status));

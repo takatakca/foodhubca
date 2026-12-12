@@ -100,8 +100,8 @@ describe('proxy.ts with a sign-in configured', () => {
       expect(res.headers.get('x-robots-tag'), path).toBeNull();
     }
   });
-  it('gives the ordering pages their own language: French, or English with ?lang=en, whatever the console cookie says', async () => {
-    for (const [path, lang] of [['/commander/pi-pita', 'fr'], ['/commander/pi-pita?lang=en', 'en'], ['/commander/pi-pita?lang=EN-ca', 'en'], ['/commander/pi-pita?lang=es', 'fr'],
+  it('gives ordering pages their own FR/EN/ES language independent of the merchant console', async () => {
+    for (const [path, lang] of [['/commander/pi-pita', 'fr'], ['/commander/pi-pita?lang=en', 'en'], ['/commander/pi-pita?lang=EN-ca', 'en'], ['/commander/pi-pita?lang=es', 'es'],
       ['/commander/pi-pita/suivi/abc123?lang=en', 'en'], ['/commander/pi-pita/suivi/abc123', 'fr']] as const) {
       const res = await get(path, { cookie: `${LANG_COOKIE}=${lang === 'fr' ? 'en' : 'fr'}` });
       expect(res.headers.get('x-middleware-next'), path).toBe('1');
@@ -117,6 +117,20 @@ describe('proxy.ts with a sign-in configured', () => {
     for (const path of ['/commanderx/pi-pita', '/orders', '/api/storefront/menu']) expect(storefrontPageLang(path, new URLSearchParams('lang=en')), path).toBeNull();
     // A console page never gets the header from ?lang: its language stays the signed-in person's choice.
     expect((await get('/login?lang=en')).headers.get(`x-middleware-request-${PUBLIC_LANG_HEADER}`)).toBeNull();
+  });
+  it('remembers the selected storefront language, with browser detection for first visits', async () => {
+    const header = `x-middleware-request-${PUBLIC_LANG_HEADER}`;
+    const browser = { 'accept-language': 'de, en-CA;q=0.5, es-MX;q=0.9, fr;q=0' };
+    const first = await get('/commander', browser);
+    expect(first.headers.get(header)).toBe('es');
+    expect(first.headers.get('set-cookie')).toBeNull();
+    const choice = await get('/commander?lang=fr', { ...browser, cookie: 'sf_lang=es' });
+    expect(choice.headers.get(header)).toBe('fr');
+    expect(choice.cookies.get('sf_lang')).toMatchObject({ value: 'fr', path: '/commander', httpOnly: true });
+    expect((await get('/commander/pi-pita/suivi/test', { ...browser, cookie: 'sf_lang=fr' })).headers.get(header)).toBe('fr');
+    expect((await get('/commander?lang=es-MX', { ...browser, cookie: 'sf_lang=fr' })).headers.get(header)).toBe('es');
+    expect((await get('/commander?lang=xx', { ...browser, cookie: 'sf_lang=en' })).headers.get(header)).toBe('en');
+    expect((await get('/commander', { 'accept-language': 'es;q=0, de' })).headers.get(header)).toBe('fr');
   });
   it('keeps look-alikes and the API private', async () => {
     for (const path of ['/hubx', '/hub-admin', '/en/hubx']) {

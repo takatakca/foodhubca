@@ -1,11 +1,15 @@
 import type { ReactNode } from 'react';
 
+import { storefrontRequestLang } from '@/lib/foodhub/storefront/request-language';
+import { StorefrontLanguages } from './languages';
+
 export const dynamic = 'force-dynamic';
 
 // Public shell of the ordering pages ("Commander direct", proxy.ts lets /commander/ through without a sign-in): no
 // console chrome, its own neutral light / dark tokens. Each brand page sets its accent colour (--sf-accent) from the
 // public directory; everything else stays Food Hub / ON2GO neutral.
 const TOKENS = `
+body:has([data-storefront-language-selector]) .global-language-selector{display:none}
 .sf{--sf-bg:#f5f6f8;--sf-surface:#ffffff;--sf-sunken:#eef0f4;--sf-ink:#11151c;--sf-ink-2:#3b4350;--sf-ink-3:#5d6573;--sf-line:#e2e5eb;
 --sf-accent:#1565d8;--sf-on-accent:#ffffff;--sf-ok:#137a46;--sf-ok-soft:#e5f5ec;--sf-warn:#8a5a00;--sf-warn-soft:#fdf3dc;--sf-shadow:0 1px 2px rgba(16,24,40,.06),0 4px 16px rgba(16,24,40,.06);
 background:var(--sf-bg);color:var(--sf-ink);min-height:100dvh;-webkit-tap-highlight-color:transparent}
@@ -23,10 +27,11 @@ background:var(--sf-bg);color:var(--sf-ink);min-height:100dvh;-webkit-tap-highli
 .sf-noscroll{scrollbar-width:none}.sf-noscroll::-webkit-scrollbar{display:none}
 `;
 
-export default function CommanderLayout({ children }: { children: ReactNode }) {
+export default async function CommanderLayout({ children }: { children: ReactNode }) {
   return (
     <div className="sf font-sans antialiased">
       <style dangerouslySetInnerHTML={{ __html: TOKENS }} />
+      <StorefrontLanguages lang={await storefrontRequestLang()} />
       {children}
     </div>
   );

@@ -16,7 +16,25 @@ const PASSWORD = env('SCREENS_VIEW_PASSWORD');
 const TEMPLATE = env('GATEWAY_UPSTREAM', '{screen}:3000');
 const PORT = Number(env('PORT', '8080')) || 8080;
 
-const authOk = (req) => basicOk(req.headers.authorization, USER, PASSWORD, crypto.timingSafeEqual);
+const AGENT_TOKEN = env('FOODHUB_SCREENS_AGENT_TOKEN');
+// Signed view link issued by Food Hub to a signed-in user: ?fh_exp=<unix>&fh_sig=HMAC(agent token, "screens-view:"+exp).
+// Valid link sets a short cookie so the screen's assets/websocket (no query) pass too. Gateway then injects the
+// screens' own Basic sign-in upstream server-side: the view password never reaches the browser.
+const sigFor = (exp) => crypto.createHmac('sha256', AGENT_TOKEN).update(`screens-view:${exp}`).digest('hex');
+const sigOk = (exp, sig) => {
+  if (!AGENT_TOKEN || !/^\d+$/.test(exp || '') || Number(exp) * 1000 < Date.now()) return false;
+  const want = Buffer.from(sigFor(exp)); const got = Buffer.from(sig || '');
+  return want.length === got.length && crypto.timingSafeEqual(want, got);
+};
+const tokenAuth = (req, url) => {
+  if (sigOk(url.searchParams.get('fh_exp'), url.searchParams.get('fh_sig'))) return 'link';
+  const m = /(?:^|;\s*)fh_view=(\d+)\.([0-9a-f]+)/.exec(req.headers.cookie || '');
+  return m && sigOk(m[1], m[2]) ? 'cookie' : null;
+};
+const basicAuth = (req) => basicOk(req.headers.authorization, USER, PASSWORD, crypto.timingSafeEqual);
+const authOk = (req, url) => basicAuth(req) || !!tokenAuth(req, url);
+const upstreamAuth = () => 'Basic ' + Buffer.from(`${USER}:${PASSWORD}`).toString('base64');
+const cookieHeader = (url) => `fh_view=${url.searchParams.get('fh_exp')}.${url.searchParams.get('fh_sig')}; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=None; Partitioned`;
 const deny = (res) => { res.writeHead(401, { 'www-authenticate': 'Basic realm="TAKATAK screens", charset="UTF-8"', 'content-type': 'text/plain; charset=utf-8' }); res.end('Sign in to the screens (relay host view password).'); };
 
 const server = http.createServer((req, res) => {
@@ -24,14 +42,16 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/healthz') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('ok'); return; }
   const screen = screenOf(url.pathname, SCREENS);
   if (!screen) { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); res.end('No such screen.'); return; }
-  if (!authOk(req)) return deny(res);
-  if (needsSlash(url.pathname, screen)) { res.writeHead(301, { location: `/${screen}/${url.search}` }); res.end(); return; }
+  const via = tokenAuth(req, url);
+  if (!basicAuth(req) && !via) return deny(res);
+  const setCookie = via === 'link' ? { 'set-cookie': cookieHeader(url) } : {};
+  if (needsSlash(url.pathname, screen)) { res.writeHead(301, { location: `/${screen}/${url.search}`, ...setCookie }); res.end(); return; }
   const up = upstreamOf(screen, TEMPLATE);
-  const fwd = http.request({ host: up.host, port: up.port, method: req.method, path: req.url, headers: { ...req.headers, 'x-forwarded-proto': 'https', 'x-forwarded-host': req.headers.host ?? '' } }, (r) => {
-    res.writeHead(r.statusCode ?? 502, rewriteHeaders(r.headers, POLICY));
+  const fwd = http.request({ host: up.host, port: up.port, method: req.method, path: req.url, headers: { ...req.headers, ...(via ? { authorization: upstreamAuth() } : {}), 'x-forwarded-proto': 'https', 'x-forwarded-host': req.headers.host ?? '' } }, (r) => {
+    res.writeHead(r.statusCode ?? 502, { ...rewriteHeaders(r.headers, POLICY), ...setCookie });
     r.pipe(res);
   });
-  fwd.on('error', () => { if (!res.headersSent) { res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }); } res.end(`Screen ${screen} is not answering (is its container running?).`); });
+  fwd.on('error', () => { if (!res.headersSent) { res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', ...setCookie }); } res.end(`Screen ${screen} is not answering (is its container running?).`); });
   req.pipe(fwd);
 });
 
@@ -39,11 +59,16 @@ const server = http.createServer((req, res) => {
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url ?? '/', 'http://gateway.local');
   const screen = screenOf(url.pathname, SCREENS);
-  if (!screen || !authOk(req)) { socket.end('HTTP/1.1 401 Unauthorized\r\nconnection: close\r\n\r\n'); return; }
+  const via = tokenAuth(req, url);
+  if (!screen || (!basicAuth(req) && !via)) { socket.end('HTTP/1.1 401 Unauthorized\r\nconnection: close\r\n\r\n'); return; }
   const up = upstreamOf(screen, TEMPLATE);
   const upstream = net.connect(up.port, up.host, () => {
     const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
-    for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      if (via && req.rawHeaders[i].toLowerCase() === 'authorization') continue;
+      lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+    }
+    if (via) lines.push(`authorization: ${upstreamAuth()}`);
     upstream.write(`${lines.join('\r\n')}\r\n\r\n`);
     if (head?.length) upstream.write(head);
     socket.pipe(upstream).pipe(socket);

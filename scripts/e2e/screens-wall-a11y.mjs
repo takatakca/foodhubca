@@ -10,7 +10,7 @@ const COPY = {
   en: { grid: '16 screens', tabs: 'One big screen, the others as tabs', online: 'Relay online', login: 'Sign-in needed', error: 'Reported error', never: 'Waiting for relay', kitchen: 'Configured kitchen' },
 };
 const slots = Array.from({ length: 16 }, (_, i) => `s${String(i + 1).padStart(2, '0')}`);
-const tileAt = (slot) => `section:has(iframe[src$="/${slot}/"])`;
+const tileAt = (slot) => `section[data-screen-id="${slot}"]:has(iframe)`;
 const tabAt = (i) => `[role="tablist"] > [role="tab"]:nth-child(${i + 1})`;
 
 // ariaSnapshot() omits accessible descriptions. Chromium's computed accessibility tree includes them.
@@ -52,6 +52,9 @@ export async function verifyScreensWallStatus({ call, newContext, appUrl, relayU
       await page.getByTitle(copy.grid, { exact: true }).press('Enter');
       await page.locator(tileAt('s16')).waitFor();
       assert.equal(await page.locator(`iframe[src^="${relayUrl}/s"]`).count(), 16);
+      const paths = await page.locator('section[data-screen-id] iframe').evaluateAll((frames) =>
+        frames.map((frame) => [frame.closest('section').dataset.screenId, new URL(frame.src).pathname]));
+      assert.deepEqual(paths.sort(), slots.map((id) => [id, `/${id}/`]));
       const session = await context.newCDPSession(page);
       const descriptions = slots.map((id, i) => {
         const status = id === 's16' ? copy.login : id === 's15' ? copy.never : id === 's04' ? copy.error : copy.online;

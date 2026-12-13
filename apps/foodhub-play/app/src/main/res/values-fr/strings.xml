@@ -1,0 +1,37 @@
+<resources>
+    <string name="subtitle">Centrale de commandes</string>
+    <string name="signin">Se connecter</string>
+    <string name="user">Nom d’utilisateur</string>
+    <string name="password">Mot de passe de secours</string>
+    <string name="show">Afficher le mot de passe</string>
+    <string name="hide">Masquer le mot de passe</string>
+    <string name="signing_in">Connexion…</string>
+    <string name="missing">Entrez votre nom d’utilisateur et votre mot de passe de secours.</string>
+    <string name="invalid">Vérifiez votre nom d’utilisateur et votre mot de passe de secours.</string>
+    <string name="busy">Trop de tentatives. Patientez une minute avant de réessayer.</string>
+    <string name="down">FoodHub est indisponible. Vérifiez votre connexion et réessayez.</string>
+    <string name="expired">Votre session a pris fin. Reconnectez-vous.</string>
+    <string name="logout">Déconnexion</string>
+    <string name="refresh">Actualiser</string>
+    <string name="orders">Commandes en cours</string>
+    <string name="loading">Recherche de commandes…</string>
+    <string name="time">Dernière vérification à %1$s</string>
+    <string name="partial">Vérification impossible pour %1$s. Gardez les tablettes d’origine actives.</string>
+    <string name="check_failed">État des commandes indisponible</string>
+    <string name="none">Aucune commande en cours</string>
+    <string name="hint">Les nouvelles commandes apparaîtront ici. Vérification toutes les 15 secondes.</string>
+    <string name="platform">Plateformes</string>
+    <string name="website">Site Web</string>
+    <string name="direct">Direct</string>
+    <string name="status_new">Nouvelle</string>
+    <string name="status_kitchen">En préparation</string>
+    <string name="status_ready">Prête</string>
+    <string name="status_dispatched">En livraison</string>
+    <string name="later">Prévue à %1$s</string>
+    <string name="no_details">Consultez le billet d’origine pour les détails</string>
+    <string name="alerts_on">Son actif</string>
+    <string name="alerts_off">Son coupé</string>
+    <string name="kitchen">Cuisine %1$d</string>
+    <string name="relay_unknown">État des relais indisponible. Vérifiez les tablettes d’origine.</string>
+    <string name="relay_down">Écrans marchands à vérifier (%1$d). Gardez les tablettes d’origine actives.</string>
+</resources>

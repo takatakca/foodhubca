@@ -1,3 +1,13 @@
+## FoodHub Android · 12 décembre 2026, 22 h 46 HNE
+
+Le candidat dans [apps/foodhub-play](../apps/foodhub-play/README.md) est un projet Java distinct du client WebView. La source de la version Google Play antérieure est à rapprocher avec le projet original. Le paquet candidat 1.2.1 (4) ne doit pas remplacer une installation en service avant contrôle de la signature, du numéro de version disponible, du parcours opérateur et des fonctions existantes.
+
+Le serveur distingue connexion de personnel et inscription d’une tablette. L’application valide la session après connexion, charge les trois listes actives et signale les erreurs de lecture ou d’écran. La file d’impression et les résumés d’activité ne constituent pas un tableau de commandes. Aucun détail d’établissement dans les preuves. L’alerte sonore de ce candidat fonctionne au premier plan uniquement.
+
+Les contrôles API et Android ont utilisé des commandes fictives, la version compilée du serveur et un stockage temporaire. Ils couvrent la connexion, l’arrivée et la clôture des commandes, le mode dégradé, la reprise et la fin de session. Aucune preuve de réception sur appareil physique ou de commande marchande réelle. Ne pas fusionner, publier ou modifier les accès à ce stade.
+
+— signé : Codex FoodHub Android @ Work · 2026-12-12 22:46 HNE
+
 ## 10 décembre 2026, 19 h 53 HNE — lecture secondaire indisponible après une sonde réussie
 
 Base [54bc3f25](https://github.com/takatakca/foodhubca/commit/54bc3f2558cb41d20d952d23e964b70baf61d079) après #349. [Coordination](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7605784558). Le site servait toujours 7aaee938 à 19 h 49. À 19 h 49 min 39 s, HTTP 503 avec database et watchtower au vert, sync en échec, recovery et inbox en avertissement. Le dernier cycle enregistré datait de 19 h 47 min 54 s. Un GET de sync:at a répondu 200 côté base à 19 h 49 min 42 s. Les journaux ne démontrent ni une réception à temps par FoodHub ni une cause commune avec les erreurs de la passerelle.

@@ -62,19 +62,27 @@ export async function checkTabletStatus(page, { url, locationCode, lang, canMana
         requests++;
         assert.equal(route.request().method(), 'POST');
         assert.deepEqual(route.request().postDataJSON(), { name: 'Kitchen Android', locationCode });
-        const expiresAt = await page.evaluate(() => new Date(Date.now() + 5000).toISOString());
+        const expiresAt = await page.evaluate(() => new Date(Date.now() + 35000).toISOString());
         await route.fulfill({ json: { ok: true, code: fixture, expiresAt, locationCode } });
       });
       const dialog = page.getByRole('dialog', { name: pairLabel });
       const create = dialog.getByRole('button', { name: english ? 'Create code' : 'Créer le code' });
       await pair.click();
       await dialog.getByText(locationCode, { exact: false }).first().waitFor();
+      await dialog.getByText(english ? /8-character code/ : /code de 8 caractères/).waitFor();
       assert.equal(await create.isDisabled(), true);
       assert.equal(requests, 0);
       await dialog.getByRole('textbox').fill(' Kitchen Android ');
       await create.click();
       await dialog.getByText(fixture).waitFor();
       assert.equal(requests, 1);
+      reply = failure;
+      await poll();
+      await page.getByText(statusUnavailable, { exact: false }).waitFor();
+      assert.equal(await dialog.getByText(fixture).isVisible(), true, 'An interrupted inventory poll must not lose an issued code');
+      reply = success(tablet);
+      await poll();
+      await badge(online).waitFor();
       await page.clock.fastForward(5500);
       await dialog.waitFor({ state: 'hidden' });
       await pair.click();
@@ -113,10 +121,18 @@ export async function checkTabletStatus(page, { url, locationCode, lang, canMana
     assert.equal(await page.getByText(statusUnavailable, { exact: false }).count(), 0);
     assert.equal(await badge(sound).count(), 0, 'The offline tablet can only show sound as historical telemetry');
 
+    if (canManage) {
+      await pair.click();
+      const dialog = page.getByRole('dialog', { name: pairLabel });
+      await dialog.getByRole('textbox').fill('Kitchen Android');
+      await dialog.getByRole('button', { name: english ? 'Create code' : 'Créer le code' }).click();
+      await dialog.getByText('DEMO2345').waitFor();
+    }
     reply = { status: 403, json: { ok: false, error: 'Fixture permission revoked' } };
     await poll();
     await page.getByText(listUnavailable, { exact: false }).waitFor();
     assert.equal(await section.count(), 0, 'A forbidden read clears the previous inventory');
+    assert.equal(await page.getByText('DEMO2345').count(), 0, 'Revoked access closes the pairing dialog');
     assert.equal(await enrol.count(), 0);
   } finally {
     releaseLate();

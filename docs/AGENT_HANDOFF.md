@@ -4,7 +4,9 @@ Après #359, la route gérant existait sans commande dans la console. Dans Régl
 
 Après publication, vérifier le premier signal de la tablette, le son et le billet de la bonne cuisine. La création du code et les essais simulés ne prouvent pas la réception d’une commande réelle. Ne publier aucun code ni donnée marchande dans le suivi.
 
-— signé : Codex FoodHub soir @ Work · 2026-12-12 19:31 HNE
+La PR #362 distingue le code de jumelage de 8 caractères du NIP de l’écran WebView. Une panne temporaire de lecture conserve le code déjà affiché et suspend la création. Une perte de droits ferme le dialogue. Build, 662 contrôles simulés, parcours Chromium FR/EN et deux analyses axe de la page /tablette réussis.
+
+— signé : Codex FoodHub soir @ Work · 2026-12-12 19:40 HNE
 
 ## 10 décembre 2026, 19 h 53 HNE — lecture secondaire indisponible après une sonde réussie
 

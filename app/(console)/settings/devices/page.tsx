@@ -70,6 +70,10 @@ export default function DevicesPage() {
   const byLoc = useMemo(() => locations.map((l) => ({ ...l, devices: (devices ?? []).filter((d) => d.locationCode === l.code) })), [locations, devices]);
   const offline = devices?.filter((d) => d.status !== 'online').length ?? 0;
   const manage = can('stores:map');
+  const pairTitle = t('Jumeler l’application Android', 'Pair the Android app');
+  const [pairLocation, setPairLocation] = useState<string | null>(null);
+  const pairKitchen = manage && devices && locations.find((l) => l.code === pairLocation);
+  if (pairLocation !== null && !pairKitchen) setPairLocation(null);
 
   // "Lock" is a sign-out on this tablet: the same one as the avatar menu, so the person's drafts are cleared too.
   const lockNow = useSignOut('/kitchen/lock');
@@ -102,7 +106,7 @@ export default function DevicesPage() {
             <section key={l.code}>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-heading flex items-center gap-2 text-ink">{shortLoc(l.name)}<span className="text-small font-normal text-ink-3">· {l.devices.length === 0 ? t('aucune tablette', 'no tablet') : l.devices.length === 1 ? t('1 écran', '1 screen') : t(`${l.devices.length} écrans`, `${l.devices.length} screens`)}</span></h2>
-                {manage && <PairNativeTablet kitchen={l} />}
+                {manage && <Button variant="outline" onClick={() => setPairLocation(l.code)} aria-label={`${pairTitle} · ${l.name}`}>{pairTitle}</Button>}
               </div>
               {l.devices.length === 0 ? (
                 <Card className="p-4">
@@ -136,6 +140,8 @@ export default function DevicesPage() {
         </div>
       )}
 
+      {/* A failed poll hides the actions, but keep an issued code until expiry. Access loss clears the snapshot and the dialog. */}
+      {pairKitchen && <PairDialog key={pairKitchen.code} title={pairTitle} kitchen={pairKitchen} fresh={fresh} onClose={() => setPairLocation(null)} />}
       {enrol && <EnrolDialog locations={locations} initialCode={enrolCode} onClose={() => { setEnrol(false); setEnrolCode(undefined); }} onDone={async (name) => { setEnrol(false); setEnrolCode(undefined); toast.success(t('Tablette enregistrée', 'Tablet enrolled'), name); await load(); router.refresh(); }} />}
       {rename && <EditDialog d={rename} locations={locations} onClose={() => setRename(null)} onDone={async (name) => { setRename(null); toast.success(t('Tablette modifiée', 'Tablet updated'), name); await load(); }} />}
       {remove && (
@@ -149,19 +155,7 @@ export default function DevicesPage() {
 }
 
 /** The manager's browser is never enrolled by this action. Keep the one-time code only in the open dialog. */
-function PairNativeTablet({ kitchen }: { kitchen: { name: string; code: string; address?: string } }) {
-  const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  const title = t('Jumeler l’application Android', 'Pair the Android app');
-  return (
-    <>
-      <Button variant="outline" onClick={() => setOpen(true)} aria-label={`${title} · ${kitchen.name}`}>{title}</Button>
-      {open && <PairDialog title={title} kitchen={kitchen} onClose={() => setOpen(false)} />}
-    </>
-  );
-}
-
-function PairDialog({ title, kitchen, onClose }: { title: string; kitchen: { name: string; code: string; address?: string }; onClose: () => void }) {
+function PairDialog({ title, kitchen, fresh, onClose }: { title: string; kitchen: { name: string; code: string; address?: string }; fresh: boolean; onClose: () => void }) {
   const { t, loc } = useI18n();
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -174,7 +168,7 @@ function PairDialog({ title, kitchen, onClose }: { title: string; kitchen: { nam
   }, [pair, onClose]);
 
   async function generate() {
-    if (busy || !name.trim()) return;
+    if (!fresh || busy || !name.trim()) return;
     setBusy(true);
     setError('');
     try {
@@ -193,7 +187,7 @@ function PairDialog({ title, kitchen, onClose }: { title: string; kitchen: { nam
     <Modal size="sm" title={title} onClose={onClose}
       footer={<>
         <Button variant="ghost" size="lg" onClick={onClose}>{pair ? t('Fermer', 'Close') : t('Annuler', 'Cancel')}</Button>
-        {!pair && <Button size="lg" loading={busy} disabled={!name.trim()} onClick={generate}>{t('Créer le code', 'Create code')}</Button>}
+        {!pair && <Button size="lg" loading={busy} disabled={!fresh || !name.trim()} onClick={generate}>{t('Créer le code', 'Create code')}</Button>}
       </>}>
       <div className="grid gap-3">
         <p><strong>{kitchen.name}</strong> · {kitchen.code}{kitchen.address && <span className="block text-small text-ink-2">{kitchen.address}</span>}</p>
@@ -204,7 +198,8 @@ function PairDialog({ title, kitchen, onClose }: { title: string; kitchen: { nam
           <p>{t('Vérifiez ensuite que la tablette apparaît en ligne dans cette cuisine.', 'Then check that the tablet appears online in this kitchen.')}</p>
         </div> : <>
           <Field label={t('Nom de la tablette', 'Tablet name')} required><Input maxLength={60} value={name} disabled={busy} onChange={(e) => setName(e.target.value)} /></Field>
-          <p className="text-small text-ink-2">{t('Vérifiez la cuisine avant de créer le code. Il sera valable 15 minutes pour une seule tablette.', 'Check the kitchen before creating the code. It will be valid for 15 minutes for one tablet.')}</p>
+          <p className="text-small text-ink-2">{t('Vérifiez la cuisine et ouvrez Réglages → Code tablette dans l’application. Le code de 8 caractères est valable 15 minutes pour une seule tablette. Pour l’écran NIP, utilisez « Enregistrer cet écran ».', 'Check the kitchen and open Settings → Tablet code in the app. The 8-character code is valid for 15 minutes for one tablet. For the PIN screen, use “Enrol this screen”.')}</p>
+          {!fresh && <Banner tone="warn">{t('Vérification des tablettes en cours. Patientez avant de créer le code.', 'Checking tablet status. Wait before creating a code.')}</Banner>}
           {error && <Banner tone="stop">{error}</Banner>}
         </>}
       </div>

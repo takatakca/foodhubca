@@ -1,5 +1,20 @@
 # Food Hub: progress log and task board
 
+## 2026-12-13 — Google visibility kit brought in line with Matt's canonical data (`docs/visibility-canonical-2026-12-13`)
+
+- Docs only. Read first: `docs/visibility/CANONICAL_2026-12.md` (what wins where the October kit and Matt's December notes
+  differ, the 18 franchises with canonical names and domains, the 23 October questions answered or still open, and the nine
+  things only Matt can settle). `docs/visibility/LIVE_CHECK_2026-12-13.md`: read-only check of the 11 live brand sites and the
+  canonical domains (DNS) on 2026-12-13; no Google Maps, Yelp or 411 page was opened.
+- Kit corrected: price promises removed (online pickup is base +15 %, so "the counter price" was false), "boisson" →
+  "breuvage", Poulet Poulet → Poulet Express, six brand domains → canonical (none registered yet), hours, phone and
+  addresses in `NAP.md`, Hochelaga and 6241 Léger no longer called closed kitchens, length counts recomputed and limits
+  re-checked by script, banners on every file. Nothing applied to any live profile: Google Business is parked by Matt.
+- Checks: typecheck, lint 0 errors, 3272 tests passed (52 skipped); validator for the kit (no price promise, no "boisson", no
+  positive "24/7", no old hostnames, no emails or secrets, 350 length counts, 17 JSON-LD blocks parse) 0 failures.
+- Still blocked, exactly: `takatak-v1` is "GARÉ — LECTURE SEULE ABSOLUE" in the Drive master, so the brand-workspace script
+  stays a patch (`docs/patches/takatak-v1-provision-brand-workspaces.patch`); nothing was written there.
+
 ## 2026-12-12 — Small defects of the customer journey and two more brand logos (`fix/small-defects-and-logos-20261211`)
 
 - Production, read only (2026-12-11 15:15 UTC): `/api/release` served `7aaee93`, which contains #335 to #338; `/api/health`

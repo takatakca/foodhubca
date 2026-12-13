@@ -13,6 +13,7 @@ export interface GrilleTile {
   name: string;
   platform: GrillePlatform;
   locationCode: string;
+  bindingRevision?: string;
   viewUrl: string;
   status: GrilleStatus;
   /** true = tuile de repli (état connu du 2026-12-12), pas un écran vivant confirmé. */
@@ -72,7 +73,7 @@ export function knownTiles(): GrilleTile[] {
 
 interface ApiScreen {
   id?: unknown; name?: unknown; platform?: unknown; locationCode?: unknown;
-  viewUrl?: unknown; status?: unknown;
+  viewUrl?: unknown; status?: unknown; bindingRevision?: unknown;
 }
 
 const LIVE_STATUSES: GrilleStatus[] = ['online', 'login_required', 'error', 'offline', 'never'];
@@ -93,6 +94,7 @@ export function tilesFromApi(payload: unknown): GrilleTile[] {
       name: typeof raw.name === 'string' && raw.name ? raw.name : raw.id.toUpperCase(),
       platform,
       locationCode: typeof raw.locationCode === 'string' ? raw.locationCode : '',
+      bindingRevision: typeof raw.bindingRevision === 'string' ? raw.bindingRevision : undefined,
       viewUrl: raw.viewUrl,
       status,
       knownOnly: false,

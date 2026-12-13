@@ -11,6 +11,8 @@
 // Ne PAS ajouter /grille aux PUBLIC_PATHS de proxy.ts : la grille reste derrière login.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { RelayFrame } from '@/components/live/relay-frame';
+import { relayView } from '@/lib/ui/relay-view';
 import {
   PLATFORM_LABEL, STATUS_LABEL, countTiles, filterTiles, knownTiles, tilesFromApi,
   type GrillePlatform, type GrilleTile,
@@ -20,6 +22,10 @@ const STATUS_COLOR: Record<GrilleTile['status'], string> = {
   online: '#16a34a', login_required: '#d97706', error: '#dc2626', offline: '#6b7280',
   never: '#6b7280', known: '#2563eb', blocked: '#9333ea',
 };
+
+function frameKey(t: GrilleTile) {
+  return JSON.stringify([t.id, t.platform, t.locationCode, t.bindingRevision, relayView(t.viewUrl).address]);
+}
 
 export default function GrillePage() {
   const [tiles, setTiles] = useState<GrilleTile[]>([]);
@@ -36,7 +42,7 @@ export default function GrillePage() {
       if (fromApi.length === 0) throw new Error('empty');
       setTiles(fromApi); setLive(true);
     } catch {
-      setTiles(knownTiles()); setLive(false);
+      setFocusId(null); setTiles(knownTiles()); setLive(false);
     }
   }, []);
 
@@ -63,7 +69,7 @@ export default function GrillePage() {
             Ouvrir seul ↗
           </a>
         </header>
-        <iframe
+        <RelayFrame key={frameKey(focus)}
           title={`${PLATFORM_LABEL[focus.platform]} — ${focus.name}`}
           src={focus.viewUrl}
           referrerPolicy="no-referrer"
@@ -106,11 +112,11 @@ export default function GrillePage() {
       <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
         {visible.map((t) => (
           <article key={t.id} style={{ background: '#111c33', borderRadius: 16, overflow: 'hidden', border: '1px solid #1e3a5f' }}>
-            <button onClick={() => setFocusId(t.id)} title="Travailler dans cet écran"
+            <button disabled={t.knownOnly} onClick={() => setFocusId(t.id)} title={t.knownOnly ? 'État historique' : 'Travailler dans cet écran'}
               style={{ display: 'block', width: '100%', textAlign: 'left', background: 'none', border: 0, color: 'inherit', cursor: 'pointer', padding: 0 }}>
               <div style={{ position: 'relative', aspectRatio: '4/3', background: '#020617' }}>
                 {live && t.status !== 'never' && t.status !== 'offline' ? (
-                  <iframe title={`${PLATFORM_LABEL[t.platform]} — ${t.name}`} src={t.viewUrl} loading="lazy"
+                  <RelayFrame key={frameKey(t)} title={`${PLATFORM_LABEL[t.platform]} — ${t.name}`} src={t.viewUrl} loading="lazy"
                     referrerPolicy="no-referrer" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0, pointerEvents: 'none' }} />
                 ) : (
                   <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', padding: 12, textAlign: 'center' }}>
@@ -124,7 +130,7 @@ export default function GrillePage() {
                   <span aria-hidden style={{ width: 10, height: 10, borderRadius: 999, background: STATUS_COLOR[t.status], display: 'inline-block' }} />
                   <span>{PLATFORM_LABEL[t.platform]} · {STATUS_LABEL[t.status]}</span>
                 </div>
-                <div style={{ opacity: 0.75, marginTop: 4 }}>Clic = travailler dedans</div>
+                <div style={{ opacity: 0.75, marginTop: 4 }}>{t.knownOnly ? 'État historique · connexion non vérifiée' : 'Clic = travailler dedans'}</div>
               </div>
             </button>
           </article>

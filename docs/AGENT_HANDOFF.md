@@ -1,3 +1,11 @@
+## 12 décembre 2026 — Stabilité de la grille et contrôle CI après #361
+
+Le [contrôle de main](https://github.com/takatakca/foodhubca/actions/runs/49045720334) a dépassé 30 secondes en recherchant une URL qui se terminait par /s16/. Le lien de vue contient désormais des paramètres. La PR #362 repère chaque écran par son identifiant et vérifie séparément les 16 chemins, les descriptions accessibles et la sélection au clavier dans les deux langues.
+
+La vue active garde sa destination pendant les relevés de statut. À l’expiration ou si l’affectation change, la nouvelle vue prend le relais. La commande « Ouvrir seul » utilise toujours le lien courant. Les tuiles historiques restent inactives. Vérifié en Chromium local sur données simulées, y compris la perte de données en mode plein écran. Aucune fusion ni modification de la passerelle.
+
+— signé : Codex FoodHub soir @ Work · 2026-12-12 19:45 HNE
+
 ## 12 décembre 2026 — Jumelage de l’application Android depuis la console
 
 Après #359, la route gérant existait sans commande dans la console. Dans Réglages → Tablettes de cuisine, « Jumeler l’application Android » reprend la cuisine de la section choisie. Vérifier son adresse et son code, nommer la tablette et saisir le code à usage unique dans l’application. Le navigateur du gérant conserve son rôle. L’enregistrement d’un écran web reste une action distincte.

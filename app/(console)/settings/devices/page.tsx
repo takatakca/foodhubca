@@ -100,7 +100,10 @@ export default function DevicesPage() {
         <div className="space-y-6" data-testid="tablets-by-kitchen">
           {byLoc.map((l) => (
             <section key={l.code}>
-              <h2 className="text-heading mb-3 flex items-center gap-2 text-ink">{shortLoc(l.name)}<span className="text-small font-normal text-ink-3">· {l.devices.length === 0 ? t('aucune tablette', 'no tablet') : l.devices.length === 1 ? t('1 écran', '1 screen') : t(`${l.devices.length} écrans`, `${l.devices.length} screens`)}</span></h2>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-heading flex items-center gap-2 text-ink">{shortLoc(l.name)}<span className="text-small font-normal text-ink-3">· {l.devices.length === 0 ? t('aucune tablette', 'no tablet') : l.devices.length === 1 ? t('1 écran', '1 screen') : t(`${l.devices.length} écrans`, `${l.devices.length} screens`)}</span></h2>
+                {manage && <PairNativeTablet kitchen={l} />}
+              </div>
               {l.devices.length === 0 ? (
                 <Card className="p-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -142,6 +145,70 @@ export default function DevicesPage() {
         </Modal>
       )}
     </div>
+  );
+}
+
+/** The manager's browser is never enrolled by this action. Keep the one-time code only in the open dialog. */
+function PairNativeTablet({ kitchen }: { kitchen: { name: string; code: string; address?: string } }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const title = t('Jumeler l’application Android', 'Pair the Android app');
+  return (
+    <>
+      <Button variant="outline" onClick={() => setOpen(true)} aria-label={`${title} · ${kitchen.name}`}>{title}</Button>
+      {open && <PairDialog title={title} kitchen={kitchen} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function PairDialog({ title, kitchen, onClose }: { title: string; kitchen: { name: string; code: string; address?: string }; onClose: () => void }) {
+  const { t, loc } = useI18n();
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [pair, setPair] = useState<{ code: string; expiresAt: string } | null>(null);
+  useEffect(() => {
+    if (!pair) return;
+    const timer = window.setTimeout(onClose, Math.max(0, Date.parse(pair.expiresAt) - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [pair, onClose]);
+
+  async function generate() {
+    if (busy || !name.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api<{ code: string; expiresAt: string; locationCode: string }>('/api/foodhub/devices/pair-code', {
+        method: 'POST', json: { locationCode: kitchen.code, name: name.trim() },
+      });
+      if (result.locationCode !== kitchen.code || !/^[A-Z2-9]{8}$/.test(result.code) || !(Date.parse(result.expiresAt) > Date.now())) {
+        throw new Error(t('Code indisponible. Vérifiez la cuisine et réessayez.', 'Code unavailable. Check the kitchen and try again.'));
+      }
+      setPair({ code: result.code, expiresAt: result.expiresAt });
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 499)) setError(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  }
+  return (
+    <Modal size="sm" title={title} onClose={onClose}
+      footer={<>
+        <Button variant="ghost" size="lg" onClick={onClose}>{pair ? t('Fermer', 'Close') : t('Annuler', 'Cancel')}</Button>
+        {!pair && <Button size="lg" loading={busy} disabled={!name.trim()} onClick={generate}>{t('Créer le code', 'Create code')}</Button>}
+      </>}>
+      <div className="grid gap-3">
+        <p><strong>{kitchen.name}</strong> · {kitchen.code}{kitchen.address && <span className="block text-small text-ink-2">{kitchen.address}</span>}</p>
+        {pair ? <div role="status" className="grid gap-3">
+          <p>{t('Sur la tablette', 'On the tablet')} <strong>{name.trim()}</strong>, {t('ouvrez FoodHub → Réglages → Code tablette et saisissez ce code.', 'open FoodHub → Settings → Tablet code and enter this code.')}</p>
+          <code className="rounded-md bg-sunken p-3 text-center text-2xl font-bold tracking-widest text-ink">{pair.code}</code>
+          <p>{t('Usage unique. Expire à', 'Single use. Expires at')} <time dateTime={pair.expiresAt}>{timeOf(pair.expiresAt, loc, true)}</time>.</p>
+          <p>{t('Vérifiez ensuite que la tablette apparaît en ligne dans cette cuisine.', 'Then check that the tablet appears online in this kitchen.')}</p>
+        </div> : <>
+          <Field label={t('Nom de la tablette', 'Tablet name')} required><Input maxLength={60} value={name} disabled={busy} onChange={(e) => setName(e.target.value)} /></Field>
+          <p className="text-small text-ink-2">{t('Vérifiez la cuisine avant de créer le code. Il sera valable 15 minutes pour une seule tablette.', 'Check the kitchen before creating the code. It will be valid for 15 minutes for one tablet.')}</p>
+          {error && <Banner tone="stop">{error}</Banner>}
+        </>}
+      </div>
+    </Modal>
   );
 }
 

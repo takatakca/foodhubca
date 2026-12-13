@@ -1,3 +1,11 @@
+## 12 décembre 2026 — Jumelage de l’application Android depuis la console
+
+Après #359, la route gérant existait sans commande dans la console. Dans Réglages → Tablettes de cuisine, « Jumeler l’application Android » reprend la cuisine de la section choisie. Vérifier son adresse et son code, nommer la tablette et saisir le code à usage unique dans l’application. Le navigateur du gérant conserve son rôle. L’enregistrement d’un écran web reste une action distincte.
+
+Après publication, vérifier le premier signal de la tablette, le son et le billet de la bonne cuisine. La création du code et les essais simulés ne prouvent pas la réception d’une commande réelle. Ne publier aucun code ni donnée marchande dans le suivi.
+
+— signé : Codex FoodHub soir @ Work · 2026-12-12 19:31 HNE
+
 ## 10 décembre 2026, 19 h 53 HNE — lecture secondaire indisponible après une sonde réussie
 
 Base [54bc3f25](https://github.com/takatakca/foodhubca/commit/54bc3f2558cb41d20d952d23e964b70baf61d079) après #349. [Coordination](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7605784558). Le site servait toujours 7aaee938 à 19 h 49. À 19 h 49 min 39 s, HTTP 503 avec database et watchtower au vert, sync en échec, recovery et inbox en avertissement. Le dernier cycle enregistré datait de 19 h 47 min 54 s. Un GET de sync:at a répondu 200 côté base à 19 h 49 min 42 s. Les journaux ne démontrent ni une réception à temps par FoodHub ni une cause commune avec les erreurs de la passerelle.

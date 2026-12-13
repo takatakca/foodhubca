@@ -2,6 +2,7 @@
     <string name="subtitle">Centrale de commandes</string>
     <string name="signin">Se connecter</string>
     <string name="user">Nom d’utilisateur</string>
+    <string name="username_only">Saisissez votre nom d’utilisateur sans adresse courriel.</string>
     <string name="password">Mot de passe de secours</string>
     <string name="show">Afficher le mot de passe</string>
     <string name="hide">Masquer le mot de passe</string>

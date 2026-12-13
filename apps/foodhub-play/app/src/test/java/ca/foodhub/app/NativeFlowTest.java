@@ -100,6 +100,13 @@ public class NativeFlowTest {
             a.findViewById(R.id.submit).performClick();
             assertEquals(View.VISIBLE,a.findViewById(R.id.message).getVisibility());
             assertNull(a.findViewById(R.id.board));
+            ((EditText)a.findViewById(R.id.username)).setText("staff@example.invalid");
+            ((EditText)a.findViewById(R.id.password)).setText(java.util.UUID.randomUUID().toString());
+            a.findViewById(R.id.submit).performClick();
+            assertEquals(a.getString(R.string.username_only), ((TextView)a.findViewById(R.id.message)).getText());
+            assertTrue(a.findViewById(R.id.submit).isEnabled());
+            assertEquals(0, ((EditText)a.findViewById(R.id.password)).length());
+            assertNull(a.findViewById(R.id.board));
         }
     }
     private static void signIn(MainActivity a) throws Exception {
@@ -129,6 +136,12 @@ public class NativeFlowTest {
             waitFor(() -> contains(board,a.getString(R.string.relay_down,1)), "Relay warning absent after resume");
             assertTrue(contains(board, "#731"));
             snapshot(a, "07-relay");
+            fixture("empty"); fixture("relay-down");
+            a.findViewById(R.id.refresh).performClick();
+            waitFor(() -> contains(board,a.getString(R.string.check_failed)), "Missing intake warning");
+            assertFalse(contains(board,a.getString(R.string.none)));
+            assertFalse(contains(board,"#731"));
+            snapshot(a, "08-relay-empty");
             fixture("expired");
             a.findViewById(R.id.refresh).performClick();
             waitFor(() -> a.findViewById(R.id.username) != null, "Expired session did not close board");

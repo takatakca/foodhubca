@@ -3,6 +3,7 @@
     <string name="subtitle">Restaurant order hub</string>
     <string name="signin">Sign in</string>
     <string name="user">Username</string>
+    <string name="username_only">Enter your staff username without an email address.</string>
     <string name="password">Emergency password</string>
     <string name="show">Show password</string>
     <string name="hide">Hide password</string>

@@ -100,6 +100,9 @@ final class HubClient {
         int relayFailures;
         boolean relayStatusUnknown;
         boolean complete() { return unavailable.isEmpty(); }
+        boolean canConfirmEmpty() {
+            return tickets.isEmpty() && complete() && !relayStatusUnknown && relayFailures == 0;
+        }
     }
 
     private static String field(JSONObject obj, String key) {
@@ -138,9 +141,14 @@ final class HubClient {
         api = origin + "/api/foodhub/";
     }
 
+    static boolean validUsername(String name) {
+        String user = name.trim();
+        return !user.isEmpty() && user.length() <= 40 && user.indexOf('@') < 0;
+    }
+
     void signIn(String username, String password) throws Problem {
         clear();
-        if (username.trim().isEmpty() || username.trim().length() > 40 || password.isEmpty()) throw new Problem(400);
+        if (!validUsername(username) || password.isEmpty()) throw new Problem(400);
         try {
             JSONObject input = new JSONObject().put("username", username.trim()).put("password", password);
             JSONObject result = request("auth/login", input).getJSONObject("user");
@@ -170,8 +178,9 @@ final class HubClient {
         try {
             JSONArray screens = request("screens", null).getJSONArray("screens");
             for (int i = 0; i < screens.length(); i++) {
-                String status = screens.getJSONObject(i).getString("status");
-                if (!"online".equals(status)) board.relayFailures++;
+                JSONObject screen = screens.getJSONObject(i);
+                if (!"online".equals(screen.getString("status")) || screen.optBoolean("foregroundUncertain")
+                        || screen.optBoolean("orderCountUncertain")) board.relayFailures++;
             }
         } catch (Problem failure) {
             if (failure.status == 401) { clear(); throw failure; }

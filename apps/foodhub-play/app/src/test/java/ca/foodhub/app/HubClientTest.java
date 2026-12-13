@@ -76,6 +76,24 @@ public class HubClientTest {
         assertEquals(401, assertThrows(HubClient.Problem.class, new HubClient()::read).status);
         assertEquals(400, assertThrows(HubClient.Problem.class, () -> new HubClient().signIn("", "")).status);
     }
+    @Test public void onlyUsernamesAreAcceptedBeforeConnecting() {
+        assertTrue(HubClient.validUsername(" kitchen-staff "));
+        assertFalse(HubClient.validUsername("staff@example.invalid"));
+        assertFalse(HubClient.validUsername(String.join("", Collections.nCopies(41, "x"))));
+        assertFalse(HubClient.validUsername("   "));
+    }
+    @Test public void uncertainIntakeNeverConfirmsAnEmptyKitchen() {
+        HubClient.Board b = new HubClient.Board();
+        assertTrue(b.canConfirmEmpty());
+        b.relayStatusUnknown = true;
+        assertFalse(b.canConfirmEmpty());
+        b.relayStatusUnknown = false;
+        b.relayFailures = 6;
+        assertFalse(b.canConfirmEmpty());
+        b.relayFailures = 0;
+        b.unavailable.add(HubClient.Lane.WEBSITE);
+        assertFalse(b.canConfirmEmpty());
+    }
     @Test public void arbitraryServersCannotReceiveLogin() {
         assertThrows(IllegalArgumentException.class, () -> new HubClient("https://example.invalid"));
     }

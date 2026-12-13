@@ -10,7 +10,6 @@ import android.media.ToneGenerator;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -145,9 +144,11 @@ public class MainActivity extends Activity {
             if (!submit.isEnabled()) return;
             String name = username.getText().toString().trim();
             String pass = password.getText().toString();
-            if (name.isEmpty() || pass.isEmpty()) {
-                notice.setText(R.string.missing);
+            if (!HubClient.validUsername(name) || pass.isEmpty()) {
+                notice.setText(name.contains("@") ? R.string.username_only : R.string.missing);
                 notice.setVisibility(View.VISIBLE);
+                password.getText().clear();
+                show.setChecked(false);
                 return;
             }
             getSystemService(InputMethodManager.class).hideSoftInputFromWindow(password.getWindowToken(), 0);
@@ -325,8 +326,8 @@ public class MainActivity extends Activity {
         feed.removeAllViews();
         if (board.tickets.isEmpty()) {
             LinearLayout note = panel();
-            note.addView(label(getString(board.complete() ? R.string.none : R.string.check_failed), 19, INK, true));
-            if (board.complete()) note.addView(label(getString(R.string.hint), 15, MUTED, false), margin(FULL, WRAP, 8));
+            note.addView(label(getString(board.canConfirmEmpty() ? R.string.none : R.string.check_failed), 19, INK, true));
+            if (board.canConfirmEmpty()) note.addView(label(getString(R.string.hint), 15, MUTED, false), margin(FULL, WRAP, 8));
             feed.addView(note, margin(FULL, WRAP, 12));
             return;
         }
@@ -438,7 +439,6 @@ public class MainActivity extends Activity {
         input.setSingleLine(true);
         input.setImeOptions((password ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_NEXT)
                 | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        if (!password) input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)});
         input.setTextColor(INK);
         input.setTextSize(17);
         input.setMinHeight(dp(52));

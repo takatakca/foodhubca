@@ -106,6 +106,8 @@ No secret, tax number, e-mail address or personal phone number is copied here.
 ## 5. Still waiting on Matt (exact)
 
 1. Lift `takatak-v1`'s read-only lock for the brand-workspace script, or keep the patch in `docs/patches/` and close the job.
+   The patch was re-tried on `takatak-v1` `main` `d807861` in a throwaway copy (nothing written there): see
+   `docs/patches/takatak-v1-provision-brand-workspaces.REFRESH-2026-12-13.md` (typecheck and the pure-plan test pass; the database test needs a local Supabase stack).
 2. Confirm that "pickup at the counter price" stays out of all copy (prices v3).
 3. Hochelaga postal code (H1W 2E6 or H1W 3E4).
 4. **Pizza Algérie's kitchen**: the Drive index says Saint-Léonard 5839 (Matt, 2026-10-31); the October brand config and the

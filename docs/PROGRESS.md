@@ -13,7 +13,8 @@
 - Checks: typecheck, lint 0 errors, 3272 tests passed (52 skipped); validator for the kit (no price promise, no "boisson", no
   positive "24/7", no old hostnames, no emails or secrets, 350 length counts, 17 JSON-LD blocks parse) 0 failures.
 - Still blocked, exactly: `takatak-v1` is "GARÉ — LECTURE SEULE ABSOLUE" in the Drive master, so the brand-workspace script
-  stays a patch (`docs/patches/takatak-v1-provision-brand-workspaces.patch`); nothing was written there.
+  stays a patch (`docs/patches/takatak-v1-provision-brand-workspaces.patch`); nothing was written there. The patch was
+  re-tried on `takatak-v1` main `d807861` in a throwaway copy: `docs/patches/takatak-v1-provision-brand-workspaces.REFRESH-2026-12-13.md`.
 
 ## 2026-12-12 — Small defects of the customer journey and two more brand logos (`fix/small-defects-and-logos-20261211`)
 

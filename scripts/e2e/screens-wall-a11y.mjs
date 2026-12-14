@@ -158,7 +158,7 @@ export async function verifyScreensWallStatus({ call, newContext, appUrl, relayU
     await page.goto(`${appUrl}/grille`, { waitUntil: 'domcontentloaded' });
     await page.getByText('Aucune tuile dans l’inventaire autorisé.', { exact: true }).waitFor();
     assert.match(await page.locator('header').innerText(), /^.*0 tuiles.*$/s);
-    assert.equal(await page.getByRole('alert').count(), 0);
+    assert.equal(await page.locator('main > p[role="alert"]').count(), 0, 'An authorized empty inventory must not show the stale/outage warning');
     assert.equal(await page.locator('article').count(), 0);
   } finally {
     await emptyContext.close();

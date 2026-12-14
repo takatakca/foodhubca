@@ -47,7 +47,11 @@ export async function explicitMerchantFor(brandName: string, locationCode: strin
 export async function storefrontMerchantFor(brandName: string, locationCode: string): Promise<string | null> {
   if (kitchenHasNoRegister(locationCode)) return null;
   const stores = await getRepo().listStores();
-  return stores.find((s) => s.locationCode === locationCode && s.brandName === brandName && s.cloverMerchantId)?.cloverMerchantId ?? null;
+  const merchants = [...new Set(stores
+    .filter((s) => s.locationCode === locationCode && s.brandName === brandName && s.cloverMerchantId)
+    .map((s) => s.cloverMerchantId!))];
+  // Public checkout needs one canonical destination. Zero is unconfigured; two distinct IDs are ambiguous.
+  return merchants.length === 1 ? merchants[0] : null;
 }
 
 export async function orderTypeId(mid: string, token: string, fulfillment: DirectOrder['fulfillment'], source: DirectOrder['source']): Promise<string | null> {

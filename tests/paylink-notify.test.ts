@@ -19,6 +19,7 @@ vi.mock('../lib/foodhub/pos/clover-checkout', async (orig) => ({
 vi.mock('../lib/foodhub/delivery/clover-direct', async (orig) => ({
   ...(await orig<typeof import('../lib/foodhub/delivery/clover-direct')>()),
   explicitMerchantFor: async () => 'MID-TEST',
+  storefrontMerchantFor: async () => 'MID-TEST',
   kitchenHasNoRegister: () => false,
   orderTypeId: async () => null,
   createDirectOrderInClover: async () => ({ ok: true, posOrderId: 'CLV-TEST', merchantId: 'MID-TEST' }),
@@ -99,6 +100,28 @@ describe('startPayLink notify', () => {
 });
 
 describe("notify 'none' once paid", () => {
+  it('fails closed when Clover reports an amount more than 2 cents away from the expected total', async () => {
+    const o = await held();
+    const r = await startPayLink(o, { lang: 'fr', expiryMin: 20, reminderMin: 0, notify: 'none' });
+    if (!r.ok) throw new Error(r.error);
+    h.smsOn = true;
+    const rel = await releasePaidOrder(o.id, {
+      paymentId: 'PAY-MISMATCH-1',
+      cloverOrderId: 'CLV-MISMATCH-1',
+      amountCents: r.order.paylink!.expectedCents - 3,
+      via: 'webhook',
+    });
+    expect(rel.state).toBe('amount_mismatch');
+    const after = (await getDirectOrder(o.id))!;
+    expect(after.status).toBe('awaiting_payment');
+    expect(after.posOrderId).toBeUndefined();
+    expect(after.paylink?.releasedAt).toBeUndefined();
+    expect(after.paylink?.releaseClaim).toBeUndefined();
+    expect(after.events.at(-1)?.type).toBe('paylink_amount_mismatch');
+    expect(after.attention).toMatch(/Montant payé/);
+    expect(h.sms).toHaveLength(0);
+  });
+
   it('the paid confirmation is texted once (a real payment stands behind the number); nothing else is', async () => {
     const o = await held();
     const r = await startPayLink(o, { lang: 'fr', expiryMin: 20, reminderMin: 0, notify: 'none' });

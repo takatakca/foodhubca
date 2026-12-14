@@ -22,10 +22,85 @@ function check(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+function tagEnd(html, start, path) {
+  let quote = null;
+  for (let i = start + 1; i < html.length; i++) {
+    const ch = html[i];
+    if (quote) { if (ch === quote) quote = null; continue; }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '>') return i;
+  }
+  throw new Error(`${path}: malformed HTML`);
+}
+
+function attrValue(tag, name) {
+  const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag);
+  return m ? (m[1] ?? m[2] ?? '') : null;
+}
+
+function closeRawElement(html, tag, from, path) {
+  const start = html.toLowerCase().indexOf(`</${tag}`, from);
+  if (start < 0) throw new Error(`${path}: unclosed <${tag}>`);
+  return tagEnd(html, start, path) + 1;
+}
+
+function publicHtmlFacts(html, path) {
+  const anchors = [];
+  const jsonLd = [];
+  let i = 0;
+  let templateDepth = 0;
+  const rawText = new Set(['style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript']);
+  while (i < html.length) {
+    const start = html.indexOf('<', i);
+    if (start < 0) break;
+    if (html.startsWith('<!--', start)) {
+      const end = html.indexOf('-->', start + 4);
+      if (end < 0) throw new Error(`${path}: unclosed HTML comment`);
+      i = end + 3;
+      continue;
+    }
+    const end = tagEnd(html, start, path);
+    const tagText = html.slice(start + 1, end).trim();
+    const match = /^\/?\s*([A-Za-z][A-Za-z0-9:-]*)/.exec(tagText);
+    if (!match) { i = end + 1; continue; }
+    const tag = match[1].toLowerCase();
+    const closing = /^\//.test(tagText);
+    const selfClosing = /\/\s*$/.test(tagText);
+    if (closing) {
+      if (tag === 'template' && templateDepth > 0) templateDepth--;
+      i = end + 1;
+      continue;
+    }
+    if (tag === 'template') {
+      templateDepth++;
+      i = end + 1;
+      continue;
+    }
+    if (tag === 'script') {
+      const closeStart = html.toLowerCase().indexOf('</script', end + 1);
+      if (closeStart < 0) throw new Error(`${path}: unclosed <script>`);
+      if (templateDepth === 0 && (attrValue(tagText, 'type') || '').trim().toLowerCase() === 'application/ld+json') {
+        jsonLd.push(html.slice(end + 1, closeStart));
+      }
+      i = tagEnd(html, closeStart, path) + 1;
+      continue;
+    }
+    if (rawText.has(tag) && !selfClosing) {
+      i = closeRawElement(html, tag, end + 1, path);
+      continue;
+    }
+    if (tag === 'a' && templateDepth === 0) {
+      const href = attrValue(tagText, 'href');
+      if (href !== null) anchors.push(href);
+    }
+    i = end + 1;
+  }
+  return { anchors, jsonLd };
+}
+
 function restaurantData(html, path) {
-  const matches = [...html.matchAll(/<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script\s*>/gi)];
   const restaurants = [];
-  for (const [, body] of matches) {
+  for (const body of publicHtmlFacts(html, path).jsonLd) {
     let data;
     try { data = JSON.parse(body); } catch { throw new Error(`${path}: invalid JSON-LD`); }
     if (data?.['@type'] === 'Restaurant') restaurants.push(data);
@@ -44,7 +119,8 @@ export async function verifyPublicStorefront({ sha, slug, brand, fetchImpl = fet
       response = await fetchImpl(new URL(path, origin), { method: 'GET', redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(15000) });
     } catch { throw new Error(`${path}: GET unreachable`); }
     check(response.status === 200, `${path}: HTTP ${response.status}, expected 200`);
-    check((response.headers.get('content-type') || '').toLowerCase().includes(type), `${path}: unexpected content type`);
+    const mediaType = (response.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
+    check(mediaType === type, `${path}: unexpected content type`);
     return response;
   };
   const release = async () => {
@@ -60,9 +136,9 @@ export async function verifyPublicStorefront({ sha, slug, brand, fetchImpl = fet
     const menuPath = `/commander/${slug}${suffix}`;
     const indexPath = `/commander${suffix}`;
     const index = await (await request(indexPath, 'text/html')).text();
-    // Actual anchor in server HTML, not a JSON payload or arbitrary substring.
-    const anchors = [...index.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '').matchAll(/<a\b[^>]*\shref=["']([^"']+)["'][^>]*>/gi)];
-    check(anchors.some(([, href]) => href === menuPath), `${indexPath}: approved storefront link missing`);
+    // Only a real DOM-like anchor in active HTML counts; comments, templates, textareas and attribute strings do not.
+    const anchors = publicHtmlFacts(index, indexPath).anchors;
+    check(anchors.includes(menuPath), `${indexPath}: approved storefront link missing`);
     const menu = await (await request(menuPath, 'text/html')).text();
     const data = restaurantData(menu, menuPath);
     check(data.name === brand && data.url === `${origin}/commander/${slug}`, `${menuPath}: approved restaurant identity not proved`);
@@ -70,7 +146,11 @@ export async function verifyPublicStorefront({ sha, slug, brand, fetchImpl = fet
     const sections = data.hasMenu?.hasMenuSection;
     check(Array.isArray(sections) && sections.length > 0, `${menuPath}: no structured menu sections`);
     const items = sections.flatMap((section) => Array.isArray(section?.hasMenuItem) ? section.hasMenuItem : []);
-    check(items.length > 0 && items.every((item) => typeof item?.name === 'string' && item.name.trim() && item.offers?.priceCurrency === 'CAD' && typeof item.offers.price === 'string' && /^\d+\.\d{2}$/.test(item.offers.price) && Number(item.offers.price) > 0), `${menuPath}: empty or invalid structured menu items`);
+    check(items.length > 0 && items.every((item) => {
+      const price = item?.offers?.price;
+      const amount = typeof price === 'string' && /^\d+\.\d{2}$/.test(price) ? Number(price) : Number.NaN;
+      return typeof item?.name === 'string' && item.name.trim() && item.offers?.priceCurrency === 'CAD' && Number.isFinite(amount) && amount > 0;
+    }), `${menuPath}: empty or invalid structured menu items`);
     results.push({ lang, sections: sections.length, items: items.length });
   }
   await release();

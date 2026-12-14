@@ -207,6 +207,46 @@ describe('refusals', () => {
   });
 });
 
+describe('checkout idempotency', () => {
+  it('replays the same request id as one order, one Clover ticket and one confirmation text', async () => {
+    await setup();
+    const body = cart({ requestId: 'checkout_retry_1234567890' });
+    const first = await placeStorefrontOrder(body, 'ip-idem-1', NOW);
+    const second = await placeStorefrontOrder(body, 'ip-idem-2', NOW);
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    if (!first.ok || !second.ok) throw new Error('expected success');
+    expect(second.number).toBe(first.number);
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(1);
+    expect(h.clover).toHaveLength(1);
+    expect(h.sms).toHaveLength(1);
+  });
+
+  it('serializes concurrent repeats in one process and never creates a second ticket', async () => {
+    await setup();
+    const body = cart({ requestId: 'checkout_parallel_123456' });
+    const [a, b] = await Promise.all([
+      placeStorefrontOrder(body, 'ip-idem-a', NOW),
+      placeStorefrontOrder(body, 'ip-idem-b', NOW),
+    ]);
+    expect(a.ok && b.ok).toBe(true);
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(1);
+    expect(h.clover).toHaveLength(1);
+    expect(h.sms).toHaveLength(1);
+  });
+
+  it('binds a request id to one cart and rejects reuse with different order details', async () => {
+    await setup();
+    const requestId = 'checkout_bound_123456789';
+    expect((await placeStorefrontOrder(cart({ requestId }), 'ip-idem-bind', NOW)).ok).toBe(true);
+    const changed = cart({ requestId, lines: [{ ref: 'i-juice', qty: 1, options: [] }] });
+    expect(await placeStorefrontOrder(changed, 'ip-idem-bind-2', NOW)).toMatchObject({ ok: false, status: 409 });
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(1);
+    expect(h.clover).toHaveLength(1);
+    expect(h.sms).toHaveLength(1);
+  });
+});
+
 describe('orders through the direct-order pipeline', () => {
   it('pay at the counter → a website order (sf_ ref), server prices, Clover ticket now, confirmation text', async () => {
     await setup();

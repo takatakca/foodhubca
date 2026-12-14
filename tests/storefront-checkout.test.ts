@@ -35,7 +35,7 @@ import { getDirectOrder, listDirectOrders } from '../lib/foodhub/delivery/store'
 import { cancelHeldOrder, startPayLink } from '../lib/foodhub/delivery/paylink';
 import { getRepo } from '../lib/foodhub/repo';
 import { clearStorefrontCache } from '../lib/foodhub/storefront/catalog';
-import { checkoutResponseIsAmbiguous } from '../lib/foodhub/storefront/cart';
+import { checkoutResponseIsAmbiguous } from '../lib/foodhub/storefront/retry';
 import { TRACK_TTL_MS, ordersBySource, placeStorefrontOrder, trackOrder } from '../lib/foodhub/storefront/checkout';
 import { PICKUP_PAGE_LIMIT, reserveCheckout, resetStorefrontRateLimits } from '../lib/foodhub/storefront/rate-limit';
 import { getStorefrontSettings, saveStorefrontSettings } from '../lib/foodhub/storefront/settings';

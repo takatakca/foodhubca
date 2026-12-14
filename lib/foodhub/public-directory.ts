@@ -356,6 +356,35 @@ export async function readPublicDirectoryWithin<T>(operation: Promise<T>, deadli
 let cache: { at: number; value: PublicDirectory } | null = null;
 let pending: Promise<PublicDirectory> | null = null;
 
+/**
+ * Assemble the public directory from independently completed optional reads.
+ * Exported so the fallback/provenance contract is tested without a live provider or database.
+ */
+export function buildPublicDirectoryFromLiveReads(
+  reads: {
+    hours: HoursConfig | null;
+    menus: MasterMenu[] | null;
+    orders: StoredOrder[] | null;
+    pages: StorefrontPage[] | null;
+  },
+  base: Pick<BuildOptions, 'now' | 'clover' | 'phone'>,
+  mediaBase: string | null,
+): PublicDirectory {
+  const { hours, menus, orders, pages } = reads;
+  // Preserve the legacy aggregate marker: an empty successful menu read is not live menu data.
+  const live = Boolean(hours || (menus && menus.length));
+  return buildPublicDirectory(DIRECTORY_SEED, {
+    ...base,
+    hours: hours ? { locations: hours.locations ?? {}, brands: hours.brands ?? {}, holidays: hours.holidays ?? [] } : null,
+    menuItems: menus ? itemsByCloverId(menus) : null,
+    mediaBase,
+    storefront: mediaBase && pages && pages.length ? { base: mediaBase, pages } : null,
+    trending: orders ? rankTrending(orders) : [],
+    source: live ? 'live' : 'seed',
+    dataCoverage: { hours: hours !== null ? 'live' : 'seed', menu: menus !== null ? 'live' : 'seed' },
+  });
+}
+
 async function loadLive(now: number): Promise<PublicDirectory> {
   const repo = getRepo();
   const env = process.env;
@@ -369,18 +398,8 @@ async function loadLive(now: number): Promise<PublicDirectory> {
     readPublicDirectoryWithin(repo.listOrders({ since: new Date(now - 7 * 86400_000).toISOString(), limit: 5000, excludeCloverOperatorTests: true })),
     readPublicDirectoryWithin(import('./storefront/settings').then(async (m) => m.livePublicPages(await m.getStorefrontSettings()))),
   ]);
-  const live = Boolean(hours || (menus && menus.length));
-  return buildPublicDirectory(DIRECTORY_SEED, {
-    ...base,
-    hours: hours ? { locations: hours.locations ?? {}, brands: hours.brands ?? {}, holidays: hours.holidays ?? [] } : null,
-    menuItems: menus ? itemsByCloverId(menus) : null,
-    mediaBase,
-    // Our ordering pages need the public https address of this Food Hub (the same one the pages themselves use).
-    storefront: mediaBase && pages && pages.length ? { base: mediaBase, pages } : null,
-    trending: orders ? rankTrending(orders) : [],
-    source: live ? 'live' : 'seed',
-    dataCoverage: { hours: hours !== null ? 'live' : 'seed', menu: menus !== null ? 'live' : 'seed' },
-  });
+  // Our ordering pages use the public https address of this Food Hub (the same one the pages themselves use).
+  return buildPublicDirectoryFromLiveReads({ hours, menus, orders, pages }, base, mediaBase);
 }
 
 /** Cached 5 minutes; concurrent requests share one load. */

@@ -98,7 +98,7 @@ suite('INTER-ACT PostgreSQL integration (disposable CI database only)', () => {
     expect(['manual_interac', 'bmo_request_money']).toContain(saved?.lane);
   });
 
-  it('makes same-lane retries idempotent across independent store clients', async () => {
+  it('makes same-lane retries idempotent across independent store instances', async () => {
     const orderId = newOrderId();
     const input = { orderId, lane: 'manual_interac', amountCents: 2575, currency: 'CAD' };
     const [first, second] = await Promise.all([

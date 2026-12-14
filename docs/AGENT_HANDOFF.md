@@ -1033,3 +1033,13 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 1. Vérifier les exécutions CI + image de la [PR #49](https://github.com/takatakca/foodhubca/pull/49) et corriger tout échec sur cette branche, sans reprendre les tâches déjà attribuées aux PR #43/#45/#48.
 2. Après approbation/fusion propriétaire, réparer DNS/HTTPS et activer le pipeline Coolify selon `docs/DEPLOYMENT.md`, sans double consommateur webhooks.
 3. Exécuter `verify:live` avec le SHA de `main` effectivement déployé et coller uniquement le résultat PASS/FAIL, URL et SHA dans l'issue #46 ; entreprendre ensuite la première tâche NEXT de `TASK_QUEUE.md` non attribuée.
+
+
+## FoodHub — panier périmé / intégrité checkout — 2026-12-14 02:00 EST
+
+- Branche `test/storefront-stale-cart-integrity-20261214`, basée sur `main` `1e6c820bc150ada751f30e55f7ade855304d575e`.
+- Ajout d’une régression synthétique dans `tests/storefront-checkout.test.ts` : le client peut encore voir le menu public mis en cache 60 s, mais le checkout recharge le menu vendable sans cache. Si l’article devient indisponible ou si le modificateur sélectionné devient indisponible avant la soumission, le checkout doit répondre 422 sur la ligne 0 et ne créer ni commande directe, ni ticket Clover, ni SMS.
+- Aucun prix, menu marchand, horaire, mapping, DB de production, fournisseur ou paiement réel modifié. La preuve LIVE reste séparée et exige un SHA servi vérifié.
+- Suite : exact-head CI; corriger uniquement une régression révélée par ce scénario, sinon garder le lot tests-only en brouillon jusqu’à revue.
+
+— signé : GPT-6.2 @ Chat · 2026-12-14 02:00 EST

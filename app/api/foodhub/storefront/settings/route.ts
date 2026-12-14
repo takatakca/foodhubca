@@ -4,6 +4,7 @@ import { publicBaseUrl } from '@/lib/foodhub/config';
 import { paylinkReadiness } from '@/lib/foodhub/delivery/paylink';
 import { effectiveHours, getHours } from '@/lib/foodhub/hours';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
+import { storefrontBrandsForActor, storefrontScopeError } from '@/lib/foodhub/storefront/access';
 import { clearStorefrontCache } from '@/lib/foodhub/storefront/catalog';
 import { ordersBySource } from '@/lib/foodhub/storefront/checkout';
 import { trustProxy } from '@/lib/foodhub/session';
@@ -21,7 +22,7 @@ export const dynamic = 'force-dynamic';
 async function view(settings: StorefrontSettings, actor: AuthUser) {
   const scope = actor.locations.length ? actor.locations : undefined;
   const [catalog, hours, bySource] = await Promise.all([getCatalog(), getHours(), ordersBySource(7, Date.now(), scope)]);
-  const visibleBrands = Object.entries(settings.brands).filter(([, b]) => inScope(actor, b.locationCode));
+  const visibleBrands = storefrontBrandsForActor(settings, actor);
   const brands = await Promise.all(visibleBrands.map(async ([name, b]) => {
     const ready = await paylinkReadiness(name, b.locationCode, { needSms: false, strictMerchant: true }).catch((e): Awaited<ReturnType<typeof paylinkReadiness>> => ({ ok: false, reason: e instanceof Error ? e.message : String(e) }));
     return {
@@ -64,15 +65,8 @@ export const PUT = withPerm('menu:edit', async (req, _ctx, actor) => {
   let saved: StorefrontSettings;
   try {
     const before = await getStorefrontSettings();
-    if (actor.locations.length) {
-      if (parsed.data.enabled !== before.enabled) return fail('Only an all-location administrator can change the storefront master switch.', 403);
-      for (const [name, next] of Object.entries(parsed.data.brands)) {
-        const prior = before.brands[name];
-        if (!prior || !inScope(actor, prior.locationCode) || !inScope(actor, next.locationCode)) {
-          return fail(`${name}: this ordering page is outside your kitchen scope.`, 403);
-        }
-      }
-    }
+    const scopeError = storefrontScopeError(actor, before, parsed.data);
+    if (scopeError) return fail(scopeError, 403);
     saved = await saveStorefrontSettings(parsed.data, actor);
   } catch (e) {
     return fail(e instanceof Error ? e.message : String(e));

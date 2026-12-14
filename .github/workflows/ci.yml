@@ -93,7 +93,7 @@ jobs:
           release_body="$(mktemp)"
           release_code="$(curl --silent --show-error --connect-timeout 8 --max-time 20 --output "$release_body" --write-out '%{http_code}' "$base/api/release")"
           test "$release_code" = "200"
-          served_sha="$(node -e 'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(!x.ok||x.app!=="foodhub"||typeof x.sha!=="string") process.exit(2); process.stdout.write(x.sha)' "$release_body")"
+          served_sha="$(node -e 'const fs=require("node:fs");const x=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));if(!x.ok||x.app!=="foodhub"||typeof x.sha!=="string")process.exit(2);process.stdout.write(x.sha)' "$release_body")"
           test "$served_sha" = "$expected_sha"
           echo "PASS release exact main $served_sha"
 
@@ -101,156 +101,15 @@ jobs:
           root_body="$(mktemp)"
           root_code="$(curl --silent --show-error --connect-timeout 8 --max-time 20 --dump-header "$root_headers" --output "$root_body" --write-out '%{http_code}' "$base/")"
           test "$root_code" = "307"
-          grep -Eiq '^location: /hub\r?    name: Public storefront LIVE (GET only)
-    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'fix/public-storefront-readonly-preflight-20261214' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install verifier dependencies
-        run: npm ci
-      - name: Verify every storefront actually published by production
-        shell: bash
-        run: |
-          set -euo pipefail
-          expected_sha="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
-          test "${#expected_sha}" -eq 40
-          echo "Expected production SHA: $expected_sha"
-          echo "Public IPv4 resolution:"
-          getent ahostsv4 foodhub.on2go.ca | awk '{print $1}' | sort -u || true
-          getent ahostsv4 ecrans.on2go.ca | awk '{print $1}' | sort -u || true
-
-          echo "=== GET-only route matrix at $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
-          for item in             "foodhub-root|https://foodhub.on2go.ca/"             "foodhub-release|https://foodhub.on2go.ca/api/release"             "relay-health|https://ecrans.on2go.ca/healthz"
-          do
-            name="${item%%|*}"
-            url="${item#*|}"
-            hdr="/tmp/${name}.headers"
-            body="/tmp/${name}.body"
-            set +e
-            metrics=$(curl --silent --show-error --connect-timeout 8 --max-time 20               --dump-header "$hdr" --output "$body"               --write-out 'code=%{http_code} remote_ip=%{remote_ip} total_s=%{time_total} content_type=%{content_type}'               "$url")
-            rc=$?
-            set -e
-            echo "MATRIX $name curl_exit=$rc $metrics"
-            sed -n '1,20p' "$hdr" | sed -E 's/(set-cookie:).*/\1 [redacted]/I' || true
-            if [ -s "$body" ]; then
-              echo "body_sha256=$(sha256sum "$body" | awk '{print $1}') body_bytes=$(wc -c < "$body")"
-              head -c 240 "$body" | tr '\n' ' '; echo
-            fi
-          done
-
-          failed=0
-          for attempt in 1 2 3; do
-            echo "=== storefront LIVE sample $attempt/3 at $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
-            set +e
-            node scripts/verify-public-storefront.mjs --sha "$expected_sha" --all-live true
-            rc=$?
-            set -e
-            if [ "$rc" -ne 0 ]; then failed=1; fi
-            if [ "$attempt" -lt 3 ]; then sleep 5; fi
-          done
-          if [ "$failed" -ne 0 ]; then
-            echo "Storefront stability gate failed: every sample must pass."
-            exit 1
-          fi
-
-  # MASTER PLAN Phase 1 acceptance: kill the server between receiving an order and processing it → nothing is lost,
-  # the order is replayed exactly once. Needs a real database (memory mode forgets everything on a restart): postgres:16
-  # + PostgREST, the pair Supabase runs, set up the way a Supabase project is. docs/CRASH_REPLAY_E2E.md
-  crash-replay:
-    name: Crash replay (real Postgres)
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-    env:
-      PGHOST: 127.0.0.1
-      PGPORT: "5432"
-      PGUSER: postgres
-      PGPASSWORD: postgres
-      PGDATABASE: postgres
-      POSTGREST_IMAGE: postgrest/postgrest:v12.2.3
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install
-        run: npm ci
-      - name: Build
-        run: npm run build
-      - name: Database — Supabase roles, then the Food Hub schema (supabase/INSTALL_ALL.sql)
-        run: |
-          authpw=$(node -e "process.stdout.write(require('node:crypto').randomBytes(24).toString('hex'))")
-          echo "::add-mask::$authpw"
-          echo "PGRST_AUTH_PW=$authpw" >> "$GITHUB_ENV"
-          psql_() { if command -v psql >/dev/null; then psql "$@"; else docker run --rm --network host -e PGHOST -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE -v "$PWD:/w" -w /w postgres:16 psql "$@"; fi; }
-          psql_ -v ON_ERROR_STOP=1 -v authenticator_password="$authpw" -f scripts/e2e/supabase-roles.sql
-          psql_ -v ON_ERROR_STOP=1 -f supabase/INSTALL_ALL.sql
-          psql_ -c '\dt public.*'
-      - name: Check the tablet rollback inventory on disposable PostgreSQL
-        run: bash scripts/e2e/preflight-device-heartbeat-rollback.sh
-      - name: PostgREST (random JWT secret for this run) + service_role key
-        run: |
-          secret=$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))")
-          echo "::add-mask::$secret"
-          docker run -d --name postgrest --network host \
-            -e PGRST_DB_URI="postgres://authenticator:${PGRST_AUTH_PW}@127.0.0.1:5432/postgres" \
-            -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon -e PGRST_JWT_SECRET="$secret" -e PGRST_SERVER_PORT=3000 \
-            "$POSTGREST_IMAGE"
-          key=$(PGRST_JWT_SECRET="$secret" node scripts/e2e/postgrest.mjs service-jwt)
-          echo "::add-mask::$key"
-          echo "FOODHUB_CRASH_POSTGREST_URL=http://127.0.0.1:3000" >> "$GITHUB_ENV"
-          echo "FOODHUB_CRASH_SERVICE_KEY=$key" >> "$GITHUB_ENV"
-          for i in $(seq 1 60); do
-            if curl -sf -o /dev/null -H "Authorization: Bearer $key" "http://127.0.0.1:3000/fh_orders?select=id&limit=1"; then echo "PostgREST ready"; exit 0; fi
-            sleep 1
-          done
-          echo "PostgREST did not come up"; docker logs postgrest; exit 1
-      - name: Tablet guard on PostgreSQL and PostgREST
-        env:
-          FOODHUB_GUARD_POSTGRES_E2E: '1'
-        run: npx vitest run tests/tablet-guard-postgres.test.mjs
-      - name: Verify concurrent reconciliation writes on Postgres
-        run: |
-          test -n "$FOODHUB_CRASH_POSTGREST_URL"
-          npm test -- tests/recon-case-document-concurrency.test.mjs
-      - name: Crash replay check (npm run verify:crash)
-        run: npm run verify:crash
-      - name: PostgREST log
-        if: failure()
-        run: docker logs postgrest 2>&1 | tail -100
- "$root_headers"
+          grep -Eiq '^location: /hub' "$root_headers"
           echo "PASS / -> 307 /hub"
 
           check_200 () {
             path="$1"
             expected_type="$2"
-            hdr="$(mktemp)"
             body="$(mktemp)"
-            metrics="$(curl --silent --show-error --connect-timeout 8 --max-time 20 --dump-header "$hdr" --output "$body" --write-out '%{http_code}|%{content_type}|%{remote_ip}|%{time_total}' "$base$path")"
-            IFS='|' read -r code ctype remote_ip total_s <<EOF
-          $metrics
-          EOF
+            metrics="$(curl --silent --show-error --connect-timeout 8 --max-time 20 --output "$body" --write-out '%{http_code}|%{content_type}|%{remote_ip}|%{time_total}' "$base$path")"
+            IFS='|' read -r code ctype remote_ip total_s <<< "$metrics"
             test "$code" = "200"
             case "$ctype" in "$expected_type"*) ;; *) echo "Unexpected content type for $path: $ctype"; exit 1;; esac
             test -s "$body"
@@ -272,7 +131,7 @@ jobs:
           release_body_2="$(mktemp)"
           release_code_2="$(curl --silent --show-error --connect-timeout 8 --max-time 20 --output "$release_body_2" --write-out '%{http_code}' "$base/api/release")"
           test "$release_code_2" = "200"
-          served_sha_2="$(node -e 'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); process.stdout.write(x.sha||"")' "$release_body_2")"
+          served_sha_2="$(node -e 'const fs=require("node:fs");const x=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write(x.sha||"")' "$release_body_2")"
           test "$served_sha_2" = "$expected_sha"
           echo "PASS public Hub matrix pinned before/after to exact main $expected_sha"
 

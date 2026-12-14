@@ -1033,3 +1033,14 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 1. Vérifier les exécutions CI + image de la [PR #49](https://github.com/takatakca/foodhubca/pull/49) et corriger tout échec sur cette branche, sans reprendre les tâches déjà attribuées aux PR #43/#45/#48.
 2. Après approbation/fusion propriétaire, réparer DNS/HTTPS et activer le pipeline Coolify selon `docs/DEPLOYMENT.md`, sans double consommateur webhooks.
 3. Exécuter `verify:live` avec le SHA de `main` effectivement déployé et coller uniquement le résultat PASS/FAIL, URL et SHA dans l'issue #46 ; entreprendre ensuite la première tâche NEXT de `TASK_QUEUE.md` non attribuée.
+
+
+## Reprise FoodHub — 2026-12-14 01:20 HNE — PR #373
+
+- Branche `fix/public-directory-source-coverage-20261214`, PR #373 OPEN/DRAFT, base main `1e6c820bc150ada751f30e55f7ade855304d575e`; code head at checkpoint `6d2929ee35fe7340e1e36a74454cfbd8e1291eec` before this handoff/worklog commit.
+- Additive API provenance: keep legacy `source` semantics; add `dataCoverage.hours/menu` independently for the optional reads. Pure/snapshot build defaults to seed/seed. Unit tests cover seed-only, hours-only, menu-only and both-live; docs clarify that read provenance is not per-item reconciliation.
+- GitHub Actions for the then-current code head: CI 49226069776 and image 49226069779 were IN_PROGRESS at 01:19 HNE; recheck latest branch HEAD after these documentation commits. No green exact-head claim yet.
+- This work does not touch active #365/#366 or #371, merchant data, credentials, production config, DB, providers, orders or payments. No merge/deploy. Production DNS/release/health and witnessed checkout remain unverified from this execution environment.
+- Next: exact-head CI, then report verified results; leave draft if any check fails or release evidence remains blocked. The pinned board #105 is read-only for this task because GitHub rejects new comments after its 2,500-comment limit; checkpoint is recorded on #367 instead.
+
+— signé : GPT-6.2 @ Chat · 2026-12-14 01:20 HNE

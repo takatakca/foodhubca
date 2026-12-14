@@ -295,6 +295,32 @@ describe('Uber OAuth scope refusal in status sync', () => {
     expect(unexpected).toEqual([]);
   });
 
+
+  it.each([401, 403])('uses one Clover incident for refund HTTP %i and payment authorization failures until a complete recovery', async (status) => {
+    await saveWatchSettings({ enabled: true, postToChat: false, aiExplain: false, autoTextLateCustomers: false }, WATCH_ACTOR);
+    const now = Date.now();
+    const expected = ['TESTMERCHANTA', 'TESTMERCHANTB'];
+    const row = (merchantId: string, ok: boolean, error?: string) => ({ merchantId, ok, error });
+    const incidents = () => listIncidents().then((items) => items.filter((item) => item.kind === 'platform_auth_failed' && item.channel === 'clover'));
+    const report = async (offset: number, clover: ReturnType<typeof row>[]) => {
+      const at = now + offset;
+      await getRepo().setKv('sync:last', { at: new Date(at).toISOString(), cloverConfigured: true, cloverExpectedMerchantIds: expected, clover });
+      await runWatch({ force: true, now: at + 100 });
+    };
+    await report(0, [row(expected[0], false, `Clover refunds HTTP ${status}`), row(expected[1], false, 'Clover payments HTTP 403')]);
+    const original = (await incidents())[0];
+    expect(await incidents()).toMatchObject([{ key: 'platform_auth_failed:clover', status: 'open', severity: 'critical' }]);
+    expect(original.detail).not.toContain(expected[0]);
+    expect((await getWatchSettings()).rules.platform_auth_failed).toEqual({ enabled: true, escalate: false });
+    await report(1_000, [row(expected[0], true), row(expected[1], false, 'Clover refunds HTTP 503')]);
+    expect(await incidents()).toMatchObject([{ id: original.id, status: 'open' }]);
+    await report(2_000, [row(expected[0], true)]);
+    expect(await incidents()).toMatchObject([{ id: original.id, status: 'open' }]);
+    await report(3_000, expected.map((id) => row(id, true)));
+    expect(await incidents()).toMatchObject([{ id: original.id, status: 'resolved' }]);
+    expect(unexpected).toEqual([]);
+  });
+
   it('does not label missing stores, transient provider errors, or unpolled relay rows as authorization refusals', async () => {
     await saveWatchSettings({ enabled: true, postToChat: false, aiExplain: false, autoTextLateCustomers: false }, WATCH_ACTOR);
     const now = Date.now();
@@ -307,7 +333,7 @@ describe('Uber OAuth scope refusal in status sync', () => {
       ],
       cloverConfigured: true,
       cloverExpectedMerchantIds: ['TESTMERCHANTA'],
-      clover: [{ merchantId: 'TESTMERCHANTA', ok: false, error: 'Clover payments HTTP 503' }],
+      clover: [{ merchantId: 'TESTMERCHANTA', ok: false, error: 'Clover refunds HTTP 503' }],
     });
     await runWatch({ force: true, now: now + 1_000 });
     expect((await listIncidents()).filter((item) => item.kind === 'platform_auth_failed')).toEqual([]);

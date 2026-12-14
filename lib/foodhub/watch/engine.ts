@@ -452,13 +452,13 @@ async function detect(s: WatchSettings, now: number) {
       refusedAuthChannels.add(channel);
     }
     // The adapters report individual HTTP failures in rows, not necessarily in platformErrors.
-    // Recognize only explicit authorization responses on actual status/payment reads, never 400/404/5xx or relay rows.
+    // Recognize only explicit authorization responses on actual status/payment/refund reads, never 400/404/5xx or relay rows.
     for (const row of Array.isArray(sync.stores) ? sync.stores : []) {
       if (row.polled !== true || row.ok !== false) continue;
       if (row.channel === 'doordash' && /^DoorDash store_details HTTP (401|403)$/.test(row.error ?? '')) refusedAuthChannels.add(row.channel);
       if (row.channel === 'uber_eats' && /^Uber status HTTP (401|403)$/.test(row.error ?? '')) refusedAuthChannels.add(row.channel);
     }
-    if (Array.isArray(sync.clover) && sync.clover.some((row) => row.ok === false && /^Clover payments HTTP (401|403)$/.test(row.error ?? ''))) {
+    if (Array.isArray(sync.clover) && sync.clover.some((row) => row.ok === false && /^Clover (?:payments|refunds) HTTP (401|403)$/.test(row.error ?? ''))) {
       refusedAuthChannels.add('clover');
     }
   }
@@ -490,7 +490,7 @@ async function detect(s: WatchSettings, now: number) {
       }
     }
     // A non-empty but incomplete Clover report is not positive recovery evidence. The sync must
-    // have enumerated the merchant inventory successfully and returned a successful payment read for each.
+    // have enumerated the merchant inventory and returned successful payment/refund reads for each.
     const expectedClover = sync.cloverExpectedMerchantIds;
     if (!sync.platformErrors?.clover && sync.cloverConfigured === true && Array.isArray(expectedClover) && expectedClover.length > 0
       && Array.isArray(sync.clover) && sync.clover.every((row) => row.ok === true)

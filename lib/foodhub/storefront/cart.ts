@@ -20,6 +20,11 @@ export function cleanSrc(raw: unknown): string | undefined {
   return SRC_RE.test(s) ? s : undefined;
 }
 
+/** Keep the same checkout request id whenever the browser cannot prove the prior submission was definitively rejected. */
+export function checkoutResponseIsAmbiguous(status: number, bodyParsed: boolean, reason: unknown): boolean {
+  return !bodyParsed || status >= 500 || reason === 'processing';
+}
+
 const optionSchema = z.object({ group: z.string().min(1).max(120), ref: z.string().min(1).max(120), qty: z.number().int().min(1).max(20).optional() });
 const lineSchema = z.object({
   ref: z.string().min(1).max(120),

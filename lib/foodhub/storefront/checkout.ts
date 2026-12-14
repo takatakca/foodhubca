@@ -83,7 +83,8 @@ export async function trackPathFor(brandName: string, token: string): Promise<st
 }
 
 type CheckoutClaim = { fingerprint: string; at: string };
-const CHECKOUT_CLAIM_STALE_MS = 2 * 60_000;
+// Longer than the bounded external calls of a normal checkout: prefer a temporary fail-closed retry to a duplicate.
+const CHECKOUT_CLAIM_STALE_MS = 15 * 60_000;
 const checkoutClaimKey = (id: string) => `storefront:checkout:${id}`;
 
 function cartFingerprint(cart: Cart): string {

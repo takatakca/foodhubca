@@ -1033,3 +1033,15 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 1. Vérifier les exécutions CI + image de la [PR #49](https://github.com/takatakca/foodhubca/pull/49) et corriger tout échec sur cette branche, sans reprendre les tâches déjà attribuées aux PR #43/#45/#48.
 2. Après approbation/fusion propriétaire, réparer DNS/HTTPS et activer le pipeline Coolify selon `docs/DEPLOYMENT.md`, sans double consommateur webhooks.
 3. Exécuter `verify:live` avec le SHA de `main` effectivement déployé et coller uniquement le résultat PASS/FAIL, URL et SHA dans l'issue #46 ; entreprendre ensuite la première tâche NEXT de `TASK_QUEUE.md` non attribuée.
+
+
+## FoodHub — idempotence du checkout public — 2026-12-14 02:06 EST
+
+- Branche `fix/storefront-checkout-idempotency-20261214`, basée sur main `1e6c820bc150ada751f30e55f7ade855304d575e`.
+- Gap M12 confirmé : avant ce lot, `/api/storefront/checkout` utilisait un `sourceRef sf_…` aléatoire à chaque POST. Le bouton `busy` et le rate-limit limitaient les doubles clics, mais ne prouvaient pas exactly-once après perte de la réponse HTTP.
+- Candidat : `requestId` optionnel stable (16–64 caractères), `sourceRef=sf_<requestId>`, fingerprint SHA-256 du panier normalisé, `claimKv` atomique cross-process avant création, verrou intra-process, relecture via `findDirectOrderBySource`. Même id + panier différent = 409. Claim sans commande = état `processing` fail-closed; un claim orphelin peut être repris après 2 min. Le client Food Hub réutilise l'id seulement après une réponse réseau ambiguë du même panier.
+- Compatibilité : les corps legacy sans `requestId` restent acceptés et gardent le comportement historique. Donc la protection exactly-once ne peut être revendiquée pour un client externe ON2GO tant qu'il n'envoie pas un `requestId` stable sur retry ambigu; `docs/STOREFRONT.md` l'explicite.
+- Tests ajoutés : répétition séquentielle, répétition parallèle dans un processus, et refus de réutiliser le même id avec un autre panier; exigent 1 ordre / 1 appel Clover / 1 SMS.
+- Aucun fournisseur réel, paiement, donnée marchande, production, merge ou deploy. Exact-head CI et revue obligatoires.
+
+— signé : GPT-6.2 @ Chat · 2026-12-14 02:06 EST

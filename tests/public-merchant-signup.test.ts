@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { MerchantSignupForm } from '../components/public-hub/merchant-signup-form';
 import { MerchantSignup, merchantSignupMetadata } from '../components/public-hub/merchant-signup';
+import { HUB_NAME, OG_IMAGE } from '../lib/foodhub/public-hub';
 import { LEAD_LIMITS, LEAD_PROVINCES } from '../lib/foodhub/restaurant-leads';
 
 describe('merchant signup before hydration', () => {
@@ -28,12 +29,17 @@ describe('merchant signup before hydration', () => {
 });
 
 it.each([
-  ['fr', 'Inscrivez votre restaurant | ON2GO Hub'],
-  ['en', 'Sign up your restaurant | ON2GO Hub'],
-] as const)('names the public site in the %s tab title', (lang, title) => {
+  ['fr', 'Inscrivez votre restaurant | TAKATAK Food Hub'],
+  ['en', 'Sign up your restaurant | TAKATAK Food Hub'],
+] as const)('uses the canonical Food Hub brand and complete social metadata in %s', (lang, title) => {
   const metadata = merchantSignupMetadata(lang);
   expect(metadata.title).toEqual({ absolute: title });
-  expect(metadata.openGraph).toMatchObject({ title, siteName: 'ON2GO Hub' });
+  expect(metadata.openGraph).toMatchObject({
+    title,
+    siteName: HUB_NAME,
+    images: [{ url: expect.stringContaining(OG_IMAGE[lang]), width: 1200, height: 630, alt: expect.stringContaining(HUB_NAME) }],
+  });
+  expect(metadata.twitter).toMatchObject({ card: 'summary_large_image', title, images: [expect.stringContaining(OG_IMAGE[lang])] });
 });
 
 it.each(['fr', 'en'] as const)('targets the %s section from signup, including the no-script fallback', (lang) => {

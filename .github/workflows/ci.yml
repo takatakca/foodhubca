@@ -63,16 +63,6 @@ jobs:
         run: npx playwright install-deps chromium
       - name: Public storefront HTML5 parser differential tests
         run: npx vitest run tests/verify-public-storefront.test.mjs
-      - name: Public storefront LIVE GET-only proof
-        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'fix/public-storefront-readonly-preflight-20261214' }}
-        timeout-minutes: 2
-        shell: bash
-        run: |
-          set -euo pipefail
-          expected_sha="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
-          test "${#expected_sha}" -eq 40
-          echo "Expected production SHA: $expected_sha"
-          node scripts/verify-public-storefront.mjs --sha "$expected_sha" --all-live true
       - name: Accessibility check (axe-core, WCAG 2.1 AA)
         timeout-minutes: 8
         run: npm run verify:a11y
@@ -82,6 +72,30 @@ jobs:
         run: npm run verify:foodhub
         env:
           LIVE_CONNECTORS_GLOBAL_ENABLED: "false"
+
+  storefront-live:
+    name: Public storefront LIVE (GET only)
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'fix/public-storefront-readonly-preflight-20261214' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install verifier dependencies
+        run: npm ci
+      - name: Verify every storefront actually published by production
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_sha="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
+          test "${#expected_sha}" -eq 40
+          echo "Expected production SHA: $expected_sha"
+          node scripts/verify-public-storefront.mjs --sha "$expected_sha" --all-live true
 
   # MASTER PLAN Phase 1 acceptance: kill the server between receiving an order and processing it → nothing is lost,
   # the order is replayed exactly once. Needs a real database (memory mode forgets everything on a restart): postgres:16

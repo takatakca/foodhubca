@@ -143,3 +143,34 @@ Clik2pay documente lien + QR, consultation de statut, webhook HTTPS sur port 443
 Aucun courriel, SMS, achat, paiement, appel bancaire, envoi fournisseur, DDL production, merge ou déploiement n'a été effectué.
 
 — INTER-ACT · reprise du 2026-12-13
+
+
+## 2026-12-14 05:48 HNE — Successeur Interac : revue BMO officielle et audit exact-HEAD — PAUSED / NO-GO / NON LIVE
+
+Périmètre : PR #328 / branche `security/interact-bmo-sandbox-gates-20261205` seulement. Travail documentaire et revue statique indépendants; aucun changement applicatif, de workflow, de base, de configuration ou de production.
+
+État GitHub revalidé : main `1e6c820bc150ada751f30e55f7ade855304d575e`; PR #328 OPEN / DRAFT / non fusionnée / mergeable=false, code HEAD `9ec758d31eb7cfd89a06e1cc52007225558102a8`, base `d8029393d552469619b7f08502518dfb06886abd`; PR #141 CLOSED sans fusion. Sur le HEAD exact : zéro run Actions pour pull_request et push, zéro statut/check-run; le statut combiné ne retourne aucun statut vert. Aucune CI exacte n'est certifiée.
+
+Recherche officielle BMO indépendante : le catalogue public nomme « Instant Payments - CA 4.3.1 » et six opérations : EMTRecipientPaymentOptions, EMTCustomerCreditTransferInitiation, EMTGetTransaction, EMTCreditorPaymentActivationRequest, EMTGetRequestForPaymentTransaction et Cancellation. BMO décrit l'envoi et la demande d'argent par Interac au Canada, comptes CAD seulement. FAQ officielle : compte d'organisation développeur soumis à approbation; OAuth 2.0 à trois parties; identifiants distincts Sandbox / Pre-Production / Production; consentement bancaire exact par compte; un échec de consentement au niveau du compte fait échouer le message Interac concerné. La FAQ indique que le même Message ID avec les mêmes détails ne traite pas deux fois le paiement et renvoie le statut initial; réutiliser le même ID avec des détails différents est rejeté. ACCC est le statut final propre à Interac; ACTC est l'acceptation technique initiale, ACSP reste en traitement; les virements Interac sont généralement définitifs et irrévocables. Le lien de Request Money peut être retourné directement au système et l'avis courriel peut être supprimé. Sources : https://developer.bmo.com/api/commercial/faq ; https://developer.bmo.com/api/commercial/doc/payments ; https://developer.bmo.com/api/commercial/taxonomy/term/2?page=3 .
+
+Limite de la recherche : les noms d'opérations et la version 4.3.1 sont publics, mais le schéma OpenAPI complet, les champs obligatoires, les scopes/entitlements et le consentement propre à chaque personne morale ne sont pas disponibles dans les éléments publics consultés. BMO indique que les schémas détaillés sont accessibles par ses canaux de support/portail approuvé. Aucun courriel ou demande externe n'a été envoyé.
+
+Revue statique du code candidat, sans exécution : 
+- `lib/foodhub/delivery/payment-lane.ts` blob `f85564b8ae056c49d94f7bc96cb97125d7ca373c`, lignes 25–32 : tenantKey, merchantKey et settlementBindingId sont optionnels au type; lignes 89–92 : requis pour BMO mais explicitement interdits pour manual_interac; lignes 96–97 et 127–130 : clé/read partagés fondés uniquement sur hash(orderId).
+- `lib/foodhub/delivery/interac.ts` blob `45654925b49c3f00c0d194cdd37cbc69256b978a` : la branche réserve la lane manuelle avant instructions/confirmation, mais conserve aussi `withOrderLock`/claim applicatif autour de la libération. Main `interac.ts` blob `5e28606e09db6f3a34225aa11a13f0a3c4075250` continue d'utiliser `claimFresh/withOrderLock` depuis `lock.ts`; aucun code candidat n'est LIVE.
+- `tests/interac-postgres.integration.test.mjs` blob `2f5d04912164bbc4624d06cb66f19439043a7b13`, lignes 19 et 75–177 : cinq tests conditionnels, sautés si le flag/URL/clé ne sont pas fournis; deux instances de store dans le même processus Node, pas deux processus OS. Le test cross-tenant réserve le même ID avec un autre tuple, mais ne prouve pas la lecture négative tenant/marchand sur le même ID interne. Le retry idempotent porte sur manual_interac, pas sur BMO; l'arbitrage n'affirme pas que la claim renvoyée correspond exactement à la claim persistée. Pas de crash recovery jusqu'à l'effet Clover/ticket.
+
+Suite aux limites, les critères d'acceptation indépendants à garder : identité serveur canonique tenant+marchand+commande; lecture négative cross-tenant/cross-merchant du même ID; mutations isolées amount/currency/tenant/merchant/settlementBindingId refusées sans altérer la claim durable; retry BMO identique idempotent; arbitrage manuel/BMO vérifiant la claim persistée et les détails du conflit; deux processus OS sur PostgreSQL 16 jetable; crash recovery entre confirmation, effet Clover et ticket cuisine avec exactement un effet; rapport exact-HEAD 5 PASS / 0 SKIP / 0 PENDING et logs/rapport expurgés/hashés.
+
+BLOQUEURS EXACTS :
+1. K1 / R-87 — décision écrite de Matt absente : choisir PPPMTL ou ON2GO Hub / Food Hub comme unique copie Interac canonique.
+2. K2 — approbation BMO Developer, OpenAPI/OAuth, consentements exacts et comptes bénéficiaires autorisés par personne morale, accès Sandbox non fournis.
+3. K3 — validation écrite du comptable sur les frais, taxes et total client absente.
+4. Runner — aucun runner isolé jetable PostgreSQL 16 + PostgREST disponible ici; 0/5 tests PG16 certifiés dans cette passe. Node v22.16.0, npm 10.9.2 et git 2.47.3 présents; psql/postgres/initdb/pg_ctl/pg_isready/PostgREST/Docker/Podman absents; aucun checkout dans /mnt/data.
+5. LIVE — dernier relevé indépendant du Release plan à 04:30 HNE : /api/release, /api/health, /api/public/directory et /login rapportés HTTP 503; relais /healthz rapporté HTTP 200. Les ouvertures directes de cette passe sont inaccessibles et ne retournent aucun HTTP/TLS/SHA nouveau; accès opérateur lecture seule Coolify/VPS1 absent. Le relevé 503 est historique à cette passe, ne prouve pas la cause racine et aucun SHA servi n'est attesté.
+
+Prochain geste après décisions et accès : implémenter l'identité serveur canonique choisie, compléter la matrice ci-dessus et faire exécuter les tests par un runner jetable déjà équipé; ensuite revue indépendante, recette BMO Sandbox authentifiée et, séparément, autorisation + preuve LIVE. Interac manuel sur main reste intact; BMO demeure OFF / non connecté aux routes LIVE.
+
+Aucune banque ou API fournisseur appelée; aucun SMS, courriel, achat, paiement, transfert, envoi tiers, reset, merge ou déploiement. Aucun changement sur inntime.ca ni Délices d'Aden.
+
+— signé GPT-6.2 @ Chat · 2026-12-14 05:48 HNE

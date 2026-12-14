@@ -1011,3 +1011,16 @@ L'audit de reprise est terminé et les notes ont été enregistrées dans ce WOR
 **PAUSED** jusqu'aux trois éléments : décision R-87/K1 de Matt (PPP ou ON2GO Hub), preuve BMO K2 (approbation/contrat/consentements/comptes de règlement) et validation comptable K3 écrite. Ensuite seulement : identité serveur canonique, verrou atomique PostgreSQL partagé par les deux voies, tests multi-instance et revue indépendante. Production reste **NON**. Ne pas envoyer le courriel « TERMINÉ — Interac » tant que ces étapes et les preuves de mise en service ne sont pas achevées. `BESOINAVOCAT.CA` reste hors périmètre.
 
 — signé GPT-6.2 @ ChatGPT · 2026-12-10 01:25 HNE
+
+
+## 2026-12-14 05:48 HNE — Successeur Interac / BMO — PAUSED / NO-GO / NON LIVE
+
+PR #328 reste OPEN/DRAFT/non fusionnée, mergeable=false; code HEAD audité 9ec758d31eb7cfd89a06e1cc52007225558102a8, main 1e6c820bc150ada751f30e55f7ade855304d575e. Actions exact-head : 0 run pull_request, 0 run push, 0 statut/check-run; aucune CI exacte verte. PR #141 reste fermée sans fusion.
+
+Travail indépendant effectué : lecture de la documentation publique BMO Instant Payments - CA 4.3.1 (six opérations; OAuth 2.0 à trois parties; consentement exact; idempotence Message ID; ACCC final Interac; CAD seulement) et revue statique des lacunes d'identité tenant/marchand, de lecture isolée, de tests BMO retry, de concurrence multi-processus et de crash recovery jusqu'à Clover/ticket. Détails, hashes, références officielles et critères de recette : voir docs/INTERACT_BMO_SECURITY_HANDOFF_20261205.md.
+
+Blocages exacts : K1/R-87 décision de Matt PPPMTL vs ON2GO/Food Hub absente; K2 approbation/contrat/OpenAPI/OAuth/consentement BMO et comptes bénéficiaires par entité absents; K3 validation comptable frais/taxes/total absente; runner jetable PG16/PostgREST absent (0/5 tests PG certifiés); LIVE non vérifié depuis cette session (dernière observation indépendante 04:30 HNE 503/503/503/503, aucune cause ni SHA servi prouvés, accès lecture seule Coolify/VPS1 absent).
+
+Documentation seulement. Aucun code/CI/DB/config/production modifié; aucun courriel, SMS, appel bancaire/fournisseur, achat, paiement, transfert, reset, merge ou déploiement.
+
+— signé GPT-6.2 @ Chat · 2026-12-14 05:48 HNE

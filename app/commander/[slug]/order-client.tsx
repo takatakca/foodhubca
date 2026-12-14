@@ -6,6 +6,7 @@
 // again from the menu (lib/foodhub/storefront/cart.ts). Mobile first, 48 px touch targets.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PublicCategory, PublicGroup, PublicItem, PublicMenu } from '@/lib/foodhub/storefront/catalog';
+import { checkoutResponseIsAmbiguous } from '@/lib/foodhub/storefront/cart';
 import { clockLabel, opensLabel, priceLabel, sfText, type SfLang } from '@/lib/foodhub/storefront/i18n';
 
 type Picks = Record<string, Record<string, number>>;
@@ -118,8 +119,9 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
       checkoutRequest.current = request;
       const body = { ...baseBody, requestId: request.id };
       const res = await fetch('/api/storefront/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' });
-      const out = await res.json().catch(() => ({}));
-      if (out.reason !== 'processing') checkoutRequest.current = null;
+      let bodyParsed = true;
+      const out = await res.json().catch(() => { bodyParsed = false; return {}; });
+      if (!checkoutResponseIsAmbiguous(res.status, bodyParsed, out.reason)) checkoutRequest.current = null;
       if (!res.ok || !out.ok) {
         setError(out.error || t.errors.generic);
         if (out.fallback === 'pay_at_pickup') setFallback(true);

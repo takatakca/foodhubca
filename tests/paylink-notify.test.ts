@@ -4,7 +4,12 @@
 // mocked: nothing leaves the test.
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ sms: [] as Array<{ to: string; body: string }>, smsOn: false, sessions: 0 }));
+const h = vi.hoisted(() => ({
+  sms: [] as Array<{ to: string; body: string }>,
+  smsOn: false,
+  sessions: 0,
+  found: [] as Array<{ paymentId: string; cloverOrderId: string; amountCents: number; result: string }>,
+}));
 
 vi.mock('../lib/foodhub/pos/clover-checkout', async (orig) => ({
   ...(await orig<typeof import('../lib/foodhub/pos/clover-checkout')>()),
@@ -12,7 +17,7 @@ vi.mock('../lib/foodhub/pos/clover-checkout', async (orig) => ({
   ecommKeyFor: () => 'ecomm-test-key',
   merchantQcTaxRates: async () => [{ id: 'TX1', name: 'TPS', rate: 500_000 }, { id: 'TX2', name: 'TVQ', rate: 997_500 }],
   createHostedCheckout: async () => { h.sessions++; return { ok: true, href: `https://checkout.example.test/s/${h.sessions}`, sessionId: `SESS${h.sessions}`, expiresAt: Date.now() + 15 * 60_000 }; },
-  findPaidByMarker: async () => [],
+  findPaidByMarker: async () => h.found,
   paymentWithOrder: async () => null,
   updateCloverOrder: async () => true,
 }));
@@ -50,7 +55,7 @@ beforeEach(() => {
   (globalThis as any).__foodhubMem = undefined;
   process.env.FOODHUB_PUBLIC_URL = 'https://hub.example.test';
   process.env.FOODHUB_PAYLINK_PRINT = 'off';
-  h.sms = []; h.smsOn = false; h.sessions = 0;
+  h.sms = []; h.smsOn = false; h.sessions = 0; h.found = [];
 });
 
 afterAll(() => { delete process.env.FOODHUB_PAYLINK_PRINT; });
@@ -125,6 +130,29 @@ describe("notify 'none' once paid", () => {
     await expect(cancelHeldOrder(o.id, 'staff cancel', 'Owner')).rejects.toThrow(/payment with a different amount/i);
     await tickPaylinks(Date.parse(r.order.paylink!.createdAt) + 40 * 60_000);
     expect((await getDirectOrder(o.id))!.status).toBe('awaiting_payment');
+    expect(h.sms).toHaveLength(0);
+  });
+
+  it('quarantines a short payment found by the poller and never expires it as unpaid', async () => {
+    const o = await held();
+    const r = await startPayLink(o, { lang: 'fr', expiryMin: 20, reminderMin: 0, notify: 'none' });
+    if (!r.ok) throw new Error(r.error);
+    h.smsOn = true;
+    h.found = [{
+      paymentId: 'PAY-SHORT-POLLER',
+      cloverOrderId: 'CLV-SHORT-POLLER',
+      amountCents: r.order.paylink!.expectedCents - 3,
+      result: 'SUCCESS',
+    }];
+    const t0 = Date.parse(r.order.paylink!.createdAt);
+    await tickPaylinks(t0 + 60_000);
+    let after = (await getDirectOrder(o.id))!;
+    expect(after.status).toBe('awaiting_payment');
+    expect(after.paylink).toMatchObject({ paymentId: 'PAY-SHORT-POLLER', cloverOrderId: 'CLV-SHORT-POLLER' });
+    expect(after.attention).toMatch(/moins que le total/);
+    await tickPaylinks(t0 + 40 * 60_000);
+    after = (await getDirectOrder(o.id))!;
+    expect(after.status).toBe('awaiting_payment');
     expect(h.sms).toHaveLength(0);
   });
 

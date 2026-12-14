@@ -21,6 +21,7 @@ async function snapshot(actor: AuthUser) {
   return {
     businessDay: cc.businessDay,
     kpis: cc.kpis,
+    cloverCoverage: cc.clover.coverage,
     byChannel: cc.channels.map((c) => ({ platform: c.label, orders: c.orders, sales: c.sales, open: c.open, storesOnline: `${c.storesOnline}/${c.storesMapped}` })),
     byBrand: cc.byBrand.slice(0, 10),
     byLocation: cc.byLocation,
@@ -39,12 +40,15 @@ type Snap = Awaited<ReturnType<typeof snapshot>>;
 function ruleAnswer(q: string, s: Snap, fr: boolean): string {
   const t = q.toLowerCase();
   const k = s.kpis;
+  const complete = s.cloverCoverage.state === 'complete';
+  const salesName = complete ? (fr ? 'Ventes du jour' : 'Sales today') : (fr ? 'Ventes connues (couverture Clover incomplète)' : 'Recorded sales (incomplete Clover coverage)');
+  const cloverNote = s.cloverCoverage.verified > 0 ? (fr ? `${money(k.inStore)} en magasin (Clover, relevé connu)` : `${money(k.inStore)} in store (Clover, recorded)`) : (fr ? 'ventes en magasin (Clover) non confirmées' : 'in-store sales (Clover) unconfirmed');
   const has = (...w: string[]) => w.some((x) => t.includes(x));
   if (has('vente', 'sales', 'chiffre', 'revenue', 'combien', 'how much', 'made')) {
     const vs = k.yesterdaySameTime ? Math.round(((k.deliverySales - k.yesterdaySameTime) / k.yesterdaySameTime) * 100) : null;
     return fr
-      ? `Aujourd’hui : ${money(k.combinedSales)} au total — ${money(k.deliverySales)} en livraison (${k.deliveryOrders} commandes, panier moyen ${money(k.avgTicket)}) + ${money(k.inStore)} en magasin (Clover).${vs !== null ? ` Livraison ${vs >= 0 ? '+' : ''}${vs} % vs hier à la même heure.` : ''}\nMeilleure marque : ${s.byBrand[0] ? `${s.byBrand[0].brandName} (${money(s.byBrand[0].sales)})` : '—'}.`
-      : `Today: ${money(k.combinedSales)} total — ${money(k.deliverySales)} delivery (${k.deliveryOrders} orders, avg ${money(k.avgTicket)}) + ${money(k.inStore)} in store (Clover).${vs !== null ? ` Delivery ${vs >= 0 ? '+' : ''}${vs}% vs yesterday same time.` : ''}\nTop brand: ${s.byBrand[0] ? `${s.byBrand[0].brandName} (${money(s.byBrand[0].sales)})` : '—'}.`;
+      ? `${salesName} : ${money(k.combinedSales)} — ${money(k.deliverySales)} en livraison (${k.deliveryOrders} commandes, panier moyen ${money(k.avgTicket)}) ; ${cloverNote}.${vs !== null ? ` Livraison ${vs >= 0 ? '+' : ''}${vs} % vs hier à la même heure.` : ''}\nMeilleure marque : ${s.byBrand[0] ? `${s.byBrand[0].brandName} (${money(s.byBrand[0].sales)})` : '—'}.`
+      : `${salesName}: ${money(k.combinedSales)} — ${money(k.deliverySales)} delivery (${k.deliveryOrders} orders, avg ${money(k.avgTicket)}); ${cloverNote}.${vs !== null ? ` Delivery ${vs >= 0 ? '+' : ''}${vs}% vs yesterday same time.` : ''}\nTop brand: ${s.byBrand[0] ? `${s.byBrand[0].brandName} (${money(s.byBrand[0].sales)})` : '—'}.`;
   }
   if (has('retard', 'late', 'lent', 'slow')) {
     const late = s.openOrders.filter((o) => o.status === 'accepted' && o.readyTarget && Date.parse(o.readyTarget) < Date.now());
@@ -68,7 +72,7 @@ function ruleAnswer(q: string, s: Snap, fr: boolean): string {
     ? `${s.incidents.length ? `${s.incidents.length} alerte(s) ouverte(s)${crit.length ? `, dont ${crit.length} critique(s)` : ''}.` : 'Tout va bien : aucune alerte ouverte.'}`
     : `${s.incidents.length ? `${s.incidents.length} open alert(s)${crit.length ? `, ${crit.length} critical` : ''}.` : 'All good: no open alerts.'}`;
   const list = s.incidents.slice(0, 5).map((i) => `• ${i.severity === 'critical' ? '🔴' : i.severity === 'warning' ? '🟠' : '🔵'} ${i.title}`).join('\n');
-  const sales = fr ? `Ventes du jour : ${money(k.combinedSales)} · ${k.openOrders} commande(s) en cours.` : `Sales today: ${money(k.combinedSales)} · ${k.openOrders} open order(s).`;
+  const sales = fr ? `${salesName} : ${money(k.combinedSales)} · ${k.openOrders} commande(s) en cours.` : `${salesName}: ${money(k.combinedSales)} · ${k.openOrders} open order(s).`;
   return [head, list, sales].filter(Boolean).join('\n');
 }
 

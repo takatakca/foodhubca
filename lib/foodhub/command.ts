@@ -9,6 +9,7 @@ import { isOwnerTenant } from './tenant';
 import { CHANNEL_LABELS, liveConnectorsGloballyEnabled, round2 } from './config';
 import { getCatalog } from './catalog';
 import { cloverReadiness } from './pos/clover';
+import { cloverSalesView } from './pos/clover-sales-view';
 import { allowedActions } from './pipeline';
 import { skipHandoffEvidence, skipHandoffInstructions, skipHandoffLabel } from './skip-handoff';
 import { listCloverPriceChanges, VERIFY_KEY } from './clover-sync';
@@ -224,9 +225,12 @@ export async function buildCommandCenter(opts: { now?: number; locationCodes?: s
 
   // ---------- Clover in-store (from the last sync, only if it is from today's business day) ----------
   // A brand or platform scope leaves Clover out: its in-store sales are per kitchen (merchant), not per brand or platform.
-  const cloverFresh: SyncReport['clover'] = !brandScope && !channelScope && sync && new Date(sync.businessDayStart).getTime() === dayStart ? sync.clover : [];
-  const inStore = round2(cloverFresh.filter((c) => c.ok).reduce((s, c) => s + c.net, 0));
   const cloverInfo = cloverReadiness();
+  const { rows: cloverFresh, coverage: cloverCoverage } = cloverSalesView({
+    sync, dayStart, now, configured: cloverInfo.configured, excluded: Boolean(brandScope || channelScope),
+    scope, stores: allStores, defaultMerchantId: process.env.CLOVER_MERCHANT_ID,
+  });
+  const inStore = round2(cloverFresh.filter((c) => c.ok).reduce((s, c) => s + c.net, 0));
 
   // ---------- KPIs ----------
   const deliverySales = sum(counted);
@@ -451,7 +455,7 @@ export async function buildCommandCenter(opts: { now?: number; locationCodes?: s
     dashboardProtected: Boolean(process.env.DASHBOARD_PASSWORD),
     kpis,
     channels,
-    clover: { configured: cloverInfo.configured, merchants: cloverFresh.map((c) => ({ merchantId: c.merchantId, ok: c.ok, net: c.net, payments: c.payments, error: c.error ?? null, locationCodes: c.locationCodes })) },
+    clover: { configured: cloverInfo.configured, coverage: cloverCoverage, merchants: cloverFresh.map((c) => ({ merchantId: c.merchantId, ok: c.ok, net: c.net, payments: c.payments, error: c.error ?? null, locationCodes: c.locationCodes })) },
     byBrand,
     byBrandLocation,
     byLocation,
@@ -465,7 +469,7 @@ export async function buildCommandCenter(opts: { now?: number; locationCodes?: s
     },
     alerts,
     alertCounts: { critical: alerts.filter((a) => a.severity === 'critical').length, warning: alerts.filter((a) => a.severity === 'warning').length, info: alerts.filter((a) => a.severity === 'info').length },
-    lastSync: sync ? { at: sync.at, trigger: sync.trigger, durationMs: sync.durationMs, polled: sync.stores.filter((s) => s.polled).length, errors: sync.stores.filter((s) => !s.ok).length + sync.clover.filter((c) => !c.ok).length } : null,
+    lastSync: sync ? { at: sync.at, trigger: sync.trigger, durationMs: sync.durationMs, polled: sync.stores.filter((s) => s.polled).length, errors: sync.stores.filter((s) => !s.ok).length + cloverFresh.filter((c) => !c.ok).length } : null,
     recent: today.slice(0, 12).map((o) => ({ id: o.id, channel: o.channel, displayId: shortId(o), brandName: o.brandName ?? null, locationCode: o.locationCode ?? null, status: o.status, total: o.total, createdAt: o.createdAt })),
   };
 }

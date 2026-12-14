@@ -11,6 +11,7 @@ import { storesText } from '@/components/shell/scope-switcher';
 import type { CommandCenter } from '@/lib/foodhub/command';
 import { channelName, countStores } from '@/lib/foodhub/scope';
 import { money } from '@/lib/ui/api';
+import { cloverCoverageText } from '@/lib/ui/clover-coverage';
 import { useI18n } from '@/lib/i18n/client';
 
 export function PlatformSummary({ cc }: { cc: CommandCenter | null }) {
@@ -24,7 +25,9 @@ export function PlatformSummary({ cc }: { cc: CommandCenter | null }) {
     })
     .filter((c) => c.known > 0 || c.orders > 0);
   const inStore = cc?.kpis.inStore ?? 0;
-  if (cc && !rows.length && !inStore) return null;
+  const coverage = cc?.clover?.coverage;
+  const showClover = cc && !cc.brandScoped && !cc.channelScoped;
+  if (cc && !rows.length && !showClover) return null;
   return (
     <Card data-help="home.platforms">
       <CardHeader title={t('Par plateforme', 'By platform')} subtitle={t('Touchez une plateforme pour la voir seule.', 'Tap a platform to see it on its own.')} icon={<Store className="size-5" />} />
@@ -48,11 +51,11 @@ export function PlatformSummary({ cc }: { cc: CommandCenter | null }) {
             ? <button key={c.channel} type="button" onClick={() => setSite({ channel: c.channel })} className="group flex min-h-16 w-full items-center gap-3 px-5 py-3 text-left hover:bg-raised sm:gap-4">{body}<ChevronRight className="size-4 shrink-0 text-ink-4 group-hover:text-ink-2" /></button>
             : <div key={c.channel} className="flex min-h-16 items-center gap-3 px-5 py-3 sm:gap-4">{body}<span className="size-4 shrink-0" aria-hidden /></div>;
         })}
-        {inStore > 0 && (
+        {showClover && (
           <div className="flex min-h-16 items-center gap-3 px-5 py-3 sm:gap-4">
             <PlatformMark channel="clover" size="md" />
-            <span className="min-w-0 flex-1"><span className="block text-body font-bold text-ink">{t('En salle (Clover)', 'In store (Clover)')}</span><span className="block text-small text-ink-3">{t(`${cc?.kpis.inStorePayments ?? 0} paiement(s)`, `${cc?.kpis.inStorePayments ?? 0} payment(s)`)}</span></span>
-            <span className="w-28 text-right"><span className="num block text-body font-extrabold text-ink">{money(inStore, loc)}</span></span>
+            <span className="min-w-0 flex-1"><span className="block text-body font-bold text-ink">{t('En salle (Clover)', 'In store (Clover)')}</span><span className="block text-small text-ink-3">{cloverCoverageText(coverage, loc, cc.timezone, t)}</span></span>
+            <span className="w-28 text-right"><span className="num block text-body font-extrabold text-ink">{(coverage?.verified ?? 0) > 0 ? money(inStore, loc) : '—'}</span></span>
             <span className="size-4 shrink-0" aria-hidden />
           </div>
         )}

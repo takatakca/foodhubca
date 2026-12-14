@@ -23,6 +23,7 @@ import type { OnboardingStep } from '@/lib/foodhub/onboarding';
 import { brandRows, cellPresentation, channelName, countStores, scopedAlerts, scopeHref, type BrandRow } from '@/lib/foodhub/scope';
 import type { Incident } from '@/lib/foodhub/watch/types';
 import { api, money, moneyShort } from '@/lib/ui/api';
+import { cloverCoverageText } from '@/lib/ui/clover-coverage';
 import { useFinanceRead } from '@/lib/ui/use-finance-read';
 import { useI18n } from '@/lib/i18n/client';
 import { cn } from '@/lib/ui/cn';
@@ -57,12 +58,13 @@ export function Overview({ steps }: { steps?: OnboardingStep[] | null }) {
 
   const k = cc?.kpis;
   const narrowed = Boolean(cc?.brandScoped || cc?.channelScoped);
+  const coverage = cc?.clover?.coverage;
   const sales = k ? (narrowed ? k.deliverySales : k.combinedSales) : null;
   const vs = k && k.yesterdaySameTime ? Math.round(((k.deliverySales - k.yesterdaySameTime) / k.yesterdaySameTime) * 1000) / 10 : null;
   const target = site.kitchen ? cc?.kitchen.find((x) => x.locationCode === site.kitchen) : null;
   const rows = useMemo(() => (cc ? brandRows(cc.matrix, cc.byBrandLocation, site, locations.map((l) => l.code)) : []), [cc, site, locations]);
   const hours = (cc?.byHour ?? []).filter((h) => h.hour >= 6 || h.sales || h.yesterday).map((h) => ({ label: `${String(h.hour).padStart(2, '0')}h`, cur: h.sales, prev: h.yesterday }));
-  const salesLabel = site.channel ? t(`Ventes (${channelName(site.channel)})`, `Sales (${channelName(site.channel)})`) : cc?.brandScoped ? t('Ventes (livraison)', 'Sales (delivery)') : t('Ventes', 'Sales');
+  const salesLabel = site.channel ? t(`Ventes (${channelName(site.channel)})`, `Sales (${channelName(site.channel)})`) : cc?.brandScoped ? t('Ventes (livraison)', 'Sales (delivery)') : cc && coverage?.state !== 'complete' ? t('Ventes connues', 'Recorded sales') : t('Ventes', 'Sales');
   const brandLabel = (b: string) => (b === UNMAPPED ? t('Magasin non relié', 'Unlinked store') : b);
 
   return (
@@ -79,7 +81,8 @@ export function Overview({ steps }: { steps?: OnboardingStep[] | null }) {
         <Kpi icon={<Wallet />} label={salesLabel} value={sales === null ? null : moneyShort(sales, loc)} exact={sales === null ? undefined : money(sales, loc)} href={href('/orders?view=history')} failed={failed}
           note={<>
             {vs !== null && <span className={cn('inline-flex flex-wrap items-center gap-1 font-semibold', vs >= 0 ? 'text-go-2' : 'text-stop-2')}>{vs >= 0 ? <TrendingUp className="size-4" aria-hidden /> : <TrendingDown className="size-4" aria-hidden />}{vs > 0 ? '+' : ''}{vs}% {t('en livraison vs hier', 'delivery vs yesterday')}</span>}
-            {k && !narrowed && k.inStore > 0 && <span className="block">{t(`dont ${money(k.inStore, loc)} en salle (Clover)`, `incl. ${money(k.inStore, loc)} in store (Clover)`)}</span>}
+            {k && !narrowed && (coverage?.verified ?? 0) > 0 && <span className="block">{t(`dont ${money(k.inStore, loc)} en salle (Clover)`, `incl. ${money(k.inStore, loc)} in store (Clover)`)}</span>}
+            {cc && !narrowed && <span className="block">{cloverCoverageText(coverage, loc, cc.timezone, t)}</span>}
           </>} />
         <Kpi icon={<Receipt />} label={t('Commandes', 'Orders')} value={k ? String(k.deliveryOrders) : null} href={href('/orders')} failed={failed}
           note={k ? (k.deliveryOrders ? t(`panier moyen ${money(k.avgTicket, loc)}`, `avg. order ${money(k.avgTicket, loc)}`) : t('aucune pour l’instant', 'none yet')) : null} />
@@ -403,6 +406,8 @@ function PlatformActivity({ cc, failed }: { cc: CommandCenter | null; failed: bo
   const { site, setSite } = usePulse();
   const rows = (cc?.channels ?? []).filter((c) => c.storesMapped || c.orders);
   const inStore = cc?.kpis.inStore ?? 0;
+  const coverage = cc?.clover?.coverage;
+  const showClover = cc && !cc.brandScoped && !cc.channelScoped;
   return (
     <Card className="min-w-0 overflow-hidden rounded-xl" data-help="home.platforms">
       <CardHeader title={t('Par plateforme', 'By platform')} subtitle={t('Commandes enregistrées et magasins reliés.', 'Recorded orders and mapped stores.')} icon={<Activity />} />
@@ -420,7 +425,7 @@ function PlatformActivity({ cc, failed }: { cc: CommandCenter | null; failed: bo
           return pickable ? <button key={c.channel} type="button" onClick={() => setSite({ channel: c.channel })} className={cn(rowClass, 'group hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand')}>{body}<ChevronRight className="size-4 shrink-0 text-ink-4 group-hover:text-brand" aria-hidden /></button>
             : <div key={c.channel} className={rowClass}>{body}<span className="size-4 shrink-0" aria-hidden /></div>;
         })}
-        {inStore > 0 && <div className="flex min-h-16 items-center gap-3 px-4 py-3 sm:px-5"><PlatformMark channel="clover" size="md" /><span className="min-w-0 flex-1 font-bold text-ink">{t('En salle (Clover)', 'In store (Clover)')}</span><span className="num pr-7 text-right font-bold text-ink">{money(inStore, loc)}</span></div>}
+        {showClover && <div className="flex min-h-16 items-center gap-3 px-4 py-3 sm:px-5"><PlatformMark channel="clover" size="md" /><span className="min-w-0 flex-1"><span className="block font-bold text-ink">{t('En salle (Clover)', 'In store (Clover)')}</span><span className="block text-small text-ink-3">{cloverCoverageText(coverage, loc, cc.timezone, t)}</span></span><span className="num pr-7 text-right font-bold text-ink">{(coverage?.verified ?? 0) > 0 ? money(inStore, loc) : '—'}</span></div>}
       </div>
     </Card>
   );

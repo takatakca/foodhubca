@@ -66,7 +66,7 @@ export default function GrillePage() {
     // (including React Strict Mode's setup → cleanup → setup development replay).
     const reader = observeScreens<GrilleTile[]>(
       async (signal) => {
-        const payload = await api<{ screens?: unknown }>('/api/foodhub/screens', { signal });
+        const payload = await api<{ screens?: unknown }>('/api/foodhub/screens', { signal, reloadOnUnauthorized: false });
         // [] is a valid, authorized empty inventory; a malformed response is a failed read.
         return liveTilesFromApi(payload);
       },

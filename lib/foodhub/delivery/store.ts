@@ -19,19 +19,23 @@ export async function nextOrderNumber(source: DirectSource): Promise<string> {
   const repo = getRepo();
   // Cross-process sequence: never return a visible order number until its increment is durably committed.
   // claimKv() is an atomic INSERT for the first value; replaceKvIf() is compare-and-swap for every later value.
-  for (let attempt = 0; attempt < 32; attempt += 1) {
+  for (let attempt = 0; attempt < 256; attempt += 1) {
     const cur = await repo.getKv<number>(SEQ_KEY);
     if (cur === null) {
       const first = 1001;
       if (await repo.claimKv(SEQ_KEY, first)) return `${PREFIX[source]}-${first}`;
+      await new Promise((resolve) => setTimeout(resolve, 1 + (attempt % 8)));
       continue; // another worker initialized the sequence; read it back
     }
     if (!Number.isSafeInteger(cur) || cur < 1000) throw new Error('Direct-order sequence is invalid; no order number was issued.');
     const next = cur + 1;
     if (!Number.isSafeInteger(next)) throw new Error('Direct-order sequence is exhausted; no order number was issued.');
     if (await repo.replaceKvIf(SEQ_KEY, cur, next)) return `${PREFIX[source]}-${next}`;
+    // A burst of parallel orders can make many workers read the same value. Yield briefly instead of hammering
+    // PostgreSQL with an immediate retry; 256 attempts comfortably covers the public checkout burst ceilings.
+    await new Promise((resolve) => setTimeout(resolve, 1 + (attempt % 8)));
   }
-  throw new Error('Could not reserve a unique direct-order number after concurrent updates.');
+  throw new Error('Could not reserve a unique direct-order number after sustained concurrent updates.');
 }
 
 export function newId(prefix: string): string {

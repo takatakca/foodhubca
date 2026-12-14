@@ -1,5 +1,5 @@
 // Complement to verify-live: read-only preflight for an explicitly approved public storefront.
-// No rendered navigation, checkout, sign-in, provider request or proof of menu accuracy/fulfilment; HTML is parsed in an inert offline Chromium document.
+// No navigation, checkout, sign-in, provider request or proof of rendered UX/menu accuracy/fulfilment; HTML is parsed in a CSP-locked offline Chromium document.
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,10 +34,10 @@ function validCadPrice(value) {
 }
 
 /**
- * Parse untrusted response bodies with Chromium's WHATWG HTML fragment parser in an inert
- * <template>. Using the live page's scripting-enabled parser state makes <noscript> content
- * stay text, matching a normal FoodHub browser, while template contents never execute scripts
- * or load referenced resources. The browser context is also offline with every request aborted.
+ * Parse untrusted response bodies with Chromium's scripting-enabled WHATWG HTML parser in a
+ * CSP-locked active document. This gives <noscript> the same text semantics as a normal FoodHub
+ * browser while inline/external scripts and all referenced resources remain blocked. The browser
+ * context is also offline and every network request is aborted.
  */
 export async function createPublicHtmlParser() {
   const candidates = [
@@ -154,7 +154,7 @@ export async function verifyPublicStorefront({ sha, slug, brand, fetchImpl = fet
     results.push({ lang, sections: sections.length, items: items.length });
   }
   await release();
-  return { sha: sha.toLowerCase(), results, scope: 'GET-only HTML/JSON-LD preflight parsed with Chromium inert HTML5 template parser; NOT rendered browser, cart, accounts, price accuracy, availability or order certification' };
+  return { sha: sha.toLowerCase(), results, scope: 'GET-only structural HTML/JSON-LD preflight parsed with CSP-locked offline Chromium HTML5 parser; NOT rendered browser certification, cart, accounts, price accuracy, availability or order certification' };
   } finally {
     if (parser) await parser.close();
   }

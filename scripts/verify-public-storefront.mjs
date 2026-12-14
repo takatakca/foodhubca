@@ -8,14 +8,15 @@ import { chromium } from 'playwright';
 const origin = 'https://foodhub.on2go.ca';
 const validSha = (s) => typeof s === 'string' && /^[a-f0-9]{40}$/i.test(s);
 const validSlug = (s) => typeof s === 'string' && /^[a-z0-9-]{2,40}$/.test(s);
-const usage = 'node scripts/verify-public-storefront.mjs --sha FULL_SHA --slug APPROVED_SLUG --brand APPROVED_BRAND';
+const usage = 'node scripts/verify-public-storefront.mjs --sha FULL_SHA (--slug APPROVED_SLUG --brand APPROVED_BRAND | --all-live true)';
 
 export function parseStorefrontOptions(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i += 2) {
     const key = argv[i];
-    if (!['--sha', '--slug', '--brand'].includes(key) || !argv[i + 1] || Object.hasOwn(out, key.slice(2))) throw new Error(usage);
-    out[key.slice(2)] = argv[i + 1];
+    if (!['--sha', '--slug', '--brand', '--all-live'].includes(key) || !argv[i + 1] || Object.hasOwn(out, key.slice(2).replace('-live', 'Live'))) throw new Error(usage);
+    const name = key.slice(2).replace('-live', 'Live');
+    out[name] = argv[i + 1];
   }
   return out;
 }
@@ -106,6 +107,89 @@ async function restaurantData(html, path, parseHtml) {
   return restaurants[0];
 }
 
+function storefrontSlugs(anchors, lang) {
+  const suffix = lang === 'en-CA' ? '?lang=en' : '';
+  const slugs = new Set();
+  for (const href of anchors) {
+    if (typeof href !== 'string') continue;
+    const match = /^\/commander\/([a-z0-9-]{2,40})(\?lang=en)?$/.exec(href);
+    if (!match) continue;
+    if ((match[2] ?? '') !== suffix) continue;
+    slugs.add(match[1]);
+  }
+  return [...slugs].sort();
+}
+
+async function verifyMenuPage({ slug, lang, request, parseHtml }) {
+  const suffix = lang === 'en-CA' ? '?lang=en' : '';
+  const menuPath = `/commander/${slug}${suffix}`;
+  const menu = await (await request(menuPath, 'text/html')).text();
+  const data = await restaurantData(menu, menuPath, parseHtml);
+  check(typeof data.name === 'string' && data.name.trim().length > 0 && data.name.length <= 120, `${menuPath}: restaurant name missing`);
+  check(data.url === `${origin}/commander/${slug}`, `${menuPath}: restaurant URL mismatch`);
+  check(data.hasMenu?.inLanguage === lang, `${menuPath}: structured menu language mismatch`);
+  const sections = data.hasMenu?.hasMenuSection;
+  check(Array.isArray(sections) && sections.length > 0, `${menuPath}: no structured menu sections`);
+  const items = sections.flatMap((section) => Array.isArray(section?.hasMenuItem) ? section.hasMenuItem : []);
+  check(items.length > 0 && items.every((item) => {
+    const price = item?.offers?.price;
+    return typeof item?.name === 'string' && item.name.trim().length > 0
+      && item.offers?.priceCurrency === 'CAD' && validCadPrice(price);
+  }), `${menuPath}: empty or invalid structured menu items`);
+  return { brand: data.name.trim(), sections: sections.length, items: items.length };
+}
+
+export async function verifyLivePublicStorefronts({ sha, fetchImpl = fetch, parseHtmlImpl } = {}) {
+  check(validSha(sha), 'A full 40-character expected SHA is required');
+  const parser = parseHtmlImpl ? null : await createPublicHtmlParser();
+  const parseHtml = parseHtmlImpl ?? parser.parse;
+  try {
+    const request = async (path, type) => {
+      let response;
+      try {
+        response = await fetchImpl(new URL(path, origin), { method: 'GET', redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(15000) });
+      } catch { throw new Error(`${path}: GET unreachable`); }
+      check(response.status === 200, `${path}: HTTP ${response.status}, expected 200`);
+      const mediaType = (response.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
+      check(mediaType === type, `${path}: unexpected content type`);
+      return response;
+    };
+    const release = async () => {
+      const res = await request('/api/release', 'application/json');
+      let r;
+      try { r = await res.json(); } catch { throw new Error('/api/release: invalid JSON'); }
+      check(r?.app === 'foodhub' && r.ok === true && validSha(r.sha) && r.sha.toLowerCase() === sha.toLowerCase(), '/api/release: exact FoodHub SHA not proved');
+    };
+
+    await release();
+    const indexes = {};
+    for (const lang of ['fr-CA', 'en-CA']) {
+      const suffix = lang === 'en-CA' ? '?lang=en' : '';
+      const indexPath = `/commander${suffix}`;
+      const html = await (await request(indexPath, 'text/html')).text();
+      indexes[lang] = storefrontSlugs((await parseHtml(html, indexPath)).anchors, lang);
+    }
+    check(indexes['fr-CA'].length > 0, '/commander: no live ordering pages published');
+    check(JSON.stringify(indexes['fr-CA']) === JSON.stringify(indexes['en-CA']), '/commander: FR/EN live storefront lists differ');
+
+    const storefronts = [];
+    for (const slug of indexes['fr-CA']) {
+      const fr = await verifyMenuPage({ slug, lang: 'fr-CA', request, parseHtml });
+      const en = await verifyMenuPage({ slug, lang: 'en-CA', request, parseHtml });
+      check(fr.brand === en.brand, `/commander/${slug}: FR/EN restaurant identity mismatch`);
+      storefronts.push({ slug, brand: fr.brand, fr: { sections: fr.sections, items: fr.items }, en: { sections: en.sections, items: en.items } });
+    }
+    await release();
+    return {
+      sha: sha.toLowerCase(),
+      storefronts,
+      scope: 'GET-only discovery and structural HTML/JSON-LD preflight of every storefront currently published by /commander; parsed with CSP-locked offline Chromium HTML5 parser; NOT rendered browser, cart, account, payment, fulfilment or price-accuracy certification',
+    };
+  } finally {
+    if (parser) await parser.close();
+  }
+}
+
 export async function verifyPublicStorefront({ sha, slug, brand, fetchImpl = fetch, parseHtmlImpl } = {}) {
   check(validSha(sha), 'A full 40-character expected SHA is required');
   check(validSlug(slug), 'An approved storefront slug is required');
@@ -162,7 +246,10 @@ export async function verifyPublicStorefront({ sha, slug, brand, fetchImpl = fet
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const report = await verifyPublicStorefront(parseStorefrontOptions(process.argv.slice(2)));
+    const options = parseStorefrontOptions(process.argv.slice(2));
+    const report = options.allLive === 'true'
+      ? await verifyLivePublicStorefronts({ sha: options.sha })
+      : await verifyPublicStorefront(options);
     console.log(JSON.stringify(report, null, 2));
   } catch (error) {
     console.error('FAIL public storefront preflight: ' + (error instanceof Error ? error.message : 'unknown error'));

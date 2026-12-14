@@ -35,3 +35,32 @@ describe('tilesFromApi', () => {
     expect(tilesFromApi({ screens: 'x' })).toEqual([]);
   });
 });
+
+
+// The live endpoint is distinct from the dated knownTiles fallback.
+// A 200 with screens: [] is authoritative; malformed payloads must stay unavailable.
+import { liveTilesFromApi } from '../lib/ui/grille-tiles';
+
+describe('live screen inventory', () => {
+  it('accepts an authorized empty inventory as an actual empty list', () => {
+    expect(liveTilesFromApi({ screens: [] })).toEqual([]);
+  });
+
+  it('does not turn missing or malformed inventory into an empty list', () => {
+    expect(() => liveTilesFromApi({})).toThrow(/Invalid screen inventory/);
+    expect(() => liveTilesFromApi(null)).toThrow(/Invalid screen inventory/);
+    expect(() => liveTilesFromApi({ screens: [null] })).toThrow(/invalid entries/i);
+    expect(() => liveTilesFromApi({ screens: [{ id: 's01', status: 'online' }] })).toThrow(/invalid entries/i);
+  });
+
+  it('keeps response count exact and marks returned entries live', () => {
+    const tiles = liveTilesFromApi({
+      screens: [
+        { id: 's02', platform: 'skip', locationCode: 'KITCHEN_B', viewUrl: 'https://relay.example/s02/', status: 'login_required' },
+        { id: 's01', platform: 'doordash', locationCode: 'KITCHEN_A', viewUrl: 'https://relay.example/s01/', status: 'online' },
+      ],
+    });
+    expect(tiles.map((tile) => tile.id)).toEqual(['s01', 's02']);
+    expect(tiles.every((tile) => tile.knownOnly === false)).toBe(true);
+  });
+});

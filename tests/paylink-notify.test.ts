@@ -33,7 +33,7 @@ vi.mock('../lib/foodhub/notify', async (orig) => ({
 }));
 
 import { createDirectOrder } from '../lib/foodhub/delivery/orders';
-import { paylinkReadiness, payLinkNotify, releasePaidOrder, startPayLink, tickPaylinks } from '../lib/foodhub/delivery/paylink';
+import { cancelHeldOrder, openPayLink, paylinkReadiness, payLinkNotify, releasePaidOrder, startPayLink, tickPaylinks } from '../lib/foodhub/delivery/paylink';
 import { getDirectOrder } from '../lib/foodhub/delivery/store';
 
 const actor = { username: 'storefront', name: 'Commander direct', source: 'api' as const };
@@ -119,6 +119,12 @@ describe("notify 'none' once paid", () => {
     expect(after.paylink?.releaseClaim).toBeUndefined();
     expect(after.events.at(-1)?.type).toBe('paylink_amount_mismatch');
     expect(after.attention).toMatch(/Montant payé/);
+    expect(h.sms).toHaveLength(0);
+    // A real-but-wrong payment must never lead to another charge or to the false "nothing was charged" expiry text.
+    expect(await openPayLink(r.order.paylink!.token)).toMatchObject({ ok: false, state: 'error' });
+    await expect(cancelHeldOrder(o.id, 'staff cancel', 'Owner')).rejects.toThrow(/payment with a different amount/i);
+    await tickPaylinks(Date.parse(r.order.paylink!.createdAt) + 40 * 60_000);
+    expect((await getDirectOrder(o.id))!.status).toBe('awaiting_payment');
     expect(h.sms).toHaveLength(0);
   });
 

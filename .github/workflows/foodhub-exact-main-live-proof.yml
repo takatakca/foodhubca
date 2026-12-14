@@ -12,7 +12,7 @@ jobs:
   verify:
     name: Verify deployed main SHA and public gates
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - name: Checkout main verifier
         uses: actions/checkout@v4
@@ -22,7 +22,36 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Verify production without credentials or writes
+      - name: Diagnose public routes (GET only; no credentials or writes)
+        shell: bash
+        run: |
+          set -u
+          checks=(
+            "root|https://foodhub.on2go.ca/"
+            "release|https://foodhub.on2go.ca/api/release"
+            "health|https://foodhub.on2go.ca/api/health"
+            "directory|https://foodhub.on2go.ca/api/public/directory"
+            "login|https://foodhub.on2go.ca/login"
+            "anonymous-orders|https://foodhub.on2go.ca/api/foodhub/orders"
+            "relay-health|https://ecrans.on2go.ca/healthz"
+          )
+          for item in "${checks[@]}"; do
+            name="${item%%|*}"
+            url="${item#*|}"
+            header_file="/tmp/foodhub-${name}.headers"
+            body_file="/tmp/foodhub-${name}.body"
+            error_file="/tmp/foodhub-${name}.error"
+            code=$(curl --silent --show-error --connect-timeout 8 --max-time 20 \
+              --dump-header "$header_file" --output "$body_file" \
+              --write-out '%{http_code} remote_ip=%{remote_ip} total_s=%{time_total}' \
+              "$url" 2>"$error_file")
+            rc=$?
+            echo "===== $name curl_exit=$rc $code ====="
+            if [ -s "$header_file" ]; then sed -n '1,25p' "$header_file"; fi
+            if [ -s "$body_file" ]; then head -c 1500 "$body_file"; echo; fi
+            if [ -s "$error_file" ]; then cat "$error_file"; fi
+          done
+      - name: Verify exact main SHA and production gates
         shell: bash
         run: |
           set -euo pipefail

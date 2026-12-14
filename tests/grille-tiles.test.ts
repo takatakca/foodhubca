@@ -18,16 +18,17 @@ describe('knownTiles (repli état connu 2026-12-12)', () => {
 });
 
 describe('tilesFromApi', () => {
-  it('normalise, trie, ignore les entrées invalides', () => {
+  it('normalise, trie, ignore les entrées invalides et conserve les lignes autorisées sans URL de relais', () => {
     const tiles = tilesFromApi({ screens: [
       { id: 's10', name: 'Uber Eats 10', platform: 'ubereats', locationCode: 'X', viewUrl: 'https://ecrans.on2go.ca/s10/', status: 'online' },
       { id: 's02', platform: 'doordash', viewUrl: 'https://ecrans.on2go.ca/s02/', status: 'login_required' },
       { id: 's03', platform: 'skip', viewUrl: '', status: 'online' },
       { nope: true },
     ] });
-    expect(tiles.map((t) => t.id)).toEqual(['s02', 's10']);
-    expect(countTiles(tiles).online).toBe(1);
+    expect(tiles.map((t) => t.id)).toEqual(['s02', 's03', 's10']);
+    expect(countTiles(tiles).online).toBe(2);
     expect(tiles[0].knownOnly).toBe(false);
+    expect(tiles[1]).toMatchObject({ id: 's03', viewUrl: '', status: 'online', knownOnly: false });
   });
   it('forme inattendue → [] (déclenche le repli)', () => {
     expect(tilesFromApi(null)).toEqual([]);

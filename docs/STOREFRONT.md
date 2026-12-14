@@ -36,7 +36,7 @@ A commission-free ordering page per brand at `/commander/<slug>`. French first, 
     piège anti-robot ;
   - le client Food Hub ajoute un `requestId` aléatoire stable pour une soumission et le réutilise uniquement après une
     réponse réseau ambiguë du même panier. Le serveur lie cet identifiant au contenu du panier et à `sourceRef`, avec
-    réservation atomique en base : une répétition ne doit pas créer une deuxième commande ou un deuxième billet Clover.
+    réservation atomique en base : une répétition ne doit pas créer une deuxième commande ou un deuxième billet Clover. Un claim sans commande reste fail-closed pendant 15 minutes avant d'être considéré orphelin.
     Les clients ON2GO externes doivent eux aussi réutiliser le même `requestId` (16–64 caractères `[A-Za-z0-9_-]`) sur
     les retries ambigus pour bénéficier de cette garantie ; les anciens clients sans `requestId` restent compatibles,
     mais ne sont pas certifiés exactly-once par cette protection.

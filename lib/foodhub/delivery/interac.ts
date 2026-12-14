@@ -25,7 +25,7 @@ import { prepFor } from '../prep';
 import { DEFAULT_PROVINCE, foodTaxes, locationProvince, type Province } from '../taxes';
 import { createDirectOrderInClover, findExistingDirectOrderInClover } from './clover-direct';
 import { claimFresh, withOrderLock } from './lock';
-import { acquireInteracRelease, advanceInteracRelease, type InteracReleaseClaim } from './interac-release-claim';
+import { acquireInteracRelease, advanceInteracRelease, readInteracRelease, type InteracReleaseClaim } from './interac-release-claim';
 import { confirmToCustomer, feesTotal, totalsFor } from './orders';
 import { addDirectEvent, getDeliverySettings, getDirectOrder, listDirectOrders, ruleFor, saveDirectOrder } from './store';
 import type { DeliverySettings, DirectOrder, InteracSettings, InteracTransfer } from './types';
@@ -384,6 +384,55 @@ async function releaseInteracOrder(
     summary: `${o.number} Interac e-Transfer ${i.reference} received (${amount} $) confirmed by ${resumed ? `${i.receivedBy ?? 'a person'} (release resumed by ${actor.name})` : actor.name}${how === 'late' ? ' after the cancel' : ''} — ${o.fulfillment === 'delivery' ? 'courier next' : 'kitchen ticket'}` });
   await advanceInteracRelease(claim, 'released', {}, now);
   return { state: 'released', message: resumed ? 'Release resumed — sent to the kitchen.' : 'Transfer received — sent to the kitchen.', order: o };
+}
+
+/**
+ * Explicit staff recovery for an interrupted Clover POST. The action first searches by the immutable Food Hub marker;
+ * only this deliberate operator action may send a new POST when the original register has been checked and no order exists.
+ */
+export async function retryInteracCloverAfterReview(orderId: string, actor: Actor, now = Date.now()): Promise<DirectOrder> {
+  return withOrderLock(orderId, async () => {
+    let o = await getDirectOrder(orderId);
+    if (!o?.interac || !o.interac.receivedAt || !o.interac.cloverSentAt || o.interac.releasedAt || o.posOrderId)
+      throw new Error('This order is not an interrupted, paid Interac release awaiting Clover reconciliation.');
+
+    const acquired = await acquireInteracRelease(orderId, now);
+    if (acquired.state === 'busy') throw new Error('Another server still owns the Interac release lease; wait for it to expire.');
+    if (acquired.state === 'released') throw new Error('This Interac release is already complete.');
+    let claim = acquired.claim;
+
+    if (acquired.state === 'resume' && acquired.previousPhase === 'pos_created') {
+      if (!claim.posOrderId) throw new Error('The durable release record has no Clover order id; manual reconciliation required.');
+      o = await addDirectEvent(o, 'pos_recovered', `Recovered Clover order ${claim.posOrderId} from the durable Interac release record.`, undefined, {
+        posOrderId: claim.posOrderId, posError: undefined,
+      });
+      return (await releaseInteracOrder(o, actor, now, 'received', claim)).order;
+    }
+    if (acquired.state === 'resume' && acquired.previousPhase === 'finalizing')
+      return (await releaseInteracOrder(o, actor, now, 'received', claim)).order;
+
+    if (claim.phase === 'claimed') {
+      const sending = await advanceInteracRelease(claim, 'sending', { sendingAt: iso(now) }, now);
+      if (!sending) throw new Error('Another server won the durable Interac release claim.');
+      claim = sending;
+    }
+
+    // The function performs a Clover lookup first. allowCreateAfterReview is reached only from this explicit staff action.
+    const pos = await createDirectOrderInClover(o, {
+      allowCreateAfterReview: true,
+      recoverySinceMs: Date.parse(o.interac.cloverSentAt) - 3 * 60_000,
+    });
+    if (!pos.ok) {
+      if (!pos.requestStarted) await advanceInteracRelease(claim, 'claimed', {}, now);
+      return addDirectEvent(o, 'pos_failed', pos.error, actor.name, { posError: pos.error });
+    }
+    const created = await advanceInteracRelease(claim, 'pos_created', { posOrderId: pos.posOrderId, merchantId: pos.merchantId }, now);
+    if (!created) throw new Error('Clover returned an order, but the durable release claim changed. Reconcile before proceeding.');
+    o = await addDirectEvent(o, pos.recovered ? 'pos_recovered' : 'pos_injected',
+      `${pos.recovered ? 'Recovered' : 'Created'} in Clover (${pos.posOrderId})${pos.printed ? ` — ${pos.printed}` : ''}`,
+      actor.name, { posOrderId: pos.posOrderId, posError: undefined });
+    return (await releaseInteracOrder(o, actor, now, 'received', created)).order;
+  });
 }
 
 /** "Received" on a cancelled / expired order: flagged once; a person decides. Never printed, never refunded here. */

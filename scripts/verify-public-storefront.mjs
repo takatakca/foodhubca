@@ -34,9 +34,10 @@ function validCadPrice(value) {
 }
 
 /**
- * Parse untrusted response bodies with Chromium's WHATWG HTML parser in an inert,
- * offline document. DOMParser does not execute scripts; offline context + request
- * interception prevents referenced images/frames from reaching the network.
+ * Parse untrusted response bodies with Chromium's WHATWG HTML fragment parser in an inert
+ * <template>. Using the live page's scripting-enabled parser state makes <noscript> content
+ * stay text, matching a normal FoodHub browser, while template contents never execute scripts
+ * or load referenced resources. The browser context is also offline with every request aborted.
  */
 export async function createPublicHtmlParser() {
   const candidates = [
@@ -61,12 +62,14 @@ export async function createPublicHtmlParser() {
     const parse = async (html, path) => {
       try {
         return await page.evaluate((source) => {
-          const doc = new DOMParser().parseFromString(source, 'text/html');
+          const template = document.createElement('template');
+          template.innerHTML = source;
+          const root = template.content;
           const htmlNamespace = 'http://www.w3.org/1999/xhtml';
-          const anchors = Array.from(doc.querySelectorAll('a[href]'))
+          const anchors = Array.from(root.querySelectorAll('a[href]'))
             .filter((node) => node.namespaceURI === htmlNamespace && !node.closest('noscript'))
             .map((node) => node.getAttribute('href') || '');
-          const jsonLd = Array.from(doc.querySelectorAll('script[type]'))
+          const jsonLd = Array.from(root.querySelectorAll('script[type]'))
             .filter((node) => node.namespaceURI === htmlNamespace
               && !node.closest('noscript')
               && (node.getAttribute('type') || '').trim().toLowerCase() === 'application/ld+json')
@@ -150,7 +153,7 @@ export async function verifyPublicStorefront({ sha, slug, brand, fetchImpl = fet
     results.push({ lang, sections: sections.length, items: items.length });
   }
   await release();
-  return { sha: sha.toLowerCase(), results, scope: 'GET-only HTML/JSON-LD preflight parsed with inert DOMParser; NOT rendered browser, cart, accounts, price accuracy, availability or order certification' };
+  return { sha: sha.toLowerCase(), results, scope: 'GET-only HTML/JSON-LD preflight parsed with Chromium inert HTML5 template parser; NOT rendered browser, cart, accounts, price accuracy, availability or order certification' };
   } finally {
     if (parser) await parser.close();
   }

@@ -119,7 +119,7 @@ export async function placeStorefrontOrder(body: unknown, ip: string, now = Date
   let payUrl: string | undefined;
   try {
     if (online) {
-      const ready = await paylinkReadiness(menu.brandName, menu.locationCode, { needSms: false }).catch(() => ({ ok: false }));
+      const ready = await paylinkReadiness(menu.brandName, menu.locationCode, { needSms: false, strictMerchant: true }).catch(() => ({ ok: false }));
       if (!ready.ok) { await slot.release(); return payFailed(); }
     }
     order = await createDirectOrder({

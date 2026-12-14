@@ -210,7 +210,7 @@ async function detect(s: WatchSettings, now: number) {
   const tz = foodhubTimeZone();
   const [savedCatalog, savedHours, orders, stores, devices, jobs, sync, screens] = await Promise.all([
     getCatalog({ strict: true }).catch(() => null), getHours({ strict: true }).catch(() => null), repo.listOrders({ since: new Date(now - 24 * 3600_000).toISOString(), limit: 3000, excludeCloverOperatorTests: true }),
-    repo.listStores(), listDevices({ all: true }), repo.listJobs(200), repo.getKv<{ at: string }>('sync:last').catch(() => null), listScreens().catch(() => []),
+    repo.listStores(), listDevices({ all: true }), repo.listJobs(200), repo.getKv<{ at: string; platformErrors?: Partial<Record<ChannelKey | 'clover', string>> }>('sync:last').catch(() => null), listScreens().catch(() => []),
   ]);
   const catalog = savedCatalog ?? seedCatalog();
   const loc = (code?: string | null) => (code ? catalog.locations.find((l) => l.code === code)?.name ?? code : 'magasin non relié');
@@ -438,6 +438,27 @@ async function detect(s: WatchSettings, now: number) {
   const polled = stores.filter((x) => x.channel === 'uber_eats' || x.channel === 'doordash').length;
   if (on('sync_stale') && polled && (!sync || now - Date.parse(sync.at) > 15 * 60_000)) {
     out.push({ key: 'sync_stale', kind: 'sync_stale', severity: 'warning', title: 'Statuts des magasins pas à jour depuis 15+ min', titleEn: 'Store statuses not refreshed for 15+ min' });
+  }
+  const syncAt = sync?.at ? Date.parse(sync.at) : NaN;
+  const syncAgeMs = now - syncAt;
+  const syncFresh = Number.isFinite(syncAt) && syncAgeMs >= -60_000 && syncAgeMs <= 15 * 60_000;
+  const authFailure = /\b(?:invalid_scope|insufficient_scope|missing_scope|invalid_token|access_denied|unauthorized)\b|(?:token|credential)s?\s+(?:has\s+)?expired|expired\s+(?:token|credential)|(?:OAuth|API)\s+(?:scope|credential).*(?:refused|denied|missing)|permission\s+denied/i;
+  if (on('platform_auth_failed') && syncFresh && sync?.platformErrors) {
+    for (const [channel, error] of Object.entries(sync.platformErrors)) {
+      if (typeof error !== 'string' || !authFailure.test(error)) continue;
+      if (channel !== 'clover' && !Object.prototype.hasOwnProperty.call(CHANNEL_LABELS, channel)) continue;
+      const label = channel === 'clover' ? 'Clover' : CHANNEL_LABELS[channel as ChannelKey];
+      out.push({
+        key: \`platform_auth_failed:\${channel}\`,
+        kind: 'platform_auth_failed',
+        severity: 'critical',
+        channel,
+        title: \`Autorisation \${label} refusée\`,
+        titleEn: \`\${label} authorization refused\`,
+        detail: 'Le fournisseur refuse une autorisation de l’intégration. Les commandes ou les statuts de ce canal peuvent ne pas être synchronisés. Vérifiez les droits et les portées dans le portail marchand du fournisseur.',
+        detailEn: 'The provider refused an integration authorization. Orders or store statuses for this channel may not sync. Verify the required permissions and OAuth scopes in the provider’s merchant portal.',
+      });
+    }
   }
   const hourAgo = new Date(now - 3600_000).toISOString();
   const unparsed = jobs.filter((j) => j.kind === 'webhook_unparsed' && j.createdAt >= hourAgo).length;

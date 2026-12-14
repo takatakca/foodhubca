@@ -1,5 +1,15 @@
 # Food Hub: progress log and task board
 
+## 2026-12-13 — Otter Live Alerts benchmark and Watchtower OAuth-scope incident (`fix/watchtower-auth-scope-alert-20261213`)
+
+- Direct competitor: [Otter Live Alerts — Help Center](https://helpdesk.tryotter.com/hc/en-us/articles/19456763447827-Live-Alerts) supports event selection, recipients, brand/location filters and SMS/email/WhatsApp/iOS delivery. Its documented events include disconnected integrations, 3+ consecutive cancellations, storefront pauses/offline, hours mismatch, unavailable items, POS injection failures and menu-publish failures.
+- Food Hub already has `cancel_spike`, `pos_failed`, `menu_failed`, `webhook_unreadable`, `store_offline`, `store_deactivated`, `screen_down`, `screen_waiting`, `device_offline`, `device_muted` and `sync_stale`. No duplicate alert engine or broad notification rewrite is justified.
+- Verified gap: Watchtower read only `sync:last.at`; it did not convert fresh `sync:last.platformErrors` OAuth permission refusals into an incident. A read-only Supabase check at 2026-12-14 02:04 UTC found a current `uber_eats` platform error matching `invalid_scope` and `eats.store`. The new `platform_auth_failed` incident uses a generic safe explanation, stores no raw provider error, and defaults to no SMS/phone escalation. It resolves when a later fresh sync no longer reports an auth failure. No credentials, provider settings or external accounts were changed.
+- Live DB evidence at 2026-12-13 21:04 HNE: 6 platform-screen records, all `crashed`; newest recorded screen heartbeat 2026-12-13 16:31 UTC; 8 open incidents (7 critical, 1 warning) per the latest project tracker; only 4 total `fh_orders` rows, so no real current order flow is proven. Seven channel-store records are metadata, not OAuth proof.
+- Public site probe from the runtime: `curl https://foodhub.on2go.ca/api/release`, `/api/health` and `/login` all failed DNS resolution (curl exit 6, `Could not resolve host`); no HTTP response or live SHA was obtained. Do not report LIVE.
+- CI: `main` `1e6c820b` has build/typecheck/lint/unit tests and PostgreSQL replay passing; `Food Hub CI` fails only at the accessibility step waiting for the `/s16/` iframe. PR #362 at `3d11ef5c` has CI and image jobs green, but remains draft/unmerged. Production verification/deployment is skipped; Coolify image identity, backup and rollback remain unproven.
+- Next: finish the targeted regression tests and exact-HEAD CI for this branch; review the resulting PR; reconcile with #362 after its owner review. Do not merge or deploy until the operator verifies current Coolify image digest, backup/restore and rollback, public DNS, relay health, 18/18 kitchen screens, 7/7 Uber OAuth authorization, and a real order reaching the correct Clover kitchen. No email, payment, credential change, reset, disconnect or `inntime.ca` work.
+
 ## 2026-12-12 — Small defects of the customer journey and two more brand logos (`fix/small-defects-and-logos-20261211`)
 
 - Production, read only (2026-12-11 15:15 UTC): `/api/release` served `7aaee93`, which contains #335 to #338; `/api/health`

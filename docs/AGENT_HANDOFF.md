@@ -1,3 +1,13 @@
+## 13 décembre 2026, 21 h 16 HNE — Watchtower : alerte d’autorisation de plateforme
+
+Base `1e6c820bc150ada751f30e55f7ade855304d575e`, branche `fix/watchtower-auth-scope-alert-20261213`. Benchmark Otter Live Alerts : Food Hub couvre déjà les annulations, les échecs POS, les publications de menu, les webhooks, les magasins et les écrans. L’écart prouvé était l’absence d’un incident distinct pour les refus OAuth récents dans `sync:last.platformErrors`. Le nouveau type `platform_auth_failed` ne conserve pas le message brut du fournisseur et n’active pas l’escalade SMS/appel par défaut. Aucun appel fournisseur, changement de permission, courriel ou action de compte n’est effectué.
+
+État observé : `sync:last` contenait une erreur Uber `invalid_scope` / `eats.store`; 6 enregistrements d’écran, tous `crashed`; 8 incidents ouverts au dernier relevé; DNS de `foodhub.on2go.ca` non résolu depuis le runtime (curl exit 6). `main` a un échec d’accessibilité sur l’attente de l’iframe `/s16/`; PR #362 a ses jobs CI et image verts mais reste draft et non fusionnée. Aucun SHA LIVE n’est prouvé.
+
+Prochaine étape : vérifier les tests de création/résolution et l’ignorance d’un rapport sync périmé, pousser la branche et contrôler la CI exacte. Garder la PR non fusionnée tant que le propriétaire/opérateur n’a pas prouvé le digest Coolify courant, la sauvegarde/restauration et le rollback, le DNS public, la santé du relais, 18/18 écrans, 7/7 autorisations Uber et une vraie commande dans le bon Clover. Aucun paiement, courriel, changement d’identifiants, reset, déconnexion ou travail sur `inntime.ca`.
+
+— signé : ChatGPT @ Chat · 2026-12-13 21:16 HNE
+
 ## 10 décembre 2026, 19 h 53 HNE — lecture secondaire indisponible après une sonde réussie
 
 Base [54bc3f25](https://github.com/takatakca/foodhubca/commit/54bc3f2558cb41d20d952d23e964b70baf61d079) après #349. [Coordination](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7605784558). Le site servait toujours 7aaee938 à 19 h 49. À 19 h 49 min 39 s, HTTP 503 avec database et watchtower au vert, sync en échec, recovery et inbox en avertissement. Le dernier cycle enregistré datait de 19 h 47 min 54 s. Un GET de sync:at a répondu 200 côté base à 19 h 49 min 42 s. Les journaux ne démontrent ni une réception à temps par FoodHub ni une cause commune avec les erreurs de la passerelle.

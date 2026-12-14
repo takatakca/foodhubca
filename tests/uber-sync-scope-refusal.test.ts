@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { forgetUberTokenMemory } from '../lib/foodhub/adapters/uber-eats';
 import { getRepo } from '../lib/foodhub/repo';
+import { getWatchSettings, listIncidents, runWatch, saveWatchSettings } from '../lib/foodhub/watch/engine';
 import { lastSyncReport, runSync } from '../lib/foodhub/sync';
 import type { ChannelStore, PlatformStatus } from '../lib/foodhub/types';
 
@@ -13,6 +14,7 @@ const DIRECT_STORES = 8;
 const BEFORE_CHECK = '2025-01-01T12:00:00.000Z';
 const DOORDASH_STORE = 'test-doordash-store';
 const RELAY_STORE = 'relay:test-uber-screen';
+const WATCH_ACTOR = { username: 'owner', name: 'Owner', source: 'dashboard' as const };
 
 let tokenScopes: string[];
 let uberReads: string[];
@@ -27,6 +29,11 @@ beforeEach(async () => {
   vi.stubEnv('FOODHUB_RETRY_TIMER', 'off');
   vi.stubEnv('FOODHUB_MEV', 'off');
   vi.stubEnv('LIVE_CONNECTORS_GLOBAL_ENABLED', 'false');
+  vi.stubEnv('ALERT_WEBHOOK_URL', undefined);
+  vi.stubEnv('ANTHROPIC_API_KEY', undefined);
+  vi.stubEnv('TWILIO_ACCOUNT_SID', undefined);
+  vi.stubEnv('TWILIO_AUTH_TOKEN', undefined);
+  vi.stubEnv('TWILIO_FROM', undefined);
   vi.stubEnv('CLOVER_MERCHANT_ID', undefined);
   vi.stubEnv('CLOVER_MERCHANT_TOKENS', undefined);
   vi.stubEnv('CLOVER_CLIENT_ID', undefined);
@@ -169,4 +176,41 @@ describe('Uber OAuth scope refusal in status sync', () => {
     expect(result.report?.stores.find((row) => row.storeId === storesBefore[0].id)).toMatchObject({ state: 'paused', ok: false, error: 'Uber status HTTP 400' });
     expect(unexpected).toEqual([]);
   });
+  it('opens a non-escalating Watchtower incident for a fresh OAuth scope refusal and resolves it after recovery', async () => {
+    const failed = await runSync({ force: true, trigger: 'test-scope-refusal' });
+    expect(failed.report?.platformErrors?.uber_eats).toMatch(/invalid_scope/i);
+    const failedAt = failed.report?.at;
+    if (!failedAt) throw new Error('The failed sync did not return its timestamp.');
+
+    await saveWatchSettings({ enabled: true }, WATCH_ACTOR);
+    await runWatch({ force: true, now: Date.parse(failedAt) + 1_000 });
+    const incident = (await listIncidents({ status: ['open'] })).find((item) => item.kind === 'platform_auth_failed' && item.channel === 'uber_eats');
+    expect(incident).toMatchObject({ kind: 'platform_auth_failed', channel: 'uber_eats', severity: 'critical', status: 'open' });
+    expect(incident?.detail ?? '').toMatch(/portées/i);
+    expect(incident?.detail ?? '').not.toMatch(/invalid_scope|eats\.store|test-uber-secret/i);
+    expect((await getWatchSettings()).rules.platform_auth_failed).toEqual({ enabled: true, escalate: false });
+
+    oauthError = () => null;
+    const recovered = await runSync({ force: true, trigger: 'test-scope-recovered' });
+    expect(recovered.report?.platformErrors?.uber_eats).toBeUndefined();
+    const recoveredAt = recovered.report?.at;
+    if (!recoveredAt) throw new Error('The recovered sync did not return its timestamp.');
+    await runWatch({ force: true, now: Date.parse(recoveredAt) + 1_000 });
+
+    const resolved = (await listIncidents({ status: ['resolved'] })).find((item) => item.kind === 'platform_auth_failed' && item.channel === 'uber_eats');
+    expect(resolved).toMatchObject({ status: 'resolved' });
+    expect(unexpected).toEqual([]);
+  });
+
+  it('does not open a fresh authorization incident from a stale sync report', async () => {
+    await saveWatchSettings({ enabled: true }, WATCH_ACTOR);
+    const now = Date.now();
+    await getRepo().setKv('sync:last', {
+      at: new Date(now - 16 * 60_000).toISOString(),
+      platformErrors: { uber_eats: 'OAuth refused: invalid_scope' },
+    });
+    await runWatch({ force: true, now });
+    expect((await listIncidents({ status: ['open'] })).some((item) => item.kind === 'platform_auth_failed')).toBe(false);
+  });
+
 });

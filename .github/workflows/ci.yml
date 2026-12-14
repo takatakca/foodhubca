@@ -64,6 +64,12 @@ jobs:
       - name: Accessibility check (axe-core, WCAG 2.1 AA)
         timeout-minutes: 8
         run: npm run verify:a11y
+      - name: Read-only production release proof for PR base (no credentials, no mutations)
+        if: ${{ always() && !cancelled() }}
+        continue-on-error: true
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/verify-live.mjs --url https://foodhub.on2go.ca/ --sha "$EXPECTED_SHA"
       - name: Food Hub verification
         # Runs even when the accessibility check failed: the two report different things.
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

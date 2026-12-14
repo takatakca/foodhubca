@@ -19,6 +19,7 @@ function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', li
     if (url.pathname === '/commander') {
       const href = `/commander/fixture${en ? '?lang=en' : ''}`;
       const anchor = linkVariant === 'title-fake-href' ? `<a title='href="${href}"'>Fixture</a>`
+        : linkVariant === 'leading-space-start-tag' ? `< a href="${href}">Fixture</a>`
         // '=' is forbidden inside an unquoted HTML attribute value, so only the FR path is a valid unquoted fixture.
         : linkVariant === 'unquoted-href' && !en ? `<a href=${href}>Fixture</a>`
         : linkVariant === 'quoted-fake-before-real' ? `<a title='href="/commander/not-approved"' href="${href}">Fixture</a>`
@@ -26,6 +27,8 @@ function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', li
       const wrapped = linkVariant === 'textarea-pseudo-self-close' ? `<textarea/>${anchor}</textarea>`
         : linkVariant === 'textarea-close-prefix' ? `<textarea>x</textareax>${anchor}</textarea>`
         : linkVariant === 'script-close-prefix' ? `<script>x</scriptx>${anchor}</script>`
+        : linkVariant === 'template-fake-close-whitespace' ? `<template>x</ template>${anchor}</template>`
+        : linkVariant === 'plaintext-rest' ? `<plaintext>${anchor}`
         : linkContainer === 'comment' ? `<!-- ${anchor} -->`
         : linkContainer === 'template' ? `<template>${anchor}</template>`
         : linkContainer === 'textarea' ? `<textarea>${anchor}</textarea>`
@@ -81,6 +84,9 @@ describe('Public storefront GET-only preflight (no network)', () => {
     ['textarea closing-tag prefix keeps following anchor inert', { linkVariant: 'textarea-close-prefix' }],
     ['script closing-tag prefix keeps following anchor inert', { linkVariant: 'script-close-prefix' }],
     ['JSON-LD type only inside quoted data-note attribute', { jsonVariant: 'quoted-data-note-type' }],
+    ['whitespace after < does not create an anchor', { linkVariant: 'leading-space-start-tag' }],
+    ['whitespace after </ does not close template', { linkVariant: 'template-fake-close-whitespace' }],
+    ['plaintext keeps following anchor inert', { linkVariant: 'plaintext-rest' }],
   ]) it(`rejects parser differential evidence: ${label}`, async () => {
     await assert.rejects(verifyPublicStorefront({ ...params, ...fixture(options) }));
   });

@@ -316,6 +316,8 @@ async function releaseInteracOrder(
     o = await addDirectEvent(o, 'paid', `Interac e-Transfer ${i.reference} received — ${amount} $ (confirmed by ${actor.name}${how === 'late' ? ', after the cancel' : ''})`, actor.name, {
       payment: 'paid', interac: { ...i, receivedAt: iso(now), receivedBy: actor.name },
     });
+  } else if (!o.events.some((event) => event.type === 'interac_resumed')) {
+    o = await addDirectEvent(o, 'interac_resumed', `Release resumed by ${actor.name} (transfer ${i.reference} confirmed by ${i.receivedBy ?? 'a person'} earlier; it had stopped before the kitchen)`, actor.name);
   }
 
   // 2) Clover. A pre-existing cloverSentAt means a remote request may already have happened; search, never blindly POST.

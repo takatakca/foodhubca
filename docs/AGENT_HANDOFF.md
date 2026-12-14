@@ -1,3 +1,31 @@
+## 14 décembre 2026, 08 h 41 HNE — relève LIVE successor slot 10/15, NON FINALIZED
+
+Claim documenté sur la branche `docs/foodhub-live-successor-10-15-20261214` (notes seulement, issue agent-board #105 non revendiquée pour ne pas dupliquer #371). Dépôt `takatakca/foodhubca`, `main=1e6c820bc150ada751f30e55f7ade855304d575e`. Rapport complet et preuves : [FOODHUB_LIVE_SUCCESSOR_SLOT_10_15_20261214.md](FOODHUB_LIVE_SUCCESSOR_SLOT_10_15_20261214.md).
+
+### Résultat indépendant
+
+- Vérification des notes de continuité, branches, PR/SHAs, CI exactes, issues #367/#358, board #105 et travail actif #371; #371 reste hors périmètre (sync/Clover coverage).
+- #362 `3d11ef5cb8669334e95024666dda9f9bb3df4a30` : CI et image exactes SUCCESS, PR ouverte/DRAFT.
+- #378 `0b13a0ff79835adbe299e7136e6ebecc705e65d5` : branche miroir exacte déjà existante, run CI #49296118893 SUCCESS; 662 contrôles FoodHub et 37 crash replay PostgreSQL PASS, axe/WCAG PASS. Pas d'image exacte trouvée; PR ouverte/DRAFT, stacked on #362. #379 est fermée/non fusionnée, ne pas réouvrir.
+- #364 CI #49299222539 et image #49299222574 étaient IN_PROGRESS au dernier relevé; vérifier de nouveau. #380 CI/tests et image échouent; pas de merge.
+- Routes LIVE FoodHub : `verify:live` sur main a reçu HTTP 503 à `/api/release` dans #49292167281 (même échec antérieur #49291308392). Probe relayée dans #378 indique 503 sur racine, release, health, public directory, login et API anonyme, HTML `Site not available`; relay `ecrans.on2go.ca/healthz` 200 lors de cette sonde. Cause exacte inconnue, aucune action Coolify/DNS/restart.
+- Sécurité/SEO/a11y statiques documentés; aucune vérification HTTP/metric LIVE possible. Aucune mesure LCP/INP/CLS/Lighthouse récente. Les snapshots 7aaee93 des notes sont historiques.
+- Drive : Library search FoodHub / Food Hub sans résultat; aucun connecteur Drive disponible; aucun sync Drive revendiqué.
+
+### Reprise sans duplication
+
+1. Opérateur autorisé : relever en lecture seule l'état Coolify/VPS1, événements et logs proxy/conteneur autour de 13:00–13:10 UTC du 14 décembre. Ne pas redémarrer/déployer/modifier.
+2. Une fois routes rétablies : relancer `npm run verify:live -- --url https://foodhub.on2go.ca/ --sha 1e6c820bc150ada751f30e55f7ade855304d575e`; exiger SHA exact, directory/CORS, health+DB, login et 401 API orders.
+3. Rechecker les runs #49299222539/#49299222574 et l'image exacte #378; ne pas créer un autre miroir. L'ordre de fusion #362 puis #378 appartient au maintainer/owner.
+4. Continuer #367 (exactitude menu/destination et parcours synthétiques) et #358 (DNS/connexions humaines relay) dans leurs files existantes; ne pas répliquer le travail de #371.
+5. Ne déclarer LIVE/FINALIZED qu'avec preuve runtime/SHA, health DB, sauvegarde/restauration et validation métier autorisée.
+
+Aucun code applicatif, merge, déploiement, restart, DNS, Coolify, DB, secret, ordre, paiement, message/email ou connexion écran touché par cette relève.
+
+— signé GPT-6 @ ChatGPT · 2026-12-14
+
+---
+
 ## 10 décembre 2026, 19 h 53 HNE — lecture secondaire indisponible après une sonde réussie
 
 Base [54bc3f25](https://github.com/takatakca/foodhubca/commit/54bc3f2558cb41d20d952d23e964b70baf61d079) après #349. [Coordination](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7605784558). Le site servait toujours 7aaee938 à 19 h 49. À 19 h 49 min 39 s, HTTP 503 avec database et watchtower au vert, sync en échec, recovery et inbox en avertissement. Le dernier cycle enregistré datait de 19 h 47 min 54 s. Un GET de sync:at a répondu 200 côté base à 19 h 49 min 42 s. Les journaux ne démontrent ni une réception à temps par FoodHub ni une cause commune avec les erreurs de la passerelle.

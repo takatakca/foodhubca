@@ -73,6 +73,21 @@ describe('public storefront Clover merchant routing', () => {
     expect(await storefrontMerchantFor('Pi Pita', 'NDG')).toBeNull();
   });
 
+  it('fails closed when the same brand+kitchen has two distinct Clover merchant ids', async () => {
+    const repo = getRepo();
+    vi.spyOn(repo, 'listStores').mockResolvedValue([
+      {
+        id: 'store-pita-a', channel: 'doordash', channelStoreId: 'pita-a', brandName: 'Pi Pita',
+        locationCode: 'NDG', cloverMerchantId: 'MID-PITA-A', online: true, autoAccept: false, doNotTouch: false, meta: {}, updatedAt: new Date().toISOString(),
+      },
+      {
+        id: 'store-pita-b', channel: 'uber_eats', channelStoreId: 'pita-b', brandName: 'Pi Pita',
+        locationCode: 'NDG', cloverMerchantId: 'MID-PITA-B', online: true, autoAccept: false, doNotTouch: false, meta: {}, updatedAt: new Date().toISOString(),
+      },
+    ] as any);
+    expect(await storefrontMerchantFor('Pi Pita', 'NDG')).toBeNull();
+  });
+
   it('uses the exact brand merchant when one is mapped', async () => {
     const repo = getRepo();
     vi.spyOn(repo, 'listStores').mockResolvedValue([

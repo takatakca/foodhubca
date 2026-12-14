@@ -10,6 +10,7 @@ import { CHANNEL_LABELS, liveConnectorsGloballyEnabled, round2 } from './config'
 import { getCatalog } from './catalog';
 import { cloverReadiness } from './pos/clover';
 import { cloverSalesView } from './pos/clover-sales-view';
+import { syncReadSummary } from './sync-summary';
 import { allowedActions } from './pipeline';
 import { skipHandoffEvidence, skipHandoffInstructions, skipHandoffLabel } from './skip-handoff';
 import { listCloverPriceChanges, VERIFY_KEY } from './clover-sync';
@@ -226,7 +227,7 @@ export async function buildCommandCenter(opts: { now?: number; locationCodes?: s
   // ---------- Clover in-store (from the last sync, only if it is from today's business day) ----------
   // A brand or platform scope leaves Clover out: its in-store sales are per kitchen (merchant), not per brand or platform.
   const cloverInfo = cloverReadiness();
-  const { rows: cloverFresh, coverage: cloverCoverage } = cloverSalesView({
+  const { rows: cloverFresh, coverage: cloverCoverage, knownFailures: cloverErrors } = cloverSalesView({
     sync, dayStart, now, configured: cloverInfo.configured, excluded: Boolean(brandScope || channelScope),
     scope, stores: allStores, defaultMerchantId: process.env.CLOVER_MERCHANT_ID,
   });
@@ -469,7 +470,7 @@ export async function buildCommandCenter(opts: { now?: number; locationCodes?: s
     },
     alerts,
     alertCounts: { critical: alerts.filter((a) => a.severity === 'critical').length, warning: alerts.filter((a) => a.severity === 'warning').length, info: alerts.filter((a) => a.severity === 'info').length },
-    lastSync: sync ? { at: sync.at, trigger: sync.trigger, durationMs: sync.durationMs, polled: sync.stores.filter((s) => s.polled).length, errors: sync.stores.filter((s) => !s.ok).length + cloverFresh.filter((c) => !c.ok).length } : null,
+    lastSync: syncReadSummary({ sync, stores, selection: Boolean(scope || brandScope || channelScope), now, cloverErrors, cloverReadState: cloverCoverage.state }),
     recent: today.slice(0, 12).map((o) => ({ id: o.id, channel: o.channel, displayId: shortId(o), brandName: o.brandName ?? null, locationCode: o.locationCode ?? null, status: o.status, total: o.total, createdAt: o.createdAt })),
   };
 }

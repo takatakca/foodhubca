@@ -103,3 +103,43 @@ La mention précédente « verrou atomique commun restant à construire » est m
 **Reste BLOQUÉ :** décision propriétaire R-87; approbation BMO + contrat OpenAPI/OAuth + consentement/compte de règlement par entité; RBAC/MFA, audit inviolable, revue indépendante; vérification authentifiée du statut bancaire/webhook; QR, annulation/remboursement uniquement après contrat officiel; validation LIVE autorisée. Main est signalé à d8029393, tandis que la base PR est encore 64d328fb; réconciliation et revue propriétaire nécessaires. Pas de merge, deploy, SMS, courriel ou opération bancaire.
 
 — INTER-ACT · 2026-12-07
+
+
+## 2026-12-13 — reprise INTER-ACT : erratum, revue et banc PostgreSQL isolé
+
+### Erratum de périmètre
+Les phrases historiques de ce document indiquant que le flux manuel Interac est « unmodified » décrivent `main` au 2026-12-05. Elles sont fausses pour la branche de la PR #328 : cette branche modifie aussi `lib/foodhub/delivery/interac.ts` afin que démarrage, renvoi et confirmation manuelle réservent la voie commune de `lib/foodhub/delivery/payment-lane.ts` avant toute instruction ou libération. **Main n'a pas reçu ces changements** : PR #328 demeure DRAFT, non fusionnée et non LIVE. Ne pas confondre le candidat avec la production.
+
+### État de reprise vérifié
+- PR #328 : branche `security/interact-bmo-sandbox-gates-20261205`, HEAD de départ `d1174774875ce64854fbd038d1c9345d6a626f63`, base enregistrée `d8029393d552469619b7f08502518dfb06886abd`, `mergeable=false`, DRAFT.
+- Main observé : `1e6c820bc150ada751f30e55f7ade855304d575e`.
+- Avant le présent lot : zéro workflow push/PR sur le HEAD exact; main Food Hub CI avait un échec axe/WCAG, tandis que son job de rejeu PostgreSQL et l'image étaient réussis. Aucun déploiement ou envoi externe n'a été exécuté.
+- BMO Request Money reste déconnecté des routes LIVE. La fonction `reconcileBmoCheckout` ne libère pas Clover/la cuisine; `verifiedPaid` n'est pas une commande préparée.
+
+### Revue statique indépendante — écarts à garder bloquants
+1. `bmo-flow.ts` : `RJCT` / `CANC` font évoluer le dossier sur le code de statut sans corrélation complète équivalente à `ACCC`. Une réponse négative non corrélée doit être mise en quarantaine; contrat BMO K2 requis pour préciser les champs.
+2. `reconcileBmoCheckout` retourne tôt pour les états terminaux rejeté/annulé; un crédit tardif n'est donc pas automatiquement détecté. Ajouter une voie d'incident/rapprochement avant activation.
+3. `bmo-durable-store.ts` empêche de réaffecter un `bankPaymentId` sur un même dossier, mais ne démontre pas son unicité entre plusieurs dossiers/commandes. Portée d'unicité à confirmer avec K2.
+4. `lock.ts` est un verrou mémoire par processus. La libération manuelle exactement une fois entre plusieurs processus/containers n'est pas prouvée; ne pas présenter le verrou `fh_kv` comme une CAS de libération Clover.
+5. L'identité de la voie commune est hashée sur l'ID interne global `DirectOrder.id`; l'identité tenant/marchand doit être résolue côté serveur et un ID d'une autre entité refusé. Ne pas substituer le numéro de commande public à l'ID interne.
+
+La matrice C01–C14 reste une matrice d'acceptation, pas un résultat de test. Les 27/27 de l'ancien oracle Python restent historiques : le fichier exact et son hash n'ont pas pu être récupérés dans cette reprise; ils ne sont pas revendiqués comme réexécutés. Aucun réviseur tiers n'a encore signé la revue.
+
+### Banc de certification — portée du présent ajout
+- Le dépôt possède déjà un job CI `crash-replay` qui démarre un PostgreSQL 16 jetable, applique `supabase/INSTALL_ALL.sql`, puis expose PostgREST en boucle locale. Le nouveau test INTER-ACT est ajouté à ce job, sans nouveau projet Supabase ni migration de production.
+- Couverture prévue/exécutée par le test : insertion unique réelle de `fh_kv` pour la réservation partagée, idempotence de réservations concurrentes, séparation des clés de dossiers BMO tenant-scoped et CAS `fh_docs` versionnée avec journal d'états.
+- Le test utilise deux clients indépendants et des requêtes PostgREST concurrentes dans le même runner. **Ce n'est pas encore le test de deux processus OS exigé par C02**, ni la preuve de la course `lock.ts` C09. Aucun adaptateur BMO, SMS, Clover, webhook, notification, client ou cuisine n'est appelé.
+- Localement, aucun binaire PostgreSQL/psql ni Docker n'est installé. L'organisation Supabase connectée est `takatakca`, plan `pro`; aucun projet/branche Supabase n'a été créé ni utilisé, conformément à la règle « gratuit seulement ». Le job GitHub public utilise son PostgreSQL éphémère isolé; aucun déploiement ou push d'image n'est fait par le workflow PR.
+
+### Concurrent direct — mise à jour des sources officielles
+Clik2pay documente lien + QR, consultation de statut, webhook HTTPS sur port 443 avec Basic Auth et trois tentatives de livraison, puis arrêt des retries; son guide indique de ne pas satisfaire la commande avant l'état `PAID`. Son API de remboursement est conditionnée à un paiement `PAID`/ `SETTLED`, avec contrôle du solde, fenêtre configurée et idempotence à traiter. BMO indique que `ACCC` est final/irrévocable pour Interac, que Sandbox et Preproduction sont gratuits et que le tarif de production doit être discuté avec BMO. Les liens et recommandations détaillés sont ajoutés au comparatif Clik2pay.
+
+### Blocages propriétaire / externe
+- K1 / R-87 : Matt choisit PPPMTL ou ON2GO Hub comme copie officielle; aucune décision n'est prise par l'agent.
+- K2 : BMO doit fournir l'approbation, le contrat OpenAPI/OAuth, le flux de consentement et le mapping du compte de règlement pour chaque entité.
+- K3 : le comptable doit confirmer par écrit frais, taxes et total client.
+- Après K1–K3 seulement : correction des risques de statut/crédit tardif/unicité/release, test multi-processus réel, revue indépendante, recette Sandbox autorisée, puis autorisation distincte LIVE.
+
+Aucun courriel, SMS, achat, paiement, appel bancaire, envoi fournisseur, DDL production, merge ou déploiement n'a été effectué.
+
+— INTER-ACT · reprise du 2026-12-13

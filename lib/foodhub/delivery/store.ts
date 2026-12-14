@@ -60,7 +60,7 @@ export async function listDirectOrders(opts: { since?: string; limit?: number; l
   return opts.locationCodes?.length ? list.filter((o) => opts.locationCodes!.includes(o.locationCode)) : list;
 }
 
-export async function addDirectEvent(order: DirectOrder, type: string, message: string, by?: string, patch: Partial<DirectOrder> = {}): Promise<DirectOrder> {
+export async function addDirectEvent(order: DirectOrder, type: string, message: string, by?: string, patch: Partial<DirectOrder> = {}, guard?: (current: DirectOrder) => boolean): Promise<DirectOrder> {
   const repo = getRepo();
   const ev: DirectEvent = { at: nowIso(), type, message, ...(by ? { by } : {}) };
   let saved: DirectOrder | null = null;
@@ -70,6 +70,7 @@ export async function addDirectEvent(order: DirectOrder, type: string, message: 
     const snap = await repo.getDocSnapshot<DirectOrder>(DIRECT_ORDERS, order.id);
     if (!snap) throw new Error(`Direct order ${order.id} no longer exists.`);
     const cur = snap.doc.data;
+    if (guard && !guard(cur)) throw new Error(`Direct order ${order.id} changed state; reload before applying ${type}.`);
     const next: DirectOrder = { ...cur, ...patch, events: [...(cur.events ?? []), ev].slice(-200), updatedAt: nowIso() };
     if (await repo.replaceDocIfVersion(DIRECT_ORDERS, { ...snap.doc, data: next }, snap.version)) {
       saved = next;

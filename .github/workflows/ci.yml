@@ -149,6 +149,10 @@ jobs:
         run: npx vitest run tests/tablet-guard-postgres.test.mjs
       - name: Interac release lease — two processes and crash recovery on PostgreSQL
         run: node scripts/e2e/interac-release-claim-postgres.mjs
+      - name: Interac release lease — actual FoodHubRepo adapter on PostgreSQL
+        env:
+          FOODHUB_INTERAC_POSTGRES_E2E: '1'
+        run: npx vitest run tests/interac-release-claim-postgres.test.mjs
       - name: Verify concurrent reconciliation writes on Postgres
         run: |
           test -n "$FOODHUB_CRASH_POSTGREST_URL"

@@ -84,7 +84,7 @@ export function tilesFromApi(payload: unknown): GrilleTile[] {
   if (!Array.isArray(screens)) return [];
   const out: GrilleTile[] = [];
   for (const raw of screens as ApiScreen[]) {
-    if (!raw || typeof raw.id !== 'string' || typeof raw.viewUrl !== 'string' || !raw.viewUrl) continue;
+    if (!raw || typeof raw.id !== 'string' || typeof raw.viewUrl !== 'string') continue;
     const platform = (['ubereats', 'doordash', 'skip'] as const).includes(raw.platform as never)
       ? (raw.platform as GrillePlatform) : 'other';
     const status = LIVE_STATUSES.includes(raw.status as GrilleStatus)

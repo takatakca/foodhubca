@@ -218,3 +218,20 @@ Périmètre : PR #328 et ses notes seulement. Relecture fraîche GitHub + note D
 - Aucun appel banque/fournisseur, email, SMS, paiement, transfert, achat, reset, logout, merge ou déploiement effectué.
 
 — signé GPT-6.2 @ Chat · 2026-12-14 07:21 HNE
+
+
+### Complément de revue statique — libération manuelle même voie (post-checkpoint 07:37 HNE)
+
+Sources exactes relues sur la branche candidate :
+- `lock.ts` blob `727a504ef378455d68d46575e46e75701c6bb664` : `withOrderLock` utilise une `Map` attachée à `globalThis`, donc un verrou local au processus. Le commentaire du fichier précise lui-même que l'écriture/relecture de `releaseClaim` n'est pas un compare-and-set atomique entre processus et que l'exactement-une-fois ne tient qu'avec un seul processus Food Hub.
+- `interac.ts` blob `45654925b49c3f00c0d194cdd37cbc69256b978a` : `markInteracReceived` appelle `reserveManualInteracLane(o)` mais ignore `created`, puis continue avec `withOrderLock`, écriture `releaseClaim`, relecture et `releaseInteracOrder`.
+- `payment-lane.ts` blob `f85564b8ae056c49d94f7bc96cb97125d7ca373c` : une réservation identique de même voie retourne `created:false` et la claim existante; elle n'est pas un verrou exclusif par tentative de libération.
+- `tests/payment-lane-cross-path.test.ts` blob `088fc3d4237f610870b51e1483f18f23e9bb587c` : le faux repo est une `Map` en mémoire et la course exercée oppose le démarrage manual Interac à BMO; elle ne couvre pas deux confirmations manuelles concurrentes, deux processus OS ou l'effet Clover exactement une fois.
+
+**Conclusion :** la lane durable commune arbitre le choix du moyen de paiement (manual vs BMO), mais ne certifie pas deux libérations manuelles concurrentes du même ordre. Si deux processus passent chacun leur lecture après avoir écrit leur propre `releaseClaim`, le verrou `globalThis` ne les sérialise pas. L'étape Clover peut donc être appelée deux fois; le marqueur `cloverSentAt` et le contrôle humain après crash sont des protections de reprise, pas un CAS d'exclusion mutuelle.
+
+**Critère P0 ajouté :** claim/lease durable atomique de libération par commande, transitions persistées et idempotentes, test deux processus OS sur PostgreSQL 16 jetable, interruption avant/après l'appel Clover, vérification du reçu/idempotency côté Clover et preuve d'un seul ticket/effet cuisine. Ne pas revendiquer l'exactement-une-fois multi-processus avant ce reçu.
+
+Aucun code ni test n'a été modifié ou exécuté pendant cette revue; aucun appel Clover, SMS, banque, paiement, merge ou déploiement.
+
+— INTER-ACT / GPT-6.2 · complément statique, 2026-12-14

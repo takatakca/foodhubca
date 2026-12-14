@@ -62,7 +62,7 @@ export function cloverSalesView(input: {
     if (selected && !relevant.has(row.merchantId)) continue;
     const locs = Array.isArray(row.locationCodes) && row.locationCodes.every((l) => typeof l === 'string' && l.length > 0)
       ? new Set(row.locationCodes) : null;
-    const matches = Boolean(locs && (!mapped || (locs.size === mapped.size && [...mapped].every((l) => locs.has(l)))));
+    const matches = Boolean(locs && mapped?.size && locs.size === mapped.size && [...mapped].every((l) => locs.has(l)));
     const inScope = !selected || Boolean(mapped?.size && [...mapped].every((l) => selected.has(l)) && locs?.size && [...locs].every((l) => selected.has(l)));
     if (!matches || !inScope || counts.get(row.merchantId) !== 1 || (inventory && !inventory.has(row.merchantId)) || typeof row.ok !== 'boolean'
       || (row.ok && (!Number.isFinite(row.net) || !Number.isFinite(row.payments)))) {

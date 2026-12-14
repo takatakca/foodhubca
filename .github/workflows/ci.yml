@@ -44,7 +44,9 @@ jobs:
       - name: Build
         id: build
         run: npm run build
-      # Accessibility (MASTER PLAN Phase 3, docs/ACCESSIBILITY.md): axe-core, WCAG 2.1 A/AA, phone + desktop, reduced
+      - name: Public Hub deterministic performance baseline
+        run: npm run verify:public-perf
+      # Accessibility (MASTER PLAN Phase 3, docs/ACCESSIBILITY.md): axe-core, WCAG 2.2 A/AA, phone + desktop, reduced
       # motion. Chromium's headless shell only, cached per Playwright version; the system libraries come from apt.
       - name: Playwright version
         id: playwright
@@ -61,7 +63,7 @@ jobs:
       - name: Chromium system libraries (browser restored from the cache)
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium
-      - name: Accessibility check (axe-core, WCAG 2.1 AA)
+      - name: Accessibility check (axe-core, WCAG 2.2 AA)
         timeout-minutes: 8
         run: npm run verify:a11y
       - name: Food Hub verification

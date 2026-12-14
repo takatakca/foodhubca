@@ -15,7 +15,7 @@ export function Faq({ q, children }: { q: string; children: ReactNode }) {
   return (
     <details className="group mt-2 rounded-lg border border-line bg-surface px-4 py-3 open:shadow-card">
       <summary className="cursor-pointer list-none font-semibold text-ink marker:hidden [&::-webkit-details-marker]:hidden">
-        <span className="mr-2 inline-block text-ink-3 transition-transform group-open:rotate-90">›</span>{q}
+        <span aria-hidden="true" className="mr-2 inline-block text-ink-3 transition-transform group-open:rotate-90">›</span>{q}
       </summary>
       <p className="mt-2 text-[15px] leading-relaxed text-ink-2">{children}</p>
     </details>

@@ -4,7 +4,7 @@ import { parseStorefrontOptions, verifyPublicStorefront } from '../scripts/verif
 
 const SHA = 'a'.repeat(40);
 const params = { sha: SHA, slug: 'fixture', brand: 'Fixture Café' };
-function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', jsonContainer = '', wrongName = false, wrongLang = false, empty = false, badPrice = false, hugePrice = false, redirect = false, badType = false, nearHtmlType = false, invalidJson = false } = {}) {
+function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', linkVariant = '', jsonContainer = '', jsonVariant = '', wrongName = false, wrongLang = false, empty = false, badPrice = false, hugePrice = false, redirect = false, badType = false, nearHtmlType = false, invalidJson = false } = {}) {
   const calls = [];
   let releases = 0;
   return { calls, fetchImpl: async (url, opts) => {
@@ -18,8 +18,14 @@ function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', js
     const type = { 'content-type': badType ? 'application/json' : nearHtmlType ? 'text/html-fake' : 'text/html; charset=utf-8' };
     if (url.pathname === '/commander') {
       const href = `/commander/fixture${en ? '?lang=en' : ''}`;
-      const anchor = `<a href="${href}">Fixture</a>`;
-      const wrapped = linkContainer === 'comment' ? `<!-- ${anchor} -->`
+      const anchor = linkVariant === 'title-fake-href' ? `<a title='href="${href}"'>Fixture</a>`
+        : linkVariant === 'unquoted-href' ? `<a href=${href}>Fixture</a>`
+        : linkVariant === 'quoted-fake-before-real' ? `<a title='href="/commander/not-approved"' href="${href}">Fixture</a>`
+        : `<a href="${href}">Fixture</a>`;
+      const wrapped = linkVariant === 'textarea-pseudo-self-close' ? `<textarea/>${anchor}</textarea>`
+        : linkVariant === 'textarea-close-prefix' ? `<textarea>x</textareax>${anchor}</textarea>`
+        : linkVariant === 'script-close-prefix' ? `<script>x</scriptx>${anchor}</script>`
+        : linkContainer === 'comment' ? `<!-- ${anchor} -->`
         : linkContainer === 'template' ? `<template>${anchor}</template>`
         : linkContainer === 'textarea' ? `<textarea>${anchor}</textarea>`
         : linkContainer === 'attribute' ? `<div data-content='${anchor.replaceAll("'", "&apos;")}'></div>`
@@ -30,7 +36,9 @@ function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', js
     if (redirect) return new Response(null, { status: 302, headers: { location: 'https://example.com/' } });
     const data = { '@type': 'Restaurant', name: wrongName ? 'Other' : params.brand, url: 'https://foodhub.on2go.ca/commander/fixture', hasMenu: { inLanguage: wrongLang ? 'es' : en ? 'en-CA' : 'fr-CA', hasMenuSection: empty ? [] : [{ hasMenuItem: [{ name: 'Item', offers: { price: badPrice ? '0.00' : hugePrice ? `${'9'.repeat(400)}.00` : '12.50', priceCurrency: 'CAD' } }] }] } };
     const body = invalidJson ? '{' : JSON.stringify(data);
-    const structured = jsonContainer === 'data-type' ? `<script data-type="application/ld+json">${body}</script>` : `<script type="application/ld+json">${body}</script>`;
+    const structured = jsonVariant === 'quoted-data-note-type' ? `<script data-note='type="application/ld+json"'>${body}</script>`
+      : jsonContainer === 'data-type' ? `<script data-type="application/ld+json">${body}</script>`
+      : `<script type="application/ld+json">${body}</script>`;
     const wrappedStructured = jsonContainer === 'comment' ? `<!-- ${structured} -->`
       : jsonContainer === 'template' ? `<template>${structured}</template>`
       : structured;
@@ -65,6 +73,22 @@ describe('Public storefront GET-only preflight (no network)', () => {
     ['non-finite huge price', { hugePrice: true }],
   ]) it(`rejects inert or ambiguous evidence: ${label}`, async () => {
     await assert.rejects(verifyPublicStorefront({ ...params, ...fixture(options) }));
+  });
+  for (const [label, options] of [
+    ['href only inside quoted title attribute', { linkVariant: 'title-fake-href' }],
+    ['textarea pseudo-self-close keeps following anchor inert', { linkVariant: 'textarea-pseudo-self-close' }],
+    ['textarea closing-tag prefix keeps following anchor inert', { linkVariant: 'textarea-close-prefix' }],
+    ['script closing-tag prefix keeps following anchor inert', { linkVariant: 'script-close-prefix' }],
+    ['JSON-LD type only inside quoted data-note attribute', { jsonVariant: 'quoted-data-note-type' }],
+  ]) it(`rejects parser differential evidence: ${label}`, async () => {
+    await assert.rejects(verifyPublicStorefront({ ...params, ...fixture(options) }));
+  });
+  for (const [label, options] of [
+    ['unquoted href', { linkVariant: 'unquoted-href' }],
+    ['real href after unrelated quoted fake href', { linkVariant: 'quoted-fake-before-real' }],
+  ]) it(`accepts valid active anchor syntax: ${label}`, async () => {
+    const r = await verifyPublicStorefront({ ...params, ...fixture(options) });
+    assert.equal(r.results.length, 2);
   });
   for (const [label, options, message] of [
     ['wrong initial SHA', { wrongRelease: 1 }, /SHA not proved/],

@@ -123,7 +123,7 @@ export async function placeStorefrontOrder(body: unknown, ip: string, now = Date
     return withOrderLock<CheckoutResult>(`storefront-checkout:${requestId}`, async () => {
       const repo = getRepo();
       const key = checkoutClaimKey(requestId);
-      let prior = await repo.getKv<CheckoutClaim>(key).catch(() => null);
+      const prior = await repo.getKv<CheckoutClaim>(key).catch(() => null);
       if (prior && prior.fingerprint !== fingerprint) return { ok: false, status: 409, error: t.errors.invalid };
       const existing = await findDirectOrderBySource('website', sourceRef);
       if (existing) return existingCheckoutResult(existing, cart);

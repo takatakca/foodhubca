@@ -23,7 +23,7 @@ async function view(settings: StorefrontSettings, actor: AuthUser) {
   const [catalog, hours, bySource] = await Promise.all([getCatalog(), getHours(), ordersBySource(7, Date.now(), scope)]);
   const visibleBrands = Object.entries(settings.brands).filter(([, b]) => inScope(actor, b.locationCode));
   const brands = await Promise.all(visibleBrands.map(async ([name, b]) => {
-    const ready = await paylinkReadiness(name, b.locationCode, { needSms: false }).catch((e): Awaited<ReturnType<typeof paylinkReadiness>> => ({ ok: false, reason: e instanceof Error ? e.message : String(e) }));
+    const ready = await paylinkReadiness(name, b.locationCode, { needSms: false, strictMerchant: true }).catch((e): Awaited<ReturnType<typeof paylinkReadiness>> => ({ ok: false, reason: e instanceof Error ? e.message : String(e) }));
     return {
       name, ...b, url: pageUrl(b.slug), color: seedBrandOf(name)?.color ?? null,
       hoursSet: Boolean(effectiveHours(hours, name, b.locationCode)),

@@ -72,7 +72,7 @@ jobs:
           expected_sha="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
           test "${#expected_sha}" -eq 40
           echo "Expected production SHA: $expected_sha"
-          node scripts/verify-public-storefront.mjs --sha "$expected_sha" --slug ppp-pizzeria --brand "PPP Pizzeria"
+          node scripts/verify-public-storefront.mjs --sha "$expected_sha" --all-live true
       - name: Accessibility check (axe-core, WCAG 2.1 AA)
         timeout-minutes: 8
         run: npm run verify:a11y

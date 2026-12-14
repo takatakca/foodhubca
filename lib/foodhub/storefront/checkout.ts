@@ -1,6 +1,7 @@
 // Checkout of the ordering page ("Commander direct"): a pickup order placed by the customer on /commander/<slug>.
 //
-// It enters the existing direct-order pipeline as a WEBSITE order (source 'website', sourceRef 'sf_<random>'), so it
+// It enters the existing direct-order pipeline as a WEBSITE order (source 'website', sourceRef 'sf_<requestId>' when
+// the client supplies a stable requestId; legacy clients without one keep a random sf_ ref), so it
 // gets the Clover ticket and the kitchen screen exactly like the website orders already do — no new order source.
 //   pay at the counter → createDirectOrder(…, payment 'pay_at_pickup', confirmBySms) → Clover + kitchen now;
 //   pay online        → createDirectOrder(…, holdForPayment) → startPayLink(notify 'none') → the browser opens
@@ -22,7 +23,7 @@ import { findDirectOrderBySource, getDirectOrder, listDirectOrders } from '../de
 import type { DirectOrder } from '../delivery/types';
 import { prepFor } from '../prep';
 import { getRepo } from '../repo';
-import { SRC_RE, cartSchema, cleanCustomer, priceCart } from './cart';
+import { SRC_RE, cartSchema, cleanCustomer, priceCart, type Cart } from './cart';
 import { loadSellableMenu } from './catalog';
 import { priceLabel, sfLang, sfText } from './i18n';
 import { reserveCheckout } from './rate-limit';

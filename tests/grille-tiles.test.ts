@@ -62,4 +62,14 @@ describe('live screen inventory', () => {
     expect(tiles.map((tile) => tile.id)).toEqual(['s01', 's02']);
     expect(tiles.every((tile) => tile.knownOnly === false)).toBe(true);
   });
+
+  it('retains authorized inventory rows when the server deliberately hides a relay URL', () => {
+    const tiles = liveTilesFromApi({
+      screens: [
+        { id: 's16', platform: 'skip', locationCode: 'KITCHEN_B', viewUrl: '', status: 'online' },
+      ],
+    });
+    expect(tiles).toHaveLength(1);
+    expect(tiles[0]).toMatchObject({ id: 's16', viewUrl: '', status: 'online', knownOnly: false });
+  });
 });

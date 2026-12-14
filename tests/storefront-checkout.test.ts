@@ -9,10 +9,12 @@ const h = vi.hoisted(() => ({
   sms: [] as Array<{ to: string; body: string }>,
   linkFails: false,
   ready: true,
+  merchant: true,
 }));
 
 vi.mock('../lib/foodhub/delivery/clover-direct', async (orig) => ({
   ...(await orig<typeof import('../lib/foodhub/delivery/clover-direct')>()),
+  storefrontMerchantFor: vi.fn(async () => (h.merchant ? 'MID-TEST' : null)),
   createDirectOrderInClover: vi.fn(async (o: any) => { h.clover.push(o); return { ok: true, posOrderId: `CLV-TEST-${h.clover.length}`, merchantId: 'MID-TEST' }; }),
 }));
 vi.mock('../lib/foodhub/notify', async (orig) => ({
@@ -62,7 +64,7 @@ beforeEach(async () => {
   process.env.FOODHUB_FORCE_MEMORY = 'true';
   (globalThis as any).__foodhubMem = undefined;
   delete process.env.FOODHUB_FEATURE_STOREFRONT;
-  h.clover = []; h.sms = []; h.linkFails = false; h.ready = true;
+  h.clover = []; h.sms = []; h.linkFails = false; h.ready = true; h.merchant = true;
   vi.mocked(startPayLink).mockClear();
   vi.mocked(cancelHeldOrder).mockClear();
   resetStorefrontRateLimits();
@@ -124,6 +126,17 @@ describe('refusals', () => {
     const samePhone = await Promise.all(Array.from({ length: 10 }, (_, i) => placeStorefrontOrder(cart({ customer: { name: 'Client', phone: '5145550300' } }), `ip-p${i}`, NOW)));
     expect(samePhone.filter((r) => r.ok)).toHaveLength(3);
     expect(await listDirectOrders({ limit: 50 })).toHaveLength(8);
+  });
+
+  it('no exact brand+kitchen Clover merchant → no public order, no Clover call and no confirmation text', async () => {
+    await setup();
+    h.merchant = false;
+    expect(await placeStorefrontOrder(cart(), 'ip-merchant-1', NOW)).toMatchObject({ ok: false, status: 503, reason: 'merchant' });
+    expect(await placeStorefrontOrder(cart({ pay: 'online' }), 'ip-merchant-2', NOW)).toMatchObject({ ok: false, status: 503, reason: 'merchant' });
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(0);
+    expect(h.clover).toHaveLength(0);
+    expect(h.sms).toHaveLength(0);
+    expect(startPayLink).not.toHaveBeenCalled();
   });
 
   it('a failed online attempt gives its slot back (payment not ready → no order, not counted)', async () => {

@@ -240,7 +240,7 @@ export async function openPayLink(token: string, now = Date.now()): Promise<{ ok
 // Release — exactly once (one release at a time per order: lock.ts, shared with the Interac e-Transfer)
 
 export interface PaymentEvidence { paymentId: string; cloverOrderId?: string; amountCents?: number; via: 'webhook' | 'poller' | 'page' | 'phone' | 'clover_event' }
-export type ReleaseResult = { state: 'released' | 'already' | 'pending' | 'late' | 'extra' | 'declined' | 'retry' | 'unknown'; message: string; order?: DirectOrder };
+export type ReleaseResult = { state: 'released' | 'already' | 'pending' | 'late' | 'extra' | 'declined' | 'amount_mismatch' | 'retry' | 'unknown'; message: string; order?: DirectOrder };
 
 const ICON: Record<DirectOrder['source'], string> = { phone: '📞', phone_ai: '📞', clover: '🧾', website: '🌐', manual: '✍️', clover_online: '🌐' };
 
@@ -293,12 +293,20 @@ export async function releasePaidOrder(orderId: string, ev: PaymentEvidence, now
     }
     const paidAt = new Date(now).toISOString();
     const off = Math.abs((amountCents ?? 0) - pl.expectedCents);
-    const offFlag = off > 2 ? `Montant payé ${((amountCents ?? 0) / 100).toFixed(2)} $ ≠ total ${(pl.expectedCents / 100).toFixed(2)} $ — vérifiez dans Clover.` : '';
+    if (off > 2) {
+      const flag = `Montant payé ${((amountCents ?? 0) / 100).toFixed(2)} $ ≠ total ${(pl.expectedCents / 100).toFixed(2)} $ — vérifiez dans Clover.`;
+      // A mismatched payment is evidence to review, not permission to cook. Keep the order held and clear only this
+      // release claim so a corrected/verified payment can be processed later. No print, kitchen release, SMS or courier.
+      o = await addDirectEvent(o, 'paylink_amount_mismatch', `Payment amount mismatch — ${((amountCents ?? 0) / 100).toFixed(2)} $ received for ${(pl.expectedCents / 100).toFixed(2)} $ expected (Clover payment ${ev.paymentId}, via ${ev.via})`, 'Clover', {
+        attention: flag,
+        paylink: { ...pl, paidCents: amountCents, cloverOrderId, flag, releaseClaim: undefined, releaseClaimAt: undefined },
+      });
+      return { state: 'amount_mismatch', message: flag, order: o };
+    }
     // 1) The Clover order id FIRST: from here the website mirror and the "Delivery" importer know it is ours.
     o = await addDirectEvent(o, 'paid', `Paid online by the payment link — ${((amountCents ?? 0) / 100).toFixed(2)} $ (Clover payment ${ev.paymentId}, via ${ev.via})`, 'Clover', {
       payment: 'paid', posOrderId: cloverOrderId, posMerchantId: mid, posError: undefined,
-      paylink: { ...pl, paymentId: ev.paymentId, paidAt, paidCents: amountCents, cloverOrderId, ...(offFlag ? { flag: offFlag } : {}) },
-      ...(offFlag ? { attention: offFlag } : {}),
+      paylink: { ...pl, paymentId: ev.paymentId, paidAt, paidCents: amountCents, cloverOrderId },
     });
     // 2) Title, note, order type (the register and the ticket read like every Food Hub order).
     const token = await cloverToken(mid);
@@ -335,13 +343,14 @@ export async function releasePaidOrder(orderId: string, ev: PaymentEvidence, now
     const readyMs = Number.isFinite(wanted) && wanted > now + prep.minutes * 60_000 ? wanted - (o.fulfillment === 'delivery' ? 20 : 0) * 60_000 : now + prep.minutes * 60_000;
     const rule = ruleFor(await getDeliverySettings(), o.locationCode);
     const needCourier = o.fulfillment === 'delivery' && !rule.autoDispatch && !o.attention;
-    // Kitchen closed or amount off: a person decides first — no courier is booked automatically for this order.
-    const holdCourier = o.fulfillment === 'delivery' && (closed || !!offFlag);
+    // Kitchen closed: a person decides first — no courier is booked automatically for this order.
+    // Amount mismatches have already failed closed above and never reach this release path.
+    const holdCourier = o.fulfillment === 'delivery' && closed;
     o = await addDirectEvent(o, 'paylink_released', `Released to the kitchen${printed ? ` — ${printed}` : ''}${holdCourier ? ' — no automatic courier (a person checks first)' : ''}`, SYSTEM, {
       status: 'in_kitchen', readyAt: new Date(readyMs).toISOString(),
       paylink: { ...o.paylink!, releasedAt: new Date().toISOString(), releaseClaim: undefined, releaseClaimAt: undefined },
       ...(needCourier ? { attention: 'Payée — appelez un livreur (envoi automatique éteint pour cette cuisine).' } : {}),
-      ...(holdCourier ? { autoDispatch: { attempts: MAX_AUTO_ATTEMPTS, lastAt: new Date(now).toISOString(), stoppedReason: closed ? 'paid_while_closed' : 'amount_mismatch' } } : {}),
+      ...(holdCourier ? { autoDispatch: { attempts: MAX_AUTO_ATTEMPTS, lastAt: new Date(now).toISOString(), stoppedReason: 'paid_while_closed' } } : {}),
     });
     // 5) The customer.
     const sms = await textCustomer(o, closed ? PAYLINK_SMS.paidClosed(o, pl.lang) : PAYLINK_SMS.paid(o, await pickupAddress(o.locationCode), pl.lang), 'paylink_paid');

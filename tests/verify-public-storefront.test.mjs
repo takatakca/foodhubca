@@ -19,7 +19,8 @@ function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', li
     if (url.pathname === '/commander') {
       const href = `/commander/fixture${en ? '?lang=en' : ''}`;
       const anchor = linkVariant === 'title-fake-href' ? `<a title='href="${href}"'>Fixture</a>`
-        : linkVariant === 'unquoted-href' ? `<a href=${href}>Fixture</a>`
+        // '=' is forbidden inside an unquoted HTML attribute value, so only the FR path is a valid unquoted fixture.
+        : linkVariant === 'unquoted-href' && !en ? `<a href=${href}>Fixture</a>`
         : linkVariant === 'quoted-fake-before-real' ? `<a title='href="/commander/not-approved"' href="${href}">Fixture</a>`
         : `<a href="${href}">Fixture</a>`;
       const wrapped = linkVariant === 'textarea-pseudo-self-close' ? `<textarea/>${anchor}</textarea>`

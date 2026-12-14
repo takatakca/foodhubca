@@ -26,9 +26,11 @@ describe('platform screen observations', () => {
     const second = reader.refresh();
     requests[1].reject(new TypeError('network unavailable')); await second;
     expect(changes.at(-1)).toEqual({ state: 'stale', data: 'first', readAt });
+    expect(reader.currentData()).toBeNull();
     const recovery = reader.refresh();
     requests[2].resolve('latest'); await recovery;
     expect(changes.at(-1)).toEqual({ state: 'current', data: 'latest', readAt: Date.now() });
+    expect(reader.currentData()).toBe('latest');
     reader.dispose();
   });
 
@@ -86,6 +88,7 @@ describe('platform screen observations', () => {
     reader.offline();
     expect(changes.map((change) => change.state)).toEqual(['current', state]);
     expect(changes.at(-1)).toEqual({ state, data: null, readAt: null });
+    expect(reader.currentData()).toBeNull();
     reader.dispose();
   });
 

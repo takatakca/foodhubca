@@ -148,8 +148,15 @@ export async function placeStorefrontOrder(body: unknown, ip: string, now = Date
         if (!result.ok) await repo.releaseKvIf(key, claim).catch(() => undefined);
         return result;
       } catch (error) {
-        const created = await findDirectOrderBySource('website', sourceRef).catch(() => null);
-        if (!created) await repo.releaseKvIf(key, claim).catch(() => undefined);
+        // Release only after a successful lookup proves that no order exists. A lookup failure is ambiguous:
+        // keep the claim fail-closed so a retry cannot create a second order after a partial success.
+        let created: DirectOrder | null = null;
+        let lookupSucceeded = false;
+        try {
+          created = await findDirectOrderBySource('website', sourceRef);
+          lookupSucceeded = true;
+        } catch { /* ambiguous repository read: retain claim */ }
+        if (lookupSucceeded && !created) await repo.releaseKvIf(key, claim).catch(() => undefined);
         throw error;
       }
     });

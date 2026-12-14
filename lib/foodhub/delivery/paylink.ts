@@ -27,7 +27,7 @@ import {
 import { printKitchenTicket } from '../pos/clover-order';
 import { prepFor } from '../prep';
 import { getRepo } from '../repo';
-import { createDirectOrderInClover, explicitMerchantFor, kitchenHasNoRegister, orderTypeId } from './clover-direct';
+import { createDirectOrderInClover, explicitMerchantFor, kitchenHasNoRegister, orderTypeId, storefrontMerchantFor } from './clover-direct';
 import { MAX_AUTO_ATTEMPTS } from './dispatch';
 import { claimFresh, withOrderLock as withLock } from './lock';
 import { confirmToCustomer } from './orders';
@@ -59,10 +59,10 @@ export interface PaylinkReady { ok: boolean; merchantId?: string; reason?: strin
  * `needSms: false` (the online ordering page opens the link in the customer's browser, nothing is texted) skips the
  * texts check only; every other check stays.
  */
-export async function paylinkReadiness(brand: string, locationCode: string, opts: { needSms?: boolean } = {}): Promise<PaylinkReady> {
+export async function paylinkReadiness(brand: string, locationCode: string, opts: { needSms?: boolean; strictMerchant?: boolean } = {}): Promise<PaylinkReady> {
   if (!ecommConfigured()) return { ok: false, reason: 'No Clover Hosted Checkout key on this server (CLOVER_ECOMM_PRIVATE_KEY).', reasonFr: 'Aucune clé Clover Hosted Checkout sur ce serveur (CLOVER_ECOMM_PRIVATE_KEY).' };
   if (kitchenHasNoRegister(locationCode)) return { ok: false, reason: `${locationCode} has no Clover register (FOODHUB_CLOVER_NO_REGISTER): a paid order could not be printed there.`, reasonFr: `${locationCode} n’a pas de caisse Clover (FOODHUB_CLOVER_NO_REGISTER) : une commande payée ne pourrait pas y être imprimée.` };
-  const mid = await explicitMerchantFor(brand, locationCode).catch(() => null);
+  const mid = await (opts.strictMerchant ? storefrontMerchantFor(brand, locationCode) : explicitMerchantFor(brand, locationCode)).catch(() => null);
   if (!mid) return { ok: false, reason: `No Clover merchant mapped to ${locationCode} (Stores): a payment link would be paid on another kitchen's register.`, reasonFr: `Aucun marchand Clover relié à ${locationCode} (Magasins) : un lien de paiement serait encaissé sur la caisse d’une autre cuisine.` };
   if (!ecommKeyFor(mid)) return { ok: false, merchantId: mid, reason: `No Hosted Checkout key for merchant ${mid} (CLOVER_ECOMM_KEYS).`, reasonFr: `Aucune clé Hosted Checkout pour le marchand ${mid} (CLOVER_ECOMM_KEYS).` };
   if (!(await cloverToken(mid).catch(() => null))) return { ok: false, merchantId: mid, reason: `No Clover REST token for merchant ${mid}: the paid order could not be read or printed.`, reasonFr: `Aucun jeton Clover REST pour le marchand ${mid} : la commande payée ne pourrait être ni lue ni imprimée.` };
@@ -167,7 +167,7 @@ export function payLinkNotify(pl: PayLink | undefined): 'sms' | 'none' {
 export async function startPayLink(order: DirectOrder, opts: StartPayLinkOptions): Promise<{ ok: true; order: DirectOrder; smsOk: boolean } | { ok: false; error: string }> {
   if (order.status !== 'awaiting_payment') return { ok: false, error: 'The order is not waiting for a payment.' };
   const notify = opts.notify === 'none' ? 'none' : 'sms';
-  const ready = await paylinkReadiness(order.brandName, order.locationCode, { needSms: notify !== 'none' });
+  const ready = await paylinkReadiness(order.brandName, order.locationCode, { needSms: notify !== 'none', strictMerchant: order.source === 'website' });
   if (!ready.ok || !ready.merchantId) return { ok: false, error: ready.reason ?? 'Payment link not available.' };
   const token = crypto.randomBytes(18).toString('base64url');
   const first = await newSession(order, token, ready.merchantId);

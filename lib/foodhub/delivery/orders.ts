@@ -259,7 +259,7 @@ export async function runDirectAction(orderId: string, action: DirectAction, act
       break;
     case 'retry_clover': {
       if (order.posOrderId) throw new Error('This order is already in Clover.');
-      const pos = await createDirectOrderInClover(order);
+      const pos = await createDirectOrderInClover(order, { allowCreateAfterReview: true });
       next = pos.ok
         ? await addDirectEvent(order, 'pos_injected', `Created in Clover (${pos.posOrderId})`, actor.name, { posOrderId: pos.posOrderId, posError: undefined, status: order.status === 'new' ? 'in_kitchen' : order.status })
         : await addDirectEvent(order, 'pos_failed', pos.error, actor.name, { posError: pos.error });

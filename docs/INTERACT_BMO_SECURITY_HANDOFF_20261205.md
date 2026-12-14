@@ -235,3 +235,42 @@ Sources exactes relues sur la branche candidate :
 Aucun code ni test n'a été modifié ou exécuté pendant cette revue; aucun appel Clover, SMS, banque, paiement, merge ou déploiement.
 
 — INTER-ACT / GPT-6.2 · complément statique, 2026-12-14
+
+
+## 2026-12-14 07:53 HNE — Successeur autonome BMO — PAUSED / NO-GO / NON LIVE
+
+**Périmètre strict :** BMO Interac Request Money dans Food Hub seulement. Aucun audit RLS ni reprise du flux Interac manuel général. Aucun code applicatif, route, base, secret ou configuration de production modifié pendant cette passe.
+
+### État GitHub fraîchement vérifié
+- Dépôt `takatakca/foodhubca`; `main=1e6c820bc150ada751f30e55f7ade855304d575e`.
+- Ancienne PR #141 : CLOSED, non fusionnée. PR #328 : OPEN / DRAFT / non fusionnée / `mergeable=false`; branche `security/interact-bmo-sandbox-gates-20261205`; HEAD documentaire/code observé avant cette mise à jour `a367323e4dc084251922e72c4b36281293a9ce45`; base `d8029393d552469619b7f08502518dfb06886abd`.
+- Comparaison `main...branche` : DIVERGED, 64 commits ahead / 48 behind; 18 fichiers changés. Le diff inclut `lib/foodhub/delivery/interac.ts` et `payment-lane.ts`, donc touche aussi le flux manuel : ce n'est pas un changement BMO isolé. Ne pas fusionner ce diff sans revue explicite de cette portée.
+- Sur le HEAD observé `a367323e` : zéro workflow run `pull_request` et aucun statut combiné publié. Aucun CI exact-head PASS. Les anciens succès CI d'autres SHA ne certifient pas ce HEAD.
+
+### Revue statique BMO — constats non résolus
+- `bmo-gateway.ts` blob `b3c4bba58acf819698739fd2c84ce5927b4a6f9f` mappe encore `ACSC` vers `processing`. La FAQ BMO réserve `ACSC` aux rails ACH/EFT/Wire; `ACCC` est le statut final propre à Interac. Le mapping ACSC doit devenir inconnu/non pris en charge avant l'adaptateur Interac.
+- `bmo-flow.ts` blob `d64899057dfee8a631ce4acc1b9bc9fbd32afcaa` applique les transitions `RJCT` / `CANC` à partir du code seul; Message ID, référence, montant, devise et éventuel identifiant fournisseur ne sont pas tous corrélés avant la transition. Ne pas rejeter/annuler sur une observation non corrélée.
+- `DirectOrder` sur main, blob `98adddcb6824af81ae29149d1214f4c198b7cc8e`, n'expose ni `tenantKey` ni `merchantKey`. Aucune source serveur canonique n'autorise à les déduire de `brandName`, `locationCode` ou `posMerchantId`. `beginBmoCheckout` ne charge pas les approbations protégées et n'applique pas `evaluateBmoCheckout`; le gate pur ne remplace pas l'authentification serveur.
+- `sendBmoCheckoutSms` reçoit le téléphone et la langue comme paramètres séparés; le futur contrôleur doit les relier à la commande/client persistés et authentifiés. Aucun SMS ne doit être activé à ce stade.
+- L'accès banque reste une interface injectée `requestMoney/getRequestStatus`; aucun adaptateur OAuth approuvé, schéma OpenAPI validé, route serveur ni transaction Sandbox réelle n'est démontré.
+
+### Contrat BMO public et limite de cette mission
+- FAQ officielle : https://developer.bmo.com/api/commercial/faq . BMO exige l'approbation du compte d'organisation pour accéder au Sandbox/Pre-Production, décrit OAuth 2.0 à trois parties et un consentement exact par compte. La FAQ indique que les schémas détaillés doivent être demandés au soutien API BMO. Aucun courriel ni demande externe ne sera envoyé dans cette mission.
+- La FAQ confirme aussi que le lien Request Money peut être retourné à l'application sans courriel au répondant; aucun courriel BMO n'est nécessaire au flux envisagé.
+- Statuts Interac : `ACCC` crédit final, `ACSP` en cours, `RJCT` rejet, `CANC` applicable; `ACSC` n'est pas le statut final Interac. Ne jamais considérer une capture d'écran ou un SMS client comme preuve de crédit.
+
+### PostgreSQL et LIVE — preuves de cette passe
+- La suite `tests/interac-postgres.integration.test.mjs` est conditionnelle; aucun runner PostgreSQL 16 + PostgREST jetable déjà équipé n'est disponible dans cette session. Résultat certifié : 0/5 tests PG; aucun test n'a été présenté comme PASS ou 0 SKIP.
+- Lecture Web de `https://foodhub.on2go.ca/api/release`, `/api/health` et `/login` inaccessible. Sondes locales GET sur l'accueil et ces trois routes : `curl exit 6`, résolution DNS impossible, HTTP 000. Cela ne prouve pas une panne de l'origine et ne fournit aucun TLS ni SHA servi.
+- BMO reste OFF, déconnecté des routes LIVE. Aucune transaction bancaire, requête BMO, consentement, SMS, courriel, paiement, transfert, achat, reset, logout, fusion ou déploiement effectué.
+
+### Priorités exactes encore ouvertes
+1. **K1 / R-87 :** décision écrite du propriétaire sur la copie Interac canonique (PPPMTL vs ON2GO Hub / Food Hub).
+2. **K2 / BMO :** preuve d'approbation Developer, contrat/OpenAPI 4.3.1 et scopes, accès Sandbox/Pre-Production, OAuth, consentement et compte de règlement autorisé pour chaque personne morale. Non démontrés dans les sources consultées.
+3. **K3 / comptable :** validation écrite des frais, taxes et total client avant engagement.
+4. **Runner :** PostgreSQL 16 + PostgREST jetable isolé, puis exact-head 5 PASS / 0 SKIP / 0 PENDING, lectures négatives même-ID cross-tenant, retry BMO, mutations isolées des champs, deux processus OS et crash/reprise jusqu'à l'effet Clover/ticket.
+5. **Après seulement :** établir l'identité serveur canonique, corréler tous les statuts, traiter les crédits tardifs par revue humaine, brancher l'adaptateur BMO officiel, revue indépendante, recette Sandbox autorisée, puis autorisation LIVE distincte et preuve directe du SHA servi.
+
+**Décision de cette relève : PAUSED / NO-GO / NON LIVE.** Aucun correctif applicatif non testable n'a été poussé. La prochaine étape indépendante est bloquée par les prérequis K1/K2/K3 et le runner PG16; aucune déclaration de fin ou de LIVE n'est permise.
+
+— GPT-6.2 @ Chat · 2026-12-14 07:53 HNE

@@ -15,9 +15,10 @@
 // brand's own page; it shows the order number, status, brand and ready time — never the customer.
 import crypto from 'node:crypto';
 import type { Actor } from '../activity';
+import { withOrderLock } from '../delivery/lock';
 import { createDirectOrder } from '../delivery/orders';
 import { cancelHeldOrder, paylinkReadiness, startPayLink } from '../delivery/paylink';
-import { getDirectOrder, listDirectOrders } from '../delivery/store';
+import { findDirectOrderBySource, getDirectOrder, listDirectOrders } from '../delivery/store';
 import type { DirectOrder } from '../delivery/types';
 import { prepFor } from '../prep';
 import { getRepo } from '../repo';
@@ -40,7 +41,7 @@ type TrackRecord = { orderId: string; at: number };
 
 export type CheckoutResult =
   | { ok: true; status: 200; number: string; track: string; trackUrl: string; payUrl?: string; total: number }
-  | { ok: false; status: number; error: string; reason?: 'closed' | 'paused' | 'rate_limited' | 'pay' | 'pickup_limit'; fallback?: 'pay_at_pickup'; retryAfterSec?: number; line?: number };
+  | { ok: false; status: number; error: string; reason?: 'closed' | 'paused' | 'rate_limited' | 'pay' | 'pickup_limit' | 'processing'; fallback?: 'pay_at_pickup'; retryAfterSec?: number; line?: number };
 
 /** The ?src= tag kept in the order note by placeStorefrontOrder ("… · instagram"), else 'direct'. */
 function srcOf(notes: string | undefined): string {
@@ -80,6 +81,32 @@ export async function trackPathFor(brandName: string, token: string): Promise<st
   return slug ? `/commander/${slug}/suivi/${token}` : null;
 }
 
+type CheckoutClaim = { fingerprint: string; at: string };
+const CHECKOUT_CLAIM_STALE_MS = 2 * 60_000;
+const checkoutClaimKey = (id: string) => `storefront:checkout:${id}`;
+
+function cartFingerprint(cart: Cart): string {
+  const { requestId: _requestId, ...stable } = cart;
+  return crypto.createHash('sha256').update(JSON.stringify(stable)).digest('hex');
+}
+
+const processing = (lang: Cart['lang']): CheckoutResult => ({
+  ok: false, status: 409, reason: 'processing', retryAfterSec: 2, error: sfText(lang).errors.processing,
+});
+
+async function existingCheckoutResult(order: DirectOrder, cart: Cart): Promise<CheckoutResult> {
+  if (order.status === 'cancelled') return { ok: false, status: 409, error: sfText(cart.lang).errors.generic };
+  if (cart.pay === 'online' && !order.paylink?.token) return processing(cart.lang);
+  if (cart.pay === 'pickup' && order.status === 'new' && !order.posOrderId && !order.posError) return processing(cart.lang);
+  const track = await newTrack(order.id, Date.now());
+  return {
+    ok: true, status: 200, number: order.number, track,
+    trackUrl: `/commander/${cart.slug}/suivi/${track}`,
+    ...(cart.pay === 'online' && order.paylink?.token ? { payUrl: `/p/${order.paylink.token}` } : {}),
+    total: order.total,
+  };
+}
+
 /** Places a pickup order from the ordering page. `ip` = clientIp(headers). */
 export async function placeStorefrontOrder(body: unknown, ip: string, now = Date.now()): Promise<CheckoutResult> {
   const lang = sfLang((body as { lang?: unknown } | null)?.lang);
@@ -87,6 +114,49 @@ export async function placeStorefrontOrder(body: unknown, ip: string, now = Date
   const parsed = cartSchema.safeParse(body);
   if (!parsed.success) return { ok: false, status: 400, error: t.errors.invalid };
   const cart = parsed.data;
+
+  if (cart.requestId) {
+    const requestId = cart.requestId;
+    const sourceRef = `sf_${requestId}`;
+    const fingerprint = cartFingerprint(cart);
+    return withOrderLock(`storefront-checkout:${requestId}`, async () => {
+      const repo = getRepo();
+      const key = checkoutClaimKey(requestId);
+      let prior = await repo.getKv<CheckoutClaim>(key).catch(() => null);
+      if (prior && prior.fingerprint !== fingerprint) return { ok: false, status: 409, error: t.errors.invalid };
+      const existing = await findDirectOrderBySource('website', sourceRef);
+      if (existing) return existingCheckoutResult(existing, cart);
+
+      if (prior && Date.now() - Date.parse(prior.at) >= CHECKOUT_CLAIM_STALE_MS) {
+        await repo.releaseKvIf(key, prior).catch(() => undefined);
+        prior = await repo.getKv<CheckoutClaim>(key).catch(() => null);
+      }
+      if (prior) return processing(cart.lang);
+
+      const claim: CheckoutClaim = { fingerprint, at: new Date().toISOString() };
+      if (!await repo.claimKv(key, claim)) {
+        const raced = await repo.getKv<CheckoutClaim>(key).catch(() => null);
+        if (raced?.fingerprint && raced.fingerprint !== fingerprint) return { ok: false, status: 409, error: t.errors.invalid };
+        const racedOrder = await findDirectOrderBySource('website', sourceRef);
+        return racedOrder ? existingCheckoutResult(racedOrder, cart) : processing(cart.lang);
+      }
+      try {
+        const result = await placeStorefrontOrderOnce(cart, ip, now, sourceRef);
+        if (!result.ok) await repo.releaseKvIf(key, claim).catch(() => undefined);
+        return result;
+      } catch (error) {
+        const created = await findDirectOrderBySource('website', sourceRef).catch(() => null);
+        if (!created) await repo.releaseKvIf(key, claim).catch(() => undefined);
+        throw error;
+      }
+    });
+  }
+
+  return placeStorefrontOrderOnce(cart, ip, now, `sf_${crypto.randomBytes(9).toString('base64url')}`);
+}
+
+async function placeStorefrontOrderOnce(cart: Cart, ip: string, now: number, sourceRef: string): Promise<CheckoutResult> {
+  const t = sfText(cart.lang);
   const menu = await loadSellableMenu(cart.slug, now);
   if (!menu?.live) return { ok: false, status: 404, error: t.errors.notFound };
   if (menu.menu.state.paused) return { ok: false, status: 409, reason: 'paused', error: t.errors.paused };
@@ -123,7 +193,7 @@ export async function placeStorefrontOrder(body: unknown, ip: string, now = Date
       if (!ready.ok) { await slot.release(); return payFailed(); }
     }
     order = await createDirectOrder({
-      source: 'website', sourceRef: `sf_${crypto.randomBytes(9).toString('base64url')}`, brandName: menu.brandName, locationCode: menu.locationCode,
+      source: 'website', sourceRef, brandName: menu.brandName, locationCode: menu.locationCode,
       customer: who.customer, fulfillment: 'pickup', lines: priced.lines, payment: online ? 'paid' : 'pay_at_pickup',
       notes: `${ORDER_NOTE}${cart.src ? ` · ${cart.src}` : ''}`, holdForPayment: online, confirmBySms: !online,
     }, STOREFRONT_ACTOR);

@@ -1,10 +1,19 @@
-import { describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it } from 'vitest';
 import assert from 'node:assert/strict';
-import { parseStorefrontOptions, verifyPublicStorefront } from '../scripts/verify-public-storefront.mjs';
+import { createPublicHtmlParser, parseStorefrontOptions, verifyPublicStorefront } from '../scripts/verify-public-storefront.mjs';
+
+let parseHtmlImpl;
+let closeHtmlParser;
+beforeAll(async () => {
+  const parser = await createPublicHtmlParser();
+  parseHtmlImpl = parser.parse;
+  closeHtmlParser = parser.close;
+});
+afterAll(async () => { await closeHtmlParser?.(); });
 
 const SHA = 'a'.repeat(40);
 const params = { sha: SHA, slug: 'fixture', brand: 'Fixture Café' };
-function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', linkVariant = '', jsonContainer = '', jsonVariant = '', wrongName = false, wrongLang = false, empty = false, badPrice = false, hugePrice = false, redirect = false, badType = false, nearHtmlType = false, invalidJson = false } = {}) {
+function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', linkVariant = '', jsonContainer = '', jsonVariant = '', wrongName = false, wrongLang = false, empty = false, badPrice = false, hugePrice = false, overLimitPrice = false, redirect = false, badType = false, nearHtmlType = false, invalidJson = false } = {}) {
   const calls = [];
   let releases = 0;
   return { calls, fetchImpl: async (url, opts) => {
@@ -27,6 +36,7 @@ function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', li
       const wrapped = linkVariant === 'textarea-pseudo-self-close' ? `<textarea/>${anchor}</textarea>`
         : linkVariant === 'textarea-close-prefix' ? `<textarea>x</textareax>${anchor}</textarea>`
         : linkVariant === 'script-close-prefix' ? `<script>x</scriptx>${anchor}</script>`
+        : linkVariant === 'noscript-anchor' ? `<noscript>${anchor}</noscript>`
         : linkVariant === 'template-fake-close-whitespace' ? `<template>x</ template>${anchor}</template>`
         : linkVariant === 'plaintext-rest' ? `<plaintext>${anchor}`
         : linkContainer === 'comment' ? `<!-- ${anchor} -->`
@@ -38,13 +48,14 @@ function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', li
     }
     assert.equal(url.pathname, '/commander/fixture');
     if (redirect) return new Response(null, { status: 302, headers: { location: 'https://example.com/' } });
-    const data = { '@type': 'Restaurant', name: wrongName ? 'Other' : params.brand, url: 'https://foodhub.on2go.ca/commander/fixture', hasMenu: { inLanguage: wrongLang ? 'es' : en ? 'en-CA' : 'fr-CA', hasMenuSection: empty ? [] : [{ hasMenuItem: [{ name: 'Item', offers: { price: badPrice ? '0.00' : hugePrice ? `${'9'.repeat(400)}.00` : '12.50', priceCurrency: 'CAD' } }] }] } };
+    const data = { '@type': 'Restaurant', name: wrongName ? 'Other' : params.brand, url: 'https://foodhub.on2go.ca/commander/fixture', hasMenu: { inLanguage: wrongLang ? 'es' : en ? 'en-CA' : 'fr-CA', hasMenuSection: empty ? [] : [{ hasMenuItem: [{ name: 'Item', offers: { price: badPrice ? '0.00' : hugePrice ? `${'9'.repeat(400)}.00` : overLimitPrice ? '100000.01' : '12.50', priceCurrency: 'CAD' } }] }] } };
     const body = invalidJson ? '{' : JSON.stringify(data);
     const structured = jsonVariant === 'quoted-data-note-type' ? `<script data-note='type="application/ld+json"'>${body}</script>`
       : jsonContainer === 'data-type' ? `<script data-type="application/ld+json">${body}</script>`
       : `<script type="application/ld+json">${body}</script>`;
     const wrappedStructured = jsonContainer === 'comment' ? `<!-- ${structured} -->`
       : jsonContainer === 'template' ? `<template>${structured}</template>`
+      : jsonContainer === 'noscript' ? `<noscript>${structured}</noscript>`
       : structured;
     return new Response(wrappedStructured, { headers: type });
   } };
@@ -52,7 +63,7 @@ function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', li
 
 describe('Public storefront GET-only preflight (no network)', () => {
   it('pins release before and after both languages; exact ordered paths', async () => {
-    const f = fixture(); const r = await verifyPublicStorefront({ ...params, ...f });
+    const f = fixture(); const r = await verifyPublicStorefront({ ...params, ...f, parseHtmlImpl });
     assert.equal(r.results.length, 2);
     assert.equal(r.results[1].items, 1);
     assert.deepEqual(f.calls, ['/api/release','/commander','/commander/fixture','/commander?lang=en','/commander/fixture?lang=en','/api/release']);
@@ -60,7 +71,7 @@ describe('Public storefront GET-only preflight (no network)', () => {
   });
   it('refuses incomplete or unsafe input before any request', async () => {
     const f = fixture();
-    for (const bad of [{ sha: 'abc' }, { slug: '../private' }, { brand: ' ' }]) await assert.rejects(verifyPublicStorefront({ ...params, ...f, ...bad }));
+    for (const bad of [{ sha: 'abc' }, { slug: '../private' }, { brand: ' ' }]) await assert.rejects(verifyPublicStorefront({ ...params, ...f, parseHtmlImpl, ...bad }));
     assert.equal(f.calls.length, 0);
     assert.throws(() => parseStorefrontOptions(['--sha', SHA, '--url', 'https://other.test']));
     assert.throws(() => parseStorefrontOptions(['--sha', SHA, '--sha', SHA]));
@@ -70,13 +81,15 @@ describe('Public storefront GET-only preflight (no network)', () => {
     ['template-only anchor', { linkContainer: 'template' }],
     ['textarea-only anchor', { linkContainer: 'textarea' }],
     ['attribute-only anchor', { linkContainer: 'attribute' }],
+    ['noscript-only anchor', { linkVariant: 'noscript-anchor' }],
     ['comment-only JSON-LD', { jsonContainer: 'comment' }],
     ['template-only JSON-LD', { jsonContainer: 'template' }],
+    ['noscript-only JSON-LD', { jsonContainer: 'noscript' }],
     ['data-type JSON-LD', { jsonContainer: 'data-type' }],
     ['near-miss HTML MIME', { nearHtmlType: true }],
     ['non-finite huge price', { hugePrice: true }],
   ]) it(`rejects inert or ambiguous evidence: ${label}`, async () => {
-    await assert.rejects(verifyPublicStorefront({ ...params, ...fixture(options) }));
+    await assert.rejects(verifyPublicStorefront({ ...params, ...fixture(options), parseHtmlImpl }));
   });
   for (const [label, options] of [
     ['href only inside quoted title attribute', { linkVariant: 'title-fake-href' }],
@@ -105,6 +118,7 @@ describe('Public storefront GET-only preflight (no network)', () => {
     ['wrong language', { wrongLang: true }, /language mismatch/],
     ['empty catalogue', { empty: true }, /no structured menu sections/],
     ['invalid zero price', { badPrice: true }, /invalid structured menu items/],
+    ['price above the bounded CAD maximum', { overLimitPrice: true }, /invalid structured menu items/],
     ['external redirect', { redirect: true }, /HTTP 302/],
     ['wrong content type', { badType: true }, /unexpected content type/],
     ['malformed structured data', { invalidJson: true }, /invalid JSON-LD/],

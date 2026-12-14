@@ -1,7 +1,9 @@
 // Complement to verify-live: read-only preflight for an explicitly approved public storefront.
 // No browser, checkout, sign-in, provider request or proof of menu accuracy/fulfilment.
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
 
 const origin = 'https://foodhub.on2go.ca';
 const validSha = (s) => typeof s === 'string' && /^[a-f0-9]{40}$/i.test(s);
@@ -22,129 +24,76 @@ function check(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-function tagEnd(html, start, path) {
-  let quote = null;
-  for (let i = start + 1; i < html.length; i++) {
-    const ch = html[i];
-    if (quote) { if (ch === quote) quote = null; continue; }
-    if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === '>') return i;
-  }
-  throw new Error(`${path}: malformed HTML`);
+const MAX_PRICE_CENTS = 10_000_000;
+
+function validCadPrice(value) {
+  const match = typeof value === 'string' ? /^(0|[1-9]\d{0,5})\.(\d{2})$/.exec(value) : null;
+  if (!match) return false;
+  const cents = Number(match[1]) * 100 + Number(match[2]);
+  return Number.isSafeInteger(cents) && cents > 0 && cents <= MAX_PRICE_CENTS;
 }
 
-function tagAttributes(tagText, path) {
-  const nameMatch = /^[A-Za-z][A-Za-z0-9:-]*/.exec(tagText);
-  if (!nameMatch) throw new Error(`${path}: malformed start tag`);
-  const attrs = new Map();
-  let i = nameMatch[0].length;
-  while (i < tagText.length) {
-    while (i < tagText.length && /\s/.test(tagText[i])) i++;
-    if (i >= tagText.length || tagText[i] === '/') break;
-    const nameStart = i;
-    while (i < tagText.length && !/[\s=\/]/.test(tagText[i])) i++;
-    if (i === nameStart) throw new Error(`${path}: malformed attribute`);
-    const name = tagText.slice(nameStart, i).toLowerCase();
-    while (i < tagText.length && /\s/.test(tagText[i])) i++;
-    let value = '';
-    if (tagText[i] === '=') {
-      i++;
-      while (i < tagText.length && /\s/.test(tagText[i])) i++;
-      if (i >= tagText.length) throw new Error(`${path}: missing attribute value`);
-      const quote = tagText[i] === '"' || tagText[i] === "'" ? tagText[i++] : null;
-      const valueStart = i;
-      if (quote) {
-        while (i < tagText.length && tagText[i] !== quote) i++;
-        if (i >= tagText.length) throw new Error(`${path}: unclosed attribute quote`);
-        value = tagText.slice(valueStart, i);
-        i++;
-      } else {
-        while (i < tagText.length && !/[\s"'=<>\`]/.test(tagText[i])) i++;
-        if (i === valueStart) throw new Error(`${path}: missing attribute value`);
-        value = tagText.slice(valueStart, i);
+/**
+ * Parse untrusted response bodies with Chromium's WHATWG HTML parser in an inert,
+ * offline document. DOMParser does not execute scripts; offline context + request
+ * interception prevents referenced images/frames from reaching the network.
+ */
+export async function createPublicHtmlParser() {
+  const candidates = [
+    process.env.FOODHUB_HTML_PARSER_CHROMIUM,
+    process.env.CHROME_BIN,
+    process.env.PW_CHROMIUM,
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+  ].filter((value) => typeof value === 'string' && value.length > 0);
+  const executablePath = candidates.find((candidate) => existsSync(candidate));
+  const launchOptions = { headless: true, args: ['--no-sandbox', '--disable-background-networking'] };
+  if (executablePath) launchOptions.executablePath = executablePath;
+
+  let browser;
+  try {
+    browser = await chromium.launch(launchOptions);
+    const context = await browser.newContext({ offline: true, serviceWorkers: 'block' });
+    const page = await context.newPage();
+    await page.route('**/*', (route) => route.abort());
+    const parse = async (html, path) => {
+      try {
+        return await page.evaluate((source) => {
+          const doc = new DOMParser().parseFromString(source, 'text/html');
+          const htmlNamespace = 'http://www.w3.org/1999/xhtml';
+          const anchors = Array.from(doc.querySelectorAll('a[href]'))
+            .filter((node) => node.namespaceURI === htmlNamespace && !node.closest('noscript'))
+            .map((node) => node.getAttribute('href') || '');
+          const jsonLd = Array.from(doc.querySelectorAll('script[type]'))
+            .filter((node) => node.namespaceURI === htmlNamespace
+              && !node.closest('noscript')
+              && (node.getAttribute('type') || '').trim().toLowerCase() === 'application/ld+json')
+            .map((node) => node.textContent || '');
+          return { anchors, jsonLd };
+        }, html);
+      } catch {
+        throw new Error(path + ': HTML parse failed');
       }
-    }
-    if (!attrs.has(name)) attrs.set(name, value);
+    };
+    return {
+      parse,
+      close: async () => {
+        await context.close().catch(() => undefined);
+        await browser.close();
+      },
+    };
+  } catch (error) {
+    if (browser) await browser.close().catch(() => undefined);
+    const detail = error instanceof Error ? error.message.split('\n')[0] : 'unknown error';
+    throw new Error('Chromium is required for the isolated HTML5 preflight parser: ' + detail);
   }
-  return attrs;
 }
 
-function closeRawElement(html, tag, from, path) {
-  const lower = html.toLowerCase();
-  const needle = `</${tag}`;
-  let cursor = from;
-  while (cursor < html.length) {
-    const start = lower.indexOf(needle, cursor);
-    if (start < 0) break;
-    const boundary = lower[start + needle.length];
-    if (boundary === undefined || /[\s/>]/.test(boundary)) {
-      return { start, end: tagEnd(html, start, path) + 1 };
-    }
-    cursor = start + needle.length;
-  }
-  throw new Error(`${path}: unclosed <${tag}>`);
-}
-
-function publicHtmlFacts(html, path) {
-  const anchors = [];
-  const jsonLd = [];
-  let i = 0;
-  let templateDepth = 0;
-  const rawText = new Set(['style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript']);
-  while (i < html.length) {
-    const start = html.indexOf('<', i);
-    if (start < 0) break;
-    if (html.startsWith('<!--', start)) {
-      const end = html.indexOf('-->', start + 4);
-      if (end < 0) throw new Error(`${path}: unclosed HTML comment`);
-      i = end + 3;
-      continue;
-    }
-    const end = tagEnd(html, start, path);
-    // HTML does not permit whitespace between '<' (or '</') and the tag name.
-    // Do not trim here: treating '< a ...>' or '</ template>' as tags creates false evidence.
-    const tagText = html.slice(start + 1, end);
-    const match = /^\/?([A-Za-z][A-Za-z0-9:-]*)/.exec(tagText);
-    if (!match) { i = end + 1; continue; }
-    const tag = match[1].toLowerCase();
-    const closing = /^\//.test(tagText);
-    if (closing) {
-      if (tag === 'template' && templateDepth > 0) templateDepth--;
-      i = end + 1;
-      continue;
-    }
-    if (tag === 'template') {
-      templateDepth++;
-      i = end + 1;
-      continue;
-    }
-    const attrs = tagAttributes(tagText, path);
-    // <plaintext> switches the HTML tokenizer to plaintext for the rest of the document.
-    // Nothing after it can provide an active anchor or JSON-LD script.
-    if (tag === 'plaintext') break;
-    if (tag === 'script') {
-      const close = closeRawElement(html, tag, end + 1, path);
-      if (templateDepth === 0 && (attrs.get('type') || '').trim().toLowerCase() === 'application/ld+json') {
-        jsonLd.push(html.slice(end + 1, close.start));
-      }
-      i = close.end;
-      continue;
-    }
-    if (rawText.has(tag)) {
-      i = closeRawElement(html, tag, end + 1, path).end;
-      continue;
-    }
-    if (tag === 'a' && templateDepth === 0 && attrs.has('href')) {
-      anchors.push(attrs.get('href'));
-    }
-    i = end + 1;
-  }
-  return { anchors, jsonLd };
-}
-
-function restaurantData(html, path) {
+async function restaurantData(html, path, parseHtml) {
   const restaurants = [];
-  for (const body of publicHtmlFacts(html, path).jsonLd) {
+  for (const body of (await parseHtml(html, path)).jsonLd) {
     let data;
     try { data = JSON.parse(body); } catch { throw new Error(`${path}: invalid JSON-LD`); }
     if (data?.['@type'] === 'Restaurant') restaurants.push(data);
@@ -153,10 +102,13 @@ function restaurantData(html, path) {
   return restaurants[0];
 }
 
-export async function verifyPublicStorefront({ sha, slug, brand, fetchImpl = fetch } = {}) {
+export async function verifyPublicStorefront({ sha, slug, brand, fetchImpl = fetch, parseHtmlImpl } = {}) {
   check(validSha(sha), 'A full 40-character expected SHA is required');
   check(validSlug(slug), 'An approved storefront slug is required');
   check(typeof brand === 'string' && brand.trim().length > 0 && brand.length <= 120, 'An approved exact brand name is required');
+  const parser = parseHtmlImpl ? null : await createPublicHtmlParser();
+  const parseHtml = parseHtmlImpl ?? parser.parse;
+  try {
   const request = async (path, type) => {
     let response;
     try {
@@ -181,10 +133,10 @@ export async function verifyPublicStorefront({ sha, slug, brand, fetchImpl = fet
     const indexPath = `/commander${suffix}`;
     const index = await (await request(indexPath, 'text/html')).text();
     // Only a real DOM-like anchor in active HTML counts; comments, templates, textareas and attribute strings do not.
-    const anchors = publicHtmlFacts(index, indexPath).anchors;
+    const anchors = (await parseHtml(index, indexPath)).anchors;
     check(anchors.includes(menuPath), `${indexPath}: approved storefront link missing`);
     const menu = await (await request(menuPath, 'text/html')).text();
-    const data = restaurantData(menu, menuPath);
+    const data = await restaurantData(menu, menuPath, parseHtml);
     check(data.name === brand && data.url === `${origin}/commander/${slug}`, `${menuPath}: approved restaurant identity not proved`);
     check(data.hasMenu?.inLanguage === lang, `${menuPath}: structured menu language mismatch`);
     const sections = data.hasMenu?.hasMenuSection;
@@ -192,13 +144,16 @@ export async function verifyPublicStorefront({ sha, slug, brand, fetchImpl = fet
     const items = sections.flatMap((section) => Array.isArray(section?.hasMenuItem) ? section.hasMenuItem : []);
     check(items.length > 0 && items.every((item) => {
       const price = item?.offers?.price;
-      const amount = typeof price === 'string' && /^\d+\.\d{2}$/.test(price) ? Number(price) : Number.NaN;
-      return typeof item?.name === 'string' && item.name.trim() && item.offers?.priceCurrency === 'CAD' && Number.isFinite(amount) && amount > 0;
+      return typeof item?.name === 'string' && item.name.trim().length > 0
+        && item.offers?.priceCurrency === 'CAD' && validCadPrice(price);
     }), `${menuPath}: empty or invalid structured menu items`);
     results.push({ lang, sections: sections.length, items: items.length });
   }
   await release();
-  return { sha: sha.toLowerCase(), results, scope: 'GET-only HTML/JSON-LD preflight; NOT browser, cart, accounts, price accuracy, availability or order certification' };
+  return { sha: sha.toLowerCase(), results, scope: 'GET-only HTML/JSON-LD preflight parsed with inert DOMParser; NOT rendered browser, cart, accounts, price accuracy, availability or order certification' };
+  } finally {
+    if (parser) await parser.close();
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

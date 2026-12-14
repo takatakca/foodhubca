@@ -15,6 +15,7 @@
 // brand's own page; it shows the order number, status, brand and ready time — never the customer.
 import crypto from 'node:crypto';
 import type { Actor } from '../activity';
+import { storefrontMerchantFor } from '../delivery/clover-direct';
 import { createDirectOrder } from '../delivery/orders';
 import { cancelHeldOrder, paylinkReadiness, startPayLink } from '../delivery/paylink';
 import { getDirectOrder, listDirectOrders } from '../delivery/store';
@@ -40,7 +41,7 @@ type TrackRecord = { orderId: string; at: number };
 
 export type CheckoutResult =
   | { ok: true; status: 200; number: string; track: string; trackUrl: string; payUrl?: string; total: number }
-  | { ok: false; status: number; error: string; reason?: 'closed' | 'paused' | 'rate_limited' | 'pay' | 'pickup_limit'; fallback?: 'pay_at_pickup'; retryAfterSec?: number; line?: number };
+  | { ok: false; status: number; error: string; reason?: 'closed' | 'paused' | 'rate_limited' | 'pay' | 'pickup_limit' | 'merchant'; fallback?: 'pay_at_pickup'; retryAfterSec?: number; line?: number };
 
 /** The ?src= tag kept in the order note by placeStorefrontOrder ("… · instagram"), else 'direct'. */
 function srcOf(notes: string | undefined): string {
@@ -99,6 +100,10 @@ export async function placeStorefrontOrder(body: unknown, ip: string, now = Date
   const online = cart.pay === 'online';
   if (online && !menu.cfg.payOnline) return { ok: false, status: 409, reason: 'pay', error: t.errors.payOnlineOff, ...(menu.cfg.payAtPickup ? { fallback: 'pay_at_pickup' as const } : {}) };
   if (!online && !menu.cfg.payAtPickup) return { ok: false, status: 409, reason: 'pay', error: t.errors.payAtPickupOff };
+  // Public orders are fail-closed before any DirectOrder exists: no exact brand+kitchen Clover mapping means no order,
+  // no confirmation text and no chance of borrowing another brand's register.
+  const merchant = await storefrontMerchantFor(menu.brandName, menu.locationCode).catch(() => null);
+  if (!merchant) return { ok: false, status: 503, reason: 'merchant', error: t.errors.generic };
   const who = cleanCustomer(cart.customer, cart.lang);
   if (!who.ok) return { ok: false, status: 400, error: who.error };
   const priced = priceCart(menu, cart);

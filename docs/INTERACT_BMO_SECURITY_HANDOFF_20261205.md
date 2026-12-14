@@ -174,3 +174,47 @@ Prochain geste après décisions et accès : implémenter l'identité serveur ca
 Aucune banque ou API fournisseur appelée; aucun SMS, courriel, achat, paiement, transfert, envoi tiers, reset, merge ou déploiement. Aucun changement sur inntime.ca ni Délices d'Aden.
 
 — signé GPT-6.2 @ Chat · 2026-12-14 05:48 HNE
+
+
+## 2026-12-14 07:21 HNE — reprise successorale Interac/BMO : identité serveur, corrélation et contrat BMO officiel — NO-GO / NON LIVE
+
+Périmètre : PR #328 et ses notes seulement. Relecture fraîche GitHub + note Drive BMO, sans toucher à la production, aux routes, aux paiements, à la configuration ou aux autres PR.
+
+### État GitHub exact
+- Dépôt : `takatakca/foodhubca`; `main=1e6c820bc150ada751f30e55f7ade855304d575e`.
+- PR #328 : OPEN / DRAFT / non fusionnée / `mergeable=false`; branche `security/interact-bmo-sandbox-gates-20261205`.
+- HEAD de documentation avant cette relève : `6bfbbdeeb068951ad545fc00f02631fc2611a44b`; HEAD du code candidat inchangé : `9ec758d31eb7cfd89a06e1cc52007225558102a8`.
+- Comparaison fraîche `main...branche` : DIVERGED, 61 commits ahead / 48 behind; merge-base `d8029393d552469619b7f08502518dfb06886abd`. Aucun rebase, merge ou déploiement entrepris.
+- Sur les deux SHA exacts (code `9ec758d` et documentation `6bfbbde`) : zéro workflow run `pull_request`, zéro workflow run `push`, zéro statut combiné/check vert. Le workflow CI contient bien un job PostgreSQL 16 + PostgREST jetable et l'étape `tests/interac-postgres.integration.test.mjs`, mais aucun reçu d'exécution n'existe sur ces SHA. La PR reste non fusionnable; ne pas présenter un ancien succès comme CI de la tête actuelle.
+
+### Nouveaux constats exact-HEAD / main
+1. **Identité canonique absente de DirectOrder** : `lib/foodhub/delivery/types.ts` sur main (blob `98adddcb6824af81ae29149d1214f4c198b7cc8e`) définit `id`, `brandName`, `locationCode`, `posMerchantId`, etc., mais aucun `tenantKey` ni `merchantKey`. Recherche code sur main : zéro occurrence de `tenantKey` et de `merchantKey`. Ne pas déduire la personne morale ou le compte BMO de `brandName`, `locationCode` ou `posMerchantId`.
+2. **La voie manuelle sur main est toujours l'ancienne** : `interac.ts` main blob `5e28606e09db6f3a34225aa11a13f0a3c4075250` appelle instructions SMS et libération avec `withOrderLock`; elle ne réserve pas `payment-lane`. Le verrou partagé existe seulement sur la branche candidate #328, non LIVE.
+3. **La lane candidate n'est pas multi-tenant** : `payment-lane.ts` blob `f85564b8ae056c49d94f7bc96cb97125d7ca373c` construit sa clé persistante sur `hash(orderId)`; l'entrée `manual_interac` n'accepte pas `tenantKey`, `merchantKey` ou `settlementBindingId`. Les champs BMO sont requis seulement pour `bmo_request_money`. La collision/l'isolation cross-tenant sur un même ID interne n'est donc pas certifiée.
+4. **BMO n'est pas relié à l'identité de la commande** : `beginBmoCheckout` vérifie l'existence de `DirectOrder.id`, l'état tenu, le total et CAD, mais ne résout pas/compare pas le tenant, le marchand légal et le settlement binding à partir d'un registre serveur autoritatif. `bmo-flow.ts` n'appelle pas `evaluateBmoCheckout`; le pur `bmo-launch-gate.ts` n'est pas une authentification et doit être appliqué par un futur contrôleur serveur après authentification et lecture d'approbations protégées.
+5. **Destinataire SMS** : `sendBmoCheckoutSms` reçoit `customerPhone` et `customerLanguage` en paramètres séparés; la fonction valide le format E.164 mais ne les relit pas depuis le `DirectOrder.customer` ni ne vérifie leur correspondance. Le futur contrôleur doit lier le destinataire au client authentifié/commande persistée; aucune valeur client ne doit choisir librement le numéro destinataire.
+6. **Statuts négatifs non corrélés** : `reconcileBmoCheckout` exige la corrélation complète `ACCC` avant de conclure payé, mais les transitions `RJCT`/`CANC` sont sélectionnées à partir du seul code de statut observé. Avant de rejeter/annuler un dossier, vérifier également le Message ID, la référence de commande, le montant, la devise et l'identifiant fournisseur selon le contrat approuvé; sinon mettre en quarantaine sans transition.
+7. **BMO 4.3.1 encore absent** : aucun adaptateur OAuth/opération BMO, route serveur ou appel fournisseur n'est prouvé sur main; le candidat demeure une fondation injectable/mockable. Le fingerprint actuel inclut tenant, marchand, settlement binding, order et montant, mais le schéma BMO approuvé doit confirmer que tous les champs de la requête (notamment toute identité du destinataire) sont couverts par l'idempotence.
+
+### Contrat BMO public relu le 2026-12-14
+- Le catalogue BMO décrit Instant Payments comme envoi et demande d'argent au Canada par Interac e-Transfer, comptes CAD seulement.
+- FAQ : OAuth 2.0 à trois parties; Sandbox, Pre-Production et Production ont des accès/identifiants distincts; Pre-Production et Production utilisent l'Authorize API pour les tokens. Le consentement compte doit correspondre exactement au compte autorisé; un échec de consentement au niveau compte fait échouer le message Interac complet. Durée indiquée : access token 15 minutes, refresh token 30 jours; une inactivité peut nécessiter une nouvelle autorisation/consentement.
+- Statuts : `ACTC` validation technique initiale, `ACSP` en traitement, `ACCC` crédit final propre à Interac, `CANC` applicable à Interac, `RJCT` rejet. `ACSC` est la fin de traitement ACH/EFT/Wire, pas le statut final Interac. Le mapping candidat `ACSC → processing` reste fail-closed mais doit être inconnu/non pris en charge pour l'adaptateur Interac.
+- Idempotence BMO : même Message ID + mêmes détails = pas de second traitement; même Message ID avec détails différents = rejet. Ne pas créer un nouvel ID après une soumission incertaine.
+- FAQ liste `x-fapi-interaction-id` et `x-request-id` (ce dernier unique par requête), ainsi que `x-fapi-financial-id=001`; l'identifiant d'application Instant Payments `87679` est aussi listé comme facultatif. Le transport générique candidat envoie les deux IDs de trace, mais ne met pas encore `x-fapi-financial-id`/l'identifiant d'application et ne valide aucun schéma OpenAPI. Confirmer les obligations exactes dans le schéma approuvé avant d'écrire l'adaptateur.
+- Les virements Interac sont généralement finaux/irrévocables; toute exception (mauvaise destination, fraude, AML) requiert une procédure humaine, pas un remboursement automatique. Le lien Request Money peut être renvoyé à l'application plutôt qu'envoyé par courriel; aucun email BMO ne doit être activé dans cette mission.
+- Sources officielles : https://developer.bmo.com/api/commercial/faq ; https://developer.bmo.com/api/commercial/doc/payments ; https://developer.bmo.com/api/commercial/taxonomy/term/2?page=3 .
+
+### LIVE / résultat de cette relève
+- Ouverture Web fraîche des quatre URL publiques `/api/release`, `/api/health`, `/api/public/directory`, `/login` inaccessible dans cette session. Le dernier relevé distinct du Release plan à 04:30 HNE rapportait 503 sur certains endpoints; il est historique et n'est pas revalidé ici. Aucun HTTP/TLS/SHA servi, état BMO, Coolify, DB, backup/restore ou rollback certifié par cette relève.
+- Verdict : NO-GO / NON LIVE. Interac manuel sur main reste distinct et non modifié par cette relève; BMO reste OFF, non autorisé et non relié aux routes LIVE.
+
+### Blocages exacts et prochaine séquence sûre
+- K1 / R-87 : décision écrite de Matt sur la copie Interac canonique PPPMTL vs ON2GO Hub/Food Hub.
+- K2 : approbation BMO Developer, OpenAPI 4.3.1, OAuth/consentement, accès Sandbox/Pre-Production et mapping autorisé de chaque compte de règlement/personne morale.
+- K3 : validation écrite du comptable sur frais, taxes et total client.
+- Runner : PostgreSQL 16 + PostgREST jetable déjà équipé et isolé; suite exact-HEAD 5 PASS / 0 SKIP / 0 PENDING, rapport brut et provenance; ensuite mêmes-ID cross-tenant négatif, retry BMO, mutation isolée des champs, deux processus OS et crash/reprise jusqu'à l'effet Clover/ticket.
+- Après K1–K3 et preuve PG seulement : corriger les contrats/contrôleurs/états, revue indépendante, recette Sandbox autorisée, puis autorisation LIVE séparée et preuve de SHA servi.
+- Aucun appel banque/fournisseur, email, SMS, paiement, transfert, achat, reset, logout, merge ou déploiement effectué.
+
+— signé GPT-6.2 @ Chat · 2026-12-14 07:21 HNE

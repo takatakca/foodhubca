@@ -95,7 +95,22 @@ jobs:
           expected_sha="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
           test "${#expected_sha}" -eq 40
           echo "Expected production SHA: $expected_sha"
-          node scripts/verify-public-storefront.mjs --sha "$expected_sha" --all-live true
+          echo "Public IPv4 resolution:"
+          getent ahostsv4 foodhub.on2go.ca | awk '{print $1}' | sort -u || true
+          failed=0
+          for attempt in 1 2 3; do
+            echo "=== storefront LIVE sample $attempt/3 at $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+            set +e
+            node scripts/verify-public-storefront.mjs --sha "$expected_sha" --all-live true
+            rc=$?
+            set -e
+            if [ "$rc" -ne 0 ]; then failed=1; fi
+            if [ "$attempt" -lt 3 ]; then sleep 5; fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "Storefront stability gate failed: every sample must pass."
+            exit 1
+          fi
 
   # MASTER PLAN Phase 1 acceptance: kill the server between receiving an order and processing it → nothing is lost,
   # the order is replayed exactly once. Needs a real database (memory mode forgets everything on a restart): postgres:16

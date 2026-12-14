@@ -101,13 +101,13 @@ describe('Public storefront GET-only preflight (no network)', () => {
     ['whitespace after </ does not close template', { linkVariant: 'template-fake-close-whitespace' }],
     ['plaintext keeps following anchor inert', { linkVariant: 'plaintext-rest' }],
   ]) it(`rejects parser differential evidence: ${label}`, async () => {
-    await assert.rejects(verifyPublicStorefront({ ...params, ...fixture(options) }));
+    await assert.rejects(verifyPublicStorefront({ ...params, ...fixture(options), parseHtmlImpl }));
   });
   for (const [label, options] of [
     ['unquoted href', { linkVariant: 'unquoted-href' }],
     ['real href after unrelated quoted fake href', { linkVariant: 'quoted-fake-before-real' }],
   ]) it(`accepts valid active anchor syntax: ${label}`, async () => {
-    const r = await verifyPublicStorefront({ ...params, ...fixture(options) });
+    const r = await verifyPublicStorefront({ ...params, ...fixture(options), parseHtmlImpl });
     assert.equal(r.results.length, 2);
   });
   for (const [label, options, message] of [
@@ -124,6 +124,6 @@ describe('Public storefront GET-only preflight (no network)', () => {
     ['malformed structured data', { invalidJson: true }, /invalid JSON-LD/],
   ]) it(`rejects ${label}`, async () => {
     const f = fixture(options);
-    await assert.rejects(verifyPublicStorefront({ ...params, ...f }), message);
+    await assert.rejects(verifyPublicStorefront({ ...params, ...f, parseHtmlImpl }), message);
   });
 });

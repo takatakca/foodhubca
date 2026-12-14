@@ -57,6 +57,29 @@ describe('seed', () => {
 });
 
 describe('buildPublicDirectory', () => {
+  it('reports independent live/seed read coverage without changing the legacy aggregate source field', () => {
+    const seed = buildPublicDirectory(DIRECTORY_SEED);
+    expect(seed.dataCoverage).toEqual({ hours: 'seed', menu: 'seed' });
+
+    const hoursOnly = buildPublicDirectory(DIRECTORY_SEED, {
+      hours: { locations: {}, brands: {}, holidays: [] },
+      dataCoverage: { hours: 'live', menu: 'seed' },
+    });
+    expect(hoursOnly.dataCoverage).toEqual({ hours: 'live', menu: 'seed' });
+
+    const menuOnly = buildPublicDirectory(DIRECTORY_SEED, {
+      menuItems: new Map(),
+      dataCoverage: { hours: 'seed', menu: 'live' },
+    });
+    expect(menuOnly.dataCoverage).toEqual({ hours: 'seed', menu: 'live' });
+
+    const both = buildPublicDirectory(DIRECTORY_SEED, {
+      hours: { locations: {}, brands: {}, holidays: [] },
+      menuItems: new Map(),
+      dataCoverage: { hours: 'live', menu: 'live' },
+    });
+    expect(both.dataCoverage).toEqual({ hours: 'live', menu: 'live' });
+  });
   it('kitchen hours, open now and open late (NDG 16:30–03:15 is late, Saint-Léonard 9–23 is not)', () => {
     const at10pm = buildPublicDirectory(DIRECTORY_SEED, { now: THU_10PM });
     const ndg = at10pm.kitchens.find((k) => k.id === 'ndg')!;

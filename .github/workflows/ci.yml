@@ -61,6 +61,8 @@ jobs:
       - name: Chromium system libraries (browser restored from the cache)
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium
+      - name: Public storefront HTML5 parser differential tests
+        run: npx vitest run tests/verify-public-storefront.test.mjs
       - name: Accessibility check (axe-core, WCAG 2.1 AA)
         timeout-minutes: 8
         run: npm run verify:a11y

@@ -406,12 +406,14 @@ export async function releaseLateInterac(orderId: string, actor: Actor, now = Da
     if (o.interac.releasedAt) throw new Error('This order was already sent to the kitchen.');
     if (o.status !== 'cancelled') throw new Error('Only a cancelled order with a late transfer can be sent to the kitchen this way.');
     if (!(o.interac.lateTransfers ?? []).some((l) => !l.releasedAt && !l.refundedAt)) throw new Error('No late transfer is flagged on this order.');
-    if (claimFresh(o.interac, now)) throw new Error('Another request is releasing it.');
-    const claim = crypto.randomUUID();
-    await saveDirectOrder({ ...o, interac: { ...o.interac, releaseClaim: claim, releaseClaimAt: iso(now) } });
-    o = (await getDirectOrder(orderId))!;
-    if (o.interac?.releaseClaim !== claim) throw new Error('Another request is releasing it.');
-    return (await releaseInteracOrder(o, actor, now, 'late')).order;
+
+    const prepared = await prepareInteracRelease(o, await acquireInteracRelease(orderId, now), now);
+    if (prepared.state === 'already') throw new Error(prepared.message);
+    if (prepared.state === 'pending') throw new Error(prepared.message);
+    const localClaim = crypto.randomUUID();
+    o = await saveDirectOrder({ ...prepared.order, interac: { ...prepared.order.interac!, releaseClaim: localClaim, releaseClaimAt: iso(now) } });
+    if (o.interac?.releaseClaim !== localClaim) throw new Error('Another request is releasing it.');
+    return (await releaseInteracOrder(o, actor, now, 'late', prepared.claim)).order;
   });
 }
 

@@ -117,3 +117,17 @@ export function filterTiles(tiles: GrilleTile[], platform: GrillePlatform | 'all
     (platform === 'all' || t.platform === platform) &&
     (!onlyActive || t.status === 'online' || t.status === 'known'));
 }
+
+
+/**
+ * Validate the public screen inventory before using it as an authoritative snapshot.
+ * An explicit { screens: [] } is a valid empty inventory; a missing/malformed list
+ * must be treated as a failed read so it cannot silently look like "zero screens".
+ */
+export function liveTilesFromApi(payload: unknown): GrilleTile[] {
+  const screens = (payload as { screens?: unknown } | null)?.screens;
+  if (!Array.isArray(screens)) throw new Error('Invalid screen inventory response');
+  const tiles = tilesFromApi(payload);
+  if (tiles.length !== screens.length) throw new Error('Screen inventory contains invalid entries');
+  return tiles;
+}

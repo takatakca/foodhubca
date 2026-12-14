@@ -475,6 +475,7 @@ export async function markLateInteracRefunded(orderId: string, actor: Actor, now
   return withOrderLock(orderId, async () => {
     const o = await getDirectOrder(orderId);
     if (!o?.interac) throw new Error('This order is not paid by Interac e-Transfer.');
+    if (await readInteracRelease(orderId)) throw new Error('A durable Interac release claim exists; reconcile it before recording a manual refund.');
     const late = o.interac.lateTransfers ?? [];
     if (!late.some((l) => !l.releasedAt && !l.refundedAt)) throw new Error('No late transfer is flagged on this order.');
     const next = await addDirectEvent(o, 'interac_refunded', `Late transfer ${o.interac.reference} returned to the customer by hand (noted by ${actor.name})`, actor.name, {
@@ -498,6 +499,8 @@ export async function cancelHeldInterac(orderId: string, reason: string, by = SY
   const r = await withOrderLock(orderId, async () => {
     const o = await getDirectOrder(orderId);
     if (!o) throw new Error('Order not found.');
+    if (await readInteracRelease(orderId))
+      throw new Error('A durable Interac release claim exists. Reconcile the release before cancelling this order.');
     // A release that just finished (or is running) wins: a received order is never cancelled here.
     if (o.status !== 'awaiting_payment' || !o.interac || claimFresh(o.interac)) return { o, done: false };
     const i = o.interac;
@@ -536,6 +539,7 @@ export async function interacPayAtCounter(orderId: string, actor: Actor): Promis
   const converted = await withOrderLock(orderId, async () => {
     const cur = await getDirectOrder(orderId);
     if (!cur?.interac || cur.status !== 'awaiting_payment') throw new Error('This order is not waiting for an Interac e-Transfer.');
+    if (await readInteracRelease(orderId)) throw new Error('An Interac release claim already exists; finish its reconciliation before switching to counter payment.');
     if (cur.fulfillment !== 'pickup') throw new Error('A delivery is paid before the courier leaves: text the instructions again, or cancel.');
     if (claimFresh(cur.interac)) return null;
     if (cur.interac.receivedAt) throw new Error(STOPPED_HALF_WAY(cur));

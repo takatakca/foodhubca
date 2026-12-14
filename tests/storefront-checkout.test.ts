@@ -235,6 +235,24 @@ describe('checkout idempotency', () => {
     expect(h.sms).toHaveLength(1);
   });
 
+  it('fails closed with zero side effects when another process wins the atomic checkout claim', async () => {
+    await setup();
+    const repo = getRepo();
+    const realClaim = repo.claimKv.bind(repo);
+    const claim = vi.spyOn(repo, 'claimKv').mockImplementationOnce(async (key, value) => {
+      expect(String(key)).toContain('storefront:checkout:checkout_claim_123456789');
+      // Simulate a concurrent container winning the database INSERT before this one.
+      await realClaim(key, value);
+      return false;
+    });
+    const result = await placeStorefrontOrder(cart({ requestId: 'checkout_claim_123456789' }), 'ip-idem-claim', NOW);
+    expect(result).toMatchObject({ ok: false, status: 409, reason: 'processing', retryAfterSec: 2 });
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(0);
+    expect(h.clover).toHaveLength(0);
+    expect(h.sms).toHaveLength(0);
+    claim.mockRestore();
+  });
+
   it('binds a request id to one cart and rejects reuse with different order details', async () => {
     await setup();
     const requestId = 'checkout_bound_123456789';

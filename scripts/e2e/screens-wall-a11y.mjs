@@ -10,7 +10,7 @@ const COPY = {
   en: { grid: '16 screens', tabs: 'One big screen, the others as tabs', online: 'Relay online', login: 'Sign-in needed', error: 'Reported error', never: 'Waiting for relay', kitchen: 'Configured kitchen' },
 };
 const slots = Array.from({ length: 16 }, (_, i) => `s${String(i + 1).padStart(2, '0')}`);
-const tileAt = (slot) => `section:has(iframe[src$="/${slot}/"])`;
+const tileAt = (slot) => `section[data-screen-id="${slot}"]`;
 const tabAt = (i) => `[role="tablist"] > [role="tab"]:nth-child(${i + 1})`;
 
 // ariaSnapshot() omits accessible descriptions. Chromium's computed accessibility tree includes them.

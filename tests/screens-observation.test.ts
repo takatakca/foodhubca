@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../lib/ui/api';
+import { ApiError, api } from '../lib/ui/api';
 import { observeScreens, screenAssignmentKey, SCREEN_MAX_AGE_MS, SCREEN_READ_TIMEOUT_MS, type ScreenObservation } from '../lib/ui/screens-observation';
 import { frameSource, relayView } from '../lib/ui/relay-view';
 
@@ -144,5 +144,33 @@ describe('platform screen observations', () => {
     requests[1].resolve('after unmount'); await retry;
     vi.advanceTimersByTime(SCREEN_MAX_AGE_MS);
     expect(changes).toEqual([{ state: 'stale', data: null, readAt: null }]);
+  });
+});
+
+
+describe('/grille screen inventory session expiry', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps a 401 observable as expired when reloadOnUnauthorized is disabled', async () => {
+    const reload = vi.fn();
+    vi.stubGlobal('window', { location: { reload } });
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ ok: false, error: 'Session expirée' }),
+    })));
+
+    const changes: ScreenObservation<unknown>[] = [];
+    const reader = observeScreens<unknown>(
+      (signal) => api('/api/foodhub/screens', { signal, reloadOnUnauthorized: false }),
+      (change) => changes.push(change),
+    );
+
+    await reader.refresh();
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(changes.at(-1)).toEqual({ state: 'expired', data: null, readAt: null });
+    expect(reader.currentData()).toBeNull();
+    reader.dispose();
   });
 });

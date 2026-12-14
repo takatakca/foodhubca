@@ -51,6 +51,8 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
   const [fallback, setFallback] = useState(false);
   const [last, setLast] = useState<Last | null>(null);
   const loaded = useRef(false);
+  // Kept only across a network-ambiguous retry of the same exact cart. A definitive HTTP response clears it.
+  const checkoutRequest = useRef<{ id: string; body: string } | null>(null);
 
   const canOrder = menu.state.open && !menu.state.paused;
 
@@ -106,18 +108,24 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
   const submit = useCallback(async (how: 'online' | 'pickup') => {
     setBusy(true); setError(''); setFallback(false);
     try {
-      const body = {
+      const baseBody = {
         slug, lang, pay: how, ...(src ? { src } : {}), website: form.website,
         customer: { name: form.name, phone: form.phone, ...(form.email.trim() ? { email: form.email.trim() } : {}) },
         lines: cart.map((l) => ({ ref: l.ref, qty: l.qty, ...(l.notes ? { notes: l.notes } : {}), options: Object.entries(l.picks).flatMap(([group, opts]) => Object.entries(opts).map(([ref, qty]) => ({ group, ref, qty }))) })),
       };
+      const signature = JSON.stringify(baseBody);
+      const request = checkoutRequest.current?.body === signature ? checkoutRequest.current : { id: crypto.randomUUID(), body: signature };
+      checkoutRequest.current = request;
+      const body = { ...baseBody, requestId: request.id };
       const res = await fetch('/api/storefront/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' });
       const out = await res.json().catch(() => ({}));
+      if (out.reason !== 'processing') checkoutRequest.current = null;
       if (!res.ok || !out.ok) {
         setError(out.error || t.errors.generic);
         if (out.fallback === 'pay_at_pickup') setFallback(true);
         return;
       }
+      checkoutRequest.current = null;
       const l: Last = { track: out.track, number: out.number, at: Date.now() };
       keep(`sf_last:${slug}`, l);
       keep(`sf_cart:${slug}`, null);

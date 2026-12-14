@@ -290,34 +290,79 @@ export async function markInteracReceived(orderId: string, actor: Actor, now = D
  * repeated, and Clover is called again only when the first call never started (cloverSentAt unset); otherwise a person
  * checks Clover before "Send to Clover", so a crash never prints a second ticket by itself.
  */
-async function releaseInteracOrder(o: DirectOrder, actor: Actor, now: number, how: 'received' | 'late'): Promise<InteracReceivedResult> {
+async function releaseInteracOrder(
+  o: DirectOrder,
+  actor: Actor,
+  now: number,
+  how: 'received' | 'late',
+  initialClaim: InteracReleaseClaim,
+): Promise<InteracReceivedResult> {
   const i = o.interac!;
   const amount = (i.amount ?? o.total).toFixed(2);
   const resumed = Boolean(i.receivedAt) && o.payment === 'paid';
-  // 1) Paid, by whom. From here the order is never cancelled by the expiry (interacReleaseStarted) and the next
-  //    "Transfer received" resumes the release instead of starting over.
-  o = resumed
-    ? await addDirectEvent(o, 'interac_resumed', `Release resumed by ${actor.name} (transfer ${i.reference} confirmed by ${i.receivedBy ?? 'a person'} earlier; it had stopped before the kitchen)`, actor.name)
-    : await addDirectEvent(o, 'paid', `Interac e-Transfer ${i.reference} received — ${amount} $ (confirmed by ${actor.name}${how === 'late' ? ', after the cancel' : ''})`, actor.name, {
+  let claim = initialClaim;
+
+  // Persist the cross-process ownership before writing payment state or calling Clover.
+  if (claim.phase === 'claimed') {
+    const sending = await advanceInteracRelease(claim, 'sending', { sendingAt: iso(now) }, now);
+    if (!sending) return { state: 'pending', message: 'Another server won the durable Interac release claim.', order: o };
+    claim = sending;
+  }
+
+  // 1) Payment confirmation is persisted once; a resumed worker does not append another "paid" event.
+  if (!resumed) {
+    o = await addDirectEvent(o, 'paid', `Interac e-Transfer ${i.reference} received — ${amount} $ (confirmed by ${actor.name}${how === 'late' ? ', after the cancel' : ''})`, actor.name, {
       payment: 'paid', interac: { ...i, receivedAt: iso(now), receivedBy: actor.name },
     });
-  // 2) One Clover order: the kitchen ticket (printed once by clover-direct). An order already in Clover is never sent again.
-  if (!o.posOrderId) {
-    if (resumed && o.interac!.cloverSentAt) {
-      // The first Clover call started and its answer was never saved: Clover may already hold the ticket. A person checks.
-      if (!o.posError) {
-        const why = `Sending ${o.number} to Clover was interrupted: check Clover for ${o.number} first, and press "Send to Clover" only if it is not there (no second ticket).`;
-        o = await addDirectEvent(o, 'pos_failed', why, undefined, { posError: why });
+  }
+
+  // 2) Clover. A pre-existing cloverSentAt means a remote request may already have happened; search, never blindly POST.
+  if (!o.posOrderId && claim.phase !== 'pos_created' && claim.phase !== 'finalizing') {
+    if (o.interac?.cloverSentAt) {
+      try {
+        const found = await findExistingDirectOrderInClover(o, Date.parse(o.interac.cloverSentAt) - 3 * 60_000);
+        if (!found)
+          return { state: 'pending', message: 'The previous Clover request is uncertain. No duplicate was sent; verify the original register.', order: o };
+        const adopted = await advanceInteracRelease(claim, 'pos_created', { posOrderId: found.posOrderId, merchantId: found.merchantId }, now);
+        if (!adopted) return { state: 'pending', message: 'The Clover order was found, but another worker owns the release lease. No duplicate was sent.', order: o };
+        claim = adopted;
+        o = await addDirectEvent(o, 'pos_recovered', `Recovered existing Clover order ${found.posOrderId}; no second order was created.`, undefined, {
+          posOrderId: found.posOrderId, posError: undefined,
+        });
+      } catch (e) {
+        return { state: 'pending', message: `Clover reconciliation failed; no duplicate was sent: ${e instanceof Error ? e.message : String(e)}`, order: o };
       }
     } else {
-      o = await saveDirectOrder({ ...o, interac: { ...o.interac!, cloverSentAt: iso(now) } });
-      const pos = await createDirectOrderInClover(o);
-      o = pos.ok
-        ? await addDirectEvent(o, 'pos_injected', `Created in Clover (${pos.posOrderId})${pos.printed ? ` — ${pos.printed}` : ''}`, undefined, { posOrderId: pos.posOrderId, posError: undefined })
-        : await addDirectEvent(o, pos.skipped ? 'pos_skipped' : 'pos_failed', pos.error, undefined, { posError: pos.skipped ? undefined : pos.error });
+      const cloverSentAt = iso(now);
+      o = await saveDirectOrder({ ...o, interac: { ...o.interac!, cloverSentAt } });
+      const pos = await createDirectOrderInClover(o, {
+        allowCreateAfterReview: true,
+        recoverySinceMs: Date.parse(cloverSentAt) - 3 * 60_000,
+      });
+      if (pos.ok) {
+        const created = await advanceInteracRelease(claim, 'pos_created', { posOrderId: pos.posOrderId, merchantId: pos.merchantId }, now);
+        if (!created) return { state: 'pending', message: 'Clover returned an order, but another worker won the durable claim. Reconcile the saved Clover order before continuing.', order: o };
+        claim = created;
+        o = await addDirectEvent(o, pos.recovered ? 'pos_recovered' : 'pos_injected',
+          `${pos.recovered ? 'Recovered' : 'Created'} in Clover (${pos.posOrderId})${pos.printed ? ` — ${pos.printed}` : ''}`,
+          undefined, { posOrderId: pos.posOrderId, posError: undefined });
+      } else {
+        o = await addDirectEvent(o, pos.skipped ? 'pos_skipped' : 'pos_failed', pos.error, undefined, { posError: pos.skipped ? undefined : pos.error });
+      }
     }
+  } else if (!o.posOrderId && claim.phase === 'pos_created' && claim.posOrderId) {
+    o = await addDirectEvent(o, 'pos_recovered', `Recovered Clover order ${claim.posOrderId} from the durable Interac release record.`, undefined, {
+      posOrderId: claim.posOrderId, posError: undefined,
+    });
   }
-  // 3) In the kitchen (Clover refused → 'new' with the "Send to Clover" button, like every direct order); ready time from now.
+
+  // 3) One finalizer at a time. A stale finalizing lease can resume the DB transition after a process crash.
+  if (claim.phase !== 'finalizing') {
+    const finalizing = await advanceInteracRelease(claim, 'finalizing', {}, now);
+    if (!finalizing) return { state: 'pending', message: 'Another server owns the Interac kitchen-finalization lease.', order: o };
+    claim = finalizing;
+  }
+
   const prep = await prepFor(o.locationCode);
   const wanted = o.wantedAt ? Date.parse(o.wantedAt) : NaN;
   const readyMs = Number.isFinite(wanted) && wanted > now + prep.minutes * 60_000 ? wanted - (o.fulfillment === 'delivery' ? 20 : 0) * 60_000 : now + prep.minutes * 60_000;
@@ -329,13 +374,15 @@ async function releaseInteracOrder(o: DirectOrder, actor: Actor, now: number, ho
     attention: needCourier ? 'Virement reçu — appelez un livreur (envoi automatique éteint pour cette cuisine).' : undefined,
     interac: { ...o.interac!, releasedAt: iso(now), releaseClaim: undefined, releaseClaimAt: undefined, ...(late.length ? { lateTransfers: late } : {}) },
   });
-  // 4) The customer.
+
+  // 4) Customer notification. The persisted releasedAt prevents a restarted worker from sending it twice.
   if (o.customer.phone) {
     const sms = await textCustomer(o, INTERAC_SMS.received(o, await pickupAddress(o.locationCode), i.lang), 'interac_received');
     o = await addDirectEvent(o, sms.ok ? 'sms_confirmation' : 'sms_failed', sms.ok ? 'Transfer confirmation texted' : `Transfer confirmation not texted: ${sms.message}`, SYSTEM);
   }
   await logActivity({ actor: actor.name, source: actor.source, kind: 'order', action: 'interac_received', status: 'success', brandName: o.brandName, locationCode: o.locationCode,
     summary: `${o.number} Interac e-Transfer ${i.reference} received (${amount} $) confirmed by ${resumed ? `${i.receivedBy ?? 'a person'} (release resumed by ${actor.name})` : actor.name}${how === 'late' ? ' after the cancel' : ''} — ${o.fulfillment === 'delivery' ? 'courier next' : 'kitchen ticket'}` });
+  await advanceInteracRelease(claim, 'released', {}, now);
   return { state: 'released', message: resumed ? 'Release resumed — sent to the kitchen.' : 'Transfer received — sent to the kitchen.', order: o };
 }
 

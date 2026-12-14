@@ -45,7 +45,7 @@ async function worker(mode, key, workerId) {
       throw new Error(`Persisted claim not found after worker exit: ${JSON.stringify(lookup)}`);
     const previous = lookup.data[0].value;
     if (previous.phase !== 'sending') throw new Error(`Expected sending phase after simulated crash, got ${previous.phase}`);
-    // Simulate a recovery worker adopting the already-existing Clover order by its immutable marker.
+    // Simulate a successful lookup of the existing Clover order by its immutable marker; only then persist its id by CAS.
     const next = { ...previous, ownerToken: workerId, phase: 'pos_created', posOrderId: 'CLOVER-RECOVERED-SYNTHETIC', recoveredAt: new Date().toISOString() };
     const updated = await request('PATCH',
       `fh_kv?key=eq.${encodeURIComponent(key)}&value=eq.${encodeURIComponent(JSON.stringify(previous))}`,
@@ -96,8 +96,8 @@ if (process.argv[2] === '--worker') {
     if (!recovered.recovered || recovered.phase !== 'pos_created' || recovered.staleCasRows !== 0)
       throw new Error(`Crash recovery did not preserve the single Clover order: ${JSON.stringify(recovered)}`);
     console.log('PASS: two independent OS processes contended for one PostgreSQL claim; exactly one won.');
-    console.log('PASS: after the winning process exited, a new process recovered the persisted Clover order by CAS.');
-    console.log('PASS: the stale worker CAS was rejected; no second Clover create was authorized.');
+    console.log('PASS: after the winning process exited, a new process persisted the simulated Clover lookup result by CAS.');
+    console.log('PASS: the stale worker CAS was rejected; only the recovery worker can advance the release claim.');
   } finally {
     await request('DELETE', `fh_kv?key=eq.${encodeURIComponent(key)}`);
   }

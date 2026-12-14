@@ -1,3 +1,18 @@
+## Cycle 2 — file de tâches et critères de sortie — 2026-12-14T08:26:15.746Z
+
+Contrôle exact après l'actualisation #375 cycle 1 :
+- PR #362 demeure OPEN/DRAFT, SHA `3d11ef5cb8669334e95024666dda9f9bb3df4a30`; CI #49047419252 et image #49047419158 SUCCESS. Sa correction axe du mur d'écrans est candidate seulement; revue/fusion et livraison appartiennent au propriétaire.
+- Main demeure `1e6c820bc150ada751f30e55f7ade855304d575e`. Le run main axe #49045720334 échoue sur `scripts/e2e/screens-wall-a11y.mjs:53` parce que `section:has(iframe[src$="/s16/"])` ne devient pas visible en 30 s. Le test intégration `verify:foodhub` est 660/660 PASS et PostgreSQL crash replay est PASS. #362 démontre qu'un test exact peut être vert sur une branche, pas que le SHA main soit corrigé.
+- PR #375 est toujours DRAFT/OPEN sur le commit cycle 1 `7b5bf0b6975b7b635da54f424c9f8dac75eedf56`. Le CI antérieur #49237065223 a terminalement échoué à l'étape axe (timeout exact ci-dessus); son autre job Crash replay est SUCCESS. L'image #49237065304 a passé build + smoke, mais GHCR login/push et vérification anonyme sont SKIPPED. Le push documentaire cycle 1 a déclenché l'image #49243994682, QUEUED à 08:25:33Z; aucun nouveau CI exact n'était retourné au même instant. Suivre ce run sans le relancer.
+- PR #371 est une validation distincte, détenue par l'agent actif : HEAD `a5d68c0ce8a7aeb1c5511272daa8101726f83c90`; CI #49243579767 et image #49243579801 encore IN_PROGRESS à 08:23Z. Ne pas toucher à la branche, ni réutiliser les résultats d'anciens commits annulés.
+- Production: le run main `Deploy Food Hub to Coolify` #49243232094 est COMPLETED/SKIPPED; le workflow Actions legacy conserve `if: false`. Le contrôleur reste le GitHub App natif Coolify; le run skipped ne signifie ni deploy failed ni deployed. Sans accès opérateur, le SHA/digest du conteneur, les logs origine/proxy, la santé DB et la restaurabilité sont inconnus.
+
+File de sortie indépendante, dans l'ordre : (1) propriétaire/opérateur fournit l'accès préexistant en lecture seule à Coolify/VPS1 et preuve expurgée du dernier Webhook/Success, image digest + commit du conteneur actif, proxy/origine/logs; (2) confirme l'attachement DB + `/api/health` et preuve de sauvegarde/restauration isolée/rollback; (3) exécuter GET `verify:live` avec le SHA 40 caractères réellement observé et vérifier `/api/release`, `/api/health`, annuaire/CORS, login et refus 401 API privée. Ensuite seulement, autorisation séparée pour toute réparation, publication ou opération propriétaire. Les portes fournisseur, les 18 écrans et la réception physique KDS restent à certifier séparément.
+
+Aucun commande réelle, paiement, achat, reset, email/SMS, modification de secret/DNS/DB/configuration, merge ou action de production pendant ce cycle. Les éléments historiques ci-dessous ne changent pas de statut par inférence.
+
+---
+
 ## 14 décembre 2026, 02 h 34 HNE — reprise FoodHub LIVE — NO-GO / NON CERTIFIÉ
 
 ### Dépôt, CI, image et contrôleur de production

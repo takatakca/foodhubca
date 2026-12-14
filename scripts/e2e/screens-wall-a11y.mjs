@@ -10,7 +10,7 @@ const COPY = {
   en: { grid: '16 screens', tabs: 'One big screen, the others as tabs', online: 'Relay online', login: 'Sign-in needed', error: 'Reported error', never: 'Waiting for relay', kitchen: 'Configured kitchen' },
 };
 const slots = Array.from({ length: 16 }, (_, i) => `s${String(i + 1).padStart(2, '0')}`);
-const tileAt = (slot) => `section:has(iframe[src$="/${slot}/"])`;
+const tileAt = (slot) => `section[data-screen-id="${slot}"]:has(iframe)`;
 const tabAt = (i) => `[role="tablist"] > [role="tab"]:nth-child(${i + 1})`;
 
 // ariaSnapshot() omits accessible descriptions. Chromium's computed accessibility tree includes them.
@@ -52,6 +52,9 @@ export async function verifyScreensWallStatus({ call, newContext, appUrl, relayU
       await page.getByTitle(copy.grid, { exact: true }).press('Enter');
       await page.locator(tileAt('s16')).waitFor();
       assert.equal(await page.locator(`iframe[src^="${relayUrl}/s"]`).count(), 16);
+      const paths = await page.locator('section[data-screen-id] iframe').evaluateAll((frames) =>
+        frames.map((frame) => [frame.closest('section').dataset.screenId, new URL(frame.src).pathname]));
+      assert.deepEqual(paths.sort(), slots.map((id) => [id, `/${id}/`]));
       const session = await context.newCDPSession(page);
       const descriptions = slots.map((id, i) => {
         const status = id === 's16' ? copy.login : id === 's15' ? copy.never : id === 's04' ? copy.error : copy.online;
@@ -74,6 +77,8 @@ export async function verifyScreensWallStatus({ call, newContext, appUrl, relayU
       await focusedTile.getByText(copy.login, { exact: true }).waitFor();
       assert.equal(await accessibleDescription(session, tileAt('s16')), descriptions[15]);
 
+      const frame = await focusedTile.locator('iframe').elementHandle();
+      const displayed = await frame.getAttribute('src');
       await report([{ id: 's16', state: 'ok' }]);
       await focusedTile.getByText(copy.online, { exact: true }).waitFor({ timeout: 20000 });
       const updated = `${copy.online}. ${copy.kitchen} (${KITCHENS[1].name})`;
@@ -81,9 +86,42 @@ export async function verifyScreensWallStatus({ call, newContext, appUrl, relayU
       assert.equal(await accessibleDescription(session, tileAt('s16')), updated);
       assert.equal(await accessibleDescription(session, tabAt(14)), descriptions[14]);
       assert.equal(await tab.evaluate((node) => node === document.activeElement), true);
+      assert.ok(await frame.evaluate((node) => node.isConnected) && await frame.getAttribute('src') === displayed,
+        'A relay status poll must not navigate or replace the active frame');
       console.log(`  PASS screen wall ${lang} — 16 grid descriptions, 16 tab descriptions, keyboard selection and updated relay status`);
     } finally {
       await context.close();
     }
+  }
+
+  // /grille polls even in focus mode. A historical tile must never open as a working relay.
+  const context = await newContext('owner', { viewport: { width: 1280, height: 800 } });
+  try {
+    const page = await context.newPage();
+    await page.clock.install();
+    let polls = 0;
+    await page.route('**/api/foodhub/screens', async (route) => {
+      polls++;
+      if (polls > 2) return route.fulfill({ status: 503, json: { ok: false } });
+      const viewUrl = `${relayUrl}/s16/?fh_exp=4000000000&fh_sig=fixture-${polls}`;
+      await route.fulfill({ json: { screens: [{ id: 's16', platform: 'skip', locationCode: 'A11Y_WALL_B',
+        name: 'Demo', viewUrl, status: polls === 1 ? 'login_required' : 'online' }] } });
+    });
+    await page.goto(`${appUrl}/grille`, { waitUntil: 'domcontentloaded' });
+    await page.getByTitle('Travailler dans cet écran').click();
+    await page.locator('header').getByText(/Connexion requise/).waitFor();
+    const frame = await page.locator('main > iframe').elementHandle();
+    const displayed = await frame.getAttribute('src');
+    await page.clock.fastForward(20000);
+    await page.locator('header').getByText(/En ligne/).waitFor();
+    assert.ok(await frame.evaluate((node) => node.isConnected) && await frame.getAttribute('src') === displayed);
+    assert.ok((await page.getByRole('link', { name: /Ouvrir seul/ }).getAttribute('href')).endsWith('fixture-2'));
+    await page.clock.fastForward(20000);
+    await page.getByRole('alert').filter({ hasText: /état connu/ }).waitFor();
+    assert.equal(await page.locator('main iframe').count(), 0);
+    assert.equal(await page.locator('article button:enabled').count(), 0);
+    console.log('  PASS /grille — focus survives a status update and historical tiles stay inactive');
+  } finally {
+    await context.close();
   }
 }

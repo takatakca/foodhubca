@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../lib/ui/api';
 import { observeScreens, screenAssignmentKey, SCREEN_MAX_AGE_MS, SCREEN_READ_TIMEOUT_MS, type ScreenObservation } from '../lib/ui/screens-observation';
+import { frameSource, relayView } from '../lib/ui/relay-view';
 
 function reading() {
   const requests: Array<{ signal: AbortSignal; resolve: (data: string) => void; reject: (error: Error) => void }> = [];
@@ -104,9 +105,27 @@ describe('platform screen observations', () => {
       storeIds: ['B', 'A'], protectedStoreIds: ['C'], status: 'online', name: 'Demo' };
     const refreshed = { ...original, name: 'Renamed', status: 'offline', storeIds: ['A', 'B', 'B'] };
     expect(screenAssignmentKey(refreshed)).toBe(screenAssignmentKey(original));
+    const updatedLink = original.viewUrl + '?fh_exp=100&fh_sig=fixture';
+    expect(screenAssignmentKey({ ...refreshed, viewUrl: updatedLink })).toBe(screenAssignmentKey(original));
+    expect(screenAssignmentKey({ ...refreshed, viewUrl: updatedLink + '&screen=2' })).not.toBe(screenAssignmentKey(original));
     for (const change of [{ id: 's02' }, { platform: 'doordash' }, { createdAt: 'today' }, { locationCode: 'SOUTH' },
       { viewUrl: 'https://relay.example/s02/' }, { storeIds: ['A'] }, { protectedStoreIds: ['D'] }, { bindingConfirmationId: 'new-assignment' }, { bindingRevision: 'returned-to-same-kitchen' }]) {
       expect(screenAssignmentKey({ ...original, ...change })).not.toBe(screenAssignmentKey(original));
+    }
+  });
+
+  it('keeps a loaded view across status polls and uses the latest link at expiry or a destination change', () => {
+    const address = 'https://relay.example/s01/?locale=fr';
+    const current = address + '&fh_exp=100&fh_sig=fixture';
+    const next = address + '&fh_sig=changed&fh_exp=120';
+    expect(relayView(current).address).toBe(address);
+    expect(frameSource(current, next, 99000)).toBe(current);
+    expect(frameSource(current, next, 100000)).toBe(next);
+    expect(frameSource(current, '', 99000)).toBe('');
+    expect(frameSource(address, next, 99000)).toBe(next);
+    expect(frameSource(current, address, 99000)).toBe(address);
+    for (const change of [next.replace('s01', 's02'), next.replace('locale=fr', 'locale=en'), next.replace('relay.', 'other.')]) {
+      expect(frameSource(current, change, 99000)).toBe(change);
     }
   });
 

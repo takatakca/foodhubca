@@ -1,4 +1,5 @@
 import { ApiError } from './api';
+import { relayView } from './relay-view';
 
 export type ScreenObservation<T> = {
   state: 'loading' | 'current' | 'stale' | 'expired' | 'forbidden';
@@ -18,7 +19,7 @@ export function screenAssignmentKey(screen: {
   id: string; createdAt: string; platform: string; locationCode: string; viewUrl: string;
   storeIds?: string[]; protectedStoreIds?: string[]; bindingRevision?: string | null; bindingConfirmationId?: string | null;
 }): string {
-  return JSON.stringify([screen.id, screen.createdAt, screen.platform, screen.locationCode, screen.viewUrl, screen.bindingRevision ?? null, screen.bindingConfirmationId ?? null,
+  return JSON.stringify([screen.id, screen.createdAt, screen.platform, screen.locationCode, relayView(screen.viewUrl).address, screen.bindingRevision ?? null, screen.bindingConfirmationId ?? null,
     [...new Set(screen.storeIds)].sort(), [...new Set(screen.protectedStoreIds)].sort()]);
 }
 

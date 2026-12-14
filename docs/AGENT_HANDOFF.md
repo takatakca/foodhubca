@@ -1,3 +1,7 @@
+## 2026-12-13 — Validation isolée #362 + #365 (NO MERGE / NO DEPLOY)
+
+Candidat de vérification seulement : base main 1e6c820b, parent #365 5816db00, fichiers de #362 3d11ef5c copiés par SHA de blob ; les deux journaux préfixés sur le même historique sont conservés. Aucun changement de code au-delà des deux PR sources, aucun changement de workflow ni migration. CI et image de ce candidat doivent réussir avant toute proposition à Matt. Ne pas fusionner ce candidat ni les PR sources en doublon. La validation simulée ne prouve ni déploiement, ni compte fournisseur, ni commande marchande. Voir #46 et #155. — signé : GPT-6.2 @ Chat
+
 ## 2026-12-13 — #365 : refus par ligne et preuve du lot Clover
 
 Reprise de #105 c7685971386. Ancien HEAD 4f0fe6d8 : PG/image et verify:foodhub verts, axe en échec (défaut #362). Le rapport de synchronisation signale désormais les refus HTTP 401/403 explicites sur les lectures directes de statut Uber/DoorDash et de paiements Clover, sans copier l'erreur brute. Le lot Clover attendu est enregistré uniquement après lecture réussie du registre des marchands ; en cas d'échec, conserver la synchronisation des marchands connus, sans résolution automatique de l'incident. Régressions synthétiques : DoorDash HTTP 403/401, maintien >3 jours et absence de doublon, lecture partielle, relais non interrogé ; Clover lot absent/vide/partiel/inexact/échoué puis complet ; 400/404/503 et relais exclus. Les tests doivent être confirmés sur le nouveau SHA, aucun test marchand réel ni publication. Le contrôle couvre la lecture surveillée, non toutes les permissions Clover. #362 demeure distincte et propriétaire seul autorise la fusion/déploiement.
@@ -19,6 +23,24 @@ Base `1e6c820bc150ada751f30e55f7ade855304d575e`, branche `fix/watchtower-auth-sc
 Prochaine étape : vérifier les tests de création/résolution et l’ignorance d’un rapport sync périmé, pousser la branche et contrôler la CI exacte. Garder la PR non fusionnée tant que le propriétaire/opérateur n’a pas prouvé le digest Coolify courant, la sauvegarde/restauration et le rollback, le DNS public, la santé du relais, 18/18 écrans, 7/7 autorisations Uber et une vraie commande dans le bon Clover. Aucun paiement, courriel, changement d’identifiants, reset, déconnexion ou travail sur `inntime.ca`.
 
 — signé : ChatGPT @ Chat · 2026-12-13 21:16 HNE
+
+## 12 décembre 2026 — Stabilité de la grille et contrôle CI après #361
+
+Le [contrôle de main](https://github.com/takatakca/foodhubca/actions/runs/49045720334) a dépassé 30 secondes en recherchant une URL qui se terminait par /s16/. Le lien de vue contient désormais des paramètres. La PR #362 repère chaque écran par son identifiant et vérifie séparément les 16 chemins, les descriptions accessibles et la sélection au clavier dans les deux langues.
+
+La vue active garde sa destination pendant les relevés de statut. À l’expiration ou si l’affectation change, la nouvelle vue prend le relais. La commande « Ouvrir seul » utilise toujours le lien courant. Les tuiles historiques restent inactives. Vérifié en Chromium local sur données simulées, y compris la perte de données en mode plein écran. Aucune fusion ni modification de la passerelle.
+
+— signé : Codex FoodHub soir @ Work · 2026-12-12 19:45 HNE
+
+## 12 décembre 2026 — Jumelage de l’application Android depuis la console
+
+Après #359, la route gérant existait sans commande dans la console. Dans Réglages → Tablettes de cuisine, « Jumeler l’application Android » reprend la cuisine de la section choisie. Vérifier son adresse et son code, nommer la tablette et saisir le code à usage unique dans l’application. Le navigateur du gérant conserve son rôle. L’enregistrement d’un écran web reste une action distincte.
+
+Après publication, vérifier le premier signal de la tablette, le son et le billet de la bonne cuisine. La création du code et les essais simulés ne prouvent pas la réception d’une commande réelle. Ne publier aucun code ni donnée marchande dans le suivi.
+
+La PR #362 distingue le code de jumelage de 8 caractères du NIP de l’écran WebView. Une panne temporaire de lecture conserve le code déjà affiché et suspend la création. Une perte de droits ferme le dialogue. Build, 662 contrôles simulés, parcours Chromium FR/EN et deux analyses axe de la page /tablette réussis.
+
+— signé : Codex FoodHub soir @ Work · 2026-12-12 19:40 HNE
 
 ## 10 décembre 2026, 19 h 53 HNE — lecture secondaire indisponible après une sonde réussie
 

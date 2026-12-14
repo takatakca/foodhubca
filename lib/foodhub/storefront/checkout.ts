@@ -87,7 +87,8 @@ const CHECKOUT_CLAIM_STALE_MS = 2 * 60_000;
 const checkoutClaimKey = (id: string) => `storefront:checkout:${id}`;
 
 function cartFingerprint(cart: Cart): string {
-  const { requestId: _requestId, ...stable } = cart;
+  const stable = { ...cart };
+  delete stable.requestId;
   return crypto.createHash('sha256').update(JSON.stringify(stable)).digest('hex');
 }
 

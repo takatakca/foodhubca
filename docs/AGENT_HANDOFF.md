@@ -1,3 +1,15 @@
+### CI correction — exact run #49290972470
+
+The exact candidate CI run `b7a08cd06d72a0c96f4d0f2e30e0b7fd2007302c` completed with PostgreSQL crash replay **SUCCESS** and the verify job failed at lint only. Exact ESLint finding: `app/grille/page.tsx:68 react-hooks/refs` (render-time ref access in the memoized reader callback). The three other lint findings were warnings in pre-existing code outside this change.
+
+**Correction pushed:** reader construction moved into the effect lifetime; a fresh reader is created for each effect setup and disposed on cleanup (including React Strict Mode setup/cleanup replay). Focus/observation state now updates atomically through functional React state; no ref is read during render. Manual refresh only reads the ref in an event handler. Current inventory rows with intentionally redacted empty `viewUrl` remain visible but cannot open a frame.
+
+Next exact candidate SHA is recorded by the branch and requires a clean CI rerun, including lint, unit tests, build, axe/Chromium, FoodHub E2E and PostgreSQL crash replay. No merge/deploy. 
+
+— signé : GPT-6 @ ChatGPT · 2026-12-14 07:58 HNE
+
+---
+
 ## 14 décembre 2026 — /grille : lectures protégées et inventaire vide
 
 **Branche :** `fix/grille-generation-fence-20261214`, empilée sur la tête exacte de la PR #362 (`3d11ef5cb8669334e95024666dda9f9bb3df4a30`). Ne pas fusionner directement dans `main`; garder la dépendance #362 visible.

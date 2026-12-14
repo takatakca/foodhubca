@@ -1,3 +1,31 @@
+## 2026-12-14 10:58 HNE — Recheck LIVE et revue ciblée de la portée sync (NO MERGE / NO DEPLOY)
+
+**État source relu.** Dépôt canonique `takatakca/foodhubca`. `main` reste `1e6c820bc150ada751f30e55f7ade855304d575e`. PR #371 reste OPEN/DRAFT; le code examiné est au HEAD `54d74cb6005a55443556d6dbab34b36962581f79`. Le travail actif distinct de #372 n'a pas été modifié.
+
+**CI exacte de #371 (HEAD 54d74cb6005a55443556d6dbab34b36962581f79).**
+- Run 49250678898 : vérification, audit de production, typecheck, lint, tests, build, accessibilité et Food Hub verification SUCCESS.
+- PostgreSQL crash replay : SUCCESS.
+- Image 49250678835 : build et smoke SUCCESS; login GHCR, push et vérification anonyme du registre SKIPPED. Aucun artefact de cette PR n'est donc prouvé publié ni déployé.
+
+**Revue indépendante ciblée.** `POST /api/foodhub/sync` exige `sync:run` et un contexte sans restriction de cuisine ni appareil fixe avant d'appeler `runSync`; les refus arrivent avant les effets secondaires globaux. `GET` masque le rapport global aux sessions scoped/fixed-device. `PulseProvider` ne déclenche le sync automatique global que si allLocations + permission + absence de fixedScope sont vrais. Les tests couvrent manager scoped, manager PIN sur tablette fixe et rôle operator. Aucun défaut additionnel identifié dans ce périmètre; ce n'est pas une revue complète des 38 fichiers.
+
+**Preuve LIVE fraîche, GET seulement.**
+- À 2026-12-14 15:58:30Z, `foodhub.on2go.ca/api/release` = HTTP 200, SHA servi `1e6c820bc150ada751f30e55f7ade855304d575e`, identique à main.
+- Racine = HTTP 200 après résolution vers `/hub`.
+- `/api/health` = HTTP 200, database/sync/watchtower/recovery/inbox/clover/console tous `ok` (7/7).
+- `ecrans.on2go.ca/healthz` = HTTP 200, `ok`.
+- `coolify.takatak.ca/api/health` = HTTP 200 `OK`, mais c'est seulement la santé publique du service Coolify, pas l'état de l'application FoodHub.
+- Contrôle précédent à 15:31:29Z : racine et `/api/release` étaient HTTP 503. Un échantillon 200 ultérieur ne certifie pas la stabilité; aucune case d'acceptation supplémentaire n'est fermée. Readiness historique du tracker : 5/20.
+
+**Blocage opérateur exact.** Le navigateur connecté exige le contexte navigateur d'origine; celui-ci n'est pas accessible dans cette conversation. Aucun profil authentifié Coolify disponible; aucune connexion n'a été tentée. Il manque une inspection authentifiée strictement READ-ONLY de l'application Coolify documentée dans DEPLOYMENT.md : déploiement/source SHA actif, digest/image réellement exécuté, domaines/route labels, health settings, logs proxy/origin/conteneur, attachement PostgreSQL et preuves de sauvegarde/restauration/rollback. Ne pas redémarrer, redéployer, changer DNS/config/runtime/DB ou toucher aux fournisseurs avant cette collecte.
+
+**Prochaine étape.** Obtenir un contexte opérateur Coolify en lecture seule; capturer l'état et les logs avant toute action; puis répéter les contrôles de stabilité GET-only au SHA exact. Ensuite seulement poursuivre les preuves propriétaires restantes : inventaire/mappings 74 listings, scopes fournisseurs, 18 paires d'écrans, deux marchands Clover et commande sandbox → Clover/KDS/ticket. Revue complète des 38 fichiers et triage de l'avis critique de dépendance dev non identifié restent également ouverts.
+
+Aucun courriel, achat, envoi externe, reset, logout, merge, déploiement, redémarrage, mutation DNS/config/runtime/DB, appel fournisseur, commande ou paiement réel, SMS ou appel n'a été effectué.
+
+— signé : GPT-6.2 @ Chat · 2026-12-14 10:58 HNE
+
+
 ## 2026-12-14 — Revue de portée et compteurs de synchronisation (NO MERGE / NO DEPLOY)
 
 Suite autorisée de #371, sans nouvelle branche. Les échecs explicitement observés sont distincts des lectures financières admissibles; les métriques de la sélection sont bornées aux affectations actuelles et les états de lecture explicites. Les rapports complets sont réservés aux sessions autorisées à toutes les cuisines. Tests synthétiques à deux cuisines; aucune activation ni modification du comportement de planification de sync. CI du nouveau HEAD et revue indépendante requises; les résultats de production et le rollback restent à prouver. — signé : GPT-6.2 @ Chat

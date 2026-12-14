@@ -97,6 +97,27 @@ jobs:
           echo "Expected production SHA: $expected_sha"
           echo "Public IPv4 resolution:"
           getent ahostsv4 foodhub.on2go.ca | awk '{print $1}' | sort -u || true
+          getent ahostsv4 ecrans.on2go.ca | awk '{print $1}' | sort -u || true
+
+          echo "=== GET-only route matrix at $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+          for item in             "foodhub-root|https://foodhub.on2go.ca/"             "foodhub-release|https://foodhub.on2go.ca/api/release"             "relay-health|https://ecrans.on2go.ca/healthz"
+          do
+            name="${item%%|*}"
+            url="${item#*|}"
+            hdr="/tmp/${name}.headers"
+            body="/tmp/${name}.body"
+            set +e
+            metrics=$(curl --silent --show-error --connect-timeout 8 --max-time 20               --dump-header "$hdr" --output "$body"               --write-out 'code=%{http_code} remote_ip=%{remote_ip} total_s=%{time_total} content_type=%{content_type}'               "$url")
+            rc=$?
+            set -e
+            echo "MATRIX $name curl_exit=$rc $metrics"
+            sed -n '1,20p' "$hdr" | sed -E 's/(set-cookie:).*/\1 [redacted]/I' || true
+            if [ -s "$body" ]; then
+              echo "body_sha256=$(sha256sum "$body" | awk '{print $1}') body_bytes=$(wc -c < "$body")"
+              head -c 240 "$body" | tr '\n' ' '; echo
+            fi
+          done
+
           failed=0
           for attempt in 1 2 3; do
             echo "=== storefront LIVE sample $attempt/3 at $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="

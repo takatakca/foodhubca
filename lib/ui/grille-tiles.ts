@@ -1,9 +1,9 @@
 // Grille tablettes virtuelles — logique pure (aucun secret, aucune donnée inventée).
 // Source vivante : GET /api/foodhub/screens (main 52999cb7) — écrans relais s01…sNN,
 // viewUrl = https://ecrans.on2go.ca/sNN/, statut par heartbeat agent (20 s).
-// Repli quand l'API ou le relais ne répond pas : l'état connu rapporté le 2026-12-12
-// (Uber 8 ouverts, DoorDash 9+9 activations, Skip bloqué côté app) — affiché comme
-// « état connu », jamais comme état vivant.
+// Repli quand l'API ne répond pas : seuls les 6 écrans relais confirmés en
+// direct le 2026-12-14 (s01, s02, s09, s10, s15, s16 — 401 passerelle;
+// s03-s08, s11-s14, s17-s54 = 404) — jamais comme état vivant.
 
 export type GrillePlatform = 'ubereats' | 'doordash' | 'skip' | 'other';
 export type GrilleStatus = 'online' | 'login_required' | 'error' | 'offline' | 'never' | 'known' | 'blocked';
@@ -13,9 +13,10 @@ export interface GrilleTile {
   name: string;
   platform: GrillePlatform;
   locationCode: string;
+  bindingRevision?: string;
   viewUrl: string;
   status: GrilleStatus;
-  /** true = tuile de repli (état connu du 2026-12-12), pas un écran vivant confirmé. */
+  /** true = tuile de repli (écran confirmé 2026-12-14), pas une session vivante confirmée. */
   knownOnly: boolean;
 }
 
@@ -64,7 +65,7 @@ export function knownTiles(): GrilleTile[] {
 
 interface ApiScreen {
   id?: unknown; name?: unknown; platform?: unknown; locationCode?: unknown;
-  viewUrl?: unknown; status?: unknown;
+  viewUrl?: unknown; status?: unknown; bindingRevision?: unknown;
 }
 
 const LIVE_STATUSES: GrilleStatus[] = ['online', 'login_required', 'error', 'offline', 'never'];
@@ -75,7 +76,7 @@ export function tilesFromApi(payload: unknown): GrilleTile[] {
   if (!Array.isArray(screens)) return [];
   const out: GrilleTile[] = [];
   for (const raw of screens as ApiScreen[]) {
-    if (!raw || typeof raw.id !== 'string' || typeof raw.viewUrl !== 'string' || !raw.viewUrl) continue;
+    if (!raw || typeof raw.id !== 'string' || typeof raw.viewUrl !== 'string') continue;
     const platform = (['ubereats', 'doordash', 'skip'] as const).includes(raw.platform as never)
       ? (raw.platform as GrillePlatform) : 'other';
     const status = LIVE_STATUSES.includes(raw.status as GrilleStatus)
@@ -85,6 +86,7 @@ export function tilesFromApi(payload: unknown): GrilleTile[] {
       name: typeof raw.name === 'string' && raw.name ? raw.name : raw.id.toUpperCase(),
       platform,
       locationCode: typeof raw.locationCode === 'string' ? raw.locationCode : '',
+      bindingRevision: typeof raw.bindingRevision === 'string' ? raw.bindingRevision : undefined,
       viewUrl: raw.viewUrl,
       status,
       knownOnly: false,
@@ -106,4 +108,18 @@ export function filterTiles(tiles: GrilleTile[], platform: GrillePlatform | 'all
   return tiles.filter((t) =>
     (platform === 'all' || t.platform === platform) &&
     (!onlyActive || t.status === 'online' || t.status === 'known'));
+}
+
+
+/**
+ * Validate the public screen inventory before using it as an authoritative snapshot.
+ * An explicit { screens: [] } is a valid empty inventory; a missing/malformed list
+ * must be treated as a failed read so it cannot silently look like "zero screens".
+ */
+export function liveTilesFromApi(payload: unknown): GrilleTile[] {
+  const screens = (payload as { screens?: unknown } | null)?.screens;
+  if (!Array.isArray(screens)) throw new Error('Invalid screen inventory response');
+  const tiles = tilesFromApi(payload);
+  if (tiles.length !== screens.length) throw new Error('Screen inventory contains invalid entries');
+  return tiles;
 }

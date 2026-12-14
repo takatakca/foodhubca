@@ -7,7 +7,7 @@
 //     question + answer when auto-deposit is off, expiry (setting "holdMinutes", default 45)
 //   → instructions texted to the customer (the same text is returned to the website)
 //   → "Virement reçu / Transfer received" pressed in the Direct orders drawer → markInteracReceived():
-//       one release (in-process lock + claim written and re-read, lock.ts), payment 'paid' + who confirmed it FIRST, then
+//       one release (in-process lock plus durable fh_kv lease/CAS, interac-release-claim.ts), payment 'paid' + who confirmed it FIRST, then
 //       the Clover order (clover-direct.ts prints it once), 'in_kitchen', "virement reçu" text, ready time from now.
 //       A release that stops after "paid" (restart, error) is never cancelled by the expiry: the tick flags it, and the
 //       next "Transfer received" resumes it (no second "paid"; Clover again only if the first call never started).
@@ -245,12 +245,16 @@ async function prepareInteracRelease(
           return { state: 'pending', order, message: `Clover reconciliation is unavailable; no duplicate was sent: ${e instanceof Error ? e.message : String(e)}` };
         }
       }
-    } else if (acquired.previousPhase === 'pos_created' && !order.posOrderId) {
+    } else if (acquired.previousPhase === 'pos_created') {
       if (!claim.posOrderId)
         return { state: 'pending', order, message: 'The durable Interac claim has no Clover order id; manual reconciliation required.' };
-      order = await addDirectEvent(order, 'pos_recovered', `Recovered Clover order ${claim.posOrderId} from the durable Interac release record.`, undefined, {
-        posOrderId: claim.posOrderId, posError: undefined,
-      });
+      if (order.posOrderId && order.posOrderId !== claim.posOrderId)
+        return { state: 'pending', order, message: 'The order record and durable Interac claim disagree on the Clover order id; manual reconciliation required.' };
+      if (!order.posOrderId) {
+        order = await addDirectEvent(order, 'pos_recovered', `Recovered Clover order ${claim.posOrderId} from the durable Interac release record.`, undefined, {
+          posOrderId: claim.posOrderId, posError: undefined,
+        });
+      }
     } else if (acquired.previousPhase === 'finalizing' && order.interac?.releasedAt) {
       await advanceInteracRelease(claim, 'released', {}, now);
       return { state: 'already', order, message: 'This Interac release is already complete.' };
@@ -287,10 +291,9 @@ export async function markInteracReceived(orderId: string, actor: Actor, now = D
 }
 
 /**
- * Under the lock, claim held. payment 'paid' + who confirmed it FIRST, then Clover (one order = the ticket), then the
- * kitchen. A release that stopped half-way (payment 'paid' + receivedAt saved, still held) resumes here: step 1 is not
- * repeated, and Clover is called again only when the first call never started (cloverSentAt unset); otherwise a person
- * checks Clover before "Send to Clover", so a crash never prints a second ticket by itself.
+ * Under the process lock and durable PostgreSQL lease/CAS, persist payment confirmation, reconcile one Clover order,
+ * then release to the kitchen. A stale sending lease must find the immutable Clover order marker before it can resume;
+ * an uncertain remote result never authorizes an automatic second POST.
  */
 async function releaseInteracOrder(
   o: DirectOrder,

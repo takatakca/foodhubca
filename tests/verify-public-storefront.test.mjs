@@ -73,12 +73,13 @@ function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', li
 }
 
 describe.skipIf(!chromiumAvailable)('Public storefront GET-only preflight (no network)', () => {
+  // Chromium startup can exceed Vitest's 10 s default on shared CI runners; keep assertions unchanged.
   beforeAll(async () => {
     const parser = await createPublicHtmlParser();
     parseHtmlImpl = parser.parse;
     closeHtmlParser = parser.close;
-  });
-  afterAll(async () => { await closeHtmlParser?.(); });
+  }, 60_000);
+  afterAll(async () => { await closeHtmlParser?.(); }, 30_000);
 
   it('pins release before and after both languages; exact ordered paths', async () => {
     const f = fixture(); const r = await verifyPublicStorefront({ ...params, ...f, parseHtmlImpl });

@@ -27,53 +27,52 @@ function frameKey(t: GrilleTile) {
   return JSON.stringify([t.id, t.platform, t.locationCode, t.bindingRevision, relayView(t.viewUrl).address]);
 }
 
+type GrilleState = {
+  observation: ScreenObservation<GrilleTile[]>;
+  lastLiveTiles: GrilleTile[];
+  focusId: string | null;
+};
+
 export default function GrillePage() {
-  const [observation, setObservation] = useState<ScreenObservation<GrilleTile[]>>(() => initialScreenObservation<GrilleTile[]>());
+  const [state, setState] = useState<GrilleState>(() => ({
+    observation: initialScreenObservation<GrilleTile[]>(),
+    lastLiveTiles: [],
+    focusId: null,
+  }));
   const [platform, setPlatform] = useState<GrillePlatform | 'all'>('all');
   const [onlyActive, setOnlyActive] = useState(false);
-  const [focusId, setFocusId] = useState<string | null>(null);
-  const focusIdRef = useRef<string | null>(null);
-  const lastLiveTiles = useRef<GrilleTile[]>([]);
+  const readerRef = useRef<ReturnType<typeof observeScreens<GrilleTile[]>> | null>(null);
 
   const publishObservation = useCallback((next: ScreenObservation<GrilleTile[]>) => {
-    setObservation(next);
-    if (next.state !== 'current') {
-      // Stale, timed-out or unauthorized inventory must never leave a live frame mounted.
-      focusIdRef.current = null;
-      setFocusId(null);
-      setOnlyActive(false);
-      lastLiveTiles.current = [];
-      return;
-    }
-
-    // Keep a focused frame only while the same screen-to-kitchen assignment is still current.
-    const selected = focusIdRef.current;
-    if (selected) {
-      const before = lastLiveTiles.current.find((tile) => tile.id === selected);
-      const after = next.data?.find((tile) => tile.id === selected);
-      if (!before || !after || frameKey(before) !== frameKey(after)) {
-        focusIdRef.current = null;
-        setFocusId(null);
+    setState((current) => {
+      if (next.state !== 'current') {
+        // Stale, timed-out or unauthorized inventory must never leave a live frame mounted.
+        return { observation: next, lastLiveTiles: [], focusId: null };
       }
-    }
-    lastLiveTiles.current = next.data ?? [];
-  }, []);
 
-  const reader = useMemo(() => observeScreens<GrilleTile[]>(
-    async (signal) => {
-      const payload = await api<{ screens?: unknown }>('/api/foodhub/screens', { signal });
-      // [] is a valid, authorized empty inventory; a malformed response is a failed read.
-      return liveTilesFromApi(payload);
-    },
-    publishObservation,
-  ), [publishObservation]);
-
-  const chooseFocus = useCallback((id: string | null) => {
-    focusIdRef.current = id;
-    setFocusId(id);
+      // Keep a focused frame only while the same screen-to-kitchen assignment is current.
+      let focusId = current.focusId;
+      if (focusId) {
+        const before = current.lastLiveTiles.find((tile) => tile.id === focusId);
+        const after = next.data?.find((tile) => tile.id === focusId);
+        if (!before || !after || frameKey(before) !== frameKey(after)) focusId = null;
+      }
+      return { observation: next, lastLiveTiles: next.data ?? [], focusId };
+    });
   }, []);
 
   useEffect(() => {
+    // A new reader belongs to this effect lifetime. It is never reused after dispose()
+    // (including React Strict Mode's setup → cleanup → setup development replay).
+    const reader = observeScreens<GrilleTile[]>(
+      async (signal) => {
+        const payload = await api<{ screens?: unknown }>('/api/foodhub/screens', { signal });
+        // [] is a valid, authorized empty inventory; a malformed response is a failed read.
+        return liveTilesFromApi(payload);
+      },
+      publishObservation,
+    );
+    readerRef.current = reader;
     void reader.refresh();
     const timer = setInterval(() => { void reader.refresh(); }, 20_000); // same cadence as relay heartbeat
     const onOffline = () => reader.offline();
@@ -85,11 +84,17 @@ export default function GrillePage() {
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
       reader.dispose();
+      if (readerRef.current === reader) readerRef.current = null;
     };
-  }, [reader]);
+  }, [publishObservation]);
 
+  const chooseFocus = useCallback((id: string | null) => {
+    setState((current) => ({ ...current, focusId: id }));
+  }, []);
+
+  const { observation, focusId } = state;
   const live = observation.state === 'current';
-  const tiles = live ? (observation.data ?? []) : knownTiles();
+  const tiles = useMemo(() => live ? (observation.data ?? []) : knownTiles(), [live, observation.data]);
   const counts = useMemo(() => countTiles(tiles), [tiles]);
   const visible = useMemo(() => filterTiles(tiles, platform, live && onlyActive), [tiles, platform, live, onlyActive]);
   const focus = live ? tiles.find((tile) => tile.id === focusId && tile.viewUrl.length > 0) ?? null : null;
@@ -152,7 +157,7 @@ export default function GrillePage() {
           <input type="checkbox" checked={onlyActive} disabled={!live} onChange={(e) => setOnlyActive(e.target.checked)} />
           Actifs seulement
         </label>
-        <button onClick={() => { void reader.refresh(); }} style={{ padding: '8px 14px', borderRadius: 999, fontWeight: 700 }}>Rafraîchir</button>
+        <button onClick={() => { void readerRef.current?.refresh(); }} style={{ padding: '8px 14px', borderRadius: 999, fontWeight: 700 }}>Rafraîchir</button>
       </div>
       <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
         {visible.map((t) => (

@@ -1087,3 +1087,31 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 - Next: resolve the exact main accessibility gate or complete an approved candidate composition; obtain authorized read-only Coolify/runtime image digest + served SHA + health, then actual backup, isolated restore and rollback evidence; separately close approved menu/provider/screen/Clover/KDS gates. No 100% LIVE claim until those are independently observed.
 
 — signé GPT-6.2 @ Chat · 2026-12-14 01:59 HNE
+
+
+## FoodHub successor live recheck — 2026-12-14 04:30 HNE — NO-GO LIVE
+
+### Fresh public production evidence (GET only)
+- `https://foodhub.on2go.ca/api/release`: HTTP 503.
+- `https://foodhub.on2go.ca/api/health`: HTTP 503.
+- `https://foodhub.on2go.ca/api/public/directory`: HTTP 503.
+- `https://foodhub.on2go.ca/login`: HTTP 503.
+- `https://ecrans.on2go.ca/healthz`: body `ok`.
+- This is a fresh response observation, not a DNS/NXDOMAIN claim. The checked-in `app/api/release/route.ts` constructs a normal JSON response without a non-200 status override (including when the release SHA is missing); therefore the observed 503 on that endpoint is inconsistent with the route's intended response and points to an upstream/proxy/resource path or a failure before the handler. Exact root cause requires read-only Coolify/proxy/container logs; do not infer it from status alone. `/api/health` can intentionally return 503 when the app's health state is down.
+
+### GitHub and exact-head CI
+- Repository `takatakca/foodhubca`; `main` remains `1e6c820bc150ada751f30e55f7ade855304d575e`.
+- Main CI [#49045720334](https://github.com/takatakca/foodhubca/actions/runs/49045720334) failed in accessibility on the old locator `section:has(iframe[src$="/s16/"])` (30-second Playwright timeout). The same job completed `verify:foodhub` with 660 passed / 0 failed; real PostgreSQL crash replay passed.
+- Main image [#49045720290](https://github.com/takatakca/foodhubca/actions/runs/49045720290) succeeded and published GHCR digest `sha256:95b46c709f5a97adffd74bb5177473bb64604362f364ce5e6aa30252cf242183`. This is an image artifact, not evidence that Coolify is serving that digest.
+- Exact-head candidates rechecked: #371 HEAD `54d74cb6005a55443556d6dbab34b36962581f79`, CI #49250678898 SUCCESS + image #49250678835 SUCCESS (662/0 Food Hub verification; 27 accessibility scans, 0 serious/critical; PostgreSQL replay success); #372 HEAD `aea3a7f4422f208ca9ee182aa7ee5e8eeb7dd92e`, CI #49250224619 SUCCESS + image #49250224603 SUCCESS (dedicated HTML5 parser suite 38/38, 660/0 Food Hub verification, accessibility pass, PostgreSQL replay success); #373 HEAD `7fffba87b9f0fdb5fe75694046a404a9fbcdb5af`, CI #49248930571 SUCCESS + image #49248930568 SUCCESS (660/0 verification, accessibility pass, PostgreSQL replay success); #376 HEAD `6f85d91bfd4dbd5d91a131ac36ae5f4839dfad60`, CI #49242300384 SUCCESS + image #49242300449 SUCCESS (660/0 verification, accessibility pass, PostgreSQL replay success).
+- #375 remains DRAFT at `85b0f0fb27d760388657e2e8cd604f971528dbd1`; CI #49244132608 FAILURE solely at the legacy s16 accessibility locator, despite `verify:foodhub` 660/0 and PostgreSQL replay success; image #49244132732 SUCCESS. Do not bypass the accessibility gate.
+- These candidates are still OPEN/DRAFT/UNMERGED. #362/#371 contain the stronger stable screen selector but their branch ancestry and overlapping screen-wall changes must be reconciled by the owner; do not cherry-pick or merge duplicate work blindly.
+
+### Release-control and remaining gates
+- `.github/workflows/coolify-deploy.yml` is the historical Actions controller and has `if: false`; the existing native Coolify GitHub App is the sole production writer. Latest main deploy workflow runs #49252316279, #49251748950 and #49250697649 are SKIPPED by design. Do not re-enable Actions or create a second deployment writer.
+- 0 new LIVE acceptance criteria closed; 5/20 remains a historical baseline only.
+- Blockers: authenticated read-only Coolify/VPS1 evidence for current resource/container SHA and image digest, deployment history, proxy/origin/app logs, port 3000 and runtime health; proof of PostgreSQL attachment; evidence of existing backup plus isolated restore/rollback rehearsal; then public `verify:live` against the exact served SHA (release SHA match, health 200, directory/CORS 200, login 200, anonymous orders 401).
+- Field acceptance remains open: reconcile 74 provider listings, 18 reader/tablet screen pairs, Uber/DoorDash/Skip scopes, two Clover merchants, sandbox order through correct kitchen/KDS/ticket, and desktop/marketplace/mobile FR/EN. No real order, payment, provider write or notification was attempted.
+- No production database access, DNS/config change, restart, reset, logout, merge, deployment, purchase, payment, order, email/SMS/external message or disconnect. `inntime.ca` untouched.
+
+— signé : GPT-6.2 @ Chat · 2026-12-14 04:30 HNE

@@ -33,7 +33,13 @@ A commission-free ordering page per brand at `/commander/<slug>`. French first, 
   - dernière commande : refusée quand la cuisine ferme avant la fin du temps de préparation ;
   - un plat sans prix (0 $ ou vide) n’est pas affiché ;
   - même origine seulement (JSON obligatoire, `Origin` / `Sec-Fetch-Site` vérifiés), 32 Ko max (lu en flux), champ
-    piège anti-robot.
+    piège anti-robot ;
+  - le client Food Hub ajoute un `requestId` aléatoire stable pour une soumission et le réutilise uniquement après une
+    réponse réseau ambiguë du même panier. Le serveur lie cet identifiant au contenu du panier et à `sourceRef`, avec
+    réservation atomique en base : une répétition ne doit pas créer une deuxième commande ou un deuxième billet Clover.
+    Les clients ON2GO externes doivent eux aussi réutiliser le même `requestId` (16–64 caractères `[A-Za-z0-9_-]`) sur
+    les retries ambigus pour bénéficier de cette garantie ; les anciens clients sans `requestId` restent compatibles,
+    mais ne sont pas certifiés exactly-once par cette protection.
 
 ## Étapes du propriétaire · Owner steps
 
@@ -86,7 +92,8 @@ chemins relatifs (`/p/<token>`, `/commander/<slug>/suivi/<token>`) : ON2GO les p
 Le feed annuaire porte la page (`platform: on2go`) dès qu'une marque est allumée ici.
 
 ON2GO.ca (the consumer directory) orders without leaving its site through the same three routes; CORS for the ON2GO
-origins only, preflight answered, relative paths prefixed on the ON2GO side.
+origins only, preflight answered, relative paths prefixed on the ON2GO side. For an ambiguous network retry of checkout,
+ON2GO must resend the same `requestId` with the identical cart; a changed cart or a definitive refusal uses a new id.
 
 ## Taxes par province · Taxes by province (2026-10-30)
 

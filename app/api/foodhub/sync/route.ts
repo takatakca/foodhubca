@@ -8,9 +8,9 @@ import { hasGlobalSyncScope } from '@/lib/foodhub/sync-scope';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-// Dashboard-triggered sync. runSync is not read-only (re-opens pauses, settles orders in Clover, runs due
-// publishes/reports), so POST needs "stores:toggle"; { force: true } skips the FOODHUB_SYNC_MIN_INTERVAL_S
-// rate limit (default 60 s) and is honoured for admins only. The cron route calls runSync directly.
+// Dashboard-triggered sync. runSync is a global orchestrator (platform polling, order recovery, auto-completion/settlement,
+// scheduled publishes/reports), so POST needs the dedicated "sync:run" permission and all-location scope. { force: true } skips
+// the FOODHUB_SYNC_MIN_INTERVAL_S rate limit (default 60 s) and is honoured for admins only. Cron uses CRON_SECRET independently.
 export const POST = withPerm('sync:run', async (req, _ctx, actor) => {
   // runSync is global and performs cross-location recovery/settlement/publishing; response filtering is not side-effect isolation.
   if (!hasGlobalSyncScope(actor.locations)) return fail('Global synchronization requires access to all locations.', 403);

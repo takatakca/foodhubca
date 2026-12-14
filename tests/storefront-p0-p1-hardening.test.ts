@@ -7,10 +7,14 @@ import { getRepo } from '../lib/foodhub/repo';
 const actor = { username: 'owner', name: 'Owner', source: 'dashboard' as const };
 const line = { name: 'Synthetic item', quantity: 1, unitPrice: 10, total: 10, modifiers: [] };
 
-beforeEach(() => {
+beforeEach(async () => {
   process.env.FOODHUB_FORCE_MEMORY = 'true';
   process.env.FOODHUB_POS_INJECTION = 'off';
   (globalThis as any).__foodhubMem = undefined;
+  await getRepo().setKv('catalog', {
+    brands: [{ name: 'Synthetic', active: true }],
+    locations: [{ code: 'NDG', name: 'Synthetic kitchen', address: '', active: true }],
+  });
 });
 
 describe('direct-order atomic sequence', () => {

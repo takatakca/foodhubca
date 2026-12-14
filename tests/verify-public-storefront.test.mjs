@@ -84,7 +84,7 @@ describe.skipIf(!chromiumAvailable)('Public storefront GET-only preflight (no ne
     assert.equal(r.results.length, 2);
     assert.equal(r.results[1].items, 1);
     assert.deepEqual(f.calls, ['/api/release','/commander','/commander/fixture','/commander?lang=en','/commander/fixture?lang=en','/api/release']);
-    assert.match(r.scope, /NOT browser/);
+    assert.match(r.scope, /NOT rendered browser/);
   });
   it('refuses incomplete or unsafe input before any request', async () => {
     const f = fixture();

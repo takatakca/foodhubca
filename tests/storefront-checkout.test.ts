@@ -2,6 +2,7 @@
 // the counter vs online (held + payment link opened in the browser, nothing texted), paylink failure → cancel + an
 // explicit fallback, rate limits, honeypot, 413, and a tracking endpoint without personal data.
 // Clover (clover-direct, the payment link) and texts (notify) are mocked: nothing leaves the test.
+import crypto from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -35,6 +36,7 @@ import { getDirectOrder, listDirectOrders } from '../lib/foodhub/delivery/store'
 import { cancelHeldOrder, startPayLink } from '../lib/foodhub/delivery/paylink';
 import { getRepo } from '../lib/foodhub/repo';
 import { clearStorefrontCache } from '../lib/foodhub/storefront/catalog';
+import { cartSchema } from '../lib/foodhub/storefront/cart';
 import { checkoutResponseIsAmbiguous } from '../lib/foodhub/storefront/retry';
 import { TRACK_TTL_MS, ordersBySource, placeStorefrontOrder, trackOrder } from '../lib/foodhub/storefront/checkout';
 import { PICKUP_PAGE_LIMIT, reserveCheckout, resetStorefrontRateLimits } from '../lib/foodhub/storefront/rate-limit';
@@ -263,6 +265,23 @@ describe('checkout idempotency', () => {
     expect(h.clover).toHaveLength(0);
     expect(h.sms).toHaveLength(0);
     claim.mockRestore();
+  });
+
+  it('keeps even an old orphan claim fail-closed instead of risking a duplicate checkout', async () => {
+    await setup();
+    const requestId = 'checkout_old_claim_123456';
+    const body = cart({ requestId });
+    const parsed = cartSchema.parse(body);
+    const stable = { ...parsed };
+    delete stable.requestId;
+    const fingerprint = crypto.createHash('sha256').update(JSON.stringify(stable)).digest('hex');
+    await getRepo().setKv(`storefront:checkout:${requestId}`, { fingerprint, at: '2000-01-01T00:00:00.000Z' });
+
+    const result = await placeStorefrontOrder(body, 'ip-idem-old-claim', NOW);
+    expect(result).toMatchObject({ ok: false, status: 409, reason: 'processing', retryAfterSec: 2 });
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(0);
+    expect(h.clover).toHaveLength(0);
+    expect(h.sms).toHaveLength(0);
   });
 
   it('binds a request id to one cart and rejects reuse with different order details', async () => {

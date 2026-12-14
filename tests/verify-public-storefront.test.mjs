@@ -1,15 +1,22 @@
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { chromium } from 'playwright';
 import { createPublicHtmlParser, parseStorefrontOptions, verifyPublicStorefront } from '../scripts/verify-public-storefront.mjs';
+
+const chromiumAvailable = [
+  process.env.FOODHUB_HTML_PARSER_CHROMIUM,
+  process.env.CHROME_BIN,
+  process.env.PW_CHROMIUM,
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  chromium.executablePath(),
+].filter((value) => typeof value === 'string' && value.length > 0).some((value) => existsSync(value));
 
 let parseHtmlImpl;
 let closeHtmlParser;
-beforeAll(async () => {
-  const parser = await createPublicHtmlParser();
-  parseHtmlImpl = parser.parse;
-  closeHtmlParser = parser.close;
-});
-afterAll(async () => { await closeHtmlParser?.(); });
 
 const SHA = 'a'.repeat(40);
 const params = { sha: SHA, slug: 'fixture', brand: 'Fixture Café' };
@@ -64,7 +71,14 @@ function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', li
   } };
 }
 
-describe('Public storefront GET-only preflight (no network)', () => {
+describe.skipIf(!chromiumAvailable)('Public storefront GET-only preflight (no network)', () => {
+  beforeAll(async () => {
+    const parser = await createPublicHtmlParser();
+    parseHtmlImpl = parser.parse;
+    closeHtmlParser = parser.close;
+  });
+  afterAll(async () => { await closeHtmlParser?.(); });
+
   it('pins release before and after both languages; exact ordered paths', async () => {
     const f = fixture(); const r = await verifyPublicStorefront({ ...params, ...f, parseHtmlImpl });
     assert.equal(r.results.length, 2);

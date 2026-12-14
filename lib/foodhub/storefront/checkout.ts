@@ -54,9 +54,9 @@ function srcOf(notes: string | undefined): string {
  * ordering-page order counts once it is real — paid at the counter, or paid online (released). Held, unpaid or
  * cancelled orders never count.
  */
-export async function ordersBySource(days = 7, now = Date.now()): Promise<Array<{ brand: string; src: string; orders: number }>> {
+export async function ordersBySource(days = 7, now = Date.now(), locationCodes?: string[]): Promise<Array<{ brand: string; src: string; orders: number }>> {
   const since = new Date(now - days * 86400_000).toISOString();
-  const orders = await listDirectOrders({ since, limit: 5000 }).catch(() => [] as DirectOrder[]);
+  const orders = await listDirectOrders({ since, limit: 5000, ...(locationCodes?.length ? { locationCodes } : {}) }).catch(() => [] as DirectOrder[]);
   const totals = new Map<string, number>();
   for (const o of orders) {
     if (o.source !== 'website' || !o.sourceRef?.startsWith('sf_')) continue;

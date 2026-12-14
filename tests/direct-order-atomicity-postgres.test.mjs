@@ -27,6 +27,10 @@ it.skipIf(process.env.FOODHUB_DIRECT_ORDER_POSTGRES_E2E !== '1')(
       const repo = getRepo();
       expect(repo.mode).toBe('supabase');
       await repo.releaseKv('direct_order_seq').catch(() => undefined);
+      await repo.setKv('catalog', {
+        brands: [{ name: 'Synthetic Postgres', active: true }],
+        locations: [{ code: 'NDG', name: 'Synthetic kitchen', address: '', active: true }],
+      });
 
       const numbers = await Promise.all(Array.from({ length: 80 }, () => nextOrderNumber('manual')));
       expect(new Set(numbers).size).toBe(numbers.length);

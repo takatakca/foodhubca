@@ -211,7 +211,7 @@ async function detect(s: WatchSettings, now: number) {
   const tz = foodhubTimeZone();
   const [savedCatalog, savedHours, orders, stores, devices, jobs, sync, screens] = await Promise.all([
     getCatalog({ strict: true }).catch(() => null), getHours({ strict: true }).catch(() => null), repo.listOrders({ since: new Date(now - 24 * 3600_000).toISOString(), limit: 3000, excludeCloverOperatorTests: true }),
-    repo.listStores(), listDevices({ all: true }), repo.listJobs(200), repo.getKv<Pick<SyncReport, 'at' | 'platformErrors' | 'stores' | 'clover' | 'cloverConfigured'>>('sync:last').catch(() => null), listScreens().catch(() => []),
+    repo.listStores(), listDevices({ all: true }), repo.listJobs(200), repo.getKv<Pick<SyncReport, 'at' | 'platformErrors' | 'stores' | 'clover' | 'cloverConfigured' | 'cloverExpectedMerchantIds'>>('sync:last').catch(() => null), listScreens().catch(() => []),
   ]);
   const catalog = savedCatalog ?? seedCatalog();
   const loc = (code?: string | null) => (code ? catalog.locations.find((l) => l.code === code)?.name ?? code : 'magasin non relié');
@@ -444,10 +444,26 @@ async function detect(s: WatchSettings, now: number) {
   const syncAgeMs = now - syncAt;
   const syncFresh = Number.isFinite(syncAt) && syncAgeMs >= -60_000 && syncAgeMs <= 15 * 60_000;
   const authFailure = /\b(?:invalid_scope|insufficient_scope|missing_scope|invalid_token|access_denied|unauthorized)\b|(?:token|credential)s?\s+(?:has\s+)?expired|expired\s+(?:token|credential)|(?:OAuth|API)\s+(?:scope|credential).*(?:refused|denied|missing)|permission\s+denied/i;
-  if (on('platform_auth_failed') && syncFresh && sync?.platformErrors) {
-    for (const [channel, error] of Object.entries(sync.platformErrors)) {
+  const refusedAuthChannels = new Set<string>();
+  if (syncFresh && sync) {
+    for (const [channel, error] of Object.entries(sync.platformErrors ?? {})) {
       if (typeof error !== 'string' || !authFailure.test(error)) continue;
       if (channel !== 'clover' && !Object.prototype.hasOwnProperty.call(CHANNEL_LABELS, channel)) continue;
+      refusedAuthChannels.add(channel);
+    }
+    // The adapters report individual HTTP failures in rows, not necessarily in platformErrors.
+    // Recognize only explicit authorization responses on actual status/payment reads, never 400/404/5xx or relay rows.
+    for (const row of Array.isArray(sync.stores) ? sync.stores : []) {
+      if (row.polled !== true || row.ok !== false) continue;
+      if (row.channel === 'doordash' && /^DoorDash store_details HTTP (401|403)$/.test(row.error ?? '')) refusedAuthChannels.add(row.channel);
+      if (row.channel === 'uber_eats' && /^Uber status HTTP (401|403)$/.test(row.error ?? '')) refusedAuthChannels.add(row.channel);
+    }
+    if (Array.isArray(sync.clover) && sync.clover.some((row) => row.ok === false && /^Clover payments HTTP (401|403)$/.test(row.error ?? ''))) {
+      refusedAuthChannels.add('clover');
+    }
+  }
+  if (on('platform_auth_failed')) {
+    for (const channel of refusedAuthChannels) {
       const label = channel === 'clover' ? 'Clover' : CHANNEL_LABELS[channel as ChannelKey];
       out.push({
         key: 'platform_auth_failed:' + channel,
@@ -473,7 +489,12 @@ async function detect(s: WatchSettings, now: number) {
         recoveredAuthChannels.add(channel);
       }
     }
-    if (!sync.platformErrors?.clover && sync.cloverConfigured === true && Array.isArray(sync.clover) && sync.clover.length > 0 && sync.clover.every((row) => row.ok === true)) {
+    // A non-empty but incomplete Clover report is not positive recovery evidence. The sync must
+    // have enumerated the merchant inventory successfully and returned a successful payment read for each.
+    const expectedClover = sync.cloverExpectedMerchantIds;
+    if (!sync.platformErrors?.clover && sync.cloverConfigured === true && Array.isArray(expectedClover) && expectedClover.length > 0
+      && Array.isArray(sync.clover) && sync.clover.every((row) => row.ok === true)
+      && expectedClover.every((id) => sync.clover.some((row) => row.merchantId === id && row.ok === true))) {
       recoveredAuthChannels.add('clover');
     }
   }

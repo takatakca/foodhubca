@@ -1,3 +1,9 @@
+## 2026-12-13 — #365 : refus par ligne et preuve du lot Clover
+
+Reprise de #105 c7685971386. Ancien HEAD 4f0fe6d8 : PG/image et verify:foodhub verts, axe en échec (défaut #362). Le rapport de synchronisation signale désormais les refus HTTP 401/403 explicites sur les lectures directes de statut Uber/DoorDash et de paiements Clover, sans copier l'erreur brute. Le lot Clover attendu est enregistré uniquement après lecture réussie du registre des marchands ; en cas d'échec, conserver la synchronisation des marchands connus, sans résolution automatique de l'incident. Régressions synthétiques : DoorDash HTTP 403/401, maintien >3 jours et absence de doublon, lecture partielle, relais non interrogé ; Clover lot absent/vide/partiel/inexact/échoué puis complet ; 400/404/503 et relais exclus. Les tests doivent être confirmés sur le nouveau SHA, aucun test marchand réel ni publication. Le contrôle couvre la lecture surveillée, non toutes les permissions Clover. #362 demeure distincte et propriétaire seul autorise la fusion/déploiement.
+
+— signé : GPT-6.2 @ Chat
+
 ## 2026-12-13 — #365 : preuve de rétablissement OAuth
 
 Le détecteur ne doit pas fermer un incident lors d'un rapport absent, périmé ou partiel. Une lecture API fraîche et réussie pour les magasins directs actuellement reliés (ou des lectures Clover réussies) est exigée. Les incidents non résolus sont conservés hors de la fenêtre historique. Tests ajoutés sur le parcours simulé; CI du nouveau HEAD à vérifier. #362 reste une dépendance distincte, non fusionnée. Ne pas déployer ni activer de connecteurs sans les preuves de #46.

@@ -22,6 +22,7 @@ let doordashReads: string[];
 let unexpected: string[];
 let oauthError: (scope: string) => string | null;
 let uberReadStatus: number;
+let doordashReadStatus: number;
 let storesBefore: ChannelStore[];
 
 beforeEach(async () => {
@@ -58,6 +59,7 @@ beforeEach(async () => {
   unexpected = [];
   oauthError = () => 'invalid_scope';
   uberReadStatus = 200;
+  doordashReadStatus = 200;
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
     const { origin, pathname } = new URL(String(input));
     const method = init?.method ?? 'GET';
@@ -77,6 +79,7 @@ beforeEach(async () => {
     }
     if (origin === DOORDASH_API && pathname === `/api/v1/stores/${DOORDASH_STORE}/store_details` && method === 'GET') {
       doordashReads.push(DOORDASH_STORE);
+      if (doordashReadStatus !== 200) return Response.json({}, { status: doordashReadStatus });
       return Response.json({ is_active: true });
     }
     unexpected.push(`${method} ${origin}${pathname}`);
@@ -225,6 +228,90 @@ describe('Uber OAuth scope refusal in status sync', () => {
     });
     await runWatch({ force: true, now });
     expect((await listIncidents({ status: ['open'] })).some((item) => item.kind === 'platform_auth_failed')).toBe(false);
+  });
+
+  it('detects DoorDash row-level authorization refusal, retains an incident beyond three days, and requires all direct reads', async () => {
+    oauthError = () => null;
+    doordashReadStatus = 403;
+    const failed = await runSync({ force: true, trigger: 'test-doordash-auth-refusal' });
+    expect(failed.report?.platformErrors?.doordash).toBeUndefined();
+    const failedAt = failed.report?.at;
+    if (!failedAt) throw new Error('Missing sync report timestamp');
+    const first = (await getRepo().listStores()).find((store) => store.channelStoreId === DOORDASH_STORE);
+    if (!first) throw new Error('Missing DoorDash fixture');
+    expect(failed.report?.stores.find((row) => row.storeId === first.id)).toMatchObject({ polled: true, ok: false, error: 'DoorDash store_details HTTP 403' });
+    await saveWatchSettings({ enabled: true, postToChat: false, aiExplain: false, autoTextLateCustomers: false }, WATCH_ACTOR);
+    const start = Date.parse(failedAt) + 1_000;
+    await runWatch({ force: true, now: start });
+    const incidents = () => listIncidents().then((items) => items.filter((item) => item.kind === 'platform_auth_failed' && item.channel === 'doordash'));
+    const original = (await incidents())[0];
+    expect(original).toMatchObject({ status: 'open', severity: 'critical' });
+    const later = start + 4 * 86400_000;
+    await runWatch({ force: true, now: later });
+    expect(await incidents()).toMatchObject([{ id: original.id, status: 'open' }]);
+    const second = await getRepo().upsertStore({ channel: 'doordash', channelStoreId: 'test-doordash-second', brandName: 'Test second', locationCode: 'TEST_KITCHEN', autoAccept: false, online: true, meta: {} });
+    const relay = await getRepo().upsertStore({ channel: 'doordash', channelStoreId: 'relay:test-dd', brandName: 'Test relay DD', locationCode: 'TEST_KITCHEN', autoAccept: false, online: false, meta: {} });
+    const row = (store: ChannelStore, ok: boolean, polled = true, error?: string) => ({ storeId: store.id, channel: store.channel, polled, ok, error });
+    await getRepo().setKv('sync:last', { at: new Date(later + 1_000).toISOString(), stores: [row(first, false, true, 'DoorDash store_details HTTP 401')] });
+    await runWatch({ force: true, now: later + 2_000 });
+    expect(await incidents()).toMatchObject([{ id: original.id, status: 'open' }]);
+    await getRepo().setKv('sync:last', { at: new Date(later + 3_000).toISOString(), stores: [row(first, true), row(relay, true, false)] });
+    await runWatch({ force: true, now: later + 4_000 });
+    expect(await incidents()).toMatchObject([{ id: original.id, status: 'open' }]);
+    await getRepo().setKv('sync:last', { at: new Date(later + 5_000).toISOString(), stores: [row(first, true), row(second, true), row(relay, false, false)] });
+    await runWatch({ force: true, now: later + 6_000 });
+    expect(await incidents()).toMatchObject([{ id: original.id, status: 'resolved' }]);
+    expect(unexpected).toEqual([]);
+  });
+
+  it('detects Clover payment-read refusal and only resolves with a complete enumerated merchant batch', async () => {
+    await saveWatchSettings({ enabled: true, postToChat: false, aiExplain: false, autoTextLateCustomers: false }, WATCH_ACTOR);
+    const now = Date.now();
+    const expected = ['TESTMERCHANTA', 'TESTMERCHANTB'];
+    const row = (merchantId: string, ok: boolean, error?: string) => ({ merchantId, ok, error });
+    const incidents = () => listIncidents().then((items) => items.filter((item) => item.kind === 'platform_auth_failed' && item.channel === 'clover'));
+    await getRepo().setKv('sync:last', { at: new Date(now).toISOString(), cloverConfigured: true, cloverExpectedMerchantIds: expected, clover: [row(expected[0], false, 'Clover payments HTTP 401'), row(expected[1], true)] });
+    await runWatch({ force: true, now: now + 1_000 });
+    const original = (await incidents())[0];
+    expect(original).toMatchObject({ status: 'open', severity: 'critical' });
+    expect(original.detail).not.toContain(expected[0]);
+    const incomplete = [
+      { clover: [row(expected[0], true), row(expected[1], true)] },
+      { cloverExpectedMerchantIds: [], clover: [row(expected[0], true)] },
+      { cloverExpectedMerchantIds: expected, clover: [] },
+      { cloverExpectedMerchantIds: expected, clover: [row(expected[0], true)] },
+      { cloverExpectedMerchantIds: expected, clover: [row(expected[0], true), row('UNRELATED', true)] },
+      { cloverExpectedMerchantIds: expected, clover: [row(expected[0], true), row(expected[1], false, 'Clover payments HTTP 500')] },
+    ];
+    for (const [i, report] of incomplete.entries()) {
+      const at = now + (i + 2) * 1_000;
+      await getRepo().setKv('sync:last', { at: new Date(at).toISOString(), cloverConfigured: true, ...report });
+      await runWatch({ force: true, now: at + 100 });
+      expect(await incidents()).toMatchObject([{ id: original.id, status: 'open' }]);
+    }
+    await getRepo().setKv('sync:last', { at: new Date(now + 10_000).toISOString(), cloverConfigured: true, cloverExpectedMerchantIds: expected, clover: expected.map((id) => row(id, true)) });
+    await runWatch({ force: true, now: now + 11_000 });
+    expect(await incidents()).toMatchObject([{ id: original.id, status: 'resolved' }]);
+    expect(unexpected).toEqual([]);
+  });
+
+  it('does not label missing stores, transient provider errors, or unpolled relay rows as authorization refusals', async () => {
+    await saveWatchSettings({ enabled: true, postToChat: false, aiExplain: false, autoTextLateCustomers: false }, WATCH_ACTOR);
+    const now = Date.now();
+    await getRepo().setKv('sync:last', {
+      at: new Date(now).toISOString(),
+      stores: [
+        { channel: 'doordash', polled: true, ok: false, error: 'DoorDash store_details HTTP 404' },
+        { channel: 'uber_eats', polled: true, ok: false, error: 'Uber status HTTP 400' },
+        { channel: 'doordash', polled: false, ok: false, error: 'DoorDash store_details HTTP 403' },
+      ],
+      cloverConfigured: true,
+      cloverExpectedMerchantIds: ['TESTMERCHANTA'],
+      clover: [{ merchantId: 'TESTMERCHANTA', ok: false, error: 'Clover payments HTTP 503' }],
+    });
+    await runWatch({ force: true, now: now + 1_000 });
+    expect((await listIncidents()).filter((item) => item.kind === 'platform_auth_failed')).toEqual([]);
+    expect(unexpected).toEqual([]);
   });
 
 });

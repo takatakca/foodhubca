@@ -92,7 +92,7 @@ export default function GrillePage() {
   const tiles = live ? (observation.data ?? []) : knownTiles();
   const counts = useMemo(() => countTiles(tiles), [tiles]);
   const visible = useMemo(() => filterTiles(tiles, platform, live && onlyActive), [tiles, platform, live, onlyActive]);
-  const focus = live ? tiles.find((tile) => tile.id === focusId) ?? null : null;
+  const focus = live ? tiles.find((tile) => tile.id === focusId && tile.viewUrl.length > 0) ?? null : null;
 
   const warning = observation.state === 'forbidden'
     ? 'Accès refusé à l’inventaire des écrans. Les tuiles ci-dessous sont une référence historique, pas des connexions autorisées.'
@@ -157,10 +157,10 @@ export default function GrillePage() {
       <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
         {visible.map((t) => (
           <article key={t.id} style={{ background: '#111c33', borderRadius: 16, overflow: 'hidden', border: '1px solid #1e3a5f' }}>
-            <button disabled={!live || t.knownOnly} onClick={() => chooseFocus(t.id)} title={t.knownOnly || !live ? 'État historique' : 'Travailler dans cet écran'}
+            <button disabled={!live || t.knownOnly || !t.viewUrl} onClick={() => chooseFocus(t.id)} title={t.knownOnly || !live ? 'État historique' : !t.viewUrl ? 'Vue masquée — vérification par un responsable' : 'Travailler dans cet écran'}
               style={{ display: 'block', width: '100%', textAlign: 'left', background: 'none', border: 0, color: 'inherit', cursor: 'pointer', padding: 0 }}>
               <div style={{ position: 'relative', aspectRatio: '4/3', background: '#020617' }}>
-                {live && t.status !== 'never' && t.status !== 'offline' ? (
+                {live && t.viewUrl && t.status !== 'never' && t.status !== 'offline' ? (
                   <RelayFrame key={frameKey(t)} title={`${PLATFORM_LABEL[t.platform]} — ${t.name}`} src={t.viewUrl} loading="lazy"
                     referrerPolicy="no-referrer" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0, pointerEvents: 'none' }} />
                 ) : (
@@ -175,7 +175,7 @@ export default function GrillePage() {
                   <span aria-hidden style={{ width: 10, height: 10, borderRadius: 999, background: STATUS_COLOR[t.status], display: 'inline-block' }} />
                   <span>{PLATFORM_LABEL[t.platform]} · {STATUS_LABEL[t.status]}</span>
                 </div>
-                <div style={{ opacity: 0.75, marginTop: 4 }}>{t.knownOnly ? 'État historique · connexion non vérifiée' : live ? 'Clic = travailler dedans' : 'Connexion non confirmée'}</div>
+                <div style={{ opacity: 0.75, marginTop: 4 }}>{t.knownOnly ? 'État historique · connexion non vérifiée' : !live ? 'Connexion non confirmée' : !t.viewUrl ? 'Vue masquée · responsable requis' : 'Clic = travailler dedans'}</div>
               </div>
             </button>
           </article>

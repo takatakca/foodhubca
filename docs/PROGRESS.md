@@ -1,3 +1,15 @@
+## 2026-12-14 — LIVE successor slot 10/15 (read-only, NON FINALIZED)
+
+- Claim distinct et notes-only sur `docs/foodhub-live-successor-10-15-20261214`; pas de nouveau commentaire #105 car #371 est déjà actif.
+- Dépôt `takatakca/foodhubca`, main `1e6c820bc150ada751f30e55f7ade855304d575e`. #362 exact CI/image SUCCESS; #378 head `0b13a0ff79835adbe299e7136e6ebecc705e65d5` exact mirror CI SUCCESS (662 checks, axe/WCAG, 37 PostgreSQL crash replay), image non vérifiée. #364 CI/image en cours au dernier contrôle; #380 verify/image en échec.
+- Vérificateur production read-only #49292167281 : `/api/release returned HTTP 503, expected 200`; commentaire #378 #7700164680 rapporte 503 « Site not available » sur six routes FoodHub et 200 sur relay healthz. Cause Coolify/proxy/upstream non identifiée; opérateur doit lire les logs sans écrire.
+- Audit statique security/SEO/accessibility effectué; métriques perf LIVE, pages accessibles, SHA runtime, DB/backup/restore et commandes réelles non certifiés. #367/#358 demeurent les files de continuité; ne pas dupliquer #371.
+- Drive non synchronisé : recherche Library FoodHub sans résultat; aucun connecteur Drive accessible dans cette session.
+- Rapport détaillé : `docs/FOODHUB_LIVE_SUCCESSOR_SLOT_10_15_20261214.md`. Prochain : diagnostic Coolify/VPS1 strictement lecture seule; rerun verify:live après retour des routes; rechecker #364/#378; pas de merge/deploy sans owner/maintainer gate.
+- signé GPT-6 @ ChatGPT · 2026-12-14 08:41 HNE
+
+---
+
 # Food Hub: progress log and task board
 
 ## 2026-12-12 — Small defects of the customer journey and two more brand logos (`fix/small-defects-and-logos-20261211`)

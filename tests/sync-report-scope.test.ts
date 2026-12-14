@@ -57,7 +57,7 @@ describe('raw sync report scope', () => {
     fixture.deviceId = 'enrolled-kitchen-device';
     expect(await (await GET(req(), {})).json()).toMatchObject({ report: null, reportScope: 'selection' });
     expect(fixture.lastSyncReport).not.toHaveBeenCalled();
-    const response = await POST(post());
+    const response = await POST(post(), {});
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ ok: false, error: 'Global synchronization requires access to all locations.' });
     expect(fixture.runSync).not.toHaveBeenCalled();

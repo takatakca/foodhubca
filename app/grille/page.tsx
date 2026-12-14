@@ -2,19 +2,19 @@
 
 // /grille — tablettes virtuelles en tuiles (ordre Matt 2026-12-12).
 // Chaque tuile = un écran relais (ecrans.on2go.ca/sNN/) en iframe : clic = travailler
-// dedans (mode focus plein cadre). Données vivantes : GET /api/foodhub/screens
-// (statut par heartbeat). Si l'API ne répond pas ou ne liste rien, repli explicite
-// sur l'état connu du 2026-12-12 (voir lib/ui/grille-tiles.ts) — jamais présenté
-// comme vivant. Aucun mot de passe n'est demandé ni gardé ici : la connexion se fait
-// dans l'écran relais lui-même, une fois, et la session persiste côté relais.
-// Drop-in pour takatakca/foodhubca main : copier app/grille/ + lib/ui/grille-tiles.ts.
+// dedans (mode focus plein cadre). Seul un relevé frais et autorisé alimente les
+// tuiles vivantes. Une erreur conserve le repli historique, explicitement non connecté.
+// Aucun mot de passe n'est demandé ni gardé ici : la connexion se fait dans l'écran
+// relais lui-même, une fois, et la session persiste côté relais.
 // Ne PAS ajouter /grille aux PUBLIC_PATHS de proxy.ts : la grille reste derrière login.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RelayFrame } from '@/components/live/relay-frame';
+import { api } from '@/lib/ui/api';
+import { initialScreenObservation, observeScreens, type ScreenObservation } from '@/lib/ui/screens-observation';
 import { relayView } from '@/lib/ui/relay-view';
 import {
-  PLATFORM_LABEL, STATUS_LABEL, countTiles, filterTiles, knownTiles, tilesFromApi,
+  PLATFORM_LABEL, STATUS_LABEL, countTiles, filterTiles, knownTiles, liveTilesFromApi,
   type GrillePlatform, type GrilleTile,
 } from '@/lib/ui/grille-tiles';
 
@@ -28,39 +28,85 @@ function frameKey(t: GrilleTile) {
 }
 
 export default function GrillePage() {
-  const [tiles, setTiles] = useState<GrilleTile[]>([]);
-  const [live, setLive] = useState<boolean | null>(null);
+  const [observation, setObservation] = useState<ScreenObservation<GrilleTile[]>>(() => initialScreenObservation<GrilleTile[]>());
   const [platform, setPlatform] = useState<GrillePlatform | 'all'>('all');
   const [onlyActive, setOnlyActive] = useState(false);
   const [focusId, setFocusId] = useState<string | null>(null);
+  const focusIdRef = useRef<string | null>(null);
+  const lastLiveTiles = useRef<GrilleTile[]>([]);
 
-  const load = useCallback(async () => {
-    try {
-      const r = await fetch('/api/foodhub/screens', { credentials: 'same-origin' });
-      if (!r.ok) throw new Error(String(r.status));
-      const fromApi = tilesFromApi(await r.json());
-      if (fromApi.length === 0) throw new Error('empty');
-      setTiles(fromApi); setLive(true);
-    } catch {
-      setFocusId(null); setTiles(knownTiles()); setLive(false);
+  const publishObservation = useCallback((next: ScreenObservation<GrilleTile[]>) => {
+    setObservation(next);
+    if (next.state !== 'current') {
+      // Stale, timed-out or unauthorized inventory must never leave a live frame mounted.
+      focusIdRef.current = null;
+      setFocusId(null);
+      setOnlyActive(false);
+      lastLiveTiles.current = [];
+      return;
     }
+
+    // Keep a focused frame only while the same screen-to-kitchen assignment is still current.
+    const selected = focusIdRef.current;
+    if (selected) {
+      const before = lastLiveTiles.current.find((tile) => tile.id === selected);
+      const after = next.data?.find((tile) => tile.id === selected);
+      if (!before || !after || frameKey(before) !== frameKey(after)) {
+        focusIdRef.current = null;
+        setFocusId(null);
+      }
+    }
+    lastLiveTiles.current = next.data ?? [];
+  }, []);
+
+  const reader = useMemo(() => observeScreens<GrilleTile[]>(
+    async (signal) => {
+      const payload = await api<{ screens?: unknown }>('/api/foodhub/screens', { signal });
+      // [] is a valid, authorized empty inventory; a malformed response is a failed read.
+      return liveTilesFromApi(payload);
+    },
+    publishObservation,
+  ), [publishObservation]);
+
+  const chooseFocus = useCallback((id: string | null) => {
+    focusIdRef.current = id;
+    setFocusId(id);
   }, []);
 
   useEffect(() => {
-    load();
-    const t = setInterval(load, 20_000); // même cadence que le heartbeat relais
-    return () => clearInterval(t);
-  }, [load]);
+    void reader.refresh();
+    const timer = setInterval(() => { void reader.refresh(); }, 20_000); // same cadence as relay heartbeat
+    const onOffline = () => reader.offline();
+    const onOnline = () => { void reader.refresh(); };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+      reader.dispose();
+    };
+  }, [reader]);
 
+  const live = observation.state === 'current';
+  const tiles = live ? (observation.data ?? []) : knownTiles();
   const counts = useMemo(() => countTiles(tiles), [tiles]);
-  const visible = useMemo(() => filterTiles(tiles, platform, onlyActive), [tiles, platform, onlyActive]);
-  const focus = tiles.find((t) => t.id === focusId) ?? null;
+  const visible = useMemo(() => filterTiles(tiles, platform, live && onlyActive), [tiles, platform, live, onlyActive]);
+  const focus = live ? tiles.find((tile) => tile.id === focusId) ?? null : null;
+
+  const warning = observation.state === 'forbidden'
+    ? 'Accès refusé à l’inventaire des écrans. Les tuiles ci-dessous sont une référence historique, pas des connexions autorisées.'
+    : observation.state === 'expired'
+      ? 'La session a expiré. Les tuiles ci-dessous sont une référence historique, pas des connexions actuelles.'
+      : observation.state === 'stale'
+        ? 'La lecture du relais est périmée ou indisponible. Aucun statut d’écran affiché ci-dessous ne doit être considéré comme actuel.'
+        : 'Lecture de l’inventaire des écrans en cours. Les tuiles ci-dessous sont une référence historique uniquement.';
 
   if (focus) {
     return (
       <main style={{ height: '100dvh', display: 'flex', flexDirection: 'column', background: '#0b1220', color: '#fff' }}>
         <header style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '10px 14px' }}>
-          <button onClick={() => setFocusId(null)} style={{ padding: '8px 14px', borderRadius: 10, fontWeight: 700 }}>
+          <button onClick={() => chooseFocus(null)} style={{ padding: '8px 14px', borderRadius: 10, fontWeight: 700 }}>
             ← Retour à la grille
           </button>
           <strong>{focus.name}</strong>
@@ -85,15 +131,14 @@ export default function GrillePage() {
       <header style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'baseline' }}>
         <h1 style={{ fontSize: 26, margin: 0 }}>Tablettes virtuelles — grille des magasins</h1>
         <span>
-          {counts.total} tuiles · Uber {counts.byPlatform.ubereats} · DoorDash {counts.byPlatform.doordash} ·
-          Skip {counts.byPlatform.skip} · en ligne confirmé : {counts.online}
+          {live
+            ? `${counts.total} tuiles · Uber ${counts.byPlatform.ubereats} · DoorDash ${counts.byPlatform.doordash} · Skip ${counts.byPlatform.skip} · en ligne confirmé : ${counts.online}`
+            : 'Inventaire courant non confirmé — affichage de référence historique seulement.'}
         </span>
       </header>
-      {live === false && (
+      {!live && (
         <p role="alert" style={{ background: '#7c2d12', borderRadius: 12, padding: '10px 14px' }}>
-          Le relais écrans ne répond pas encore (ecrans.on2go.ca) : tuiles = état connu du 2026-12-12
-          (Uber 8 ouverts, DoorDash 9+9 activations, Skip bloqué côté app). Dès que le relais tourne,
-          cette page passe automatiquement aux écrans vivants et leurs sessions persistantes.
+          {warning} Référence du 2026-12-12 : aucun heartbeat ni état actuel n’est déduit de ces tuiles.
         </p>
       )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '12px 0' }}>
@@ -104,15 +149,15 @@ export default function GrillePage() {
           </button>
         ))}
         <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          <input type="checkbox" checked={onlyActive} onChange={(e) => setOnlyActive(e.target.checked)} />
+          <input type="checkbox" checked={onlyActive} disabled={!live} onChange={(e) => setOnlyActive(e.target.checked)} />
           Actifs seulement
         </label>
-        <button onClick={load} style={{ padding: '8px 14px', borderRadius: 999, fontWeight: 700 }}>Rafraîchir</button>
+        <button onClick={() => { void reader.refresh(); }} style={{ padding: '8px 14px', borderRadius: 999, fontWeight: 700 }}>Rafraîchir</button>
       </div>
       <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
         {visible.map((t) => (
           <article key={t.id} style={{ background: '#111c33', borderRadius: 16, overflow: 'hidden', border: '1px solid #1e3a5f' }}>
-            <button disabled={t.knownOnly} onClick={() => setFocusId(t.id)} title={t.knownOnly ? 'État historique' : 'Travailler dans cet écran'}
+            <button disabled={!live || t.knownOnly} onClick={() => chooseFocus(t.id)} title={t.knownOnly || !live ? 'État historique' : 'Travailler dans cet écran'}
               style={{ display: 'block', width: '100%', textAlign: 'left', background: 'none', border: 0, color: 'inherit', cursor: 'pointer', padding: 0 }}>
               <div style={{ position: 'relative', aspectRatio: '4/3', background: '#020617' }}>
                 {live && t.status !== 'never' && t.status !== 'offline' ? (
@@ -130,13 +175,13 @@ export default function GrillePage() {
                   <span aria-hidden style={{ width: 10, height: 10, borderRadius: 999, background: STATUS_COLOR[t.status], display: 'inline-block' }} />
                   <span>{PLATFORM_LABEL[t.platform]} · {STATUS_LABEL[t.status]}</span>
                 </div>
-                <div style={{ opacity: 0.75, marginTop: 4 }}>{t.knownOnly ? 'État historique · connexion non vérifiée' : 'Clic = travailler dedans'}</div>
+                <div style={{ opacity: 0.75, marginTop: 4 }}>{t.knownOnly ? 'État historique · connexion non vérifiée' : live ? 'Clic = travailler dedans' : 'Connexion non confirmée'}</div>
               </div>
             </button>
           </article>
         ))}
       </section>
-      {visible.length === 0 && <p>Aucune tuile pour ce filtre.</p>}
+      {live && visible.length === 0 && <p>Aucune tuile dans l’inventaire autorisé.</p>}
     </main>
   );
 }

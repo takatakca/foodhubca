@@ -69,3 +69,18 @@ profiles** (Matt's rule: "emplacement du lien laissé VIDE et signalé, jamais i
 `application/ld+json` blocks; DNS with `curl -H 'accept: application/dns-json' 'https://cloudflare-dns.com/dns-query?name=<domain>&type=A'`
 (`Status 3` = the name does not exist).
 
+## 5. Re-check on 2026-12-14 (13:36 UTC): nothing changed
+
+Same read-only method as section 4, repeated one day later. Result: identical to sections 1 to 3.
+- The 11 brand sites still answer HTTP 200 with the same titles, the same addresses (6280 Av Somerled for NDG, 5839 Rue
+  Jean-Talon E for Saint-Léonard, `pppmtl.com` NDG only, `popoulet.ca` Saint-Léonard only) and the same phone in their
+  structured data. `inntime.ca` still has only the title "Inntime" and no structured data.
+- "24/7" appears on none of the 11 sites and "boisson" on none; "breuvage" is on nine of them.
+- The seven canonical domains (`mythosgo.ca`, `pitalibanais.ca`, `pouletexpress.ca`, `pizzaalgerie.ca`, `placeafrique.ca`,
+  `dejeunermontreal.ca`, `deliaden.ca`) still return DNS `Status 3` (do not exist). Nothing was bought.
+- `takatak.ca` still answers HTTP 503 "Site not available".
+- The `ocrepe.ca` NDG number (6280 live, 6284 in `COMPANY-INFORMATION.md`) is still the same open question for Matt.
+
+Nothing was changed on any site or listing, and no login was used.
+
+— signé : Claude (Google/DoorDash session) @ Claude Code cloud · 2026-12-14 13:38 UTC

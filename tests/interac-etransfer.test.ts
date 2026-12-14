@@ -33,6 +33,7 @@ import {
   INTERAC_SMS, brandInitials, cancelHeldInterac, interacFeeAllIn, interacInstructions, interacLatePending, interacReadiness, interacReleaseStarted, interacSummary, markInteracReceived,
   markLateInteracRefunded, releaseLateInterac, tickInterac,
 } from '../lib/foodhub/delivery/interac';
+import { interacReleaseClaimKey } from '../lib/foodhub/delivery/interac-release-claim';
 import { runDirectAction, totalsFor } from '../lib/foodhub/delivery/orders';
 import { cleanInterac, getDeliverySettings, getDirectOrder, maskDeliverySettings, publicDirectOrder, saveDeliverySettings, saveDirectOrder } from '../lib/foodhub/delivery/store';
 import { INTERAC_ANSWER_MASK, type DirectOrder } from '../lib/foodhub/delivery/types';
@@ -558,7 +559,7 @@ describe('review: a release that stops after "paid" is never cancelled, and resu
     expect(h.clover).toBe(0);
   });
 
-  it('the Clover call died half-way: the resumed release does not call Clover again — a person checks Clover, then "Send to Clover"', async () => {
+  it('a Clover POST interrupted after send is reconciled fail-closed; an explicit staff retry searches first and then releases once', async () => {
     const o = await placed();
     h.cloverThrow = true;
     await expect(markInteracReceived(o.id, actor)).rejects.toThrow(/socket hang up/);
@@ -567,15 +568,24 @@ describe('review: a release that stops after "paid" is never cancelled, and resu
     expect(half).toMatchObject({ status: 'awaiting_payment', payment: 'paid' });
     expect(half.interac!.cloverSentAt).toBeTruthy();
     expect(h.clover).toBe(1);
-    // Within the claim's 2 minutes the press waits; after it, the release resumes without a second Clover call.
+
+    // While the durable lease is fresh, a second worker waits.
     expect((await markInteracReceived(o.id, other)).state).toBe('pending');
-    const r = await markInteracReceived(o.id, other, Date.now() + 3 * 60_000);
-    expect(r.state).toBe('released');
-    expect(r.order).toMatchObject({ status: 'new', payment: 'paid', posError: expect.stringMatching(/interrupted: check Clover for W-\d+ first/) });
+    // After lease expiry, automatic recovery searches Clover. The fixture has no authorized Clover register,
+    // so it remains held and does not issue a second POST.
+    const pending = await markInteracReceived(o.id, other, Date.now() + 11 * 60_000);
+    expect(pending.state).toBe('pending');
+    expect(pending.order).toMatchObject({ status: 'awaiting_payment', payment: 'paid' });
     expect(h.clover).toBe(1);
-    expect(r.order.events.filter((e) => e.type === 'paid')).toHaveLength(1);
+    expect(pending.order.events.filter((e) => e.type === 'paid')).toHaveLength(1);
+
+    // Simulate that the operator checked the original Clover register and approved a deliberate retry.
+    const key = interacReleaseClaimKey(o.id);
+    const lease = await getRepo().getKv<any>(key);
+    expect(lease).toMatchObject({ phase: 'sending' });
+    await getRepo().setKv(key, { ...lease, leaseUntil: new Date(Date.now() - 1).toISOString() });
     const sent = await runDirectAction(o.id, 'retry_clover', other);
-    expect(sent).toMatchObject({ status: 'in_kitchen', posOrderId: 'CLV-2', posError: undefined });
+    expect(sent).toMatchObject({ status: 'in_kitchen', payment: 'paid', posOrderId: 'CLV-2', posError: undefined });
     expect(h.clover).toBe(2);
   });
 

@@ -590,7 +590,8 @@ describe('review: a release that stops after "paid" is never cancelled, and resu
     expect(lease).toMatchObject({ phase: 'sending' });
     await getRepo().setKv(key, { ...lease, leaseUntil: new Date(Date.now() - 1).toISOString() });
     const sent = await runDirectAction(o.id, 'retry_clover', other);
-    expect(sent).toMatchObject({ status: 'in_kitchen', payment: 'paid', posOrderId: 'CLV-2', posError: undefined });
+    expect(sent).toMatchObject({ status: 'in_kitchen', payment: 'paid', posOrderId: 'CLV-2' });
+    expect(sent.posError).toBeUndefined();
     expect(h.clover).toBe(2);
   });
 

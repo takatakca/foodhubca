@@ -68,7 +68,7 @@ jobs:
         if: ${{ always() && !cancelled() }}
         continue-on-error: true
         env:
-          EXPECTED_SHA: ${{ github.event.pull_request.base.sha }}
+          EXPECTED_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
         run: node scripts/verify-live.mjs --url https://foodhub.on2go.ca/ --sha "$EXPECTED_SHA"
       - name: Food Hub verification
         # Runs even when the accessibility check failed: the two report different things.

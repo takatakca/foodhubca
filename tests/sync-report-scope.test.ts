@@ -28,9 +28,19 @@ describe('raw sync report scope', () => {
     fixture.locations = [location];
     expect(await (await GET(req(), {})).json()).toMatchObject({ report: null, reportScope: 'selection' });
     expect(fixture.lastSyncReport).not.toHaveBeenCalled();
-    const response = await (await POST(post(), {})).json();
-    expect(response).toMatchObject({ ran: true, report: null, reportScope: 'selection' });
-    expect(JSON.stringify(response)).not.toContain('FIXTURE-B');
-    expect(fixture.runSync).toHaveBeenCalledTimes(1);
+    const response = await POST(post(), {});
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ ok: false, error: 'Global synchronization requires access to all locations.' });
+    expect(fixture.runSync).not.toHaveBeenCalled();
+  });
+  
+  it('also blocks a scoped manual dashboard request before global side effects', async () => {
+    fixture.locations = ['NDG_MAIN'];
+    const request = new Request('https://example.invalid/api/foodhub/sync', {
+      method: 'POST', body: JSON.stringify({ trigger: 'manual' }), headers: { 'Content-Type': 'application/json' },
+    });
+    const response = await POST(request, {});
+    expect(response.status).toBe(403);
+    expect(fixture.runSync).not.toHaveBeenCalled();
   });
 });

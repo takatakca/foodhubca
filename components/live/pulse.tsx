@@ -6,6 +6,7 @@ import { api } from '@/lib/ui/api';
 import type { Pulse } from '@/lib/foodhub/pulse';
 import { alarmLocations, ALL_RESTAURANTS, BRAND_PARAM, CHANNEL_PARAM, KITCHEN_PARAM, WORKSPACE_CHANNELS, readRemembered, resolveScope, sameScope, scopeBrands, scopeChannels, scopeHref, scopeLocations, validScope, withScopeQuery, type Scope } from '@/lib/foodhub/scope';
 import { useViewer } from '@/components/shell/viewer';
+import { shouldAutoTriggerGlobalSync } from '@/lib/foodhub/sync-scope';
 
 type Ctx = {
   pulse: Pulse | null;
@@ -43,7 +44,7 @@ function remember(s: Scope) {
 
 /** `fixedScope`: a kitchen tablet's own kitchen (it never leaves it, and never keeps a platform filter). */
 export function PulseProvider({ children, fixedScope }: { children: ReactNode; fixedScope?: string[] }) {
-  const { locations, brands: allBrands, brandsByKitchen, channels: allChannels, stores } = useViewer();
+  const { locations, brands: allBrands, brandsByKitchen, channels: allChannels, stores, allLocations, can } = useViewer();
   const params = useSearchParams();
   const pathname = usePathname();
   const deviceKitchen = fixedScope?.[0] ?? null;
@@ -99,7 +100,8 @@ export function PulseProvider({ children, fixedScope }: { children: ReactNode; f
       setPulse(p);
       setOnline(true);
       // Keep platform statuses fresh while a screen is open (server rate-limits to one sync per minute).
-      if (Date.now() - lastSync.current > 120_000) {
+      if (shouldAutoTriggerGlobalSync({ allLocations, canToggle: can('stores:toggle'), fixedScope: Boolean(deviceKitchen) })
+        && Date.now() - lastSync.current > 120_000) {
         lastSync.current = Date.now();
         api('/api/foodhub/sync', { method: 'POST', json: { trigger: 'auto' } }).catch(() => undefined);
       }
@@ -108,7 +110,7 @@ export function PulseProvider({ children, fixedScope }: { children: ReactNode; f
     } finally {
       inflight.current = false;
     }
-  }, [listen]);
+  }, [listen, allLocations, can, deviceKitchen]);
 
   useEffect(() => {
     load();

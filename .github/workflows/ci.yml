@@ -63,6 +63,16 @@ jobs:
         run: npx playwright install-deps chromium
       - name: Public storefront HTML5 parser differential tests
         run: npx vitest run tests/verify-public-storefront.test.mjs
+      - name: Public storefront LIVE GET-only proof
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'fix/public-storefront-readonly-preflight-20261214' }}
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_sha="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
+          test "${#expected_sha}" -eq 40
+          echo "Expected production SHA: $expected_sha"
+          node scripts/verify-public-storefront.mjs --sha "$expected_sha" --slug ppp-pizzeria --brand "PPP Pizzeria"
       - name: Accessibility check (axe-core, WCAG 2.1 AA)
         timeout-minutes: 8
         run: npm run verify:a11y

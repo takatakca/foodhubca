@@ -59,23 +59,24 @@ export async function createPublicHtmlParser() {
     const context = await browser.newContext({ offline: true, serviceWorkers: 'block' });
     const page = await context.newPage();
     await page.route('**/*', (route) => route.abort());
+    const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'none\'; style-src \'none\'; img-src \'none\'; media-src \'none\'; font-src \'none\'; connect-src \'none\'; frame-src \'none\'; object-src \'none\';">';
     const parse = async (html, path) => {
       try {
-        return await page.evaluate((source) => {
-          const template = document.createElement('template');
-          template.innerHTML = source;
-          const root = template.content;
+        // Use the active document parser so noscript follows the scripting-enabled
+        // browser state. The CSP blocks inline/external scripts before the source is parsed.
+        await page.setContent('<!doctype html>' + csp + html, { waitUntil: 'domcontentloaded' });
+        return await page.evaluate(() => {
           const htmlNamespace = 'http://www.w3.org/1999/xhtml';
-          const anchors = Array.from(root.querySelectorAll('a[href]'))
+          const anchors = Array.from(document.querySelectorAll('a[href]'))
             .filter((node) => node.namespaceURI === htmlNamespace && !node.closest('noscript'))
             .map((node) => node.getAttribute('href') || '');
-          const jsonLd = Array.from(root.querySelectorAll('script[type]'))
+          const jsonLd = Array.from(document.querySelectorAll('script[type]'))
             .filter((node) => node.namespaceURI === htmlNamespace
               && !node.closest('noscript')
               && (node.getAttribute('type') || '').trim().toLowerCase() === 'application/ld+json')
             .map((node) => node.textContent || '');
           return { anchors, jsonLd };
-        }, html);
+        });
       } catch {
         throw new Error(path + ': HTML parse failed');
       }

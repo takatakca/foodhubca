@@ -41,7 +41,8 @@ function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', li
         : linkVariant === 'unquoted-href' && !en ? `<a href=${href}>Fixture</a>`
         : linkVariant === 'quoted-fake-before-real' ? `<a title='href="/commander/not-approved"' href="${href}">Fixture</a>`
         : `<a href="${href}">Fixture</a>`;
-      const wrapped = linkVariant === 'literal-less-than-before-anchor' ? `<div>2 < 3 ${anchor}</div>`
+      const wrapped = linkVariant === 'script-injected-anchor' ? `<script>document.write('<a href="${href}">Fixture</a>')</script>`
+        : linkVariant === 'literal-less-than-before-anchor' ? `<div>2 < 3 ${anchor}</div>`
         : linkVariant === 'textarea-pseudo-self-close' ? `<textarea/>${anchor}</textarea>`
         : linkVariant === 'textarea-close-prefix' ? `<textarea>x</textareax>${anchor}</textarea>`
         : linkVariant === 'script-close-prefix' ? `<script>x</scriptx>${anchor}</script>`
@@ -99,6 +100,7 @@ describe.skipIf(!chromiumAvailable)('Public storefront GET-only preflight (no ne
     ['textarea-only anchor', { linkContainer: 'textarea' }],
     ['attribute-only anchor', { linkContainer: 'attribute' }],
     ['noscript-only anchor', { linkVariant: 'noscript-anchor' }],
+    ['script-generated anchor is blocked by CSP', { linkVariant: 'script-injected-anchor' }],
     ['comment-only JSON-LD', { jsonContainer: 'comment' }],
     ['template-only JSON-LD', { jsonContainer: 'template' }],
     ['noscript-only JSON-LD', { jsonContainer: 'noscript' }],

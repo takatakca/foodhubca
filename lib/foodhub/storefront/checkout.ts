@@ -83,8 +83,6 @@ export async function trackPathFor(brandName: string, token: string): Promise<st
 }
 
 type CheckoutClaim = { fingerprint: string; at: string };
-// Longer than the bounded external calls of a normal checkout: prefer a temporary fail-closed retry to a duplicate.
-const CHECKOUT_CLAIM_STALE_MS = 15 * 60_000;
 const checkoutClaimKey = (id: string) => `storefront:checkout:${id}`;
 
 function cartFingerprint(cart: Cart): string {
@@ -130,10 +128,9 @@ export async function placeStorefrontOrder(body: unknown, ip: string, now = Date
       const existing = await findDirectOrderBySource('website', sourceRef);
       if (existing) return existingCheckoutResult(existing, cart);
 
-      if (prior && Date.now() - Date.parse(prior.at) >= CHECKOUT_CLAIM_STALE_MS) {
-        await repo.releaseKvIf(key, prior).catch(() => undefined);
-        prior = await repo.getKv<CheckoutClaim>(key).catch(() => null);
-      }
+      // Never recycle a claim by age alone. A paused process or a long/overridden connector timeout can outlive any
+      // local TTL; releasing its claim could let a second checkout create a duplicate order/ticket. Recovery requires
+      // positive evidence (the order exists and is replayed above, or the failing caller proves no order exists below).
       if (prior) return processing(cart.lang);
 
       const claim: CheckoutClaim = { fingerprint, at: new Date().toISOString() };

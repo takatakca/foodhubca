@@ -823,7 +823,7 @@ function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReview, o
   const waiting = s.status === 'online' && (s.titleCount ?? 0) > 0 ? s.titleCount ?? 0 : 0;
   const protectedIds = s.protectedStoreIds ?? [];
   return (
-    <section data-screen-id={s.id} aria-label={`${platformLabel(s.platform)} — ${s.name}`} aria-describedby={descriptionId}
+    <section aria-label={`${platformLabel(s.platform)} — ${s.name}`} aria-describedby={descriptionId}
       className={cn('flex h-full min-h-0 flex-col overflow-hidden rounded-md border bg-surface shadow-card', waiting > 0 ? 'border-wait ring-2 ring-wait/60' : tone === 'stop' ? 'border-stop/50' : 'border-line')}>
       <span id={descriptionId} hidden>{screenDescription(status, kitchen)}</span>
       <header {...header} onDoubleClick={onFocus} className={cn('flex items-center gap-1.5 border-b border-line', compact ? 'px-1.5 py-1' : 'px-2.5 py-1.5', header && 'cursor-grab active:cursor-grabbing')}>

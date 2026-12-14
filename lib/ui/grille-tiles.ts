@@ -84,7 +84,7 @@ export function tilesFromApi(payload: unknown): GrilleTile[] {
   if (!Array.isArray(screens)) return [];
   const out: GrilleTile[] = [];
   for (const raw of screens as ApiScreen[]) {
-    if (!raw || typeof raw.id !== 'string' || typeof raw.viewUrl !== 'string' || !raw.viewUrl) continue;
+    if (!raw || typeof raw.id !== 'string' || typeof raw.viewUrl !== 'string') continue;
     const platform = (['ubereats', 'doordash', 'skip'] as const).includes(raw.platform as never)
       ? (raw.platform as GrillePlatform) : 'other';
     const status = LIVE_STATUSES.includes(raw.status as GrilleStatus)
@@ -116,4 +116,18 @@ export function filterTiles(tiles: GrilleTile[], platform: GrillePlatform | 'all
   return tiles.filter((t) =>
     (platform === 'all' || t.platform === platform) &&
     (!onlyActive || t.status === 'online' || t.status === 'known'));
+}
+
+
+/**
+ * Validate the public screen inventory before using it as an authoritative snapshot.
+ * An explicit { screens: [] } is a valid empty inventory; a missing/malformed list
+ * must be treated as a failed read so it cannot silently look like "zero screens".
+ */
+export function liveTilesFromApi(payload: unknown): GrilleTile[] {
+  const screens = (payload as { screens?: unknown } | null)?.screens;
+  if (!Array.isArray(screens)) throw new Error('Invalid screen inventory response');
+  const tiles = tilesFromApi(payload);
+  if (tiles.length !== screens.length) throw new Error('Screen inventory contains invalid entries');
+  return tiles;
 }

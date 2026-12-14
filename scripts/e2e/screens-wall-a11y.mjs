@@ -117,11 +117,50 @@ export async function verifyScreensWallStatus({ call, newContext, appUrl, relayU
     assert.ok(await frame.evaluate((node) => node.isConnected) && await frame.getAttribute('src') === displayed);
     assert.ok((await page.getByRole('link', { name: /Ouvrir seul/ }).getAttribute('href')).endsWith('fixture-2'));
     await page.clock.fastForward(20000);
-    await page.getByRole('alert').filter({ hasText: /état connu/ }).waitFor();
+    await page.getByRole('alert').filter({ hasText: /Référence du 2026-12-12/ }).waitFor();
     assert.equal(await page.locator('main iframe').count(), 0);
     assert.equal(await page.locator('article button:enabled').count(), 0);
-    console.log('  PASS /grille — focus survives a status update and historical tiles stay inactive');
+    assert.match(await page.locator('header').innerText(), /Inventaire courant non confirmé/);
+    console.log('  PASS /grille — focus survives a status update; stale fallback stays historical and disabled');
   } finally {
     await context.close();
+  }
+
+  // A current authorization failure clears the focused iframe and cannot be mistaken for an empty inventory.
+  const deniedContext = await newContext('owner', { viewport: { width: 1280, height: 800 } });
+  try {
+    const page = await deniedContext.newPage();
+    await page.clock.install();
+    let denied = false;
+    await page.route('**/api/foodhub/screens', async (route) => {
+      if (denied) return route.fulfill({ status: 403, json: { ok: false, error: 'Fixture permission revoked' } });
+      return route.fulfill({ json: { screens: [{ id: 's16', platform: 'skip', locationCode: 'A11Y_WALL_B',
+        name: 'Authorized screen', viewUrl: `${relayUrl}/s16/`, status: 'online' }] } });
+    });
+    await page.goto(`${appUrl}/grille`, { waitUntil: 'domcontentloaded' });
+    await page.getByTitle('Travailler dans cet écran').click();
+    await page.locator('main > iframe').waitFor();
+    denied = true;
+    await page.clock.fastForward(20_000);
+    await page.getByRole('alert').filter({ hasText: /Accès refusé à l’inventaire/ }).waitFor();
+    assert.equal(await page.locator('main iframe').count(), 0, 'A revoked inventory must unmount focused frames');
+    assert.equal(await page.locator('article button:enabled').count(), 0, 'Historical fallback must not be interactive');
+    assert.match(await page.locator('header').innerText(), /Inventaire courant non confirmé/);
+  } finally {
+    await deniedContext.close();
+  }
+
+  // A successful, authorized empty response is not an outage and must not show the dated fallback.
+  const emptyContext = await newContext('owner', { viewport: { width: 1280, height: 800 } });
+  try {
+    const page = await emptyContext.newPage();
+    await page.route('**/api/foodhub/screens', (route) => route.fulfill({ json: { screens: [] } }));
+    await page.goto(`${appUrl}/grille`, { waitUntil: 'domcontentloaded' });
+    await page.getByText('Aucune tuile dans l’inventaire autorisé.', { exact: true }).waitFor();
+    assert.match(await page.locator('header').innerText(), /^.*0 tuiles.*$/s);
+    assert.equal(await page.locator('main > p[role="alert"]').count(), 0, 'An authorized empty inventory must not show the stale/outage warning');
+    assert.equal(await page.locator('article').count(), 0);
+  } finally {
+    await emptyContext.close();
   }
 }

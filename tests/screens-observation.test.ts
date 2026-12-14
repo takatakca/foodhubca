@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../lib/ui/api';
+import { ApiError, api } from '../lib/ui/api';
 import { observeScreens, screenAssignmentKey, SCREEN_MAX_AGE_MS, SCREEN_READ_TIMEOUT_MS, type ScreenObservation } from '../lib/ui/screens-observation';
 import { frameSource, relayView } from '../lib/ui/relay-view';
 
@@ -26,9 +27,11 @@ describe('platform screen observations', () => {
     const second = reader.refresh();
     requests[1].reject(new TypeError('network unavailable')); await second;
     expect(changes.at(-1)).toEqual({ state: 'stale', data: 'first', readAt });
+    expect(reader.currentData()).toBeNull();
     const recovery = reader.refresh();
     requests[2].resolve('latest'); await recovery;
     expect(changes.at(-1)).toEqual({ state: 'current', data: 'latest', readAt: Date.now() });
+    expect(reader.currentData()).toBe('latest');
     reader.dispose();
   });
 
@@ -86,6 +89,7 @@ describe('platform screen observations', () => {
     reader.offline();
     expect(changes.map((change) => change.state)).toEqual(['current', state]);
     expect(changes.at(-1)).toEqual({ state, data: null, readAt: null });
+    expect(reader.currentData()).toBeNull();
     reader.dispose();
   });
 
@@ -141,5 +145,43 @@ describe('platform screen observations', () => {
     requests[1].resolve('after unmount'); await retry;
     vi.advanceTimersByTime(SCREEN_MAX_AGE_MS);
     expect(changes).toEqual([{ state: 'stale', data: null, readAt: null }]);
+  });
+});
+
+
+describe('/grille screen inventory session expiry', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps a 401 observable as expired when reloadOnUnauthorized is disabled', async () => {
+    const reload = vi.fn();
+    vi.stubGlobal('window', { location: { reload } });
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ ok: false, error: 'Session expirée' }),
+    })));
+
+    const changes: ScreenObservation<unknown>[] = [];
+    const reader = observeScreens<unknown>(
+      (signal) => api('/api/foodhub/screens', { signal, reloadOnUnauthorized: false }),
+      (change) => changes.push(change),
+    );
+
+    await reader.refresh();
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(changes.at(-1)).toEqual({ state: 'expired', data: null, readAt: null });
+    expect(reader.currentData()).toBeNull();
+    reader.dispose();
+  });
+});
+
+
+describe('screen entry dialog auth expiry contract', () => {
+  it('keeps the entry-options 401 observable instead of reloading before onChanged()', () => {
+    const src = readFileSync('app/(console)/stores/screens/page.tsx', 'utf8');
+    expect(src).toContain(
+      "api<{ blocked: string | null; stores: EntryStore[] }>(\`/api/foodhub/screens/\${screen.id}/entry\`, { signal: request.signal, reloadOnUnauthorized: false })",
+    );
   });
 });

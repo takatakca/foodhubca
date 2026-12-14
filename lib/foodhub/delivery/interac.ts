@@ -256,7 +256,7 @@ async function prepareInteracRelease(
         });
       }
     } else if (acquired.previousPhase === 'finalizing' && order.interac?.releasedAt) {
-      await advanceInteracRelease(claim, 'released', {}, now);
+      await advanceInteracRelease(claim, 'released', {}, Math.max(now, Date.now()));
       return { state: 'already', order, message: 'This Interac release is already complete.' };
     }
   }
@@ -330,7 +330,7 @@ async function releaseInteracOrder(
         const found = await findExistingDirectOrderInClover(o, Date.parse(o.interac.cloverSentAt) - 3 * 60_000);
         if (!found)
           return { state: 'pending', message: 'The previous Clover request is uncertain. No duplicate was sent; verify the original register.', order: o };
-        const adopted = await advanceInteracRelease(claim, 'pos_created', { posOrderId: found.posOrderId, merchantId: found.merchantId }, now);
+        const adopted = await advanceInteracRelease(claim, 'pos_created', { posOrderId: found.posOrderId, merchantId: found.merchantId }, Math.max(now, Date.now()));
         if (!adopted) return { state: 'pending', message: 'The Clover order was found, but another worker owns the release lease. No duplicate was sent.', order: o };
         claim = adopted;
         o = await addDirectEvent(o, 'pos_recovered', `Recovered existing Clover order ${found.posOrderId}; no second order was created.`, undefined, {
@@ -433,7 +433,7 @@ export async function retryInteracCloverAfterReview(orderId: string, actor: Acto
       if (!pos.requestStarted) await advanceInteracRelease(claim, 'claimed', {}, Math.max(now, Date.now()));
       return addDirectEvent(o, 'pos_failed', pos.error, actor.name, { posError: pos.error });
     }
-    const created = await advanceInteracRelease(claim, 'pos_created', { posOrderId: pos.posOrderId, merchantId: pos.merchantId }, now);
+    const created = await advanceInteracRelease(claim, 'pos_created', { posOrderId: pos.posOrderId, merchantId: pos.merchantId }, Math.max(now, Date.now()));
     if (!created) throw new Error('Clover returned an order, but the durable release claim changed. Reconcile before proceeding.');
     o = await addDirectEvent(o, pos.recovered ? 'pos_recovered' : 'pos_injected',
       `${pos.recovered ? 'Recovered' : 'Created'} in Clover (${pos.posOrderId})${pos.printed ? ` — ${pos.printed}` : ''}`,

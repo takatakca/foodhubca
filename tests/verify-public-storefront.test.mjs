@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright';
-import { createPublicHtmlParser, parseStorefrontOptions, verifyPublicStorefront } from '../scripts/verify-public-storefront.mjs';
+import { createPublicHtmlParser, parseStorefrontOptions, verifyLivePublicStorefronts, verifyPublicStorefront } from '../scripts/verify-public-storefront.mjs';
 
 const chromiumAvailable = [
   process.env.FOODHUB_HTML_PARSER_CHROMIUM,
@@ -88,10 +88,41 @@ describe.skipIf(!chromiumAvailable)('Public storefront GET-only preflight (no ne
     assert.deepEqual(f.calls, ['/api/release','/commander','/commander/fixture','/commander?lang=en','/commander/fixture?lang=en','/api/release']);
     assert.match(r.scope, /NOT rendered browser/);
   });
+  it('discovers the storefronts actually published in both languages and verifies every page', async () => {
+    const f = fixture();
+    const r = await verifyLivePublicStorefronts({ sha: SHA, ...f, parseHtmlImpl });
+    assert.deepEqual(r.storefronts, [{
+      slug: 'fixture',
+      brand: 'Fixture Café',
+      fr: { sections: 1, items: 1 },
+      en: { sections: 1, items: 1 },
+    }]);
+    assert.deepEqual(f.calls, ['/api/release','/commander','/commander?lang=en','/commander/fixture','/commander/fixture?lang=en','/api/release']);
+    assert.match(r.scope, /every storefront currently published/);
+  });
+  it('refuses to certify direct ordering when /commander publishes no active storefront', async () => {
+    const f = fixture({ missingLink: true });
+    await assert.rejects(verifyLivePublicStorefronts({ sha: SHA, ...f, parseHtmlImpl }), /no live ordering pages published/);
+    assert.deepEqual(f.calls, ['/api/release','/commander','/commander?lang=en']);
+  });
+  it('refuses inconsistent FR and EN storefront indexes before opening a menu page', async () => {
+    const f = fixture();
+    const original = f.fetchImpl;
+    f.fetchImpl = async (url, opts) => {
+      if (url.pathname === '/commander' && url.searchParams.get('lang') === 'en') {
+        f.calls.push('/commander?lang=en');
+        return new Response('<a href="/commander/other?lang=en">Other</a>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      }
+      return original(url, opts);
+    };
+    await assert.rejects(verifyLivePublicStorefronts({ sha: SHA, ...f, parseHtmlImpl }), /FR\/EN live storefront lists differ/);
+    assert.deepEqual(f.calls, ['/api/release','/commander','/commander?lang=en']);
+  });
   it('refuses incomplete or unsafe input before any request', async () => {
     const f = fixture();
     for (const bad of [{ sha: 'abc' }, { slug: '../private' }, { brand: ' ' }]) await assert.rejects(verifyPublicStorefront({ ...params, ...f, parseHtmlImpl, ...bad }));
     assert.equal(f.calls.length, 0);
+    assert.deepEqual(parseStorefrontOptions(['--sha', SHA, '--all-live', 'true']), { sha: SHA, allLive: 'true' });
     assert.throws(() => parseStorefrontOptions(['--sha', SHA, '--url', 'https://other.test']));
     assert.throws(() => parseStorefrontOptions(['--sha', SHA, '--sha', SHA]));
   });

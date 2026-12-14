@@ -6,7 +6,7 @@
 // again from the menu (lib/foodhub/storefront/cart.ts). Mobile first, 48 px touch targets.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PublicCategory, PublicGroup, PublicItem, PublicMenu } from '@/lib/foodhub/storefront/catalog';
-import { checkoutResponseIsAmbiguous } from '@/lib/foodhub/storefront/cart';
+import { checkoutResponseIsAmbiguous } from '@/lib/foodhub/storefront/retry';
 import { clockLabel, opensLabel, priceLabel, sfText, type SfLang } from '@/lib/foodhub/storefront/i18n';
 
 type Picks = Record<string, Record<string, number>>;

@@ -100,7 +100,7 @@ export function PulseProvider({ children, fixedScope }: { children: ReactNode; f
       setPulse(p);
       setOnline(true);
       // Keep platform statuses fresh while a screen is open (server rate-limits to one sync per minute).
-      if (shouldAutoTriggerGlobalSync({ allLocations, canToggle: can('stores:toggle'), fixedScope: Boolean(deviceKitchen) })
+      if (shouldAutoTriggerGlobalSync({ allLocations, canSync: can('sync:run'), fixedScope: Boolean(deviceKitchen) })
         && Date.now() - lastSync.current > 120_000) {
         lastSync.current = Date.now();
         api('/api/foodhub/sync', { method: 'POST', json: { trigger: 'auto' } }).catch(() => undefined);

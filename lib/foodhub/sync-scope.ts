@@ -9,8 +9,8 @@ export function hasGlobalSyncScope(locations: readonly string[]): boolean {
 /** The background dashboard caller must not turn a scoped view or kitchen tablet into a global sync trigger. */
 export function shouldAutoTriggerGlobalSync(input: {
   allLocations: boolean;
-  canToggle: boolean;
+  canSync: boolean;
   fixedScope: boolean;
 }): boolean {
-  return input.allLocations && input.canToggle && !input.fixedScope;
+  return input.allLocations && input.canSync && !input.fixedScope;
 }

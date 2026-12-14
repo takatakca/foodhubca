@@ -280,11 +280,12 @@ export type Permission =
   | 'stores:map'      // store mappings, Uber store activation, kitchen tablets
   | 'analytics:view'  // insights, reports, activity, payouts (read)
   | 'finance:edit'    // statements, commission plans, disputes, deposits, ledger approval
+  | 'sync:run'        // trigger global sync (owner/manager only; cron has its own secret)
   | 'admin';          // team, security rules, alert rules, brands & locations, secrets
 
 export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
-  owner: ['view', 'orders:act', 'stores:toggle', 'items:toggle', 'menu:edit', 'stores:map', 'analytics:view', 'finance:edit', 'admin'],
-  manager: ['view', 'orders:act', 'stores:toggle', 'items:toggle', 'menu:edit', 'stores:map', 'analytics:view', 'finance:edit'],
+  owner: ['view', 'orders:act', 'stores:toggle', 'items:toggle', 'menu:edit', 'stores:map', 'analytics:view', 'finance:edit', 'sync:run', 'admin'],
+  manager: ['view', 'orders:act', 'stores:toggle', 'items:toggle', 'menu:edit', 'stores:map', 'analytics:view', 'finance:edit', 'sync:run'],
   operator: ['view', 'orders:act', 'stores:toggle', 'items:toggle'],
   menu: ['view', 'items:toggle', 'menu:edit'],
   analyst: ['view', 'analytics:view'],

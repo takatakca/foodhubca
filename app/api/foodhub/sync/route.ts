@@ -11,7 +11,7 @@ export const maxDuration = 60;
 // Dashboard-triggered sync. runSync is not read-only (re-opens pauses, settles orders in Clover, runs due
 // publishes/reports), so POST needs "stores:toggle"; { force: true } skips the FOODHUB_SYNC_MIN_INTERVAL_S
 // rate limit (default 60 s) and is honoured for admins only. The cron route calls runSync directly.
-export const POST = withPerm('stores:toggle', async (req, _ctx, actor) => {
+export const POST = withPerm('sync:run', async (req, _ctx, actor) => {
   // runSync is global and performs cross-location recovery/settlement/publishing; response filtering is not side-effect isolation.
   if (!hasGlobalSyncScope(actor.locations)) return fail('Global synchronization requires access to all locations.', 403);
   const body = await readJson(req);

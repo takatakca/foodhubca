@@ -2,21 +2,28 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fixture = vi.hoisted(() => ({
   locations: [] as string[],
+  role: 'manager' as 'owner' | 'manager' | 'operator',
+  permitted: true,
   report: { at: '2026-12-14T05:00:00Z', stores: [{ locationCode: 'NDG_MAIN' }, { locationCode: 'SAINT_LEONARD' }], clover: [{ merchantId: 'FIXTURE-B', net: 50 }] },
   lastSyncReport: vi.fn(),
   runSync: vi.fn(),
 }));
-vi.mock('@/lib/foodhub/auth', () => ({ withPerm: (_perm: string, handler: (req: Request, ctx: unknown, actor: unknown) => Promise<Response>) =>
-  (req: Request, ctx: unknown) => handler(req, ctx, { locations: fixture.locations, role: 'manager' }) }));
+vi.mock('@/lib/foodhub/auth', () => ({ withPerm: (perm: string, handler: (req: Request, ctx: unknown, actor: unknown) => Promise<Response>) =>
+  (req: Request, ctx: unknown) => perm === 'sync:run' && !fixture.permitted
+    ? new Response(JSON.stringify({ ok: false, error: 'Your role cannot run global synchronization.' }), { status: 403, headers: { 'Content-Type': 'application/json' } })
+    : handler(req, ctx, { locations: fixture.locations, role: fixture.role }) }));
 vi.mock('@/lib/foodhub/sync', () => ({ lastSyncReport: fixture.lastSyncReport, runSync: fixture.runSync }));
 
 import { GET, POST } from '../app/api/foodhub/sync/route';
+import { can } from '../lib/foodhub/session';
 
 describe('raw sync report scope', () => {
   const req = () => new Request('https://example.invalid/api/foodhub/sync');
   const post = () => new Request('https://example.invalid/api/foodhub/sync', { method: 'POST', body: JSON.stringify({ trigger: 'auto' }), headers: { 'Content-Type': 'application/json' } });
   beforeEach(() => {
     fixture.locations = [];
+    fixture.role = 'manager';
+    fixture.permitted = can(fixture.role, 'sync:run');
     fixture.lastSyncReport.mockReset().mockResolvedValue(fixture.report);
     fixture.runSync.mockReset().mockResolvedValue({ ran: true, report: fixture.report });
   });
@@ -40,6 +47,14 @@ describe('raw sync report scope', () => {
       method: 'POST', body: JSON.stringify({ trigger: 'manual' }), headers: { 'Content-Type': 'application/json' },
     });
     const response = await POST(request, {});
+    expect(response.status).toBe(403);
+    expect(fixture.runSync).not.toHaveBeenCalled();
+  });
+  
+  it('refuses an all-location operator before runSync because the dedicated permission is absent', async () => {
+    fixture.role = 'operator';
+    fixture.permitted = can(fixture.role, 'sync:run');
+    const response = await POST(post(), {});
     expect(response.status).toBe(403);
     expect(fixture.runSync).not.toHaveBeenCalled();
   });

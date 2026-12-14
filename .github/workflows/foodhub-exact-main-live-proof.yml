@@ -1,0 +1,29 @@
+name: FoodHub one-off exact-main production verification (read-only)
+
+on:
+  push:
+    branches:
+      - live/foodhub-exact-sha-20261214
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify deployed main SHA and public gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout main verifier
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify production without credentials or writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/verify-live.mjs --url https://foodhub.on2go.ca/ --sha 1e6c820bc150ada751f30e55f7ade855304d575e

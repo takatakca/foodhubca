@@ -1,3 +1,23 @@
+## 14 décembre 2026 — /grille : lectures protégées et inventaire vide
+
+**Branche :** `fix/grille-generation-fence-20261214`, empilée sur la tête exacte de la PR #362 (`3d11ef5cb8669334e95024666dda9f9bb3df4a30`). Ne pas fusionner directement dans `main`; garder la dépendance #362 visible.
+
+**Défaut repris.** La page `/grille` lançait plusieurs GET sans annulation, délai, horodatage maximal ni génération de lecture. Une réponse lente pouvait donc remettre en mémoire une ancienne liste après un refus 403/503 ou une nouvelle affectation. Le même chemin traitait `screens: []` comme une panne et affichait les tuiles historiques.
+
+**Correctif candidat.**
+- Réutiliser `observeScreens` et `api` : annulation des lectures précédentes, délai 8 s, fraîcheur maximale 25 s, rejet d'une réponse remplacée, distinction 401/403, et statut stale sur erreur/timeout.
+- Fermer la vue focus et démonter les iframes dès que la lecture devient stale/forbidden/expired. Une réponse fraîche qui change l'identité, la cuisine, la révision ou l'adresse du relais ferme aussi le focus.
+- Traiter un `{ screens: [] }` HTTP 200 comme inventaire actuel réellement vide. Une collection manquante ou contenant des entrées invalides est une lecture invalide, pas un zéro.
+- Le repli daté reste disponible à titre historique mais n'affiche aucun chiffre « live » et toutes ses tuiles sont non interactives.
+
+**Tests ajoutés.** `tests/grille-tiles.test.ts` couvre inventaire vide, forme absente/invalides, tri et marquage vivant. `tests/screens-observation.test.ts` vérifie que les données périmées/refusées ne sont plus consommables. `scripts/e2e/screens-wall-a11y.mjs` couvre le repli 503, révocation 403, fermeture du focus et inventaire vide autorisé. Les fixtures sont synthétiques; aucun écran, fournisseur ou compte réel n'est appelé.
+
+**Validation.** Les tests n'ont pas été exécutés localement dans cet environnement (le DNS local ne résout pas `github.com`); exiger les checks CI et le replay PostgreSQL du HEAD exact de cette branche avant toute revue finale. Aucune lecture publique LIVE ni preuve de conteneur ne découle de cette correction UI.
+
+— signé : GPT-6 @ ChatGPT · 2026-12-14 07:50 HNE
+
+---
+
 ## 12 décembre 2026 — Stabilité de la grille et contrôle CI après #361
 
 Le [contrôle de main](https://github.com/takatakca/foodhubca/actions/runs/49045720334) a dépassé 30 secondes en recherchant une URL qui se terminait par /s16/. Le lien de vue contient désormais des paramètres. La PR #362 repère chaque écran par son identifiant et vérifie séparément les 16 chemins, les descriptions accessibles et la sélection au clavier dans les deux langues.

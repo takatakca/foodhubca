@@ -4,7 +4,7 @@ import { parseStorefrontOptions, verifyPublicStorefront } from '../scripts/verif
 
 const SHA = 'a'.repeat(40);
 const params = { sha: SHA, slug: 'fixture', brand: 'Fixture Café' };
-function fixture({ wrongRelease = 0, missingLink = false, wrongName = false, wrongLang = false, empty = false, badPrice = false, redirect = false, badType = false, invalidJson = false } = {}) {
+function fixture({ wrongRelease = 0, missingLink = false, linkContainer = '', jsonContainer = '', wrongName = false, wrongLang = false, empty = false, badPrice = false, hugePrice = false, redirect = false, badType = false, nearHtmlType = false, invalidJson = false } = {}) {
   const calls = [];
   let releases = 0;
   return { calls, fetchImpl: async (url, opts) => {
@@ -15,12 +15,26 @@ function fixture({ wrongRelease = 0, missingLink = false, wrongName = false, wro
     calls.push(url.pathname + url.search);
     if (url.pathname === '/api/release') return Response.json({ app: 'foodhub', ok: true, sha: ++releases === wrongRelease ? 'b'.repeat(40) : SHA });
     const en = url.searchParams.get('lang') === 'en';
-    const type = { 'content-type': badType ? 'application/json' : 'text/html; charset=utf-8' };
-    if (url.pathname === '/commander') return new Response(missingLink ? '<script>const fake = \'<a href="/commander/fixture">fixture</a>\'</script>' : `<a href="/commander/fixture${en ? '?lang=en' : ''}">Fixture</a>`, { headers: type });
+    const type = { 'content-type': badType ? 'application/json' : nearHtmlType ? 'text/html-fake' : 'text/html; charset=utf-8' };
+    if (url.pathname === '/commander') {
+      const href = `/commander/fixture${en ? '?lang=en' : ''}`;
+      const anchor = `<a href="${href}">Fixture</a>`;
+      const wrapped = linkContainer === 'comment' ? `<!-- ${anchor} -->`
+        : linkContainer === 'template' ? `<template>${anchor}</template>`
+        : linkContainer === 'textarea' ? `<textarea>${anchor}</textarea>`
+        : linkContainer === 'attribute' ? `<div data-content='${anchor.replaceAll("'", "&apos;")}'></div>`
+        : anchor;
+      return new Response(missingLink ? '<script>const fake = \'<a href="/commander/fixture">fixture</a>\'</script>' : wrapped, { headers: type });
+    }
     assert.equal(url.pathname, '/commander/fixture');
     if (redirect) return new Response(null, { status: 302, headers: { location: 'https://example.com/' } });
-    const data = { '@type': 'Restaurant', name: wrongName ? 'Other' : params.brand, url: 'https://foodhub.on2go.ca/commander/fixture', hasMenu: { inLanguage: wrongLang ? 'es' : en ? 'en-CA' : 'fr-CA', hasMenuSection: empty ? [] : [{ hasMenuItem: [{ name: 'Item', offers: { price: badPrice ? '0.00' : '12.50', priceCurrency: 'CAD' } }] }] } };
-    return new Response(`<script type="application/ld+json">${invalidJson ? '{' : JSON.stringify(data)}</script>`, { headers: type });
+    const data = { '@type': 'Restaurant', name: wrongName ? 'Other' : params.brand, url: 'https://foodhub.on2go.ca/commander/fixture', hasMenu: { inLanguage: wrongLang ? 'es' : en ? 'en-CA' : 'fr-CA', hasMenuSection: empty ? [] : [{ hasMenuItem: [{ name: 'Item', offers: { price: badPrice ? '0.00' : hugePrice ? `${'9'.repeat(400)}.00` : '12.50', priceCurrency: 'CAD' } }] }] } };
+    const body = invalidJson ? '{' : JSON.stringify(data);
+    const structured = jsonContainer === 'data-type' ? `<script data-type="application/ld+json">${body}</script>` : `<script type="application/ld+json">${body}</script>`;
+    const wrappedStructured = jsonContainer === 'comment' ? `<!-- ${structured} -->`
+      : jsonContainer === 'template' ? `<template>${structured}</template>`
+      : structured;
+    return new Response(wrappedStructured, { headers: type });
   } };
 }
 
@@ -38,6 +52,19 @@ describe('Public storefront GET-only preflight (no network)', () => {
     assert.equal(f.calls.length, 0);
     assert.throws(() => parseStorefrontOptions(['--sha', SHA, '--url', 'https://other.test']));
     assert.throws(() => parseStorefrontOptions(['--sha', SHA, '--sha', SHA]));
+  });
+  for (const [label, options] of [
+    ['comment-only anchor', { linkContainer: 'comment' }],
+    ['template-only anchor', { linkContainer: 'template' }],
+    ['textarea-only anchor', { linkContainer: 'textarea' }],
+    ['attribute-only anchor', { linkContainer: 'attribute' }],
+    ['comment-only JSON-LD', { jsonContainer: 'comment' }],
+    ['template-only JSON-LD', { jsonContainer: 'template' }],
+    ['data-type JSON-LD', { jsonContainer: 'data-type' }],
+    ['near-miss HTML MIME', { nearHtmlType: true }],
+    ['non-finite huge price', { hugePrice: true }],
+  ]) it(`rejects inert or ambiguous evidence: ${label}`, async () => {
+    await assert.rejects(verifyPublicStorefront({ ...params, ...fixture(options) }));
   });
   for (const [label, options, message] of [
     ['wrong initial SHA', { wrongRelease: 1 }, /SHA not proved/],

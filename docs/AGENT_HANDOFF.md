@@ -1033,3 +1033,13 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 1. Vérifier les exécutions CI + image de la [PR #49](https://github.com/takatakca/foodhubca/pull/49) et corriger tout échec sur cette branche, sans reprendre les tâches déjà attribuées aux PR #43/#45/#48.
 2. Après approbation/fusion propriétaire, réparer DNS/HTTPS et activer le pipeline Coolify selon `docs/DEPLOYMENT.md`, sans double consommateur webhooks.
 3. Exécuter `verify:live` avec le SHA de `main` effectivement déployé et coller uniquement le résultat PASS/FAIL, URL et SHA dans l'issue #46 ; entreprendre ensuite la première tâche NEXT de `TASK_QUEUE.md` non attribuée.
+
+
+## FoodHub — storefront sur cuisine inactive — 2026-12-14 02:12 EST
+
+- Branche `fix/storefront-inactive-kitchen-gate-20261214`, base main `1e6c820bc150ada751f30e55f7ade855304d575e`.
+- Gap autonome M13: une page pouvait garder un `locationCode` de cuisine ensuite désactivée; la configuration et le pipeline trouvaient encore ce code. Le correctif conserve l’identité configurée mais force `enabled=false` dans l’état résolu tant que la cuisine n’est pas active. Il ne remappe jamais silencieusement vers une autre cuisine. Une tentative explicite d’activer une page sur une cuisine inactive est refusée.
+- Régression: cuisine configurée devenue inactive → même code conservé, page OFF, aucune bascule vers une autre cuisine active; `saveStorefrontSettings` refuse l’activation.
+- Aucun changement de menu marchand, prix, fournisseur, DB de production, commande réelle, merge ou deploy.
+
+— signé : GPT-6.2 @ Chat · 2026-12-14 02:12 EST

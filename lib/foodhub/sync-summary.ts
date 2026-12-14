@@ -52,6 +52,6 @@ export function syncReadSummary(input: {
 // The full sync report includes group-wide operational and financial fields. A scoped
 // caller must use the scoped Command Center instead of the raw report. Preserve the
 // established full report contract for users explicitly allowed every location.
-export function syncReportForLocations(report: SyncReport | null, locations: readonly string[]) {
-  return locations.length ? { report: null, reportScope: 'selection' as const } : { report };
+export function syncReportForLocations(report: SyncReport | null, locations: readonly string[], fixedScope = false) {
+  return locations.length || fixedScope ? { report: null, reportScope: 'selection' as const } : { report };
 }

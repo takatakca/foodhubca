@@ -13,10 +13,14 @@ export const maxDuration = 60;
 // the FOODHUB_SYNC_MIN_INTERVAL_S rate limit (default 60 s) and is honoured for admins only. Cron uses CRON_SECRET independently.
 export const POST = withPerm('sync:run', async (req, _ctx, actor) => {
   // runSync is global and performs cross-location recovery/settlement/publishing; response filtering is not side-effect isolation.
-  if (!hasGlobalSyncScope(actor.locations)) return fail('Global synchronization requires access to all locations.', 403);
+  if (!hasGlobalSyncScope(actor.locations, Boolean(actor.deviceId))) return fail('Global synchronization requires access to all locations.', 403);
   const body = await readJson(req);
   const res = await runSync({ trigger: body.trigger === 'auto' ? 'dashboard-auto' : 'dashboard', force: body.force === true && can(actor.role, 'admin') });
   return ok({ ran: res.ran, reason: res.reason ?? null, ...syncReportForLocations(res.report, actor.locations) });
 });
 
-export const GET = withPerm('view', async (_req, _ctx, actor) => ok(syncReportForLocations(actor.locations.length ? null : await lastSyncReport(), actor.locations)));
+export const GET = withPerm('view', async (_req, _ctx, actor) => {
+  const fixedScope = Boolean(actor.deviceId);
+  const report = hasGlobalSyncScope(actor.locations, fixedScope) ? await lastSyncReport() : null;
+  return ok(syncReportForLocations(report, actor.locations, fixedScope));
+});

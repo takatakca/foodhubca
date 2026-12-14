@@ -7,6 +7,7 @@ describe('global dashboard synchronization scope', () => {
     expect(hasGlobalSyncScope([])).toBe(true);
     expect(hasGlobalSyncScope(['NDG_MAIN'])).toBe(false);
     expect(hasGlobalSyncScope(['NDG_MAIN', 'SAINT_LEONARD'])).toBe(false);
+    expect(hasGlobalSyncScope([], true)).toBe(false); // an all-location manager PIN session is still fixed to its enrolled tablet
   });
 
   it('grants the dedicated sync:run permission only to owner and manager', () => {

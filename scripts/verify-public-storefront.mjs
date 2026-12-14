@@ -101,8 +101,10 @@ function publicHtmlFacts(html, path) {
       continue;
     }
     const end = tagEnd(html, start, path);
-    const tagText = html.slice(start + 1, end).trim();
-    const match = /^\/?\s*([A-Za-z][A-Za-z0-9:-]*)/.exec(tagText);
+    // HTML does not permit whitespace between '<' (or '</') and the tag name.
+    // Do not trim here: treating '< a ...>' or '</ template>' as tags creates false evidence.
+    const tagText = html.slice(start + 1, end);
+    const match = /^\/?([A-Za-z][A-Za-z0-9:-]*)/.exec(tagText);
     if (!match) { i = end + 1; continue; }
     const tag = match[1].toLowerCase();
     const closing = /^\//.test(tagText);
@@ -117,6 +119,9 @@ function publicHtmlFacts(html, path) {
       continue;
     }
     const attrs = tagAttributes(tagText, path);
+    // <plaintext> switches the HTML tokenizer to plaintext for the rest of the document.
+    // Nothing after it can provide an active anchor or JSON-LD script.
+    if (tag === 'plaintext') break;
     if (tag === 'script') {
       const close = closeRawElement(html, tag, end + 1, path);
       if (templateDepth === 0 && (attrs.get('type') || '').trim().toLowerCase() === 'application/ld+json') {

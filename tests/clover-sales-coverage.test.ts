@@ -49,6 +49,11 @@ describe('Clover recorded sales coverage and kitchen scope', () => {
     expect(view({ scope: [X], sync: { ...report, clover: [row(A, [], 25), report.clover[1]] } }).rows).toEqual([]);
     expect(view({ scope: [X], stores: [{ cloverMerchantId: B, locationCode: Y }] }).rows).toEqual([]);
   });
+  it('fails closed when a historically expected merchant has no current Clover assignment', () => {
+    const result = view({ stores: [stores[1]] });
+    expect(result.rows.map((r) => r.merchantId)).toEqual([B]);
+    expect(result.coverage).toMatchObject({ state: 'partial', expected: 2, verified: 1 });
+  });
   it('does not interpret an actually verified zero or negative net as missing', () => {
     expect(view({ sync: { ...report, clover: [row(A, [X], 0), row(B, [Y], -5)] } }).coverage).toMatchObject({ state: 'complete', verified: 2 });
   });

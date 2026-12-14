@@ -63,6 +63,11 @@ jobs:
       - name: Chromium system libraries (browser restored from the cache)
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium
+      - name: Public Hub accessibility check (axe-core, WCAG 2.2 AA)
+        timeout-minutes: 5
+        env:
+          FOODHUB_A11Y_PAGES: "public"
+        run: npm run verify:a11y
       - name: Accessibility check (axe-core, WCAG 2.2 AA)
         timeout-minutes: 8
         run: npm run verify:a11y

@@ -87,7 +87,7 @@ export default function GrillePage() {
         <p role="alert" style={{ background: '#7c2d12', borderRadius: 12, padding: '10px 14px' }}>
           Inventaire vivant indisponible : tuiles = les 6 écrans relais confirmés le 2026-12-14
           (DoorDash s01/s02, Uber s09/s10, Skip s15/s16). Les autres écrans restent à créer et
-          connecter côté relais; dès que l'inventaire répond, cette page passe aux écrans vivants.
+          connecter côté relais; dès que l’inventaire répond, cette page passe aux écrans vivants.
         </p>
       )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '12px 0' }}>

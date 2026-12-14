@@ -33,15 +33,56 @@ function tagEnd(html, start, path) {
   throw new Error(`${path}: malformed HTML`);
 }
 
-function attrValue(tag, name) {
-  const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag);
-  return m ? (m[1] ?? m[2] ?? '') : null;
+function tagAttributes(tagText, path) {
+  const nameMatch = /^[A-Za-z][A-Za-z0-9:-]*/.exec(tagText);
+  if (!nameMatch) throw new Error(`${path}: malformed start tag`);
+  const attrs = new Map();
+  let i = nameMatch[0].length;
+  while (i < tagText.length) {
+    while (i < tagText.length && /\\s/.test(tagText[i])) i++;
+    if (i >= tagText.length || tagText[i] === '/') break;
+    const nameStart = i;
+    while (i < tagText.length && !/[\\s=\\/]/.test(tagText[i])) i++;
+    if (i === nameStart) throw new Error(`${path}: malformed attribute`);
+    const name = tagText.slice(nameStart, i).toLowerCase();
+    while (i < tagText.length && /\\s/.test(tagText[i])) i++;
+    let value = '';
+    if (tagText[i] === '=') {
+      i++;
+      while (i < tagText.length && /\\s/.test(tagText[i])) i++;
+      if (i >= tagText.length) throw new Error(`${path}: missing attribute value`);
+      const quote = tagText[i] === '"' || tagText[i] === "'" ? tagText[i++] : null;
+      const valueStart = i;
+      if (quote) {
+        while (i < tagText.length && tagText[i] !== quote) i++;
+        if (i >= tagText.length) throw new Error(`${path}: unclosed attribute quote`);
+        value = tagText.slice(valueStart, i);
+        i++;
+      } else {
+        while (i < tagText.length && !/[\\s"'=<>\`]/.test(tagText[i])) i++;
+        if (i === valueStart) throw new Error(`${path}: missing attribute value`);
+        value = tagText.slice(valueStart, i);
+      }
+    }
+    if (!attrs.has(name)) attrs.set(name, value);
+  }
+  return attrs;
 }
 
 function closeRawElement(html, tag, from, path) {
-  const start = html.toLowerCase().indexOf(`</${tag}`, from);
-  if (start < 0) throw new Error(`${path}: unclosed <${tag}>`);
-  return tagEnd(html, start, path) + 1;
+  const lower = html.toLowerCase();
+  const needle = `</${tag}`;
+  let cursor = from;
+  while (cursor < html.length) {
+    const start = lower.indexOf(needle, cursor);
+    if (start < 0) break;
+    const boundary = lower[start + needle.length];
+    if (boundary === undefined || /[\\s/>]/.test(boundary)) {
+      return { start, end: tagEnd(html, start, path) + 1 };
+    }
+    cursor = start + needle.length;
+  }
+  throw new Error(`${path}: unclosed <${tag}>`);
 }
 
 function publicHtmlFacts(html, path) {
@@ -76,22 +117,21 @@ function publicHtmlFacts(html, path) {
       i = end + 1;
       continue;
     }
+    const attrs = tagAttributes(tagText, path);
     if (tag === 'script') {
-      const closeStart = html.toLowerCase().indexOf('</script', end + 1);
-      if (closeStart < 0) throw new Error(`${path}: unclosed <script>`);
-      if (templateDepth === 0 && (attrValue(tagText, 'type') || '').trim().toLowerCase() === 'application/ld+json') {
-        jsonLd.push(html.slice(end + 1, closeStart));
+      const close = closeRawElement(html, tag, end + 1, path);
+      if (templateDepth === 0 && (attrs.get('type') || '').trim().toLowerCase() === 'application/ld+json') {
+        jsonLd.push(html.slice(end + 1, close.start));
       }
-      i = tagEnd(html, closeStart, path) + 1;
+      i = close.end;
       continue;
     }
-    if (rawText.has(tag) && !selfClosing) {
-      i = closeRawElement(html, tag, end + 1, path);
+    if (rawText.has(tag)) {
+      i = closeRawElement(html, tag, end + 1, path).end;
       continue;
     }
-    if (tag === 'a' && templateDepth === 0) {
-      const href = attrValue(tagText, 'href');
-      if (href !== null) anchors.push(href);
+    if (tag === 'a' && templateDepth === 0 && attrs.has('href')) {
+      anchors.push(attrs.get('href'));
     }
     i = end + 1;
   }

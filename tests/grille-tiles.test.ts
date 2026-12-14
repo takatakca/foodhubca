@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countTiles, filterTiles, knownTiles, tilesFromApi } from '../lib/ui/grille-tiles';
+import { countTiles, filterTiles, knownTiles, liveTilesFromApi, tilesFromApi } from '../lib/ui/grille-tiles';
 
 describe('knownTiles (repli état connu 2026-12-12)', () => {
   it('Uber 8, DoorDash 18 (9+9), Skip 2 bloqués', () => {
@@ -39,7 +39,6 @@ describe('tilesFromApi', () => {
 
 // The live endpoint is distinct from the dated knownTiles fallback.
 // A 200 with screens: [] is authoritative; malformed payloads must stay unavailable.
-import { liveTilesFromApi } from '../lib/ui/grille-tiles';
 
 describe('live screen inventory', () => {
   it('accepts an authorized empty inventory as an actual empty list', () => {

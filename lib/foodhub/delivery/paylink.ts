@@ -206,6 +206,11 @@ export async function orderIdForSession(sessionId: string): Promise<string | nul
 
 export type PayLinkState = 'pending' | 'paid' | 'expired' | 'cancelled';
 
+function paymentNeedsReview(o: DirectOrder | null | undefined): boolean {
+  const pl = o?.paylink;
+  return Boolean(o?.status === 'awaiting_payment' && pl?.flag && pl.cloverOrderId && typeof pl.paidCents === 'number');
+}
+
 export function payLinkState(o: DirectOrder, now = Date.now()): PayLinkState {
   const pl = o.paylink;
   if (!pl) return 'cancelled';
@@ -221,6 +226,7 @@ export async function openPayLink(token: string, now = Date.now()): Promise<{ ok
   if (!o?.paylink) return { ok: false, state: 'unknown', message: 'Unknown link.' };
   const state = payLinkState(o, now);
   if (state !== 'pending') return { ok: false, state, message: state };
+  if (paymentNeedsReview(o)) return { ok: false, state: 'error', message: 'A Clover payment is awaiting staff review; do not pay again.' };
   const pl = o.paylink;
   const young = [...pl.sessions].reverse().find((s) => now - Date.parse(s.createdAt) < REUSE_SESSION_MS);
   if (young) {
@@ -299,7 +305,7 @@ export async function releasePaidOrder(orderId: string, ev: PaymentEvidence, now
       // release claim so a corrected/verified payment can be processed later. No print, kitchen release, SMS or courier.
       o = await addDirectEvent(o, 'paylink_amount_mismatch', `Payment amount mismatch — ${((amountCents ?? 0) / 100).toFixed(2)} $ received for ${(pl.expectedCents / 100).toFixed(2)} $ expected (Clover payment ${ev.paymentId}, via ${ev.via})`, 'Clover', {
         attention: flag,
-        paylink: { ...pl, paidCents: amountCents, cloverOrderId, flag, releaseClaim: undefined, releaseClaimAt: undefined },
+        paylink: { ...pl, paymentId: ev.paymentId, paidCents: amountCents, cloverOrderId, flag, releaseClaim: undefined, releaseClaimAt: undefined },
       });
       return { state: 'amount_mismatch', message: flag, order: o };
     }
@@ -382,10 +388,14 @@ export async function checkPayLink(orderId: string, via: PaymentEvidence['via'],
   const ours = found.filter((p) => p.amountCents >= due - 2);
   if (short.length && !ours.length) {
     const flag = `Paiement Clover ${short.map((p) => `${(p.amountCents / 100).toFixed(2)} $`).join(', ')} trouvé pour ${o.number}, moins que le total ${(due / 100).toFixed(2)} $ — vérifiez dans Clover (pas envoyée en cuisine).`;
+    const evidence = short[0];
     o = await withLock(orderId, async () => {
       const cur = await getDirectOrder(orderId);
       if (!cur || cur.status !== 'awaiting_payment' || cur.attention === flag) return cur ?? o!;
-      return addDirectEvent(cur, 'paylink_amount_short', flag, SYSTEM, { attention: flag });
+      return addDirectEvent(cur, 'paylink_amount_short', flag, SYSTEM, {
+        attention: flag,
+        paylink: { ...cur.paylink!, paymentId: evidence.paymentId, paidCents: evidence.amountCents, cloverOrderId: evidence.cloverOrderId, flag },
+      });
     });
     return { state: payLinkState(o, now), order: o };
   }
@@ -410,6 +420,7 @@ export async function cancelHeldOrder(orderId: string, reason: string, by = SYST
   const r = await withLock(orderId, async () => {
     const o = await getDirectOrder(orderId);
     if (!o) throw new Error('Order not found.');
+    if (paymentNeedsReview(o)) throw new Error('A Clover payment with a different amount is awaiting staff review; verify or refund it before cancelling.');
     // A release that just finished (or is running) wins: a paid order is never cancelled here. A claim older than
     // CLAIM_STALE_MS is a release that died half-way: it no longer blocks.
     if (o.status !== 'awaiting_payment' || claimFresh(o.paylink)) return { o, done: false };
@@ -428,6 +439,7 @@ export async function cancelHeldOrder(orderId: string, reason: string, by = SYST
 export async function resendPayLink(orderId: string, actor: Actor): Promise<DirectOrder> {
   const o = await getDirectOrder(orderId);
   if (!o?.paylink || o.status !== 'awaiting_payment') throw new Error('This order has no payment link waiting.');
+  if (paymentNeedsReview(o)) throw new Error('A Clover payment with a different amount is awaiting staff review; do not send another payment link.');
   const left = Math.max(1, Math.round((Date.parse(o.paylink.expiresAt) - Date.now()) / 60_000));
   const sms = await textCustomer(o, PAYLINK_SMS.link(o, payUrl(o.paylink.token), left, o.paylink.lang), 'paylink_resend');
   if (!sms.ok) throw new Error(`The text was not sent: ${sms.message}`);
@@ -442,9 +454,11 @@ export async function payAtCounter(orderId: string, actor: Actor): Promise<Direc
   // Clover may already hold a payment (paid this very second): check once before converting.
   const check = await checkPayLink(o.id, 'phone');
   if (check.state === 'paid') return check.order!;
+  if (paymentNeedsReview(check.order ?? o)) throw new Error('A Clover payment with a different amount is awaiting staff review; do not charge again at the counter.');
   const converted = await withLock(o.id, async () => {
     const cur = await getDirectOrder(o.id);
     if (!cur || cur.status !== 'awaiting_payment' || claimFresh(cur.paylink)) return null;
+    if (paymentNeedsReview(cur)) throw new Error('A Clover payment with a different amount is awaiting staff review; do not charge again at the counter.');
     return addDirectEvent(cur, 'pay_at_counter', 'The customer pays at the counter (payment link stopped)', actor.name, {
       status: 'new', payment: 'pay_at_pickup', ...(cur.paylink ? { paylink: { ...cur.paylink, cancelledAt: new Date().toISOString(), cancelReason: 'pay at the counter' } } : {}),
     });
@@ -478,6 +492,9 @@ export async function tickPaylinks(now = Date.now()): Promise<{ checked: number;
         o = r.order ?? o;
       }
       const p = o.paylink!;
+      // A mismatched Clover payment is neither "unpaid" nor safe to charge again. Keep the order held for a person:
+      // no reminder, no expiry cancellation and especially no "nothing was charged" message.
+      if (paymentNeedsReview(o)) continue;
       const lastSession = Math.max(0, ...p.sessions.map((s) => Date.parse(s.createdAt)));
       const cancelAt = Math.max(Date.parse(p.expiresAt), lastSession + CLOVER_SESSION_MS + 60_000);
       if (now >= cancelAt) {

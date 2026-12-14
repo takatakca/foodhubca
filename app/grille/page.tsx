@@ -4,7 +4,7 @@
 // Chaque tuile = un écran relais (ecrans.on2go.ca/sNN/) en iframe : clic = travailler
 // dedans (mode focus plein cadre). Données vivantes : GET /api/foodhub/screens
 // (statut par heartbeat). Si l'API ne répond pas ou ne liste rien, repli explicite
-// sur l'état connu du 2026-12-12 (voir lib/ui/grille-tiles.ts) — jamais présenté
+// sur les 6 écrans relais confirmés le 2026-12-14 (voir lib/ui/grille-tiles.ts) — jamais présenté
 // comme vivant. Aucun mot de passe n'est demandé ni gardé ici : la connexion se fait
 // dans l'écran relais lui-même, une fois, et la session persiste côté relais.
 // Drop-in pour takatakca/foodhubca main : copier app/grille/ + lib/ui/grille-tiles.ts.
@@ -85,9 +85,9 @@ export default function GrillePage() {
       </header>
       {live === false && (
         <p role="alert" style={{ background: '#7c2d12', borderRadius: 12, padding: '10px 14px' }}>
-          Le relais écrans ne répond pas encore (ecrans.on2go.ca) : tuiles = état connu du 2026-12-12
-          (Uber 8 ouverts, DoorDash 9+9 activations, Skip bloqué côté app). Dès que le relais tourne,
-          cette page passe automatiquement aux écrans vivants et leurs sessions persistantes.
+          Inventaire vivant indisponible : tuiles = les 6 écrans relais confirmés le 2026-12-14
+          (DoorDash s01/s02, Uber s09/s10, Skip s15/s16). Les autres écrans restent à créer et
+          connecter côté relais; dès que l'inventaire répond, cette page passe aux écrans vivants.
         </p>
       )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '12px 0' }}>

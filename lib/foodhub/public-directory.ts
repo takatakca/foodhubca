@@ -109,11 +109,15 @@ export interface PublicKitchen {
   openLate: boolean;
   brands: string[];
 }
+export type DirectoryValueSource = 'live' | 'seed';
+
 export interface PublicDirectory {
   version: 1;
   generatedAt: string;
-  /** live = hours / dishes read from the Food Hub database; seed = the checked-in seed only. */
+  /** Legacy aggregate marker: live when at least one hours/menu read returned data. */
   source: 'live' | 'seed';
+  /** Independent source coverage for the optional public-directory database reads. This is read provenance, not per-item reconciliation. */
+  dataCoverage: { hours: DirectoryValueSource; menu: DirectoryValueSource };
   timezone: string;
   /** Main order button first: Clover online ordering, then the delivery apps. */
   orderPriority: OrderPlatform[];
@@ -139,6 +143,8 @@ export interface BuildOptions {
   phone?: string | null;
   trending?: string[];
   source?: 'live' | 'seed';
+  /** Successful optional reads; omitted means seed-only for pure/snapshot builds. */
+  dataCoverage?: { hours: DirectoryValueSource; menu: DirectoryValueSource };
 }
 
 export const PLATFORM_LABEL: Record<OrderPlatform, string> = { on2go: 'ON2GO', clover: 'Clover', ubereats: 'Uber Eats', doordash: 'DoorDash', skip: 'SkipTheDishes' };
@@ -289,6 +295,7 @@ export function buildPublicDirectory(seed: DirectorySeed = DIRECTORY_SEED, opts:
     version: 1,
     generatedAt: new Date(now).toISOString(),
     source: opts.source ?? 'seed',
+    dataCoverage: opts.dataCoverage ?? { hours: 'seed', menu: 'seed' },
     timezone: tz,
     orderPriority: ORDER_PRIORITY,
     categories: CATEGORIES.map((c) => ({ ...c, brands: brands.filter((b) => b.categories.includes(c.id)).map((b) => b.id) })).filter((c) => c.brands.length > 0),
@@ -372,6 +379,7 @@ async function loadLive(now: number): Promise<PublicDirectory> {
     storefront: mediaBase && pages && pages.length ? { base: mediaBase, pages } : null,
     trending: orders ? rankTrending(orders) : [],
     source: live ? 'live' : 'seed',
+    dataCoverage: { hours: hours !== null ? 'live' : 'seed', menu: menus !== null ? 'live' : 'seed' },
   });
 }
 

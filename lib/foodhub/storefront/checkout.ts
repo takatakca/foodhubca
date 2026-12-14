@@ -120,7 +120,7 @@ export async function placeStorefrontOrder(body: unknown, ip: string, now = Date
     const requestId = cart.requestId;
     const sourceRef = `sf_${requestId}`;
     const fingerprint = cartFingerprint(cart);
-    return withOrderLock(`storefront-checkout:${requestId}`, async () => {
+    return withOrderLock<CheckoutResult>(`storefront-checkout:${requestId}`, async () => {
       const repo = getRepo();
       const key = checkoutClaimKey(requestId);
       let prior = await repo.getKv<CheckoutClaim>(key).catch(() => null);

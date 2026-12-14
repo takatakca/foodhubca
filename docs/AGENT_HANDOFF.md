@@ -10,6 +10,8 @@
 - Traiter un `{ screens: [] }` HTTP 200 comme inventaire actuel réellement vide. Une collection manquante ou contenant des entrées invalides est une lecture invalide, pas un zéro.
 - Le repli daté reste disponible à titre historique mais n'affiche aucun chiffre « live » et toutes ses tuiles sont non interactives.
 
+**Compatibilité sécurité / permissions.** `GET /api/foodhub/screens` conserve une ligne de statut mais renvoie `viewUrl: ''` quand un viewer non-manager ne doit pas voir un écran dont l'affectation est en attente de confirmation. Ce n'est pas une réponse malformée : le parseur strict conserve cette ligne, la carte reste visible, mais aucune iframe ni action « travailler dedans » n'est permise sans URL. Régression ajoutée.
+
 **Tests ajoutés.** `tests/grille-tiles.test.ts` couvre inventaire vide, forme absente/invalides, tri et marquage vivant. `tests/screens-observation.test.ts` vérifie que les données périmées/refusées ne sont plus consommables. `scripts/e2e/screens-wall-a11y.mjs` couvre le repli 503, révocation 403, fermeture du focus et inventaire vide autorisé. Les fixtures sont synthétiques; aucun écran, fournisseur ou compte réel n'est appelé.
 
 **Validation.** Les tests n'ont pas été exécutés localement dans cet environnement (le DNS local ne résout pas `github.com`); exiger les checks CI et le replay PostgreSQL du HEAD exact de cette branche avant toute revue finale. Aucune lecture publique LIVE ni preuve de conteneur ne découle de cette correction UI.

@@ -218,16 +218,16 @@ async function prepareInteracRelease(
   if (acquired.state === 'resume') {
     if (acquired.previousPhase === 'sending') {
       if (order.interac?.releasedAt) {
-        await advanceInteracRelease(claim, 'released', {}, now);
+        await advanceInteracRelease(claim, 'released', {}, Math.max(now, Date.now()));
         return { state: 'already', order, message: 'This Interac release is already complete.' };
       }
       if (order.posOrderId) {
-        const next = await advanceInteracRelease(claim, 'pos_created', { posOrderId: order.posOrderId }, now);
+        const next = await advanceInteracRelease(claim, 'pos_created', { posOrderId: order.posOrderId }, Math.max(now, Date.now()));
         if (!next) return { state: 'pending', order, message: 'The Interac release lease changed during recovery; retry after reconciliation.' };
         claim = next;
       } else if (!order.interac?.cloverSentAt) {
         // The old worker had not persisted the pre-send marker, so the Clover POST was not started.
-        const next = await advanceInteracRelease(claim, 'claimed', {}, now);
+        const next = await advanceInteracRelease(claim, 'claimed', {}, Math.max(now, Date.now()));
         if (!next) return { state: 'pending', order, message: 'The Interac release lease changed before recovery; no Clover request was repeated.' };
         claim = next;
       } else {
@@ -235,7 +235,7 @@ async function prepareInteracRelease(
           const found = await findExistingDirectOrderInClover(order, Date.parse(order.interac.cloverSentAt) - 3 * 60_000);
           if (!found)
             return { state: 'pending', order, message: 'Clover may have received the previous request, but no matching order is visible yet. No duplicate was sent; verify the original register.' };
-          const next = await advanceInteracRelease(claim, 'pos_created', { posOrderId: found.posOrderId, merchantId: found.merchantId }, now);
+          const next = await advanceInteracRelease(claim, 'pos_created', { posOrderId: found.posOrderId, merchantId: found.merchantId }, Math.max(now, Date.now()));
           if (!next) return { state: 'pending', order, message: 'The Clover order was found, but another worker won the recovery lease. No duplicate was sent.' };
           claim = next;
           order = await addDirectEvent(order, 'pos_recovered', `Recovered existing Clover order ${found.posOrderId} after an interrupted Interac release; no second order was created.`, undefined, {
@@ -309,7 +309,7 @@ async function releaseInteracOrder(
 
   // Persist the cross-process ownership before writing payment state or calling Clover.
   if (claim.phase === 'claimed') {
-    const sending = await advanceInteracRelease(claim, 'sending', { sendingAt: iso(now) }, now);
+    const sending = await advanceInteracRelease(claim, 'sending', { sendingAt: iso(now) }, Math.max(now, Date.now()));
     if (!sending) return { state: 'pending', message: 'Another server won the durable Interac release claim.', order: o };
     claim = sending;
   }
@@ -347,7 +347,7 @@ async function releaseInteracOrder(
         recoverySinceMs: Date.parse(cloverSentAt) - 3 * 60_000,
       });
       if (pos.ok) {
-        const created = await advanceInteracRelease(claim, 'pos_created', { posOrderId: pos.posOrderId, merchantId: pos.merchantId }, now);
+        const created = await advanceInteracRelease(claim, 'pos_created', { posOrderId: pos.posOrderId, merchantId: pos.merchantId }, Math.max(now, Date.now()));
         if (!created) return { state: 'pending', message: 'Clover returned an order, but another worker won the durable claim. Reconcile the saved Clover order before continuing.', order: o };
         claim = created;
         o = await addDirectEvent(o, pos.recovered ? 'pos_recovered' : 'pos_injected',
@@ -365,7 +365,7 @@ async function releaseInteracOrder(
 
   // 3) One finalizer at a time. A stale finalizing lease can resume the DB transition after a process crash.
   if (claim.phase !== 'finalizing') {
-    const finalizing = await advanceInteracRelease(claim, 'finalizing', {}, now);
+    const finalizing = await advanceInteracRelease(claim, 'finalizing', {}, Math.max(now, Date.now()));
     if (!finalizing) return { state: 'pending', message: 'Another server owns the Interac kitchen-finalization lease.', order: o };
     claim = finalizing;
   }
@@ -430,7 +430,7 @@ export async function retryInteracCloverAfterReview(orderId: string, actor: Acto
       recoverySinceMs: Date.parse(o.interac.cloverSentAt) - 3 * 60_000,
     });
     if (!pos.ok) {
-      if (!pos.requestStarted) await advanceInteracRelease(claim, 'claimed', {}, now);
+      if (!pos.requestStarted) await advanceInteracRelease(claim, 'claimed', {}, Math.max(now, Date.now()));
       return addDirectEvent(o, 'pos_failed', pos.error, actor.name, { posError: pos.error });
     }
     const created = await advanceInteracRelease(claim, 'pos_created', { posOrderId: pos.posOrderId, merchantId: pos.merchantId }, now);

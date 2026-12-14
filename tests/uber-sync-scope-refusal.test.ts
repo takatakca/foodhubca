@@ -190,6 +190,20 @@ describe('Uber OAuth scope refusal in status sync', () => {
     expect(incident?.detail ?? '').not.toMatch(/invalid_scope|eats\.store|test-uber-secret/i);
     expect((await getWatchSettings()).rules.platform_auth_failed).toEqual({ enabled: true, escalate: false });
 
+    // Stale reports, absent status reads, and partial failures cannot prove recovery.
+    const originalId = incident?.id;
+    await runWatch({ force: true, now: Date.parse(failedAt) + 16 * 60_000 });
+    expect((await listIncidents({ status: ['open'] })).find((item) => item.kind === 'platform_auth_failed')?.id).toBe(originalId);
+    for (const stores of [
+      [],
+      [{ storeId: storesBefore[0].id, channel: 'uber_eats', polled: true, ok: true }],
+      storesBefore.map((store, index) => ({ storeId: store.id, channel: 'uber_eats', polled: true, ok: index !== 0 })),
+    ]) {
+      await getRepo().setKv('sync:last', { at: failedAt, stores });
+      await runWatch({ force: true, now: Date.parse(failedAt) + 2_000 });
+      expect((await listIncidents({ status: ['open'] })).find((item) => item.kind === 'platform_auth_failed')?.id).toBe(originalId);
+    }
+
     oauthError = () => null;
     const recovered = await runSync({ force: true, trigger: 'test-scope-recovered' });
     expect(recovered.report?.platformErrors?.uber_eats).toBeUndefined();
@@ -198,7 +212,7 @@ describe('Uber OAuth scope refusal in status sync', () => {
     await runWatch({ force: true, now: Date.parse(recoveredAt) + 1_000 });
 
     const resolved = (await listIncidents({ status: ['resolved'] })).find((item) => item.kind === 'platform_auth_failed' && item.channel === 'uber_eats');
-    expect(resolved).toMatchObject({ status: 'resolved' });
+    expect(resolved).toMatchObject({ id: originalId, status: 'resolved' });
     expect(unexpected).toEqual([]);
   });
 

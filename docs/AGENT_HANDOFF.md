@@ -1,3 +1,9 @@
+## 2026-12-13 — #365 : preuve de rétablissement OAuth
+
+Le détecteur ne doit pas fermer un incident lors d'un rapport absent, périmé ou partiel. Une lecture API fraîche et réussie pour les magasins directs actuellement reliés (ou des lectures Clover réussies) est exigée. Les incidents non résolus sont conservés hors de la fenêtre historique. Tests ajoutés sur le parcours simulé; CI du nouveau HEAD à vérifier. #362 reste une dépendance distincte, non fusionnée. Ne pas déployer ni activer de connecteurs sans les preuves de #46.
+
+— signé : GPT-6.2 @ Chat · 2026-12-13 21:40 HNE
+
 ## 13 décembre 2026, 21 h 16 HNE — Watchtower : alerte d’autorisation de plateforme
 
 Base `1e6c820bc150ada751f30e55f7ade855304d575e`, branche `fix/watchtower-auth-scope-alert-20261213`. Benchmark Otter Live Alerts : Food Hub couvre déjà les annulations, les échecs POS, les publications de menu, les webhooks, les magasins et les écrans. L’écart prouvé était l’absence d’un incident distinct pour les refus OAuth récents dans `sync:last.platformErrors`. Le nouveau type `platform_auth_failed` ne conserve pas le message brut du fournisseur et n’active pas l’escalade SMS/appel par défaut. Aucun appel fournisseur, changement de permission, courriel ou action de compte n’est effectué.

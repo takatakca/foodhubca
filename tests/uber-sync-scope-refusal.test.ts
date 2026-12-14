@@ -185,7 +185,7 @@ describe('Uber OAuth scope refusal in status sync', () => {
     await saveWatchSettings({ enabled: true }, WATCH_ACTOR);
     await runWatch({ force: true, now: Date.parse(failedAt) + 1_000 });
     const incident = (await listIncidents({ status: ['open'] })).find((item) => item.kind === 'platform_auth_failed' && item.channel === 'uber_eats');
-    expect(incident).toMatchObject({ kind: 'platform_auth_failed', channel: 'uber_eats', severity: 'critical', status: 'open' });
+    expect(incident).toMatchObject({ id: expect.any(String), key: 'platform_auth_failed:uber_eats', kind: 'platform_auth_failed', channel: 'uber_eats', title: 'Autorisation Uber Eats refusée', severity: 'critical', status: 'open' });
     expect(incident?.detail ?? '').toMatch(/portées/i);
     expect(incident?.detail ?? '').not.toMatch(/invalid_scope|eats\.store|test-uber-secret/i);
     expect((await getWatchSettings()).rules.platform_auth_failed).toEqual({ enabled: true, escalate: false });

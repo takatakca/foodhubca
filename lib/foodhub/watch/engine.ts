@@ -449,12 +449,12 @@ async function detect(s: WatchSettings, now: number) {
       if (channel !== 'clover' && !Object.prototype.hasOwnProperty.call(CHANNEL_LABELS, channel)) continue;
       const label = channel === 'clover' ? 'Clover' : CHANNEL_LABELS[channel as ChannelKey];
       out.push({
-        key: \`platform_auth_failed:\${channel}\`,
+        key: 'platform_auth_failed:' + channel,
         kind: 'platform_auth_failed',
         severity: 'critical',
         channel,
-        title: \`Autorisation \${label} refusée\`,
-        titleEn: \`\${label} authorization refused\`,
+        title: 'Autorisation ' + label + ' refusée',
+        titleEn: label + ' authorization refused',
         detail: 'Le fournisseur refuse une autorisation de l’intégration. Les commandes ou les statuts de ce canal peuvent ne pas être synchronisés. Vérifiez les droits et les portées dans le portail marchand du fournisseur.',
         detailEn: 'The provider refused an integration authorization. Orders or store statuses for this channel may not sync. Verify the required permissions and OAuth scopes in the provider’s merchant portal.',
       });

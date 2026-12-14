@@ -35,6 +35,7 @@ import { getDirectOrder, listDirectOrders } from '../lib/foodhub/delivery/store'
 import { cancelHeldOrder, startPayLink } from '../lib/foodhub/delivery/paylink';
 import { getRepo } from '../lib/foodhub/repo';
 import { clearStorefrontCache } from '../lib/foodhub/storefront/catalog';
+import { checkoutResponseIsAmbiguous } from '../lib/foodhub/storefront/cart';
 import { TRACK_TTL_MS, ordersBySource, placeStorefrontOrder, trackOrder } from '../lib/foodhub/storefront/checkout';
 import { PICKUP_PAGE_LIMIT, reserveCheckout, resetStorefrontRateLimits } from '../lib/foodhub/storefront/rate-limit';
 import { getStorefrontSettings, saveStorefrontSettings } from '../lib/foodhub/storefront/settings';
@@ -204,6 +205,17 @@ describe('refusals', () => {
     } finally {
       vi.mocked(Date.now).mockRestore();
     }
+  });
+});
+
+describe('checkout retry classification', () => {
+  it('keeps the same request id for transport/server ambiguity and processing, but clears it after definitive app responses', () => {
+    expect(checkoutResponseIsAmbiguous(200, false, undefined)).toBe(true);
+    expect(checkoutResponseIsAmbiguous(502, false, undefined)).toBe(true);
+    expect(checkoutResponseIsAmbiguous(500, true, undefined)).toBe(true);
+    expect(checkoutResponseIsAmbiguous(409, true, 'processing')).toBe(true);
+    expect(checkoutResponseIsAmbiguous(422, true, undefined)).toBe(false);
+    expect(checkoutResponseIsAmbiguous(200, true, undefined)).toBe(false);
   });
 });
 

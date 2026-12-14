@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../lib/ui/api';
 import { observeScreens, screenAssignmentKey, SCREEN_MAX_AGE_MS, SCREEN_READ_TIMEOUT_MS, type ScreenObservation } from '../lib/ui/screens-observation';
@@ -172,5 +173,15 @@ describe('/grille screen inventory session expiry', () => {
     expect(changes.at(-1)).toEqual({ state: 'expired', data: null, readAt: null });
     expect(reader.currentData()).toBeNull();
     reader.dispose();
+  });
+});
+
+
+describe('screen entry dialog auth expiry contract', () => {
+  it('keeps the entry-options 401 observable instead of reloading before onChanged()', () => {
+    const src = readFileSync('app/(console)/stores/screens/page.tsx', 'utf8');
+    expect(src).toContain(
+      "api<{ blocked: string | null; stores: EntryStore[] }>(\`/api/foodhub/screens/\${screen.id}/entry\`, { signal: request.signal, reloadOnUnauthorized: false })",
+    );
   });
 });

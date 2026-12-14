@@ -39,17 +39,17 @@ function tagAttributes(tagText, path) {
   const attrs = new Map();
   let i = nameMatch[0].length;
   while (i < tagText.length) {
-    while (i < tagText.length && /\\s/.test(tagText[i])) i++;
+    while (i < tagText.length && /\s/.test(tagText[i])) i++;
     if (i >= tagText.length || tagText[i] === '/') break;
     const nameStart = i;
-    while (i < tagText.length && !/[\\s=\\/]/.test(tagText[i])) i++;
+    while (i < tagText.length && !/[\s=\/]/.test(tagText[i])) i++;
     if (i === nameStart) throw new Error(`${path}: malformed attribute`);
     const name = tagText.slice(nameStart, i).toLowerCase();
-    while (i < tagText.length && /\\s/.test(tagText[i])) i++;
+    while (i < tagText.length && /\s/.test(tagText[i])) i++;
     let value = '';
     if (tagText[i] === '=') {
       i++;
-      while (i < tagText.length && /\\s/.test(tagText[i])) i++;
+      while (i < tagText.length && /\s/.test(tagText[i])) i++;
       if (i >= tagText.length) throw new Error(`${path}: missing attribute value`);
       const quote = tagText[i] === '"' || tagText[i] === "'" ? tagText[i++] : null;
       const valueStart = i;
@@ -59,7 +59,7 @@ function tagAttributes(tagText, path) {
         value = tagText.slice(valueStart, i);
         i++;
       } else {
-        while (i < tagText.length && !/[\\s"'=<>\`]/.test(tagText[i])) i++;
+        while (i < tagText.length && !/[\s"'=<>\`]/.test(tagText[i])) i++;
         if (i === valueStart) throw new Error(`${path}: missing attribute value`);
         value = tagText.slice(valueStart, i);
       }
@@ -77,7 +77,7 @@ function closeRawElement(html, tag, from, path) {
     const start = lower.indexOf(needle, cursor);
     if (start < 0) break;
     const boundary = lower[start + needle.length];
-    if (boundary === undefined || /[\\s/>]/.test(boundary)) {
+    if (boundary === undefined || /[\s/>]/.test(boundary)) {
       return { start, end: tagEnd(html, start, path) + 1 };
     }
     cursor = start + needle.length;
@@ -106,7 +106,6 @@ function publicHtmlFacts(html, path) {
     if (!match) { i = end + 1; continue; }
     const tag = match[1].toLowerCase();
     const closing = /^\//.test(tagText);
-    const selfClosing = /\/\s*$/.test(tagText);
     if (closing) {
       if (tag === 'template' && templateDepth > 0) templateDepth--;
       i = end + 1;

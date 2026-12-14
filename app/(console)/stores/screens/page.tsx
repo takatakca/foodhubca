@@ -13,6 +13,8 @@ import { Modal } from '@/components/ui/overlay';
 import { useToast } from '@/components/ui/toast';
 import { shortLoc, useViewer } from '@/components/shell/viewer';
 import { usePulse } from '@/components/live/pulse';
+import { RelayFrame } from '@/components/live/relay-frame';
+import { relayView } from '@/lib/ui/relay-view';
 import { StoresTabs } from '../stores-tabs';
 import { ago, api, ApiError } from '@/lib/ui/api';
 import { useI18n } from '@/lib/i18n/client';
@@ -823,7 +825,7 @@ function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReview, o
   const waiting = s.status === 'online' && (s.titleCount ?? 0) > 0 ? s.titleCount ?? 0 : 0;
   const protectedIds = s.protectedStoreIds ?? [];
   return (
-    <section aria-label={`${platformLabel(s.platform)} — ${s.name}`} aria-describedby={descriptionId}
+    <section data-screen-id={s.id} aria-label={`${platformLabel(s.platform)} — ${s.name}`} aria-describedby={descriptionId}
       className={cn('flex h-full min-h-0 flex-col overflow-hidden rounded-md border bg-surface shadow-card', waiting > 0 ? 'border-wait ring-2 ring-wait/60' : tone === 'stop' ? 'border-stop/50' : 'border-line')}>
       <span id={descriptionId} hidden>{screenDescription(status, kitchen)}</span>
       <header {...header} onDoubleClick={onFocus} className={cn('flex items-center gap-1.5 border-b border-line', compact ? 'px-1.5 py-1' : 'px-2.5 py-1.5', header && 'cursor-grab active:cursor-grabbing')}>
@@ -875,7 +877,7 @@ function ScreenTile({ s, lang, loc, manage, canAct, compact, header, onReview, o
             <ShieldAlert className="mx-auto size-5" aria-hidden />
             {!compact && (manage ? t('Vérifiez le compte de cette tablette pour afficher sa fenêtre.', 'Check the account on this tablet to display its window.') : t('Un responsable doit vérifier le restaurant sur cette tablette.', 'A manager needs to check the restaurant on this tablet.'))}
           </div>
-        ) : <iframe title={`${platformLabel(s.platform)} — ${s.name}`} src={s.viewUrl} referrerPolicy="no-referrer" loading="lazy"
+        ) : <RelayFrame key={screenAssignmentKey(s)} title={`${platformLabel(s.platform)} — ${s.name}`} src={s.viewUrl} referrerPolicy="no-referrer" loading="lazy"
           allow="clipboard-read; clipboard-write; fullscreen; autoplay" className="absolute inset-0 h-full w-full" />}
         {(s.status === 'never' || s.status === 'offline') && (
           <div className="pointer-events-none absolute inset-0 grid place-items-center bg-ink/70 p-3 text-center text-xs text-canvas">
@@ -1020,7 +1022,7 @@ function SetupDialog({ locations, existing, nextSlot, paused, canWrite, onClose,
 function ScreenDialog({ screen, locations, paused, canWrite, onClose, onDone }: DraftAccess & { screen: Screen | null; locations: Array<{ code: string; name: string }>; onClose: () => void; onDone: (name: string) => void }) {
   const { t } = useI18n();
   const [f, setF] = useState<Form>(() => ({
-    name: screen?.name ?? '', platform: screen?.platform ?? 'doordash', locationCode: screen?.locationCode ?? locations[0]?.code ?? '', viewUrl: screen?.viewUrl ?? '',
+    name: screen?.name ?? '', platform: screen?.platform ?? 'doordash', locationCode: screen?.locationCode ?? locations[0]?.code ?? '', viewUrl: relayView(screen?.viewUrl ?? '').address,
     storeIds: (screen?.storeIds ?? []).join(', '),
   }));
   const [busy, setBusy] = useState(false);
@@ -1100,7 +1102,7 @@ function EntryDialog({ screen, paused, canWrite, outage, onChanged, onClose, onD
   useEffect(() => {
     if (paused) return;
     const request = new AbortController();
-    api<{ blocked: string | null; stores: EntryStore[] }>(`/api/foodhub/screens/${screen.id}/entry`, { signal: request.signal })
+    api<{ blocked: string | null; stores: EntryStore[] }>(`/api/foodhub/screens/${screen.id}/entry`, { signal: request.signal, reloadOnUnauthorized: false })
       .then((options) => { if (!request.signal.aborted) acceptOptions(options); })
       .catch((e) => {
         if (request.signal.aborted) return;

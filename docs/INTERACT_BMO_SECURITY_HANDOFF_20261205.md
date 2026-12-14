@@ -128,7 +128,7 @@ La matrice C01–C14 reste une matrice d'acceptation, pas un résultat de test. 
 ### Banc de certification — portée du présent ajout
 - Le dépôt possède déjà un job CI `crash-replay` qui démarre un PostgreSQL 16 jetable, applique `supabase/INSTALL_ALL.sql`, puis expose PostgREST en boucle locale. Le nouveau test INTER-ACT est ajouté à ce job, sans nouveau projet Supabase ni migration de production.
 - Couverture prévue/exécutée par le test : insertion unique réelle de `fh_kv` pour la réservation partagée, idempotence de réservations concurrentes, séparation des clés de dossiers BMO tenant-scoped et CAS `fh_docs` versionnée avec journal d'états.
-- Le test utilise deux clients indépendants et des requêtes PostgREST concurrentes dans le même runner. **Ce n'est pas encore le test de deux processus OS exigé par C02**, ni la preuve de la course `lock.ts` C09. Aucun adaptateur BMO, SMS, Clover, webhook, notification, client ou cuisine n'est appelé.
+- Le test utilise deux instances de store partageant le même objet repo et émettant des requêtes PostgREST concurrentes dans le même processus/runner. **Ce n'est pas encore le test de deux processus OS exigé par C02**, ni la preuve de la course `lock.ts` C09. Aucun adaptateur BMO, SMS, Clover, webhook, notification, client ou cuisine n'est appelé.
 - Localement, aucun binaire PostgreSQL/psql ni Docker n'est installé. L'organisation Supabase connectée est `takatakca`, plan `pro`; aucun projet/branche Supabase n'a été créé ni utilisé, conformément à la règle « gratuit seulement ». Le job GitHub public utilise son PostgreSQL éphémère isolé; aucun déploiement ou push d'image n'est fait par le workflow PR.
 
 ### Concurrent direct — mise à jour des sources officielles

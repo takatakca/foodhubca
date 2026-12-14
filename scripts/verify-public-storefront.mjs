@@ -1,5 +1,5 @@
 // Complement to verify-live: read-only preflight for an explicitly approved public storefront.
-// No browser, checkout, sign-in, provider request or proof of menu accuracy/fulfilment.
+// No rendered navigation, checkout, sign-in, provider request or proof of menu accuracy/fulfilment; HTML is parsed in an inert offline Chromium document.
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

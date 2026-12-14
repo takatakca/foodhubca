@@ -272,6 +272,8 @@ export async function markInteracReceived(orderId: string, actor: Actor, now = D
     if (i0.releasedAt) return { state: 'already', message: 'Already received and sent to the kitchen.', order: o };
     if (o.status === 'cancelled') return flagLateTransfer(o, actor, now);
     if (o.status !== 'awaiting_payment') return { state: 'already', message: `Order is ${o.status}${i0.cancelReason === 'pay at the counter' ? ' (the customer pays at the counter)' : ''}.`, order: o };
+    if (!await readInteracRelease(orderId) && claimFresh(i0, now))
+      return { state: 'pending', message: 'A legacy Interac release claim is still fresh; no second Clover request was sent.', order: o };
 
     const prepared = await prepareInteracRelease(o, await acquireInteracRelease(orderId, now), now);
     if (prepared.state === 'already') return { state: 'already', message: prepared.message, order: prepared.order };

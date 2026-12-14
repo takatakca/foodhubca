@@ -42,3 +42,32 @@ Clik2pay documente une API de demande d'argent Interac, un **lien de paiement et
 Le concurrent possède actuellement des fonctions de paiement automatisées qu'INTER-ACT ne peut pas prétendre avoir livrées en LIVE. Le stockage transactionnel et la sécurité du backend progressent, mais la passerelle ne peut pas être annoncée « 100 % terminée » tant que les blocs précédents demeurent ouverts. **Aucun mode démo/mémoire n'est autorisé à tenir lieu de traitement bancaire LIVE.**
 
 — signé : **INTER-ACT** (GPT-6 / ChatGPT) @ TAKATAK · 2026-12-06
+
+
+## Addendum officiel — 2026-12-13
+
+Sources publiques relues à nouveau :
+- Clik2pay — Overview : https://docs.clik2pay.com/docs/overview
+- Clik2pay — Integration steps : https://docs.clik2pay.com/docs/integration-steps
+- Clik2pay — Webhooks : https://docs.clik2pay.com/docs/webhooks
+- Clik2pay — Payment status : https://docs.clik2pay.com/docs/payment-status
+- Clik2pay — Refund API : https://docs.clik2pay.com/docs/refunds
+- BMO — Commercial Payments FAQ : https://developer.bmo.com/api/commercial/doc/payments
+
+### Détails opérationnels confirmés
+- Clik2pay fournit une demande de paiement avec lien et QR; son guide de statut distingue `PAID` de `SETTLED`. Le retour du navigateur n'est pas une preuve de paiement : le backend doit consommer une notification authentifiée et/ou interroger le statut.
+- Webhooks Clik2pay : HTTPS, port 443, Basic Authentication; la documentation indique trois tentatives de livraison, puis l'arrêt des nouvelles tentatives. Une implémentation robuste doit donc conserver un identifiant d'événement idempotent, interroger le statut comme filet de sécurité et produire une file de rapprochement manuel après échec durable.
+- Remboursements Clik2pay : demande seulement après paiement `PAID` ou `SETTLED`; le solde quotidien doit suffire, une fenêtre configurée s'applique (1 jour à 2 ans dans la documentation consultée), et le fournisseur limite le remboursement par demande. Les remboursements partiels/entiers doivent être plafonnés au montant réellement encaissé et protégés contre les doublons.
+- BMO : l'accès aux API commerciales est lié à BMO Online Banking for Business et aux habilitations/consentements du compte. BMO indique que Sandbox et Preproduction sont gratuits; le prix de production est à discuter directement. `ACCC` est le statut final/irrévocable pour Interac; ne pas assimiler un statut intermédiaire à un encaissement final.
+
+### Recommandations retenues pour Food Hub
+1. Garder un montant final fixe par commande; ne pas activer les demandes flexibles, planifiées ou récurrentes de Clik2pay pour la commande restaurant.
+2. Présenter le lien bancaire officiel et, si utile, un QR généré localement; pas d'iframe ni de service QR tiers. Si popup bloquée, proposer un lien de secours.
+3. Ne jamais libérer la cuisine sur le retour navigateur, un SMS, un email ou un webhook non authentifié. Exiger la preuve serveur corrélée à l'identité, au montant CAD en cents et à la commande; prévoir le polling de statut et la file d'incidents.
+4. Traiter annulation et remboursement comme deux actions distinctes; aucune restitution automatique d'un crédit tardif, approbation humaine, plafond cumulé inférieur ou égal au montant encaissé vérifié et idempotence obligatoire.
+5. Conserver l'identité/compte de règlement par société; aucun compte bénéficiaire partagé ou supposé.
+
+### Limites de comparaison
+Les sources consultées ne fournissent pas de tarif public complet permettant d'affirmer que Clik2pay est moins cher ou plus cher que BMO. Le comparatif porte sur les capacités et contrôles documentés, pas sur des prix non publiés, des taux de conversion ou des résultats financiers. Aucun fournisseur n'a été contacté et aucune intégration n'a été activée.
+
+— INTER-ACT · addendum du 2026-12-13

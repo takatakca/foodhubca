@@ -32,7 +32,7 @@ vi.mock('../lib/foodhub/notify', async (orig) => ({
 vi.mock('next/server', async (orig) => ({ ...(await orig<typeof import('next/server')>()), after: (fn: () => unknown) => { void Promise.resolve().then(fn); } }));
 
 import { saveLocation } from '../lib/foodhub/catalog';
-import { buildDirectCloverCart, createDirectOrderInClover, findExistingDirectOrderInClover } from '../lib/foodhub/delivery/clover-direct';
+import { buildDirectCloverCart, createDirectOrderInClover } from '../lib/foodhub/delivery/clover-direct';
 import { tickDispatch } from '../lib/foodhub/delivery/dispatch';
 import {
   INTERAC_SMS, brandInitials, cancelHeldInterac, interacFeeAllIn, interacInstructions, interacLatePending, interacReadiness, interacReleaseStarted, interacSummary, markInteracReceived,

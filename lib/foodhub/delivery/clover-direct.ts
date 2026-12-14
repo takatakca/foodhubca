@@ -79,14 +79,22 @@ export async function findExistingDirectOrderInClover(
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
   });
   if (!res.ok) throw new Error(`Clover order lookup returned HTTP ${res.status}; no retry is safe.`);
-  const rows: Array<{ id?: unknown; title?: unknown; note?: unknown }> = (await res.json())?.elements ?? [];
+  const rows: Array<{ id?: unknown; title?: unknown; note?: unknown; total?: unknown }> = (await res.json())?.elements ?? [];
   const marker = directOrderRecoveryMarker(order.id);
   const marked = rows.filter((row) => typeof row.id === 'string' && String(row.note ?? '').includes(marker));
   const title = String(buildDirectCloverCart(order, null).orderCart.title ?? '');
-  const legacy = rows.filter((row) => typeof row.id === 'string' && String(row.title ?? '') === title);
+  const legacyCandidates = rows.filter((row) => typeof row.id === 'string' && String(row.title ?? '') === title);
+  const expectedCents = toCents(order.total);
+  const legacy = legacyCandidates.filter((row) =>
+    Number.isFinite(Number(row.total)) && Math.abs(Number(row.total) - expectedCents) <= 5);
+  if (legacyCandidates.length && !marked.length && !legacy.length)
+    throw new Error('A legacy Clover title matched but its total could not be verified; manual reconciliation required.');
   const matches = marked.length ? marked : legacy;
   if (matches.length > 1) throw new Error('More than one Clover order matches this Interac order; manual reconciliation required.');
   if (!matches.length) return null;
+  if (marked.length && matches[0].total != null &&
+      Number.isFinite(Number(matches[0].total)) && Math.abs(Number(matches[0].total) - expectedCents) > 5)
+    throw new Error('The Clover order marker matched but the total differs; manual reconciliation required.');
   return {
     posOrderId: String(matches[0].id),
     merchantId: mid,

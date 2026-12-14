@@ -1100,7 +1100,7 @@ function EntryDialog({ screen, paused, canWrite, outage, onChanged, onClose, onD
   useEffect(() => {
     if (paused) return;
     const request = new AbortController();
-    api<{ blocked: string | null; stores: EntryStore[] }>(`/api/foodhub/screens/${screen.id}/entry`, { signal: request.signal })
+    api<{ blocked: string | null; stores: EntryStore[] }>(`/api/foodhub/screens/${screen.id}/entry`, { signal: request.signal, reloadOnUnauthorized: false })
       .then((options) => { if (!request.signal.aborted) acceptOptions(options); })
       .catch((e) => {
         if (request.signal.aborted) return;

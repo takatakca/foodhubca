@@ -61,3 +61,28 @@ OPEN / DRAFT / non fusionnée. CI #1690 SUCCESS; image #1304 build+smoke SUCCESS
 Opérateur Coolify autorisé : examiner 4669, 4671, 4672, la file entière, UUID, SHA, statut terminal, première erreur, rollback et digest réellement chargé par replica, strictement sans Retry/Deploy. Après preuve de disponibilité/libération de la file et validation sauvegarde/rollback, une unique publication native pourrait être considérée si nécessaire. Puis refaire les sept GET depuis un réseau externe et vérifier le SHA exact `61838ef0569486e26251a9a242e64ba63e940a73`.
 
 Drive non modifié; aucun accès au connecteur Drive. Aucun reset/logout, ajout/changement de compte, code/mot de passe, email, envoi externe, paiement, achat, upgrade, crédit, merge, déploiement, retry ou redémarrage effectué. `TAKATAK_DONE` demeure interdit.
+
+---
+
+# Re-certification 15:19 HNE — 15 décembre 2026
+
+**Verdict NO-GO maintenu.** Main confirmé : `61838ef0569486e26251a9a242e64ba63e940a73`. La dernière preuve de prod encore exploitable est le GET externe du 13:43:28 HNE, qui servait `de9488c8276d1807fc52c70dc5aad5756dd0ad68` (commentaire #358 7745783807). Aucune réponse HTTP plus récente n'a pu être obtenue dans cette passe.
+
+## Probes
+
+Sept GET anonymes à 15:19:18–15:19:34 HNE, sur release, health, hub, login, directory, commandes anonymes et relais `/healthz`, ont tous échoué avant HTTP : curl exit 6, HTTP 000, résolution DNS impossible. Le lecteur Web a refusé les sept URL. Il s'agit d'une limite de ce chemin de sonde, pas d'une preuve d'indisponibilité publique.
+
+## GitHub / PR #393
+
+- PR toujours OPEN / DRAFT / non fusionnée, base main `61838ef...`, tête exacte avant cet append `b849e2e218f98a849e544933d582284ed806a8b2`.
+- CI #1692 sur cette tête : completed SUCCESS, vérification et replay PostgreSQL compris.
+- Image #1306 : completed SUCCESS, build et smoke-test SUCCESS; digest local OCI `sha256:f4d579d1cc361c10600ed694484b9b11c66bfb63b066a7102a3a1425d7f67829`. GHCR login, push et vérification registre SKIPPED (`PUBLISH=false`, pull_request); pas de digest image active attesté.
+- Deploy Actions #1261 / run `49620976338` pour main `61838ef...` : SKIPPED, ne prouve aucune livraison.
+
+## Coolify / écrans / Drive
+
+4669/4671/4672 : aucun reçu terminal, statut de file, rollback ou digest par replica vérifié. La dernière note opérateur de 14:10 HNE confirme l'absence de reçu et bloque sur Coolify authentifié/VPS1. Dernière grille documentée : 0/6 utilisables (quatre `crashed`, deux `blank`); aucune lecture plus récente. Google Drive : plugin `DISABLED_BY_ADMIN` / `NOT_AVAILABLE`; aucune écriture Drive revendiquée ou tentative de contournement.
+
+## Suite
+
+Maintenir NO-GO. Opérateur autorisé doit lire Coolify jobs 4669/4671/4672, file complète, images/digests et rollback dans la session déjà authentifiée — sans Retry/Deploy. Puis refaire sept GET depuis réseau externe fonctionnel et confirmer SHA exact, santé, relais et 6/6 écrans. Aucune action opérationnelle, admin, mail, paiement ou mutation de production effectuée ici; seule cette note append-only sur la branche PR est modifiée. `TAKATAK_DONE` interdit.

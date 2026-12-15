@@ -87,13 +87,14 @@ export function matchScreenPage(startUrl, pageUrl) {
 }
 
 /**
- * The commands meant for this screen, in order: { kind: 'reload' } | { kind: 'open', url } |
+ * The commands meant for this screen, in order: { kind: 'reload' } | { kind: 'login-fill' } | { kind: 'open', url } |
  * { kind: 'refused', reason } (an open to anything but a platform site, or a kind this agent does not know).
  */
 export function commandsFor(body, screenId) {
   const list = Array.isArray(body?.commands) ? body.commands : [];
   return list.filter((c) => c && c.id === screenId).map((c) => {
     if (c.kind === 'reload') return { kind: 'reload' };
+    if (c.kind === 'login-fill') return { kind: 'login-fill' };
     if (c.kind === 'open') return allowedUrl(c.url) ? { kind: 'open', url: currentPortalEntry(null, String(c.url)) } : { kind: 'refused', reason: `open refused (not a platform address): ${String(c.url ?? '').slice(0, 80)}` };
     return { kind: 'refused', reason: `unknown command: ${String(c.kind ?? '').slice(0, 20)}` };
   });

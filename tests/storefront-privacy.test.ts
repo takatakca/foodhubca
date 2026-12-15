@@ -15,7 +15,7 @@ describe('public ordering layout', () => {
   it.each([
     ['fr', 'Politique de confidentialité', LEGAL_PATHS.privacy],
     ['en', 'Privacy policy', LEGAL_PATHS.privacy + '#en'],
-    ['es', 'Política de privacidad', LEGAL_PATHS.privacy],
+    ['es', 'Política de privacidad', LEGAL_PATHS.privacy + '#es'],
   ] as const)('shows the %s policy link before the page content', async (lang, label, href) => {
     vi.mocked(storefrontRequestLang).mockResolvedValue(lang);
     const html = renderToStaticMarkup(await CommanderLayout({ children: createElement('main', null, 'Storefront content') }));

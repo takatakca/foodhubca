@@ -68,7 +68,7 @@ it.skipIf(!chrome && process.env.REQUIRE_RELAY_CHROMIUM !== '1')('keeps the Span
       const url = new URL(request.url());
       if (url.origin !== 'https://fixture.test') return route.abort();
       if (url.pathname === orderingPath) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><main></main><script src="/fixture.js"></script>' });
-      if (url.pathname === '/legal/privacy') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<main>Política de privacidad</main>' });
+      if (url.pathname === '/legal/privacy') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<main><section id="es" lang="es">Política de privacidad</section></main>' });
       if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: script });
       if (url.pathname === '/api/storefront/checkout' && request.method() === 'POST') {
         attempts.push({ body: request.postDataJSON(), language: request.headers()['accept-language'] });
@@ -107,14 +107,14 @@ it.skipIf(!chrome && process.env.REQUIRE_RELAY_CHROMIUM !== '1')('keeps the Span
     await cart.getByLabel('Teléfono').fill('5145550100');
     await cart.getByLabel('Correo electrónico (opcional)').fill('cliente@example.test');
     const policy = cart.getByRole('link', { name: 'Política de privacidad (se abre en otra pestaña)', exact: true });
-    expect(await policy.getAttribute('href')).toBe('/legal/privacy');
+    expect(await policy.getAttribute('href')).toBe('/legal/privacy#es');
     const nameField = cart.getByLabel('Nombre y apellido');
     await nameField.focus();
     await page.keyboard.press('Shift+Tab');
     expect(await policy.evaluate((link) => link === document.activeElement)).toBe(true);
     const [policyTab] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('Enter')]);
-    await policyTab.waitForURL('https://fixture.test/legal/privacy');
-    await policyTab.getByText('Política de privacidad').waitFor();
+    await policyTab.waitForURL('https://fixture.test/legal/privacy#es');
+    expect(await policyTab.locator('#es:target').innerText()).toBe('Política de privacidad');
     await policyTab.close();
     expect(await nameField.inputValue()).toBe('Cliente de prueba');
     expect(await cart.getByLabel('Teléfono').inputValue()).toBe('5145550100');

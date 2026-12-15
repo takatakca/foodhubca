@@ -1,9 +1,9 @@
 // Grille tablettes virtuelles — logique pure (aucun secret, aucune donnée inventée).
 // Source vivante : GET /api/foodhub/screens (main 52999cb7) — écrans relais s01…sNN,
 // viewUrl = https://ecrans.on2go.ca/sNN/, statut par heartbeat agent (20 s).
-// Repli quand l'API ou le relais ne répond pas : l'état connu rapporté le 2026-12-12
-// (Uber 8 ouverts, DoorDash 9+9 activations, Skip bloqué côté app) — affiché comme
-// « état connu », jamais comme état vivant.
+// Repli quand l'API ne répond pas : seuls les 6 écrans relais confirmés en
+// direct le 2026-12-14 (s01, s02, s09, s10, s15, s16 — 401 passerelle;
+// s03-s08, s11-s14, s17-s54 = 404) — jamais comme état vivant.
 
 export type GrillePlatform = 'ubereats' | 'doordash' | 'skip' | 'other';
 export type GrilleStatus = 'online' | 'login_required' | 'error' | 'offline' | 'never' | 'known' | 'blocked';
@@ -16,7 +16,7 @@ export interface GrilleTile {
   bindingRevision?: string;
   viewUrl: string;
   status: GrilleStatus;
-  /** true = tuile de repli (état connu du 2026-12-12), pas un écran vivant confirmé. */
+  /** true = tuile de repli (écran confirmé 2026-12-14), pas une session vivante confirmée. */
   knownOnly: boolean;
 }
 
@@ -33,17 +33,19 @@ export const STATUS_LABEL: Record<GrilleStatus, string> = {
   error: 'Erreur relais',
   offline: 'Pas de signal du relais',
   never: 'En attente du serveur relais',
-  known: 'État connu 2026-12-12 — à confirmer en direct',
+  known: 'Écran relais confirmé 2026-12-14 — connexion à confirmer',
   blocked: 'Bloqué côté app Skip',
 };
 
 const RELAY_BASE = 'https://ecrans.on2go.ca';
 
-/** Tuiles de repli : comptes rapportés, numérotation alignée sur fh_screens.py
- *  (DoorDash dès s01, Uber dès s09, Skip dès s15 — lots de setup du 2026-12-12). */
+/** Tuiles de repli : uniquement les écrans relais confirmés en direct le
+ *  2026-12-14 (401 passerelle) — DoorDash s01/s02, Uber s09/s10, Skip s15/s16.
+ *  Ne jamais inventer les écrans restants : ils répondent 404 tant que le
+ *  setup relais ne les a pas créés et connectés. */
 export function knownTiles(): GrilleTile[] {
   const tiles: GrilleTile[] = [];
-  const push = (n: number, platform: GrillePlatform, status: GrilleStatus) => {
+  const push = (n: number, platform: GrillePlatform) => {
     const id = `s${String(n).padStart(2, '0')}`;
     tiles.push({
       id,
@@ -51,23 +53,13 @@ export function knownTiles(): GrilleTile[] {
       platform,
       locationCode: '',
       viewUrl: `${RELAY_BASE}/${id}/`,
-      status,
+      status: 'known',
       knownOnly: true,
     });
   };
-  // DoorDash : 9 + 9 activations rapportées.
-  for (let i = 0; i < 18; i++) push(1 + i, 'doordash', 'known');
-  // Uber Eats : 8 ouverts rapportés (lot setup dès s09 dans fh_screens.py ; au-delà
-  // de s18 la numérotation continue, le setup réel tranchera).
-  // 3 comptes magasin fournis par Matt 2026-12-12, connexions en cours côté parent :
-  // tuiles nommées, jamais « en ligne » sans preuve.
-  const uberStores = ['Bolon Café NDG', 'Mythos & Go Saint-Léonard', 'Po Poulet Somerled'];
-  for (let i = 0; i < 8; i++) {
-    push(19 + i, 'ubereats', 'known');
-    if (uberStores[i]) tiles[tiles.length - 1].name = `Uber Eats — ${uberStores[i]}`;
-  }
-  // Skip : bloqué côté app — tuiles visibles mais marquées bloquées, jamais « en ligne ».
-  for (let i = 0; i < 2; i++) push(27 + i, 'skip', 'blocked');
+  push(1, 'doordash'); push(2, 'doordash');
+  push(9, 'ubereats'); push(10, 'ubereats');
+  push(15, 'skip'); push(16, 'skip');
   return tiles;
 }
 

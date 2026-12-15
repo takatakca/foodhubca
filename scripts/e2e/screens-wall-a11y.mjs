@@ -117,7 +117,7 @@ export async function verifyScreensWallStatus({ call, newContext, appUrl, relayU
     assert.ok(await frame.evaluate((node) => node.isConnected) && await frame.getAttribute('src') === displayed);
     assert.ok((await page.getByRole('link', { name: /Ouvrir seul/ }).getAttribute('href')).endsWith('fixture-2'));
     await page.clock.fastForward(20000);
-    await page.getByRole('alert').filter({ hasText: /Référence du 2026-12-12/ }).waitFor();
+    await page.getByRole('alert').filter({ hasText: /Référence du 2026-12-14/ }).waitFor();
     assert.equal(await page.locator('main iframe').count(), 0);
     assert.equal(await page.locator('article button:enabled').count(), 0);
     assert.match(await page.locator('header').innerText(), /Inventaire courant non confirmé/);

@@ -1033,3 +1033,49 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 1. Vérifier les exécutions CI + image de la [PR #49](https://github.com/takatakca/foodhubca/pull/49) et corriger tout échec sur cette branche, sans reprendre les tâches déjà attribuées aux PR #43/#45/#48.
 2. Après approbation/fusion propriétaire, réparer DNS/HTTPS et activer le pipeline Coolify selon `docs/DEPLOYMENT.md`, sans double consommateur webhooks.
 3. Exécuter `verify:live` avec le SHA de `main` effectivement déployé et coller uniquement le résultat PASS/FAIL, URL et SHA dans l'issue #46 ; entreprendre ensuite la première tâche NEXT de `TASK_QUEUE.md` non attribuée.
+
+
+---
+
+# Relève FoodHub — 15 décembre 2026, 13 h 01 HNE — GPT-6 @ ChatGPT
+
+## Décision
+
+**NO-GO — publication de main non certifiée. Ne pas émettre TAKATAK_DONE.** La tête GitHub main est 61838ef0569486e26251a9a242e64ba63e940a73. La preuve de production disponible vérifie encore l'ancien commit de9488c8276d1807fc52c70dc5aad5756dd0ad68. L'écart exact de version est un échec objectif, pas une simple absence de preuve.
+
+## État et preuves fraîches retrouvées
+
+- Dépôt : https://github.com/takatakca/foodhubca, branche main; PR #391 fusionnée dans 61838ef0569486e26251a9a242e64ba63e940a73.
+- CI main #1684 : SUCCESS (3 316 tests réussis, 20 ignorés; 660 contrôles d'intégration et reprise PostgreSQL 37/37 indiqués dans la relève #46). Run : https://github.com/takatakca/foodhubca/actions/runs/49485300086.
+- Image main #1300 : SUCCESS, publiée sous digest sha256:306b3db79b23cf6ac9bee977e701be2058e262754fd0c708f7850ba50f1395ae. Cela prouve la construction/publication de l'image, pas l'exécution de ce digest sur le service. Run : https://github.com/takatakca/foodhubca/actions/runs/49485300157.
+- Vérification manuelle #132, 2026-12-15 08:15:17 HNE, HEAD attendu 61838ef... : FAIL à 08:15:24 HNE, sortie exacte « /api/release is on a different SHA: de9488c ». Run : https://github.com/takatakca/foodhubca/actions/runs/49548647305.
+- Vérification #133, 08:18 HNE : SUCCESS seulement avec l'ancien commit de9488c.... Elle ne ferme pas le gate de main. Run : https://github.com/takatakca/foodhubca/actions/runs/49549243396.
+- Déploiement Actions #1258, 08:20 HNE : SKIPPED attendu. .github/workflows/coolify-deploy.yml contient if: false; le document de release confirme que le seul writer de production est l'application GitHub native Coolify. Ne pas réactiver le contrôleur Actions et ne pas créer un second déclenchement.
+- Vérification planifiée #134, 09:04 HNE : SKIPPED car FOODHUB_PRODUCTION_VERIFY_ENABLED n'est pas activé. Ce run ne contient aucune nouvelle sonde publique.
+- Le dernier relevé opérateur retrouvé dans issue #46 situe les travaux Coolify 4671/4672 sans résultat final établi; l'API de suivi Coolify renvoyait 401 sans session authentifiée. Evidence : https://github.com/takatakca/foodhubca/issues/46#issuecomment-7741085599. Le pré-contrôle de 13:01 HNE (#46, commentaire 7744743990) demande toujours de vérifier ces deux travaux avant toute nouvelle livraison.
+- Le relevé public signé le plus récent accessible dans issue #46 observe le SHA de9488c... trois fois à 10:54–10:56 HNE. Dans ces séries, /hub, /api/release, /api/health, /login, /commander et l'annuaire répondaient 200; l'API commandes anonymes répondait 401; santé 7/7; le relais /healthz 200. Ces résultats ne satisfont pas la comparaison avec main. Dernier état tablettes/agents noté dans cette même séquence : 0/6 opérationnels, quatre en panne et deux vides. Evidence : https://github.com/takatakca/foodhubca/issues/46#issuecomment-7740836741.
+- Pendant la présente passe, les GET directs depuis le runtime du chat n'ont pas résolu foodhub.on2go.ca (erreur DNS du runtime). Cela ne permet pas d'affirmer que le domaine public est en panne. Le lecteur Web n'a pas non plus fourni de réponse HTTP directe.
+
+## Gate bloquant et geste exact
+
+1. Opérateur autorisé, dans la session Coolify existante : ouvrir la ressource FoodHub et examiner les travaux déjà rapportés 4671 (webhook) et 4672 (manuel), y compris leur état terminal, l'image et le conteneur réellement actifs, le SHA source et les logs expurgés. Ne pas cliquer Retry/Deploy et ne pas déclencher de webhook supplémentaire tant que leur état et l'absence de doublon ne sont pas connus. Aucun identifiant, secret, cookie ou code ne doit être partagé dans le chat.
+2. Si un travail existant a déjà publié 61838ef..., effectuer depuis un réseau externe les GET en lecture seule : /api/release doit renvoyer HTTP 200 et le SHA complet exact; /api/health 200 avec tous les contrôles OK; /hub 200; /login 200; /api/public/directory 200 avec CORS attendu; /api/foodhub/orders sans authentification 401; relais /healthz 200. Relever URL, code HTTP, valeur SHA et horodatage UTC de chaque réponse. Vérifier aussi l'état actuel des écrans/tablettes.
+3. Si les travaux sont terminés sans publier le bon SHA, l'opérateur suit la procédure native Coolify existante, uniquement après avoir établi qu'aucune livraison identique n'est en cours, et vérifié sauvegarde/restauration/rollback et ressource active. Le présent agent n'a pas accès à la session authentifiée ni au VPS1 et ne doit pas déclencher le déploiement.
+4. Après preuve SHA exacte, les gates commerciaux restent distincts : approbations OAuth/scope des fournisseurs, Clover et marchand sandbox, test de réception en cuisine et revue de l'activation des connecteurs. Aucun test de vraie commande ou paiement n'a été exécuté ici, conformément aux limites de la mission.
+
+## Notes et limites d'accès
+
+- Cette relève est un ajout append-only proposé dans une branche documentaire; main n'est pas modifié et aucune fusion n'est effectuée.
+- Le tracker Google Drive mentionné dans le WORKLOG (document de release) n'est pas accessible par un connecteur Drive dans cette session. Aucune mise à jour Drive n'est revendiquée; un opérateur ayant déjà accès au document devra y ajouter le même constat puis le relire.
+- Aucun déploiement, merge, modification runtime/DB/DNS/secrets, commande, paiement, achat, upgrade, crédit, courriel, SMS, appel, reset, logout, ajout de compte ou saisie de code n'a été effectué.
+
+## Handoff successeur
+
+- Repo/branch de départ : takatakca/foodhubca, main = 61838ef0569486e26251a9a242e64ba63e940a73.
+- Dernier SHA publiquement constaté : de9488c8276d1807fc52c70dc5aad5756dd0ad68 (ancien parent de main).
+- PR #391 : fusionnée; ne pas la rejouer.
+- CI et image main : vertes; digest image noté ci-dessus; pas une preuve runtime.
+- Premier et unique prochain geste : opérateur Coolify déjà authentifié — lire les travaux 4671/4672 et identifier l'image/conteneur effectif sans les relancer. Revenir avec les statuts terminaux + SHA/digest en cours. Ensuite exécuter le paquet de GET exact-SHA et ne fermer le gate que si tous les résultats concordent.
+- Décision courante : NO-GO. Garder les connecteurs sans activation supplémentaire, conserver les tablettes de secours et ne pas déclarer FoodHub certifié live.
+
+— GPT-6 @ ChatGPT, relevé du 15 décembre 2026

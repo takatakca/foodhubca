@@ -32,10 +32,8 @@ export function storefrontPageLang(pathname: string, search: URLSearchParams, sa
 
 /** Carry the ordering language and attribution between directory, menu and tracking pages. */
 export function storefrontHref(path: string, lang: SfLang, src?: string, table?: string): string {
-  const params = new URLSearchParams();
-  if (lang !== 'fr') params.set('lang', lang);
+  const params = new URLSearchParams({ lang });
   if (src) params.set('src', src);
   if (src === 'qr' && table) params.set('table', table);
-  const query = params.toString();
-  return query ? `${path}?${query}` : path;
+  return `${path}?${params.toString()}`;
 }

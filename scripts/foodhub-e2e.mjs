@@ -1656,7 +1656,7 @@ try {
     // /commander with no restaurant: a public list of the live pages, never the console's sign-in screen.
     const index = await call('GET', '/commander', { auth: false, redirect: 'manual' });
     const indexEn = await call('GET', '/commander?lang=en', { auth: false, redirect: 'manual' });
-    check('/commander lists the live ordering pages to a customer who is not signed in', index.status === 200 && index.text.includes(`href="/commander/${slug}"`) && lang(index.text) === 'fr-CA' && indexEn.status === 200 && indexEn.text.includes(`href="/commander/${slug}?lang=en"`) && lang(indexEn.text) === 'en-CA', `${index.status} ${indexEn.status}`);
+    check('/commander lists the live ordering pages to a customer who is not signed in', index.status === 200 && index.text.includes(`href="/commander/${slug}?lang=fr"`) && lang(index.text) === 'fr-CA' && indexEn.status === 200 && indexEn.text.includes(`href="/commander/${slug}?lang=en"`) && lang(indexEn.text) === 'en-CA', `${index.status} ${indexEn.status}`);
     const indexEs = await call('GET', '/commander?src=qr&table=12', { auth: false, headers: { 'accept-language': 'es-MX, en;q=0.5' } });
     check('the browser can select a restaurant in Spanish and keep table attribution', indexEs.status === 200 && lang(indexEs.text) === 'es' && indexEs.text.includes('Elija un restaurante.') && indexEs.text.includes(`href="/commander/${slug}?lang=es&amp;src=qr&amp;table=12"`));
     const menuEs = await call('GET', `/commander/${slug}`, { auth: false, headers: { cookie: 'sf_lang=es; fh_lang=fr' } });

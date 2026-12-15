@@ -42,9 +42,12 @@ its sign-in loses orders without anyone noticing.
   order app shows (a count, never their text). Relay kit: lane B of `docs/ORDER_SCREENS_RESCUE.md`.
 - **Stores shown:** each screen can list the platform store numbers its account shows. A protected store (Po Poulet NDG,
   DoorDash 27982486, and every locked DoorDash store) is marked "never act".
-- **Passwords:** Food Hub never asks for, stores or types a platform password. The owner signs in **once, inside the
-  screen** (with the SMS code if the platform asks). The browser profile is kept on the relay host's disk, so the
-  session survives restarts. Agents (people or AI) never type passwords or codes (CLAUDE.md §4).
+- **Passwords (owner directive 2026-12-14):** the owner enters each platform username/password **once** as secret
+  relay-host variables (`FOODHUB_DOORDASH_USERNAME/PASSWORD`, `FOODHUB_UBER_USERNAME/PASSWORD`,
+  `FOODHUB_SKIP_USERNAME/PASSWORD`), never in chat, GitHub or logs. On a manager's explicit **login-fill** command,
+  the screen agent fills only its assigned provider's own HTTPS login page through CDP and hard-stops on any
+  MFA/verification-code step. Food Hub's server never receives or stores the password. The browser profile is kept
+  on the relay host's disk, so the session survives restarts.
 - **Is not an order integration.** The agent never clicks, accepts or reads orders. Reading orders off the screen
   and injecting them would break the platforms' merchant terms and could get the accounts suspended; the real
   integrations (Uber Eats API, DoorDash Drive/Marketplace, Skip/JET Connect, the Order Relay) stay the way orders enter

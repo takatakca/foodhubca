@@ -32,6 +32,11 @@ export const ANDROID_IMAGE = 'foodhub/android-playstore:33';
 export const CAPTURE_DIR = './capture';
 export const CAPTURE_MOUNT = '/capture';
 export const CAPTURE_ENV = Object.freeze({ SCREEN_ORDER_RULES: '${SCREEN_ORDER_RULES:-}', SCREEN_CALIBRATE: '${SCREEN_CALIBRATE:-}', SCREEN_CALIBRATION_ORIGINS: '${SCREEN_CALIBRATION_ORIGINS:-}' });
+export const LOGIN_ENV = Object.freeze({
+  doordash: Object.freeze({ FOODHUB_DOORDASH_USERNAME: '${FOODHUB_DOORDASH_USERNAME:-}', FOODHUB_DOORDASH_PASSWORD: '${FOODHUB_DOORDASH_PASSWORD:-}' }),
+  uber: Object.freeze({ FOODHUB_UBER_USERNAME: '${FOODHUB_UBER_USERNAME:-}', FOODHUB_UBER_PASSWORD: '${FOODHUB_UBER_PASSWORD:-}' }),
+  skip: Object.freeze({ FOODHUB_SKIP_USERNAME: '${FOODHUB_SKIP_USERNAME:-}', FOODHUB_SKIP_PASSWORD: '${FOODHUB_SKIP_PASSWORD:-}' }),
+});
 export const MAX_SCREENS = 99; // e.g. 18 DoorDash + 18 Uber Eats + 18 Skip = 54, one account each
 // Optional built-in https front (--domain ecrans.on2go.ca): Caddy gets and renews the certificate by itself and sends
 // everything to the gateway. Needs the domain's DNS pointing at this host and ports 80/443 free on it.
@@ -172,7 +177,7 @@ export function buildCompose(screens, opts = {}) {
       };
       services[`${svc}-agent`] = {
         build: './agent', restart: 'unless-stopped', network_mode: `service:${svc}`,
-        environment: { ...agentEnv, SCREEN_START_URL: s.startUrl, SCREEN_PLATFORM: s.platform, ...CAPTURE_ENV },
+        environment: { ...agentEnv, SCREEN_START_URL: s.startUrl, SCREEN_PLATFORM: s.platform, ...CAPTURE_ENV, ...(LOGIN_ENV[s.platform] ?? {}) },
         volumes: [`${CAPTURE_DIR}:${CAPTURE_MOUNT}:ro`],
       };
     } else {
@@ -270,6 +275,10 @@ export function envTemplate(screens) {
       'SCREEN_CALIBRATE=',
       '# Optional exact HTTPS API origins on the same provider, comma-separated. Calibration only, never order capture.',
       'SCREEN_CALIBRATION_ORIGINS=',
+      '# Owner-authorized sign-in (login-fill). Enter once as secret relay-host variables; never commit values.',
+      'FOODHUB_DOORDASH_USERNAME=', 'FOODHUB_DOORDASH_PASSWORD=',
+      'FOODHUB_UBER_USERNAME=', 'FOODHUB_UBER_PASSWORD=',
+      'FOODHUB_SKIP_USERNAME=', 'FOODHUB_SKIP_PASSWORD=',
     ] : []),
     ...(screens.some((s) => !SLOT_ID_RE.test(s.id)) ? ['# Screen ids shown in Food Hub → Stores → Platform screens → edit (one per screen).'] : []),
     ...screens.filter((s) => !SLOT_ID_RE.test(s.id)).map((s) => `${envVarFor(s.id)}=`),

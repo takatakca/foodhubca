@@ -95,12 +95,14 @@ describe('open command: the agents accept exactly what Food Hub sends', () => {
       { id: 's02', kind: 'reload' },
       { id: 's01', kind: 'reload' },
       { id: 's01', kind: 'open', url: 'https://evil.example/login' },
+      { id: 's01', kind: 'login-fill' },
       { id: 's01', kind: 'tap', x: 1 },
     ] };
     expect(commandsFor(body, 's01')).toEqual([
       { kind: 'open', url: 'https://merchant-portal.doordash.com/' },
       { kind: 'reload' },
       { kind: 'refused', reason: 'open refused (not a platform address): https://evil.example/login' },
+      { kind: 'login-fill' },
       { kind: 'refused', reason: 'unknown command: tap' },
     ]);
     expect(commandsFor({}, 's01')).toEqual([]);

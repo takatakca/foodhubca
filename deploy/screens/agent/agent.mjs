@@ -3,7 +3,8 @@
 //   - Reads the page address and title, and Chromium's focus signal during sign-in. Never types or clicks anything.
 //   - Reads the orders the page itself loads ONLY when the owner switched capture on (order-capture.mjs); off by default.
 //   - Reloads its tracked page when it goes blank or crashes, or when Food Hub asks ("Reload").
-//   - Never signs in: when the platform shows its sign-in page, it reports "login" and the owner signs in in the screen.
+//   - Signs in only on Food Hub's explicit "login-fill" command, only on the assigned provider's login page,
+//     using secret relay-host environment variables (owner directive 2026-12-14). Hard-stops on MFA/code.
 // Settings (environment): see docs/PLATFORM_SCREENS.md.
 import { chromium } from 'playwright-core';
 import { allowedUrl, assignedOpenAllowed, assignmentTarget, commandsFor, matchScreenPage } from './commands.mjs';
@@ -12,6 +13,7 @@ import { currentPortalEntry, isWebOrderView } from './portals.mjs';
 import { readFileSync } from 'node:fs';
 import { calibrationLog, captureMode, loadRules } from './order-capture.mjs';
 import { captureRequests } from './capture-request.mjs';
+import { loginFill } from './login-fill.mjs';
 
 const env = (k, d = '') => (process.env[k] ?? d).trim();
 const FOODHUB_URL = env('FOODHUB_URL').replace(/\/+$/, '');
@@ -20,7 +22,7 @@ const SCREEN_ID = env('SCREEN_ID');
 const START_URL = currentPortalEntry(null, env('SCREEN_START_URL'));
 const CDP_URL = env('CDP_URL', 'http://127.0.0.1:9222');
 const EVERY_MS = Math.max(10, Number(env('HEARTBEAT_SECONDS', '20')) || 20) * 1000;
-const VERSION = 'agent-1.6.0';
+const VERSION = 'agent-1.7.0';
 
 if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN or SCREEN_ID.');
@@ -298,7 +300,12 @@ async function report() {
         continue;
       }
       const current = commandPage && !commandPage.isClosed() && matchScreenPage(targetUrl, commandPage.url()) ? commandPage : null;
-      if (c.kind === 'reload') {
+      if (c.kind === 'login-fill') {
+        if (current) {
+          const result = await loginFill(current, { platform: platformNow, startUrl: targetUrl });
+          console.log(`Login-fill ${SCREEN_ID}: ${result.status}.`);
+        } else console.error('Login-fill refused: no assigned provider page is open.');
+      } else if (c.kind === 'reload') {
         if (current) await current.reload({ timeout: 30_000 }).catch(() => {});
       } else {
         // Never replace an unrelated tab. An explicit mode switch can open its own tab in the existing profile.

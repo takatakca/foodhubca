@@ -1,3 +1,16 @@
+## 15 décembre 2026 — Écran 10, essais de composition de la vitrine
+
+Complément de test à [#389](https://github.com/takatakca/foodhubca/pull/389) sur `fix/foodhub-ecran10-fixtures-20261215`. La base de ce complément est `3ae3f87e`. Les quatre workflows de #389 ont réussi sur cette base. Ce complément ne change aucun traitement de production et ne reprend pas les modifications applicatives des autres branches.
+
+- Avec les fichiers de #381 (`7f88aedc`), conserver les imports du marchand explicite et de l’erreur de devis, ainsi que les deux motifs de refus. Sans caisse de test explicite, la vérification locale donne 655 succès et cinq échecs. Le test d’accessibilité pouvait continuer après le refus de la commande de départ. Avec les caisses synthétiques et les assertions, `npm run verify:foodhub` donne 661 succès sur les deux compositions. Le test PostgreSQL de réservation des numéros et des transitions incompatibles a réussi dans une base éphémère après un premier dépassement du délai sous charge.
+- Pour #374 (`1ff76811`), #376 (`6f85d91b`) et #377 (`e5b1d7fc`), reprendre seulement les changements de vitrine et leurs tests. Garder la sélection d’écran de main. Dans le client, garder le panier et le total revu avec `requestId`. Côté serveur, conserver le verrou, `sourceRef`, `storefrontQuote` et les trois motifs `merchant`, `price_changed` et `processing`. La composition locale de ces trois propositions avec #381 et #389 passe le typage et 95 tests ciblés. Ce résultat ne vaut pas qualification du produit assemblé.
+- Trois cas supplémentaires ont réussi dans la copie de travail. Dans la fixture à 1 725 cents, rejouer en ligne et au comptoir une demande à 1 724 cents. Vérifier le refus sans réservation persistante ni commande. Corriger le total, accepter une seule commande puis refuser la réutilisation de son identifiant pour l’ancien total. Envoyer aussi deux demandes de retrait simultanées pour un même identifiant et 1 725 cents. Exiger un seul numéro, un seul bon fictif et une seule confirmation simulée. Reporter ces cas dans la suite d’intégration lors de la reprise de #376.
+- Pour le relais, Chromium Debian peut valider `chrome://newtab/` comme `about:blank` avant même le démarrage de l’agent. La fixture ouvre alors une vraie page interne. Elle exige le même onglet et la même adresse après le premier signal.
+
+Bilan local du complément sur la base de #389 avec Chromium Debian, 3 320 tests réussis et 37 omis, typage et lint ciblé réussis, 54 scans sans violation grave ou critique et 52 contrôles des animations réduites. Refaire la CI complète sur le futur commit commun, y compris les commandes et paiements concurrents, l’accessibilité, la reprise PostgreSQL et les relais. Les essais utilisent des services locaux de simulation.
+
+— signé : Codex (Écran 10) @ Cloud · 2026-12-15 05:51 UTC
+
 ## 15 décembre 2026 — Écran 10, intégrité du panier et vérification de publication
 
 Base [de9488c8](https://github.com/takatakca/foodhubca/commit/de9488c8276d1807fc52c70dc5aad5756dd0ad68), [PR #389](https://github.com/takatakca/foodhubca/pull/389) sur `fix/foodhub-ecran10-20261215`. Les notes d’exploitation restent privées.

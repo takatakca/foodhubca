@@ -84,6 +84,7 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
   const hub = fakeFoodHub(); const site = fakePlatform();
   let browser: BrowserContext; let agent: ChildProcess | null = null;
   let newTab: Page; let unrelated: Page; let orderPage: Page;
+  let internalUrl: string;
   const logs: string[] = []; let cdpPort = 0; let sitePort = 0; let hubPort = 0;
   const profile = mkdtempSync(path.join(tmpdir(), 'fh-screen-'));
   const login = 'https://auth.uber.com/v2/';
@@ -135,10 +136,14 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
       if (url === `http://127.0.0.1:${hubPort}/other`) return route.fulfill({ contentType: 'text/html', body: '<title>(9) Unrelated</title>' });
       return url.startsWith(`http://127.0.0.1:${sitePort}/`) ? route.continue() : route.abort();
     });
-    stage('Opening the internal new tab');
+    stage('Opening an internal browser tab');
     newTab = browser.pages()[0] ?? (await browser.newPage());
-    // The agent observes the committed tab address. New-tab decorations do not affect the blank-screen state.
+    // Debian Chromium may commit chrome://newtab/ as about:blank in a persistent headless
+    // profile. In that case use a real internal address and still prove the agent leaves it alone.
     await newTab.goto('chrome://newtab/', { waitUntil: 'commit' });
+    if (newTab.url() === 'about:blank') await newTab.goto('chrome://version/', { waitUntil: 'commit' });
+    internalUrl = newTab.url();
+    expect(internalUrl).toMatch(/^chrome:/);
     stage('Starting the web relay agent');
     startAgent(`http://127.0.0.1:${sitePort}/orders`);
   // A cold Chromium launch on the hosted CI runner, beside the rest of the suite, took 15 to 18 s and once 47.5 s
@@ -151,7 +156,7 @@ describe.skipIf(!chromePath || !haveAgentDeps)('agent.mjs (web) end to end', () 
     const b = await hub.waitFor(() => true);
     expect(b.body.screens[0]).toMatchObject({ id: 'SCREEN_ID_TEST_1', state: 'blank', title: null, url: null, autoReloads: 0 });
     expect(browser.pages()).toEqual([newTab]);
-    expect(newTab.url()).toMatch(/^chrome:/);
+    expect(newTab.url()).toBe(internalUrl);
   });
 
   it('reports the configured order tab and ignores the other tabs', async ({ skip }) => {

@@ -172,7 +172,10 @@ try {
   const save = await call('PUT', '/api/foodhub/storefront/settings', { body: { enabled: true, brands: { [BRAND]: { enabled: true, slug: brand.slug, locationCode: brand.locationCode, payOnline: false, payAtPickup: true, pickupMaxTotal: brand.pickupMaxTotal } } } });
   if (save.status !== 200) throw new Error(`storefront not switched on: ${save.status} ${save.text.slice(0, 200)}`);
   const slug = brand.slug;
+  const mapped = await call('POST', '/api/foodhub/stores', { body: { channel: 'doordash', channelStoreId: 'a11y-synthetic', brandName: BRAND, locationCode: brand.locationCode, cloverMerchantId: 'MAINMERCHANT', autoAccept: false } });
+  assert.equal(mapped.json?.store?.cloverMerchantId, 'MAINMERCHANT');
   const order = await call('POST', '/api/storefront/checkout', { auth: false, headers: { origin: APP }, body: { slug, lang: 'fr', pay: 'pickup', customer: { name: 'Test Accessibilité', phone: '+15145550100' }, lines: [{ ref: 'a11y-pita', qty: 1, options: [{ group: 'a11y-size', ref: 'a11y-reg' }] }] } });
+  assert.equal(order.json?.ok, true, 'Synthetic pickup must be placed in the accessibility fixture');
   console.log(`  ordering page /commander/${slug} open; test order ${order.json?.ok ? `#${order.json.number} placed` : `not placed (${order.status} ${order.text.slice(0, 120)})`}`);
 
   const PAGES = [

@@ -121,7 +121,7 @@ try {
 
   console.log('\n3. Store mapping');
   const mk = async (b) => (await call('POST', '/api/foodhub/stores', { body: b })).json?.store;
-  ids.uber = await mk({ channel: 'uber_eats', channelStoreId: 'uber-store-uuid-1', brandName: 'Po Poulet', locationCode: 'NDG_MAIN' });
+  ids.uber = await mk({ channel: 'uber_eats', channelStoreId: 'uber-store-uuid-1', brandName: 'Po Poulet', locationCode: 'NDG_MAIN', cloverMerchantId: 'MAINMERCHANT' });
   ids.dd = await mk({ channel: 'doordash', channelStoreId: 'dd-popoulet-ndg', brandName: 'Po Poulet', locationCode: 'NDG_MAIN' });
   ids.skip = await mk({ channel: 'skip', channelStoreId: 'NDG-POPOULET', brandName: 'Po Poulet', locationCode: 'NDG_MAIN' });
   ids.skipManual = await mk({ channel: 'skip', channelStoreId: 'HOCH-POPOULET', brandName: 'Po Poulet', locationCode: 'HOCHELAGA', autoAccept: false });
@@ -870,7 +870,7 @@ try {
     '/insights', '/insights/reports', '/insights/activity', '/money', '/money/reconciliation', '/money/disputes', '/money/payouts', '/money/ledger', '/money/statements', '/money/fees', '/money/tgtg',
     '/settings', '/settings/profile', '/settings/team', '/settings/devices', '/settings/security', '/settings/alerts', '/settings/channels', '/settings/business', '/settings/go-live'];
   const rendered = await Promise.all(screens.map((s2) => call('GET', s2)));
-  check(`${screens.length} screens return 200`, rendered.every((r) => r.status === 200), screens.filter((_, i) => rendered[i].status !== 200).map((x, i) => `${x}`).join(','));
+  check(`${screens.length} screens return 200`, rendered.every((r) => r.status === 200), screens.filter((_, i) => rendered[i].status !== 200).join(','));
   const oldPages = await Promise.all(['/imports', '/ledger', '/finance/disputes', '/foodhub/orders', '/go-live'].map((x) => call('GET', x, { redirect: 'manual' })));
   check('old bookmarks lead to the new pages', oldPages.every((r) => [307, 308].includes(r.status)) && /\/money\/statements$/.test(oldPages[0].location || '') && /\/money\/ledger$/.test(oldPages[1].location || '') && /\/money\/disputes$/.test(oldPages[2].location || '') && /\/orders$/.test(oldPages[3].location || '') && /\/settings\/go-live$/.test(oldPages[4].location || ''), oldPages.map((r) => `${r.status} ${r.location}`).join(' '));
 
@@ -1630,6 +1630,8 @@ try {
     const allDay = Object.fromEntries(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map((d) => [d, [{ open: '00:00', close: '23:59' }]]));
     const sf = (await call('GET', '/api/foodhub/storefront/settings')).json;
     const brand = sf?.brands?.find((b) => b.name === SF_BRAND);
+    const mapped = await mk({ channel: 'doordash', channelStoreId: 'sf-e2e-synthetic', brandName: SF_BRAND, locationCode: brand?.locationCode, cloverMerchantId: 'MAINMERCHANT', autoAccept: false });
+    check('explicit register assigned to the synthetic ordering kitchen', mapped?.cloverMerchantId === 'MAINMERCHANT');
     const hours0 = (await call('GET', '/api/foodhub/hours')).json?.hours ?? {};
     await call('PUT', '/api/foodhub/hours', { body: { hours: { ...hours0, locations: { ...(hours0.locations ?? {}), [brand?.locationCode]: allDay }, brands: hours0.brands ?? {}, holidays: hours0.holidays ?? [] } } });
     const save = await call('PUT', '/api/foodhub/storefront/settings', { body: { enabled: true, brands: { [SF_BRAND]: { enabled: true, slug: brand?.slug, locationCode: brand?.locationCode, payOnline: false, payAtPickup: true, pickupMaxTotal: brand?.pickupMaxTotal } } } });

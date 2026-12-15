@@ -1,12 +1,13 @@
 // Runs the lifecycle plan. DEFAULT = PLAN ONLY: nothing is sent and nothing is recorded.
 // A real send needs ALL of: live=true in the call, FOODHUB_MARKETING_LIVE=true on the server, and
-// FOODHUB_MARKETING_UNSUBSCRIBE_URL set (every message carries it: CASL / Loi 25). Every attempt goes through
+// FOODHUB_MARKETING_UNSUBSCRIBE_URL set to the public URL of /api/public/marketing/unsubscribe (every message carries it with the customer's signed token: CASL / Loi 25). Every attempt goes through
 // lib/foodhub/notify (so it lands in the outbox, recipient masked). A send is recorded in "marketing_sends" only
 // when the provider accepted it, or when the answer was lost (uncertain): then it is NEVER resent.
 import { nowIso } from '../config';
 import { normalizeEmail, normalizePhone, sendEmail, sendSms } from '../notify';
 import { getRepo } from '../repo';
 import { loadMarketableCustomers } from './data';
+import { unsubscribeLink } from './unsubscribe';
 import { DEFAULT_LIFECYCLE_CONFIG, planLifecycle, type CampaignKind, type LifecycleConfig, type PlannedSend, type SendRecord, type Skipped } from './lifecycle';
 
 export const MARKETING_SENDS = 'marketing_sends';
@@ -76,7 +77,7 @@ export async function runLifecycle(opts: { live?: boolean; now?: number; max?: n
     // Cross-container guard: the first claim of (customer, campaign) wins; a lost claim means someone else sends it.
     const claimed = await getRepo().claimKv(`marketing_send:${p.customerId}:${p.campaignKey}:${Math.floor(now / 86400_000)}`, { at: nowIso() }).catch(() => false);
     if (!claimed) continue;
-    const msg = renderMessage(p, url);
+    const msg = renderMessage(p, await unsubscribeLink(url, p.customerId));
     const meta = { purpose: `marketing:${p.campaignKey}`, by: 'lifecycle' };
     const to = p.channel === 'email' ? normalizeEmail(c.email) : normalizePhone(c.phone);
     if (!to) continue;

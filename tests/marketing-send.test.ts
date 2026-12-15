@@ -1,5 +1,5 @@
 // Lifecycle runner: plan-only by default, live gated by env, consent re-checked, send recorded, never resent.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DIRECT_ORDERS } from '../lib/foodhub/delivery/store';
 import { saveCustomer } from '../lib/foodhub/customers/store';
 import type { MasterCustomer } from '../lib/foodhub/customers/types';
@@ -13,6 +13,7 @@ const NOW = Date.parse('2026-12-05T17:00:00.000Z');
 const LIVE = { FOODHUB_MARKETING_LIVE: 'true', FOODHUB_MARKETING_UNSUBSCRIBE_URL: 'https://example.com/stop' } as unknown as NodeJS.ProcessEnv;
 
 beforeEach(async () => {
+  vi.stubEnv('SESSION_SECRET', 'marketing-test-secret-0123456789-abcdefghijklmnop');
   process.env.FOODHUB_FORCE_MEMORY = 'true';
   process.env.FOODHUB_TIMEZONE = 'America/Toronto';
   (globalThis as any).__foodhubMem = undefined;
@@ -60,7 +61,7 @@ describe('run', () => {
     const dry = { sent: [] as any[] };
     const r = await runDry(dry, () => runLifecycle({ now: NOW, live: true, env: LIVE }));
     expect(r.sent).toEqual([expect.objectContaining({ customerId: 'cus_1', campaignKey: 'welcome', channel: 'email', ok: true })]);
-    expect(dry.sent[0].body).toContain('https://example.com/stop');
+    expect(dry.sent[0].body).toContain('https://example.com/stop?t=unsub.cus_1.');
     expect(await loadSendHistory()).toEqual([{ customerId: 'cus_1', kind: 'welcome', campaignKey: 'welcome', at: NOW }]);
     const again = await runDry({ sent: [] }, () => runLifecycle({ now: NOW + 1000, live: true, env: LIVE }));
     expect(again.planned).toEqual([]);
@@ -72,5 +73,32 @@ describe('run', () => {
     const r = await runDry({ sent: [] }, () => runLifecycle({ now: NOW, live: true, env: LIVE, max: 0 }));
     expect(r.sent).toEqual([]);
     expect(r.deferred).toBe(1);
+  });
+});
+
+describe('unsubscribe', () => {
+  it('a signed link opts the customer out, idempotently; a forged or foreign token does not', async () => {
+    const { signUnsubscribeToken, unsubscribeByToken, verifyUnsubscribeToken } = await import('../lib/foodhub/marketing/unsubscribe');
+    const { getCustomer } = await import('../lib/foodhub/customers/store');
+    const t = await signUnsubscribeToken('cus_1');
+    expect(await verifyUnsubscribeToken(t)).toBe('cus_1');
+    expect(await verifyUnsubscribeToken(t.replace('cus_1', 'cus_2'))).toBeNull();
+    expect(await verifyUnsubscribeToken('unsub.cus_1.forged')).toBeNull();
+    expect(await unsubscribeByToken('unsub.cus_1.forged')).toBe(false);
+    expect((await getCustomer('cus_1'))!.marketingConsent).toBe(true);
+    expect(await unsubscribeByToken(t)).toBe(true);
+    expect(await unsubscribeByToken(t)).toBe(true);
+    expect((await getCustomer('cus_1'))!.marketingConsent).toBe(false);
+    const r = await runLifecycle({ now: NOW, env: LIVE });
+    expect(r.planned).toEqual([]);
+    expect(r.skipped).toContainEqual({ customerId: 'cus_1', reason: 'no_consent' });
+  });
+  it('the route answers 200 for a good link and 400 for a bad one', async () => {
+    const { signUnsubscribeToken } = await import('../lib/foodhub/marketing/unsubscribe');
+    const { GET, POST } = await import('../app/api/public/marketing/unsubscribe/route');
+    const t = await signUnsubscribeToken('cus_1');
+    expect((await GET(new Request(`https://x.test/u?t=${encodeURIComponent(t)}`))).status).toBe(200);
+    expect((await POST(new Request(`https://x.test/u?t=${encodeURIComponent(t)}`, { method: 'POST' }))).status).toBe(200);
+    expect((await GET(new Request('https://x.test/u?t=nope'))).status).toBe(400);
   });
 });

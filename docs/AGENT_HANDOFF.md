@@ -1,3 +1,14 @@
+## 15 décembre 2026 — Écran 10, intégrité du panier et vérification de publication
+
+Base [de9488c8](https://github.com/takatakca/foodhubca/commit/de9488c8276d1807fc52c70dc5aad5756dd0ad68), branche `fix/foodhub-ecran10-20261215`. Les notes d’exploitation restent privées.
+
+- Voir [la vitrine](STOREFRONT.md#confirmation-du-total--confirming-the-total) et [les taxes](TAXES.md). Refaire les tests du panier avec les changements des PR 374, 376, 377 et 381 avant toute intégration. Conserver les contrôles de cuisine et de marchand, la clé de reprise et le refus d’un total modifié. Vérifier séparément les données de la cuisine et le ticket de caisse avant activation.
+- Le relais consomme ses paramètres de lien et son témoin de visionnement sans les transmettre aux écrans. Son image a un cycle de publication distinct. Vérifier sur un relais d’essai la connexion initiale, puis le chargement des ressources et la reconnexion WebSocket.
+- Le [contrôle de publication](DEPLOYMENT.md#4-vérifier-une-publication) propose `--read-only` pour éviter la sonde qui écrit en base. Le contrôle complet reste requis pour le conteneur. Ne pas déduire la disponibilité des commandes du seul SHA.
+- Relancer `npm ci`, `npm ci --prefix deploy/screens/agent`, les audits complets à la racine et dans `apps/desktop`, `npm run check`, la compilation, les tests navigateur, les contrôles intégrés et la reprise PostgreSQL. Aucune migration, modification des variables de production ou activation des connecteurs dans ce lot.
+
+— signé : Codex (Écran 10) @ Cloud · 2026-12-15 05:25 UTC
+
 ## 10 décembre 2026, 19 h 53 HNE — lecture secondaire indisponible après une sonde réussie
 
 Base [54bc3f25](https://github.com/takatakca/foodhubca/commit/54bc3f2558cb41d20d952d23e964b70baf61d079) après #349. [Coordination](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7605784558). Le site servait toujours 7aaee938 à 19 h 49. À 19 h 49 min 39 s, HTTP 503 avec database et watchtower au vert, sync en échec, recovery et inbox en avertissement. Le dernier cycle enregistré datait de 19 h 47 min 54 s. Un GET de sync:at a répondu 200 côté base à 19 h 49 min 42 s. Les journaux ne démontrent ni une réception à temps par FoodHub ni une cause commune avec les erreurs de la passerelle.

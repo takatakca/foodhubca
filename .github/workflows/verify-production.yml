@@ -1,6 +1,6 @@
 name: Verify Food Hub production release
 
-# Read-only verification; never deploys, posts orders, reads secrets or changes merchant data.
+# Verifies the deployment, including the database heartbeat written by /api/health. No orders or deployment.
 # A scheduled run must opt in explicitly. Manual runs may be started by the owner at any time.
 on:
   workflow_dispatch:
@@ -42,7 +42,7 @@ jobs:
             echo "- Expected Git SHA: \`$EXPECTED_SHA\`"
             echo "- Domain: \`https://foodhub.on2go.ca/\`"
             echo "- Outcome: $([ "$result" -eq 0 ] && echo 'PASS' || echo 'FAIL — do not claim deployed')"
-            echo '### Read-only verification'
+            echo '### Verification including the database heartbeat'
             echo '```'
             cat /tmp/foodhub-production-check.log
             echo '```'

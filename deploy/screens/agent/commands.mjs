@@ -87,7 +87,7 @@ export function matchScreenPage(startUrl, pageUrl) {
   const state = login ? 'login' : 'ok';
   if (start.origin === page.origin) return { state, priority: start.pathname === page.pathname ? 3 : 2 };
   const provider = packageForUrl(start);
-  if (provider && provider === packageForUrl(page) && (identityHost || MERCHANT_HOSTS.has(page.hostname) || login || (page.hostname === 'www.doordash.com' && /^\/merchant\/login\/?$/.test(page.pathname)))) return { state, priority: 1 };
+  if (provider && provider === packageForUrl(page) && (identityHost || MERCHANT_HOSTS.has(page.hostname) || (page.hostname === 'www.doordash.com' && /^\/merchant\/login\/?$/.test(page.pathname)))) return { state, priority: 1 };
   return null;
 }
 

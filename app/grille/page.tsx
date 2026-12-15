@@ -143,7 +143,7 @@ export default function GrillePage() {
       </header>
       {!live && (
         <p role="alert" style={{ background: '#7c2d12', borderRadius: 12, padding: '10px 14px' }}>
-          {warning} Référence du 2026-12-12 : aucun heartbeat ni état actuel n’est déduit de ces tuiles.
+          {warning} Référence du 2026-12-14 : seuls les 6 écrans relais confirmés (s01, s02, s09, s10, s15, s16) sont affichés; les autres restent à créer et connecter. Aucun heartbeat ni état actuel n’est déduit de ces tuiles.
         </p>
       )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '12px 0' }}>

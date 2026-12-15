@@ -1,19 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { countTiles, filterTiles, knownTiles, liveTilesFromApi, tilesFromApi } from '../lib/ui/grille-tiles';
 
-describe('knownTiles (repli état connu 2026-12-12)', () => {
-  it('Uber 8, DoorDash 18 (9+9), Skip 2 bloqués', () => {
+describe('knownTiles (repli écrans confirmés 2026-12-14)', () => {
+  it('2 DoorDash, 2 Uber, 2 Skip — seuls les écrans relais existants', () => {
     const c = countTiles(knownTiles());
-    expect(c.byPlatform).toEqual({ ubereats: 8, doordash: 18, skip: 2, other: 0 });
+    expect(c.byPlatform).toEqual({ ubereats: 2, doordash: 2, skip: 2, other: 0 });
     expect(c.online).toBe(0); // jamais « en ligne » sans heartbeat vivant
   });
-  it('Skip est bloqué, pas actif; ids uniques; viewUrl relais', () => {
+  it('ids exacts s01/s02/s09/s10/s15/s16; viewUrl relais', () => {
     const tiles = knownTiles();
     expect(new Set(tiles.map((t) => t.id)).size).toBe(tiles.length);
-    for (const t of tiles.filter((x) => x.platform === 'skip')) expect(t.status).toBe('blocked');
+    expect(tiles.map((t) => t.id)).toEqual(['s01', 's02', 's09', 's10', 's15', 's16']);
     for (const t of tiles) expect(t.viewUrl).toBe(`https://ecrans.on2go.ca/${t.id}/`);
-    expect(filterTiles(tiles, 'skip', true)).toHaveLength(0);
-    expect(filterTiles(tiles, 'all', true)).toHaveLength(26);
+    expect(filterTiles(tiles, 'skip', true)).toHaveLength(2);
+    expect(filterTiles(tiles, 'all', true)).toHaveLength(6);
   });
 });
 

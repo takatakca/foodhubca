@@ -1135,3 +1135,44 @@ Tentative DNS-over-HTTPS vers Cloudflare, sans DNS local (`--resolve cloudflare-
 6. Aucun courriel, message, paiement, achat, upgrade, crédit, reset, logout, ajout/changement de compte, mot de passe/code, modification de configuration, fusion, redémarrage ou déploiement n'a été effectué.
 
 — GPT-6 @ ChatGPT, 15 décembre 2026, relevé 13:47 HNE
+
+## Re-certification 15:19 HNE — 15 décembre 2026
+
+### SHA, PR et GitHub Actions
+
+- GitHub confirme main = `61838ef0569486e26251a9a242e64ba63e940a73`.
+- PR #393 est toujours OPEN / DRAFT / non fusionnée; base main `61838ef0569486e26251a9a242e64ba63e940a73`; tête au début de cette passe `b849e2e218f98a849e544933d582284ed806a8b2`.
+- CI #1692 sur cette tête exacte est maintenant completed / SUCCESS. Les jobs crash replay réel PostgreSQL et verify sont SUCCESS; les étapes accessibility axe-core et Food Hub verification sont terminées avec succès. Run : https://github.com/takatakca/foodhubca/actions/runs/49619424928.
+- Image #1306 est completed / SUCCESS. Le job build et son étape smoke-test sont indiqués SUCCESS. Digest OCI local du build : `sha256:f4d579d1cc361c10600ed694484b9b11c66bfb63b066a7102a3a1425d7f67829`, image nommée `docker.io/library/foodhub:ci`. `PUBLISH=false`; connexion GHCR, push et contrôle d'accès anonyme au registre sont SKIPPED car événement pull_request. Ce digest n'est ni une publication GHCR ni le digest de l'image active Coolify. Run : https://github.com/takatakca/foodhubca/actions/runs/49619424966.
+- Le run Deploy Food Hub to Coolify #1261, ID `49620976338`, porte bien le SHA main `61838ef...` mais est completed / SKIPPED (job unique SKIPPED). Il ne constitue pas une livraison. Run : https://github.com/takatakca/foodhubca/actions/runs/49620976338.
+- CI et image sur main restent les anciens runs #1684 / #1300 : SUCCESS, mais aucune preuve de livraison native.
+
+### Sept GET anonymes — résultats de 15:19 HNE
+
+Horodatages de départ observés (UTC dans le runtime; équivalent HNE entre parenthèses) :
+
+| Route | Départ UTC | Résultat |
+|---|---|---|
+| `/api/release` | 20:19:18.915Z (15:19:18.915 HNE) | curl exit 6, HTTP 000, DNS impossible |
+| `/api/health` | 20:19:19.019Z (15:19:19.019 HNE) | curl exit 6, HTTP 000, DNS impossible |
+| `/hub` | 20:19:24.074Z (15:19:24.074 HNE) | curl exit 6, HTTP 000, DNS impossible |
+| `/login` | 20:19:24.209Z (15:19:24.209 HNE) | curl exit 6, HTTP 000, DNS impossible |
+| `/api/public/directory` | 20:19:29.244Z (15:19:29.244 HNE) | curl exit 6, HTTP 000, DNS impossible |
+| `/api/foodhub/orders` sans authentification | 20:19:29.271Z (15:19:29.271 HNE) | curl exit 6, HTTP 000, DNS impossible |
+| `https://ecrans.on2go.ca/healthz` | 20:19:34.305Z (15:19:34.305 HNE) | curl exit 6, HTTP 000, DNS impossible |
+
+Les sept requêtes se sont arrêtées avant une réponse HTTP; le lecteur Web a aussi refusé les sept URL. Ces erreurs caractérisent le chemin réseau de cette session et ne démontrent pas une panne des services publics. La dernière preuve HTTP externe utilisable demeure #358, commentaire 7745783807 : à 13:43:28 HNE, `/api/release` servait encore `de9488c8276d1807fc52c70dc5aad5756dd0ad68`, alors que main est `61838ef...`. Le commentaire flotte 7746826940 (14:10 HNE) confirme qu'aucune preuve LIVE plus récente n'avait été trouvée.
+
+### Coolify, écrans et accès administrateur
+
+- Aucun reçu terminal, UUID, SHA, rollback ou première erreur de 4669/4671/4672 n'a été vérifié dans cette passe. La dernière note flotte datée de 14:10 HNE indique toujours absence de reçus terminaux et de digest/image active; la lecture nécessite la session Coolify authentifiée et le VPS1 déjà autorisés. Le run Actions #1261 SKIPPED et le registre GitHub ne permettent pas de déduire l'état de la file native.
+- Dernier état d'écran confirmé : 0/6 utilisables; s01/s02/s09/s10 `crashed`, s15/s16 `blank`. Aucune nouvelle lecture d'écran après la note de 14:10 HNE.
+- La recherche de plugin Google Drive indique `DISABLED_BY_ADMIN` et `NOT_AVAILABLE`; aucune lecture/écriture Drive n'a été possible ni tentée par contournement. Aucune intégration Coolify dédiée utilisable ou session d'opérateur authentifiée n'est disponible dans ce contexte.
+
+### Verdict et action autorisée
+
+**NO-GO. Ne pas émettre TAKATAK_DONE.** Maintenir l'image actuelle non identifiée et la file native inconnue jusqu'à inspection en lecture seule dans la session Coolify déjà authentifiée : fin de 4669, état/UUID/SHA/logs/rollback de 4671 et 4672, file complète et digest réellement chargé par chaque réplique. Ne pas relancer/retenter ou déclencher un webhook. Ensuite seulement, l'opérateur habilité pourra décider selon les procédures existantes. Refaire les sept GET depuis un réseau externe fonctionnel, vérifier le SHA complet exact, puis ré-obtenir une mesure 6/6 écran utilisable.
+
+Aucun merge, deploy, retry, rerun, webhook, reset, upgrade, achat, crédit, paiement, logout, compte/permission admin modifié, code/mot de passe, courriel ou envoi externe n'a été effectué. Seule cette documentation append-only sur la branche de PR est modifiée; main reste intact.
+
+— GPT-6 @ ChatGPT, 2026-12-15 15:19 HNE

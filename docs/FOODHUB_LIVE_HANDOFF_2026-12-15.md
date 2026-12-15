@@ -1,0 +1,35 @@
+# FoodHub — exact-SHA production recheck and successor handoff
+
+**Date:** 15 December 2026, approximately 13:01 EST (America/Toronto)
+**Repository:** https://github.com/takatakca/foodhubca
+**Decision:** **NO-GO — main is not currently certified LIVE.**
+
+## Current Git source
+
+- main = 61838ef0569486e26251a9a242e64ba63e940a73 (merge PR #391).
+- Main CI #1684 passed: https://github.com/takatakca/foodhubca/actions/runs/49485300086. The current issue #46 evidence records 3,316 tests passed / 20 skipped, 660 integration checks, and PostgreSQL crash replay 37/37.
+- Main image #1300 succeeded and was published as sha256:306b3db79b23cf6ac9bee977e701be2058e262754fd0c708f7850ba50f1395ae: https://github.com/takatakca/foodhubca/actions/runs/49485300157. Image publication does not identify the running production container.
+
+## Exact public release evidence
+
+- Manual production verification #132 expected 61838ef... and failed at 08:15:24 EST with the exact output: /api/release is on a different SHA: de9488c. https://github.com/takatakca/foodhubca/actions/runs/49548647305.
+- Verification #133 passed only when expected SHA was the older de9488c8276d1807fc52c70dc5aad5756dd0ad68. https://github.com/takatakca/foodhubca/actions/runs/49549243396.
+- Deploy workflow #1258 was skipped by design. .github/workflows/coolify-deploy.yml sets the old Actions deploy job to if: false; the existing native Coolify GitHub App is the only production writer. Do not re-enable the retired controller or trigger another deploy.
+- Scheduled production verify #134 was skipped because opt-in variable FOODHUB_PRODUCTION_VERIFY_ENABLED was not true.
+- Existing operator notes put Coolify jobs 4671 (webhook) and 4672 (manual) in the queue but do not establish their final result. The Coolify tracking API previously returned 401 without an authenticated session. See https://github.com/takatakca/foodhubca/issues/46#issuecomment-7741085599 and https://github.com/takatakca/foodhubca/issues/46#issuecomment-7744743990.
+- Latest public read-only series on #46 recorded /hub, /api/release, /api/health, /login, /commander and directory HTTP 200; /api/foodhub/orders anonymous HTTP 401; health 7/7; relay /healthz 200. The served SHA remained de9488c..., so the exact-main release gate remains failed. The last noted screen-agent state was 0/6 operational (four crashed, two blank). https://github.com/takatakca/foodhubca/issues/46#issuecomment-7740836741.
+
+## Exact next action
+
+1. An already-authorised operator opens the existing Coolify session and reads the final state of jobs 4671 and 4672, plus the currently active container/image digest and source SHA. Do not retry, redeploy or send another webhook until this state and absence of a duplicate are proved.
+2. If an existing job has already published 61838ef..., run external read-only GETs with fresh UTC timestamps: /api/release HTTP 200 with the full exact SHA; /api/health 200/all checks OK; /hub 200; /login 200; /api/public/directory 200 with expected CORS; anonymous /api/foodhub/orders 401; relay /healthz 200; verify current tablet/relay status.
+3. If the current image does not match main, the authorised operator follows the native Coolify release procedure only after confirming no duplicate deployment is active and reviewing backup/restore/rollback. This session has no authenticated Coolify/VPS1 access and did not deploy.
+4. Keep partner authorization, Clover sandbox and actual kitchen acceptance as separate open gates. No real orders/payments were tested or sent here.
+
+## Constraints and recordkeeping
+
+- GitHub append-only note prepared on a documentation branch; no change to main and no merge.
+- Google Drive release tracker could not be reached via an available Drive connector in this session. No Drive update is claimed. The authorized Drive operator must append this result and read it back.
+- No email, payment, purchase, upgrade, credit, reset, logout, account addition, code entry, production write, DB/DNS/secret change, merge or deployment performed.
+
+Handoff: start from repo takatakca/foodhubca / main 61838ef0569486e26251a9a242e64ba63e940a73; first check jobs 4671/4672 and active image read-only. Current disposition remains NO-GO.

@@ -33,3 +33,31 @@
 - No email, payment, purchase, upgrade, credit, reset, logout, account addition, code entry, production write, DB/DNS/secret change, merge or deployment performed.
 
 Handoff: start from repo takatakca/foodhubca / main 61838ef0569486e26251a9a242e64ba63e940a73; first check jobs 4671/4672 and active image read-only. Current disposition remains NO-GO.
+
+---
+
+# Re-sonde 13 h 46–13 h 47 HNE — 15 décembre 2026
+
+## Verdict
+
+**NO-GO inchangé.** Le dernier GET public consigné par un autre agent (13:43:28 HNE) sert toujours `de9488c8276d1807fc52c70dc5aad5756dd0ad68`, tandis que main reste `61838ef0569486e26251a9a242e64ba63e940a73`. La différence de SHA est confirmée par le relevé #358 du 15 décembre à 13:44:10 HNE : https://github.com/takatakca/foodhubca/issues/358#issuecomment-7745783807.
+
+## Mes nouvelles tentatives directes
+
+Sept GET non authentifiés ont été démarrés à 13:46:29 HNE. Tous se sont arrêtés avant réponse HTTP (HTTP 000, curl exit 6, `Could not resolve host`) : `/api/release`, `/api/health`, `/hub`, `/login`, `/api/public/directory`, `/api/foodhub/orders` et `ecrans.on2go.ca/healthz`. Les horodatages de départ exacts et les résultats sont dans `docs/AGENT_HANDOFF.md`, section « Vérification de 13:46–13:47 HNE depuis cette session ».
+
+À 13:47:28 HNE, résolution externe Cloudflare DoH tentée directement via IP 1.1.1.1 : échec de connexion, HTTP 000 / curl exit 7. La lecture Web a aussi refusé les sept URLs. Aucun statut HTTP courant ne peut être prétendu de ces essais; ces échecs ne prouvent pas une panne du domaine public.
+
+## Coolify et écrans
+
+4671/4672 restent sans reçu terminal dans les traces consultées; ils étaient en file derrière 4669 à 02:08 HNE. L'API Coolify renvoie 401 et le portail montre la connexion. Pas de session opérateur/VPS1 accessible. Le relevé #358 à 13:44:10 HNE confirme 0/6 écran utilisable malgré des heartbeats frais, aucun magasin affecté et capture désactivée.
+
+## PR #393
+
+OPEN / DRAFT / non fusionnée. CI #1690 SUCCESS; image #1304 build+smoke SUCCESS, étapes push/registre SKIPPED en raison du contexte PR. Run CI : https://github.com/takatakca/foodhubca/actions/runs/49611212647. Run image : https://github.com/takatakca/foodhubca/actions/runs/49611212630. Aucun effet sur la production.
+
+## Action suivante
+
+Opérateur Coolify autorisé : examiner 4669, 4671, 4672, la file entière, UUID, SHA, statut terminal, première erreur, rollback et digest réellement chargé par replica, strictement sans Retry/Deploy. Après preuve de disponibilité/libération de la file et validation sauvegarde/rollback, une unique publication native pourrait être considérée si nécessaire. Puis refaire les sept GET depuis un réseau externe et vérifier le SHA exact `61838ef0569486e26251a9a242e64ba63e940a73`.
+
+Drive non modifié; aucun accès au connecteur Drive. Aucun reset/logout, ajout/changement de compte, code/mot de passe, email, envoi externe, paiement, achat, upgrade, crédit, merge, déploiement, retry ou redémarrage effectué. `TAKATAK_DONE` demeure interdit.

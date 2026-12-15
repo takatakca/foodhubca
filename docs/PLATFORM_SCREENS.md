@@ -47,7 +47,13 @@ its sign-in loses orders without anyone noticing.
   `FOODHUB_SKIP_USERNAME/PASSWORD`), never in chat, GitHub or logs. On a manager's explicit **login-fill** command,
   the screen agent fills only its assigned provider's own HTTPS login page through CDP and hard-stops on any
   MFA/verification-code step. Food Hub's server never receives or stores the password. The browser profile is kept
-  on the relay host's disk, so the session survives restarts.
+  on the relay host's disk, so the session survives restarts. Route per platform
+  (`FOODHUB_<PLATFORM>_LOGIN_ROUTE`, not a secret): `auto` (default) tries the provider form, then falls back to
+  that page's own **Continue with Google** button if the provider rejects it — filling only on
+  `accounts.google.com` reached by that click in the same invocation; `google` tries Google first; `provider`
+  never uses Google. A login-fill command on a blank/unmatched tab first reopens the assigned portal entry
+  instead of being dropped (agent 1.8.0, 2026-12-15: Skip sign-in host, Uber "Next" button, exact-text buttons
+  so "Continue" never clicks "Continue with Google").
 - **Is not an order integration.** The agent never clicks, accepts or reads orders. Reading orders off the screen
   and injecting them would break the platforms' merchant terms and could get the accounts suspended; the real
   integrations (Uber Eats API, DoorDash Drive/Marketplace, Skip/JET Connect, the Order Relay) stay the way orders enter

@@ -22,7 +22,7 @@ const SCREEN_ID = env('SCREEN_ID');
 const START_URL = currentPortalEntry(null, env('SCREEN_START_URL'));
 const CDP_URL = env('CDP_URL', 'http://127.0.0.1:9222');
 const EVERY_MS = Math.max(10, Number(env('HEARTBEAT_SECONDS', '20')) || 20) * 1000;
-const VERSION = 'agent-1.7.0';
+const VERSION = 'agent-1.8.0';
 
 if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN or SCREEN_ID.');
@@ -301,9 +301,24 @@ async function report() {
       }
       const current = commandPage && !commandPage.isClosed() && matchScreenPage(targetUrl, commandPage.url()) ? commandPage : null;
       if (c.kind === 'login-fill') {
-        if (current) {
-          const result = await loginFill(current, { platform: platformNow, startUrl: targetUrl });
+        // The command is handed out exactly once. A blank/unmatched tab (Skip's sign-in redirect,
+        // a crashed page) must not waste it: go to the assigned portal entry first, let it redirect
+        // to its login page, then fill. Only the assigned provider's own entry is ever opened here.
+        let fillPage = current;
+        if (!fillPage && allowedUrl(targetUrl)) {
+          const context = (await connection()).contexts()[0];
+          fillPage = commandPage && !commandPage.isClosed() ? commandPage : await context?.newPage();
+          if (fillPage) {
+            trackedPage = fillPage;
+            await fillPage.goto(targetUrl, { timeout: 30_000 }).catch((e) => console.error('login-fill open failed:', e instanceof Error ? e.message : e));
+            await fillPage.waitForTimeout(2500);
+            if (!matchScreenPage(targetUrl, fillPage.url())) fillPage = null;
+          }
+        }
+        if (fillPage) {
+          const result = await loginFill(fillPage, { platform: platformNow, startUrl: targetUrl });
           console.log(`Login-fill ${SCREEN_ID}: ${result.status}.`);
+          commandPage = fillPage;
         } else console.error('Login-fill refused: no assigned provider page is open.');
       } else if (c.kind === 'reload') {
         if (current) await current.reload({ timeout: 30_000 }).catch(() => {});

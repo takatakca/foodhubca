@@ -32,7 +32,10 @@ export const allowedUrl = (url) => siteOf(url) !== null;
 export const packageForUrl = (url) => { const s = siteOf(url); return s ? ORDER_APPS[s] : null; };
 
 const MERCHANT_HOSTS = new Set(['order.doordash.com', 'merchant-portal.doordash.com', 'merchants.ubereats.com',
-  'merchants-beta.ubereats.com', 'restaurant-dashboard.uber.com', 'restaurants.skipthedishes.com']);
+  'merchants-beta.ubereats.com', 'restaurant-dashboard.uber.com', 'restaurants.skipthedishes.com',
+  // Skip's sign-in page is the singular host; the plural portal redirects signed-out screens there.
+  // Without it s15/s16 reported blank forever and login-fill was refused (2026-12-15).
+  'restaurant.skipthedishes.com']);
 const LOGIN_HOSTS = ['auth.uber.com', 'identity.doordash.com'];
 const LOGIN_PATH = /\/(login|signin|sign-in|log-in|auth)(\/|$)/i;
 
@@ -78,11 +81,13 @@ export function matchScreenPage(startUrl, pageUrl) {
   const page = webAddress(pageUrl);
   if (!start || !page) return null;
   const identityHost = LOGIN_HOSTS.includes(page.hostname);
-  const login = LOGIN_PATH.test(page.pathname) || identityHost;
+  // Skip's singular sign-in host serves the form at its root; a signed-in path there is not a login page.
+  const skipSignIn = page.hostname === 'restaurant.skipthedishes.com' && /^\/(login|signin|sign-in)?\/?$/.test(page.pathname);
+  const login = LOGIN_PATH.test(page.pathname) || identityHost || skipSignIn;
   const state = login ? 'login' : 'ok';
   if (start.origin === page.origin) return { state, priority: start.pathname === page.pathname ? 3 : 2 };
   const provider = packageForUrl(start);
-  if (provider && provider === packageForUrl(page) && (identityHost || MERCHANT_HOSTS.has(page.hostname) || (page.hostname === 'www.doordash.com' && /^\/merchant\/login\/?$/.test(page.pathname)))) return { state, priority: 1 };
+  if (provider && provider === packageForUrl(page) && (identityHost || MERCHANT_HOSTS.has(page.hostname) || login || (page.hostname === 'www.doordash.com' && /^\/merchant\/login\/?$/.test(page.pathname)))) return { state, priority: 1 };
   return null;
 }
 

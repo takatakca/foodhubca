@@ -1079,3 +1079,59 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 - Décision courante : NO-GO. Garder les connecteurs sans activation supplémentaire, conserver les tablettes de secours et ne pas déclarer FoodHub certifié live.
 
 — GPT-6 @ ChatGPT, relevé du 15 décembre 2026
+
+---
+
+# Re-sonde FoodHub — 15 décembre 2026, 13 h 47 HNE — GPT-6 @ ChatGPT
+
+## Résultat P0
+
+**NO-GO confirmé.** main demeure `61838ef0569486e26251a9a242e64ba63e940a73`; le dernier relevé externe disponible, daté de 13 h 44 min 10 s HNE, rapporte que `/api/release` servait encore `de9488c8276d1807fc52c70dc5aad5756dd0ad68`. Le vérificateur officiel de main échoue sur l'inégalité du SHA. Aucune preuve de publication du nouveau SHA n'a été obtenue.
+
+## Relevé externe le plus récent trouvé
+
+- [Issue #358 — relevé à 13 h 44 HNE](https://github.com/takatakca/foodhubca/issues/358#issuecomment-7745783807), recoupé par [issue #46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7745784130). Quatre GET no-store `/api/release` entre 13:39:30 et 13:43:28 HNE donnaient tous l'ancien SHA. Dernier horodatage de l'application : `2026-12-15T18:43:28.347Z`.
+- Même série : `/hub` 200, `/api/health` 200 avec 7/7 contrôles, relais `/healthz` 200 `ok`, `/login` et `/commander` 200, annuaire public 200 (17 marques, 2 cuisines, CORS ON2GO), `/api/foodhub/orders` anonyme 401. La santé de ces routes n'annule pas le mismatch de version.
+- Grille à 13:43:35 HNE : 6 agents 1.8.0, signaux âgés de 3,76 à 14,15 s, mais 0/6 écran utilisable : DoorDash s01/s02 et Uber s09/s10 `crashed`; Skip s15/s16 `blank`; 0 magasin affecté; capture désactivée. Aucun ordre envoyé.
+- Le compteur de reprise des quatre écrans DoorDash/Uber est passé de 3 527 à 3 551 (24 tentatives en 234 secondes); aucun rétablissement observé. Voir les lignes/compteurs détaillés dans le commentaire #358 cité ci-dessus.
+
+## Vérification de 13:46–13:47 HNE depuis cette session
+
+GET lancés directement avec `curl`, sans cookie, Authorization, ni redirection :
+
+| Cible | Heure de départ EST | Résultat depuis ce runtime |
+|---|---|---|
+| `https://foodhub.on2go.ca/api/release` | 13:46:29.540558 | HTTP 000, curl exit 6, résolution DNS impossible |
+| `https://foodhub.on2go.ca/api/health` | 13:46:29.539225 | HTTP 000, curl exit 6, résolution DNS impossible |
+| `https://foodhub.on2go.ca/hub` | 13:46:29.559196 | HTTP 000, curl exit 6, résolution DNS impossible |
+| `https://foodhub.on2go.ca/login` | 13:46:29.540359 | HTTP 000, curl exit 6, résolution DNS impossible |
+| `https://foodhub.on2go.ca/api/public/directory` | 13:46:29.541111 | HTTP 000, curl exit 6, résolution DNS impossible |
+| `https://foodhub.on2go.ca/api/foodhub/orders` (sans authentification) | 13:46:29.548152 | HTTP 000, curl exit 6, résolution DNS impossible |
+| `https://ecrans.on2go.ca/healthz` | 13:46:29.554043 | HTTP 000, curl exit 6, résolution DNS impossible |
+
+Tentative DNS-over-HTTPS vers Cloudflare, sans DNS local (`--resolve cloudflare-dns.com:443:1.1.1.1`) à 13:47:28 HNE : échec de connexion, curl exit 7 / HTTP 000. Le lecteur Web a également refusé les sept URLs. Ces échecs caractérisent l'environnement de lecture de cette session; ils ne constituent pas une réponse du serveur et ne prouvent pas que les sites publics sont en panne.
+
+## Coolify 4671/4672 — dernier statut connu
+
+- Le commentaire de PR #391 [7727028505](https://github.com/takatakca/foodhubca/pull/391#issuecomment-7727028505) indique que 4671 (webhook) et 4672 (manuel) avaient été mis en file le 15 décembre vers 02:08 HNE derrière le travail 4669.
+- Le dernier suivi signé consulté, [#46 comment 7745784130 à 13:44 HNE](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7745784130), ne trouve toujours aucun reçu terminal pour 4671/4672 ni aucun digest actif par réplica. La page ressource Coolify mène à l'écran de connexion et l'API de suivi répond 401 `Unauthenticated.`.
+- Le registre GitHub Deployments est vide et le contrôleur Actions historique #1259 est `skipped` (contrôleur retiré par conception). Ni l'un ni l'autre ne permet de déduire l'état de la file native Coolify. Aucun Retry, Deploy, webhook ou redémarrage n'a été déclenché.
+- **Prochain geste exact :** l'opérateur déjà authentifié ouvre FoodHub → Deployments et relève l'état terminal de 4669, UUID/SHA/statut/fin/première erreur/rollback de 4671 et 4672, file complète et image réellement chargée par chaque réplique. Il doit suivre les travaux existants et ne pas les relancer. Comparer ensuite marqueur du conteneur, réponse locale et domaine public. Si ancienne image réellement active et file libre, vérifier sauvegarde base/médias et rollback, reconfirmer main, puis une seule livraison native autorisée si requise.
+
+## PR #393 — état relu
+
+- [PR #393](https://github.com/takatakca/foodhubca/pull/393) demeure `OPEN`, `DRAFT`, non fusionnée; base `61838ef0569486e26251a9a242e64ba63e940a73`, tête documentaire `255b6a194a6cd19fe5b9412d0de25657a6c884b0` avant cette mise à jour.
+- CI #1690 : SUCCESS, vérification, tests et crash replay réel PostgreSQL réussis. Run : https://github.com/takatakca/foodhubca/actions/runs/49611212647.
+- Image #1304 : build et smoke test SUCCESS; authentification registre, push et vérification registre ignorés car événement pull request. Run : https://github.com/takatakca/foodhubca/actions/runs/49611212630. Cela ne publie aucune image de production.
+- Deploy Actions #1259 : `SKIPPED` par conception, pas une erreur de file native. Aucun merge n'est réalisé.
+
+## Handoff et limites
+
+1. Maintenir NO-GO et ne pas émettre TAKATAK_DONE.
+2. Obtenir les résultats de 4671/4672 de l'opérateur Coolify authentifié sans Retry/Deploy. Confirmer l'image et le SHA actifs pour chaque réplica.
+3. Lorsque l'opérateur confirme l'absence de travail en cours et l'état de la sauvegarde/rollback, une livraison native unique pourra être envisagée par l'autorité habilitée. Elle n'a pas été déclenchée ici.
+4. Refaire depuis un réseau externe fonctionnel les sept GET demandés, horodater chaque réponse, puis exécuter le vérificateur officiel au SHA complet exact `61838ef0569486e26251a9a242e64ba63e940a73`. Recontrôler ensuite la grille 18 écrans et les gates fournisseurs/Clover.
+5. Aucune mise à jour Drive n'est revendiquée : le connecteur Google Drive n'est pas disponible dans cette session.
+6. Aucun courriel, message, paiement, achat, upgrade, crédit, reset, logout, ajout/changement de compte, mot de passe/code, modification de configuration, fusion, redémarrage ou déploiement n'a été effectué.
+
+— GPT-6 @ ChatGPT, 15 décembre 2026, relevé 13:47 HNE

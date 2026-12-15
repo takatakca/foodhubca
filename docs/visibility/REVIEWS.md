@@ -1,5 +1,7 @@
 # Review kit (Q1, 2026-10-09)
 
+> **2026-12-13: read [`CANONICAL_2026-12.md`](CANONICAL_2026-12.md) first.** It wins over this file where they differ (hours, addresses, prices, names, domains). This file was drafted on 2026-10-09; the corrections listed in section 3 of that file are applied here. Brand names are the October kit names; the canonical names are in section 2 of that file.
+
 How every brand asks for reviews without breaking a platform's rules. Reply templates are in `GBP_CHANGES.md`.
 
 > **Pour le propriétaire.** On demande un avis Google à **tous** les clients, de la même façon, sans cadeau ni rabais.
@@ -33,15 +35,15 @@ Size: a business card or a quarter page. Same card for every customer.
 **FR**
 > Merci d'avoir choisi **<Marque>** !
 > Votre avis aide notre petite cuisine de **<quartier>**. Laissez-nous un avis sur Google : **[QR]**
-> Commandez la prochaine fois au prix du comptoir : **<lien de la page de commande>**
+> Commandez en ligne la prochaine fois : **<lien de la page de commande>**
 
 **EN**
 > Thank you for choosing **<Brand>**!
 > Your review helps our small **<area>** kitchen. Leave us a Google review: **[QR]**
-> Next time, order at the counter price: **<order page link>**
+> Next time, order online: **<order page link>**
 
 Not on the card: rewards ("10% off for a review"), "5 stars" requests, "if you're happy... / if not, contact us" (that
-is filtering), hours (not final), "24/7", phone numbers of people.
+is filtering), hours, "24/7", phone numbers of people.
 
 ## 4. Other moments to ask (same neutral words)
 

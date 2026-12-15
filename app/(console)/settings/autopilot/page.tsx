@@ -16,7 +16,8 @@ type Data = { automations: AutopilotItem[]; canEdit: boolean };
 const errText = (e: unknown, lang: 'fr' | 'en') => (e instanceof ApiError && lang === 'fr' && typeof e.body.errorFr === 'string' ? e.body.errorFr : e instanceof Error ? e.message : String(e));
 
 export default function AutopilotPage() {
-  const { t, lang } = useI18n();
+  const { t, lang: selectedLang } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const toast = useToast();
   const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState('');

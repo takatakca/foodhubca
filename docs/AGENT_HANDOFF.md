@@ -1,3 +1,15 @@
+## 15 décembre 2026 — Validation de l’inscription et de la commande FR/EN/ES
+
+Candidat de vérification sur de9488c8 avec les modifications de #354 (fa999c0c) et #356 (28930105). La grille actuelle de main inclut déjà le travail de #383 et #385. Les branches historiques restent disponibles séparément.
+
+La reprise directe du formulaire de #354 rétablissait l’ancien nom dans les trois titres. Le plan de site de main omettait la page espagnole dans la composition. Le candidat conserve TAKATAK Food Hub, les deux images sociales existantes et l’icône carrée en espagnol. Les métadonnées et le plan de site partagent les liens des trois langues. Les scénarios publics d’accessibilité et de mesure des ressources couvrent aussi /es/hub/registro.
+
+Les trois échecs de titre et l’échec du plan de site ont été reproduits séparément. Après correction, 220 tests ciblés réussissent dans 18 suites. Consulter les résultats GitHub attachés au SHA pour la compilation, les essais navigateur et PostgreSQL. Les tests de messagerie utilisent uniquement des serveurs simulés locaux. La preuve de livraison SMTP et les validations marchandes restent à recueillir par l’opérateur. Voir le suivi #46 et le ticket relais #358.
+
+## 11 décembre 2026 HNE — Langue du parcours de commande public
+
+Le répertoire, le menu et le suivi utilisent la langue demandée dans le lien, puis le choix mémorisé du client, puis la langue du navigateur. Les intitulés du panier, taxes, erreurs de paiement et états de la commande existent en espagnol. Les noms des articles saisis par le restaurant restent ceux de son catalogue. Les liens de suivi conservent le jeton. Les 49 contrôles métier ont réussi hors production. La branche `fix/storefront-spanish-20261212` attend la CI et la revue de Matt. Après publication autorisée, revoir le répertoire et une fiche publique dans les trois langues. Les reçus de caisse, l’impression et l’affichage physique restent suivis dans l’[issue #46](https://github.com/takatakca/foodhubca/issues/46).
+
 ## 10 décembre 2026, 19 h 53 HNE — lecture secondaire indisponible après une sonde réussie
 
 Base [54bc3f25](https://github.com/takatakca/foodhubca/commit/54bc3f2558cb41d20d952d23e964b70baf61d079) après #349. [Coordination](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7605784558). Le site servait toujours 7aaee938 à 19 h 49. À 19 h 49 min 39 s, HTTP 503 avec database et watchtower au vert, sync en échec, recovery et inbox en avertissement. Le dernier cycle enregistré datait de 19 h 47 min 54 s. Un GET de sync:at a répondu 200 côté base à 19 h 49 min 42 s. Les journaux ne démontrent ni une réception à temps par FoodHub ni une cause commune avec les erreurs de la passerelle.
@@ -35,6 +47,9 @@ Base [62508bb3](https://github.com/takatakca/foodhubca/commit/62508bb3a0d2a5d044
 — ChatGPT écran 10, 10 décembre 2026
 
 ## 2026-12-10, 17 h 18 HNE — #155, parcours publics FR et EN
+
+**Suivi du 11 décembre, inscription marchand (#354).** Le lien espagnol de la connexion ouvre `/es/hub/registro`. Le formulaire traite les erreurs, la confirmation et la préférence de langue en espagnol. Le tarif provient du barème partagé et le texte de confidentialité pointe vers la section espagnole. Les liens vers les pages disponibles en français le précisent. Les 81 tests ciblés ont réussi. La CI du dernier commit, la revue de Matt et la vérification après publication sont consignées dans la [PR #354](https://github.com/takatakca/foodhubca/pull/354).
+
 
 Base [18fc0d06](https://github.com/takatakca/foodhubca/commit/18fc0d06e1f441f61dee80899d87bd75e1887081) après #343. [Prise en charge](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7602187934). Branche `fix/public-merchant-journey-20261210`.
 

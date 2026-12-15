@@ -24,7 +24,8 @@ const healthRank = (h: Health) => ({ good: 0, slow: 1e15, stale: 2e15, offline: 
 
 export function HelpDrawer() {
   const help = useHelp();
-  const { t, lang, loc } = useI18n();
+  const { t, lang: selectedLang, loc } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const [display, setDisplay] = useDisplay();
   const sup = useSupervisor();
   const [note, setNote] = useState('');

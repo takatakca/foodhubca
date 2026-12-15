@@ -1,6 +1,6 @@
 ## 15 décembre 2026 — Écran 10, intégrité du panier et vérification de publication
 
-Base [de9488c8](https://github.com/takatakca/foodhubca/commit/de9488c8276d1807fc52c70dc5aad5756dd0ad68), branche `fix/foodhub-ecran10-20261215`. Les notes d’exploitation restent privées.
+Base [de9488c8](https://github.com/takatakca/foodhubca/commit/de9488c8276d1807fc52c70dc5aad5756dd0ad68), [PR #389](https://github.com/takatakca/foodhubca/pull/389) sur `fix/foodhub-ecran10-20261215`. Les notes d’exploitation restent privées.
 
 - Voir [la vitrine](STOREFRONT.md#confirmation-du-total--confirming-the-total) et [les taxes](TAXES.md). Refaire les tests du panier avec les changements des PR 374, 376, 377 et 381 avant toute intégration. Conserver les contrôles de cuisine et de marchand, la clé de reprise et le refus d’un total modifié. Vérifier séparément les données de la cuisine et le ticket de caisse avant activation.
 - Le relais consomme ses paramètres de lien et son témoin de visionnement sans les transmettre aux écrans. Son image a un cycle de publication distinct. Vérifier sur un relais d’essai la connexion initiale, puis le chargement des ressources et la reconnexion WebSocket.

@@ -33,9 +33,11 @@ export function paymentLabel(t: T, s: string) {
 export const PAYMENT_TONE: Record<string, Tone> = { paid: 'go', pay_at_pickup: 'neutral', unpaid: 'wait' };
 
 /** The payment badge of an order: an Interac e-Transfer order says so (expected while held, received once a person confirmed it). */
-export function paymentBadge(t: T, o: Pick<DirectOrder, 'payment' | 'status' | 'interac' | 'paylink'>): { label: string; tone: Tone } {
+export function paymentBadge(t: T, o: Pick<DirectOrder, 'payment' | 'status' | 'interac' | 'paylink'> & { source?: DirectOrder['source'] }): { label: string; tone: Tone } {
   if (o.interac && o.status === 'awaiting_payment') return { label: t('Virement Interac attendu', 'Interac e-Transfer expected'), tone: 'violet' };
   if (o.interac?.receivedAt && o.payment === 'paid') return { label: t('Payée — virement Interac', 'Paid — Interac e-Transfer'), tone: 'go' };
+  // An ordering-page order opens its payment page in the customer's browser: no link was texted to anyone.
+  if (o.paylink && o.status === 'awaiting_payment' && o.source === 'website') return { label: t('Paiement en ligne attendu', 'Online payment expected'), tone: 'violet' };
   if (o.paylink && o.status === 'awaiting_payment') return { label: paymentLabel(t, 'link'), tone: 'violet' };
   return { label: paymentLabel(t, o.payment), tone: PAYMENT_TONE[o.payment] ?? 'neutral' };
 }

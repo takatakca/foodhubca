@@ -92,8 +92,9 @@ export function appMarketStatus(
 }
 
 /** The delivery platforms whose integration a page may present as live (the platform approved it).
- * FOODHUB_PUBLIC_LIVE_PLATFORMS, comma-separated among uber, doordash, skip; unset = "uber" only. A platform not in
- * the list shows "integration in certification", and its page stays out of the index, the sitemap and llms.txt. */
+ * FOODHUB_PUBLIC_LIVE_PLATFORMS, comma-separated among uber, doordash, skip; unset or empty = none (fail closed: a
+ * platform is presented as live only once someone lists it, i.e. after it granted production access). A platform not
+ * in the list shows "integration in certification", and its page stays out of the index, the sitemap and llms.txt. */
 export type HubPlatform = 'uber' | 'doordash' | 'skip';
 export const HUB_PLATFORMS: HubPlatform[] = ['uber', 'doordash', 'skip'];
 
@@ -101,7 +102,7 @@ export function livePlatforms(
   raw: string | null | undefined = typeof process !== 'undefined' ? process.env.FOODHUB_PUBLIC_LIVE_PLATFORMS : undefined,
 ): HubPlatform[] {
   const v = String(raw ?? '').trim();
-  if (!v) return ['uber'];
+  if (!v) return [];
   const asked = v.toLowerCase().split(/[\s,]+/);
   return HUB_PLATFORMS.filter((p) => asked.includes(p));
 }

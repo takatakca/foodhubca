@@ -69,14 +69,22 @@ The owner's existing logo files ship with Food Hub, so a brand shows its logo be
 | Pi Pita | `pi-pita.png` | « Logo Pi Pita.png », cropped to the logo's ring (the export has a wide decorative background) |
 | Place Afrique | `place-afrique.png` | « Logo Place Afrique.png » (reads « Place d'Afrique ») |
 | Taco Mexican | `taco-mexican.png` | « Logo Taco Montréal.png » (reads « Montreal-Taco Mexicano »; the brand's site is tacomontreal.ca) |
+| Crèmerie Bin Molle Bin Dure | `bmbd-cremerie.png` | « Logo de BMBD Crèmerie.png » from the owner's folder « TAKATAK — Logos et images officiels / Logos » (2026-12-10); same file as the official logo of bmbd.ca (SHA-256 `e2145c3f…c7205`), empty border trimmed |
+| Poulet Poulet | `poulet-poulet.png` | « Modern rooster logo for Poulet Poulet.png » from the same official folder (2026-12-10), empty border trimmed |
 
 Not shipped, the owner decides (upload in Look, or say which file is right):
 
 - **Po Poulet:** the Drive file is titled a *suggestion*.
-- **Pizza Inntime:** the file found reads « INNTIME.CA, Montreal #1 birthday cake delivery », not a pizza brand's mark.
+- **Pizza Inntime:** the file found reads « INNTIME.CA, Montreal #1 birthday cake delivery », and the owner's note of
+  2026-12-10 says not to place it (unverified origin); the new logo is to come into the official folder.
 - **Mythos 2 Go:** the file found reads « Mythos The Greek », a different name from the brand's.
-- **No file found yet:** Bin molle & Bin Dure, Crèmerie Bin Molle Bin Dure, Dejeuner & Dinner, Gateau Montreal,
-  Pita Libanais, Poulet Poulet. (« Logo La Viennoise.png » exists, but no brand of that name is in the catalog.)
+- **Bin molle & Bin Dure:** two candidates, the owner says which: the official « BMBD Crémerie » logo above, or
+  « Logo BMBD.png » (it carries « 24/7 » and a street address).
+- **No file found yet (checked again 2026-12-11):** Dejeuner & Dinner, Gateau Montreal, Pita Libanais.
+  (« Logo La Viennoise.png » exists, but no brand of that name is in the catalog.)
+
+The owner's official logos now live in the Drive folder « TAKATAK — Logos et images officiels / Logos »: a logo put
+there, named after its brand, is the one to ship.
 
 ## How it works
 

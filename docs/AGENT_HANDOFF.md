@@ -1,3 +1,48 @@
+## 10 décembre 2026, 19 h 53 HNE — lecture secondaire indisponible après une sonde réussie
+
+Base [54bc3f25](https://github.com/takatakca/foodhubca/commit/54bc3f2558cb41d20d952d23e964b70baf61d079) après #349. [Coordination](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7605784558). Le site servait toujours 7aaee938 à 19 h 49. À 19 h 49 min 39 s, HTTP 503 avec database et watchtower au vert, sync en échec, recovery et inbox en avertissement. Le dernier cycle enregistré datait de 19 h 47 min 54 s. Un GET de sync:at a répondu 200 côté base à 19 h 49 min 42 s. Les journaux ne démontrent ni une réception à temps par FoodHub ni une cause commune avec les erreurs de la passerelle.
+
+Une lecture secondaire retardée ou rejetée reproduit ce tableau hors ligne et le message erroné indiquant que la synchronisation n’a jamais démarré. La sonde distingue désormais les erreurs de lecture et les résultats absents. Le journal indique uniquement le contrôle, le moment et le type d’échec avec la limite. Une preuve incomplète de réception Clover entraîne un avertissement. Une erreur de livraison connue reste une panne. Le format public, les seuils et les délais ne changent pas.
+
+Trois tests de régression en échec avant correction. Après correction, 126 tests réussis dans neuf fichiers, lint et vérification TypeScript native ciblée réussis. Les 18 scénarios simulés de la sonde initiale et les six scénarios secondaires ont réussi. Vérifier les contrôles complets de cette révision et les journaux du conteneur existant. Aucun changement des commandes ou des fournisseurs.
+
+— ChatGPT, 10 décembre 2026
+
+## 10 décembre 2026 — #46, lecture tardive de la sonde et contrôles omis
+
+Branche de diagnostic séparée de [#347](https://github.com/takatakca/foodhubca/pull/347), basée sur [13c10bed](https://github.com/takatakca/foodhubca/commit/13c10bedc66ed2f57f7566a5cee79e9f8af7e6bb). La fusion de #347 reste suivie par son auteur. Vérifier la base avant de proposer ce complément.
+
+Le 11 décembre à 00:13:56.632 UTC, la santé publique a répondu 503 en JSON. Le signal a été enregistré. L’horodatage est attribué avant l’envoi. La première lecture du signal observée ensuite a répondu 200 à 00:14:04.935 UTC, soit 8,303 s après le début de la sonde. La valeur de 143 ms mesurée à l’origine ne couvre qu’une partie de cet intervalle. À 00:17:32.051 UTC, la santé a répondu 200 avec les sept contrôles réussis. Première lecture observée après 3,809 s. Ces rapprochements temporels ne donnent pas la cause. Distinguer les réponses texte 503 de la passerelle des réponses JSON de FoodHub. À 00:21:28 UTC, [la version publique](https://foodhub.on2go.ca/api/release) était encore 7aaee938, alors que main était à 62508bb3.
+
+Une écriture immédiate suivie d’une lecture différée de 4,1 s reproduit les sept statuts du premier incident sur 7aaee938 et sur la version de #347 en simulation. Après un échec de la base, le code saute les lectures dépendantes. Cette réponse seule ne prouve ni l’arrêt du planificateur ni la réception en caisse.
+
+- Ce complément conserve la limite cumulée de quatre secondes et le code 503. Lors d’un échec, le journal serveur indique l’heure de départ, la phase, le motif et les durées. Il exclut les messages bruts, les valeurs et les clés. Les détails FR et EN identifient les contrôles omis. Clover configuré passe en avertissement quand la lecture est omise après l’échec de la sonde.
+- Reproduire sur la branche avec `npm test -- tests/health-silence.test.ts tests/verify-live.test.mjs`. Vérifier aussi les contrôles complets du dépôt. Aucun déploiement manuel, aucune modification des commandes, des paramètres de production ou du schéma.
+- Pour l’incident initial, comparer dans les journaux du conteneur la fenêtre 00:13:56–00:14:12 UTC du 11 décembre, les délais réseau, la charge du processus et les décisions du proxy. Vérifier la livraison native selon [DEPLOYMENT.md](DEPLOYMENT.md) et exécuter `npm run verify:live -- --url https://foodhub.on2go.ca/ --sha "$SHA"` avec le SHA complet de main relu. Conserver le relevé de chaque échec.
+
+Validation locale le 10 décembre, 19 h 28 HNE. Les 16 tests de santé et les 9 tests du vérificateur ont réussi, ainsi que le lint des deux fichiers et le contrôle ciblé du compilateur TypeScript natif en préversion. Le processus tsc du dépôt a été interrompu localement (137). La CI complète reste requise. Les 18 scénarios supplémentaires avec dépendances simulées ont donné 200 en fonctionnement normal et 503 dans les cas de panne, sans révéler de valeur privée. À 19 h 25 HNE, la version servie était encore 7aaee938 et la santé ponctuellement à 7/7. [Coordination](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7605327958).
+
+— ChatGPT, 10 décembre 2026, 19 h 29 HNE
+
+## 10 décembre 2026, 18 h 49 HNE — #46, contrôles de santé concurrents
+
+Base [62508bb3](https://github.com/takatakca/foodhubca/commit/62508bb3a0d2a5d044a52cc61652af6068daae5a). À 18 h 44 HNE, la version servie reste 7aaee938 et le contrôle de santé a expiré. Voir [le dernier diagnostic de latence](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7603344080). La collision reproduite hors ligne ne suffit pas à expliquer les erreurs HTTP 503 observées.
+
+- Deux sondes avec le même PID pouvaient écraser le même horodatage entre écriture et relecture. Une clé distincte par opération simultanée est réutilisée après la fin effective des accès. La limite reste de quatre secondes, y compris si une écriture tardive continue après ce délai. Le journal distingue désormais une relecture incohérente.
+- Pour le rapprochement en lecture seule, rechercher les entrées de `fh_kv` de préfixe `health:ping:` par `value->>'at'` égal à l’heure UTC exacte de la sonde. La clé historique finissant en `:1` peut rester présente. Une entrée par opération simultanée au maximum atteint par instance et par durée de vie du module, sans suppression des anciennes entrées.
+- Vérification isolée avec Node 24, une fausse alerte reproduite sur deux sondes avant correction, puis 2 000 contrôles réussis avec 20 clés réutilisées. Échec conservé en cas de relecture incohérente, exception et dépassement. Vérifier la CI, l’image, puis le déploiement natif et `verify:live` au SHA de main. Aucun changement des commandes, de la configuration Coolify ou du schéma.
+
+— ChatGPT écran 10, 10 décembre 2026
+
+## 2026-12-10, 17 h 18 HNE — #155, parcours publics FR et EN
+
+Base [18fc0d06](https://github.com/takatakca/foodhubca/commit/18fc0d06e1f441f61dee80899d87bd75e1887081) après #343. [Prise en charge](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7602187934). Branche `fix/public-merchant-journey-20261210`.
+
+- Corriger les contacts absents sans les inventer, garder le statut de validation juridique et les règles d’indexation. Les liens anglais vont à la section anglaise des trois documents, y compris depuis l’inscription et la connexion. Contrôler l’origine des liens canoniques en production sans journaliser les valeurs rejetées.
+- Inscription, contrôler la ville après retrait du suffixe provincial, le nombre de marques et les types inattendus. Connexion, limiter les erreurs provenant de l’URL aux messages connus. Aucun changement de compte, de tarif, de routage ou de configuration fournisseur.
+- Essais locaux isolés avant CI. Validation des demandes 11/11 après correction contre 6/11 avant. Rendu React partiellement simulé, 15 combinaisons de contacts et 14 pages avec 42 liens de pied de page. Douze origines invalides rejetées. Ces contrôles ne prouvent aucun déploiement.
+- Suite, consulter la CI et le build image du commit de la PR, puis les reçus du déploiement automatique, la version publique, la santé et les parcours publics. Ne pas soumettre de demande réelle. La certification des 18 parcours reste suivie dans #46. L’état final de cette reprise sera consigné dans #155 et le journal Drive.
+
 ## 2026-12-08 09:22 UTC — Reprise 7 : pluriel des cartes et preuve de catalogue Skip
 
 **Point de départ.** La reprise 6 est close ; [#339 est fusionnée et validée](https://github.com/takatakca/foodhubca/pull/339#issuecomment-7511438734). Main de départ : `c30414411bc86397b57578285372fab4c51ec1e9`, arbre `2f52cc3af719bacea6ede66fd22d3637fe3a26b9`. Les états « prêt pour PR » de 08:15 UTC conservés plus bas sont historiques. CI main 48020701484 et image 48020701491 SUCCESS ; image publiée et manifeste anonyme vérifié, sans preuve du nouveau service LIVE. #333 reste ouverte en brouillon à `6cf435f1`, sans fusion/déploiement ; ses contrôles sur la composition alors courante sont conservés, sans les attribuer à une future nouvelle composition.

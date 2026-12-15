@@ -1,8 +1,10 @@
 # Order hub page per brand (H1, 2026-10-09)
 
+> **2026-12-13: read [`CANONICAL_2026-12.md`](CANONICAL_2026-12.md) first.** It wins over this file where they differ (hours, addresses, prices, names, domains). This file was drafted on 2026-10-09; the corrections listed in section 3 of that file are applied here. Brand names are the October kit names; the canonical names are in section 2 of that file.
+
 Copy for each brand's one ordering page (the "link tree" the owner asked for): the ON2GO brand page or the brand site's
-store page, whichever the owner picks (`PLAN.md` Phase 0). **Button order is fixed:** pickup at the counter price first
-(no app commission), then the delivery apps that really carry the brand, then Too Good To Go. Only stores that are
+store page, whichever the owner picks (`PLAN.md` Phase 0). **Button order is fixed:** our own order page first
+(Clover through On2GO.CA), then the delivery apps that really carry the brand, then Too Good To Go. Only stores that are
 live today get a button; "off" stores and stores whose address is in question (`PLAN.md` §7, items 2 and 5) wait.
 **Po Poulet NDG on DoorDash (store 27982486) never gets a button.** No hours on the page until they are approved;
 never "24/7".
@@ -12,9 +14,9 @@ never "24/7".
 | Element | FR | EN |
 |---|---|---|
 | Headline | Commandez <Marque> | Order <Brand> |
-| Subline | Cueillette au prix du comptoir, ou livraison par l'application de votre choix. | Pickup at the counter price, or delivery through the app you prefer. |
-| Button 1 (own page) | Cueillette au prix du comptoir | Pickup at the counter price |
-| Button 1 note | Commandez ici, passez chercher : pas de frais d'application. | Order here, pick it up: no app fees. |
+| Subline | Cueillette, ou livraison par l'application de votre choix. | Pickup, or delivery through the app you prefer. |
+| Button 1 (own page) | Cueillette | Pickup |
+| Button 1 note | Commandez ici, passez chercher votre repas. | Order here, pick up your meal. |
 | Buttons 2+ | Livraison avec Uber Eats / DoorDash / Skip | Delivery with Uber Eats / DoorDash / Skip |
 | Too Good To Go | Paniers anti-gaspillage en fin de soirée | End-of-night surprise bags |
 | Kitchen line | Préparé dans notre cuisine de <quartier>, Montréal. | Made in our <area> kitchen, Montréal. |
@@ -40,7 +42,7 @@ right, open store before publishing. DoorDash buttons for the stores named in th
 | NDG | order page (owner picks) | [6cbb374c](https://www.ubereats.com/ca/store/ooeufs-express-ndg/6cbb374c-c3a2-5951-b88c-11142bd5121a) (live) | [34525477](https://www.doordash.com/store/34525477/) (waits: DoorDash "not eligible" notice of 2026-10-08; owner calls DoorDash) | not yet | not yet |
 | Saint-Léonard | order page (owner picks) | [c5585882](https://www.ubereats.com/ca/store/ooeufs-express/c5585882-ab06-5a2f-bbc2-66fe5ec9179c) (off: no button) | [33597929](https://www.doordash.com/store/33597929/) (off: no button) | not yet | not yet |
 
-### Déjeuner Montréal (`dejeuner.ooeuf.ca`)
+### Déjeuner Montréal (`dejeunermontreal.ca`)
 
 | Kitchen | 1. Pickup (own page) | Uber Eats | DoorDash | Skip | Too Good To Go |
 |---|---|---|---|---|---|
@@ -54,14 +56,14 @@ right, open store before publishing. DoorDash buttons for the stores named in th
 | NDG | order page (owner picks) | [c8390129](https://www.ubereats.com/ca/store/pi-pita-ndg/c8390129-1c18-5c51-800e-d9be32a865a3) (live) | [27986352](https://www.doordash.com/store/27986352/) (off: no button) | not yet | not yet |
 | Saint-Léonard | order page (owner picks) | [b6b36ca0](https://www.ubereats.com/ca/store/pi-pita-hochelaga/b6b36ca0-bc57-50d0-a184-1d28bf74771f) (off: no button) | [33598679](https://www.doordash.com/store/33598679/) (off: no button) | not yet | not yet |
 
-### Pita Libanais (`pitalibanais.pppmtl.com`)
+### Pita Libanais (`pitalibanais.ca`)
 
 | Kitchen | 1. Pickup (own page) | Uber Eats | DoorDash | Skip | Too Good To Go |
 |---|---|---|---|---|---|
 | NDG | order page (owner picks) | [ad89eb6f](https://www.ubereats.com/ca/store/pita-libanais-montreal/ad89eb6f-9244-53fc-b6a7-cd0086e70b43) (off: no button) | [28719391](https://www.doordash.com/store/28719391/) (off: no button) | not yet | not yet |
 | Saint-Léonard | order page (owner picks) | [c6b9e38d](https://www.ubereats.com/ca/store/pita-libanais-hochelaga/c6b9e38d-15da-4771-9bcc-7cfa9f9abea9) (off: no button) | none | not yet | not yet |
 
-### Mythos & Go (`mythos.pppmtl.com`)
+### Mythos & Go (`mythosgo.ca`)
 
 | Kitchen | 1. Pickup (own page) | Uber Eats | DoorDash | Skip | Too Good To Go |
 |---|---|---|---|---|---|
@@ -110,7 +112,7 @@ right, open store before publishing. DoorDash buttons for the stores named in th
 | NDG | order page (owner picks) | [5d836bb5](https://www.ubereats.com/ca/store/pizza-inntime-montreal/5d836bb5-7e95-5c65-a28f-d0066818349e) (off: no button) | [28519423](https://www.doordash.com/store/28519423/) (off: no button) | not yet | not yet |
 | Saint-Léonard | order page (owner picks) | none | none | not yet | not yet |
 
-### Pizza Algérie (`pizzaalgerie.pppmtl.com`)
+### Pizza Algérie (`pizzaalgerie.ca`)
 
 | Kitchen | 1. Pickup (own page) | Uber Eats | DoorDash | Skip | Too Good To Go |
 |---|---|---|---|---|---|
@@ -124,7 +126,7 @@ right, open store before publishing. DoorDash buttons for the stores named in th
 
 Saint-Léonard only. The NDG DoorDash store (27982486) is never linked, on this page or anywhere.
 
-### Poulet Poulet (`pouletpoulet.popoulet.ca`)
+### Poulet Express (`pouletexpress.ca`)
 
 | Kitchen | 1. Pickup (own page) | Uber Eats | DoorDash | Skip | Too Good To Go |
 |---|---|---|---|---|---|
@@ -138,7 +140,7 @@ Saint-Léonard only. The NDG DoorDash store (27982486) is never linked, on this 
 | NDG | order page (owner picks) | [8d911a03](https://www.ubereats.com/ca/store/bolon-cafe-ndg/8d911a03-247c-53a2-92da-593808f33592) (live) | [30831269](https://www.doordash.com/store/30831269/) (off: no button) | not yet | not yet |
 | Saint-Léonard | order page (owner picks) | [8179598e](https://www.ubereats.com/ca/store/bolon-cafe-hochelaga/8179598e-a40f-509e-8b03-59ce49d57d77) (off: no button) | none | not yet | not yet |
 
-### Place Afrique (`placeafrique.bolon.ca`)
+### Place Afrique (`placeafrique.ca`)
 
 | Kitchen | 1. Pickup (own page) | Uber Eats | DoorDash | Skip | Too Good To Go |
 |---|---|---|---|---|---|

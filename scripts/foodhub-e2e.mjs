@@ -69,7 +69,8 @@ try {
       check('"/" with tracking parameters lands on /hub (query kept), not on /login', [302, 307].includes(q.status) && to.pathname === '/hub' && to.search === '?utm_source=x&fbclid=y', `${q.status} ${q.location}`); }
     { const dd = await call('GET', '/hub/integrations/doordash-clover', { auth: false });
       const uber = await call('GET', '/hub/integrations/uber-eats-clover', { auth: false });
-      check('integration in certification (DoorDash) is noindex, a live one (Uber Eats) is indexable', dd.status === 200 && /<meta name="robots" content="noindex, follow"/.test(dd.text) && dd.text.includes('en cours de certification') && uber.status === 200 && !/noindex/.test(uber.text), `${dd.status} ${uber.status}`); }
+      // FOODHUB_PUBLIC_LIVE_PLATFORMS is unset here: no platform is live, so Uber Eats waits « en certification » too.
+      check('integrations in certification (DoorDash, and Uber Eats while none is listed) are noindex', dd.status === 200 && /<meta name="robots" content="noindex, follow"/.test(dd.text) && dd.text.includes('en cours de certification') && uber.status === 200 && /<meta name="robots" content="noindex, follow"/.test(uber.text) && uber.text.includes('en cours de certification avec Uber Eats'), `${dd.status} ${uber.status}`); }
     { const legal = await call('GET', '/legal/terms', { auth: false });
       check('draft legal pages are noindex (follow) until approved', legal.status === 200 && /<meta name="robots" content="noindex, follow"/.test(legal.text), String(legal.status)); }
     const robots = await call('GET', '/robots.txt', { auth: false });
@@ -1650,7 +1651,13 @@ try {
     const nope = await call('GET', '/commander/cette-page-nexiste-pas', { auth: false });
     const nopeEn = await call('GET', '/commander/cette-page-nexiste-pas?lang=en', { auth: false });
     check('an unknown ordering address answers 404 in the customer\'s language', nope.status === 404 && nope.text.includes('Cette page de commande n’existe pas.') && nopeEn.status === 404 && nopeEn.text.includes('This ordering page does not exist.'), `${nope.status} ${nopeEn.status}`);
+    // /commander with no restaurant: a public list of the live pages, never the console's sign-in screen.
+    const index = await call('GET', '/commander', { auth: false, redirect: 'manual' });
+    const indexEn = await call('GET', '/commander?lang=en', { auth: false, redirect: 'manual' });
+    check('/commander lists the live ordering pages to a customer who is not signed in', index.status === 200 && index.text.includes(`href="/commander/${slug}"`) && lang(index.text) === 'fr-CA' && indexEn.status === 200 && indexEn.text.includes(`href="/commander/${slug}?lang=en"`) && lang(indexEn.text) === 'en-CA', `${index.status} ${indexEn.status}`);
     await call('PUT', '/api/foodhub/storefront/settings', { body: { enabled: false, brands: { [SF_BRAND]: { enabled: false, slug, locationCode: brand?.locationCode, payOnline: false, payAtPickup: true, pickupMaxTotal: brand?.pickupMaxTotal } } } });
+    const none = await call('GET', '/commander', { auth: false, redirect: 'manual' });
+    check('/commander says so when no ordering page is open', none.status === 200 && none.text.includes('Aucune page de commande en ligne'), String(none.status));
   }
 
   await sleep(300);

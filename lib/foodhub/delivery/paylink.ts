@@ -50,7 +50,8 @@ export const payUrl = (token: string) => `${publicBaseUrl()}/p/${token}`;
 // ---------------------------------------------------------------------------------------------------------------
 // Availability
 
-export interface PaylinkReady { ok: boolean; merchantId?: string; reason?: string }
+/** `reason` is English (logs, API errors); `reasonFr` is the same sentence in French, for the console in French. */
+export interface PaylinkReady { ok: boolean; merchantId?: string; reason?: string; reasonFr?: string }
 
 /**
  * Can this kitchen take a payment by link right now? A Hosted Checkout key for the kitchen's OWN Clover merchant (no
@@ -59,16 +60,16 @@ export interface PaylinkReady { ok: boolean; merchantId?: string; reason?: strin
  * texts check only; every other check stays.
  */
 export async function paylinkReadiness(brand: string, locationCode: string, opts: { needSms?: boolean } = {}): Promise<PaylinkReady> {
-  if (!ecommConfigured()) return { ok: false, reason: 'No Clover Hosted Checkout key on this server (CLOVER_ECOMM_PRIVATE_KEY).' };
-  if (kitchenHasNoRegister(locationCode)) return { ok: false, reason: `${locationCode} has no Clover register (FOODHUB_CLOVER_NO_REGISTER): a paid order could not be printed there.` };
+  if (!ecommConfigured()) return { ok: false, reason: 'No Clover Hosted Checkout key on this server (CLOVER_ECOMM_PRIVATE_KEY).', reasonFr: 'Aucune clé Clover Hosted Checkout sur ce serveur (CLOVER_ECOMM_PRIVATE_KEY).' };
+  if (kitchenHasNoRegister(locationCode)) return { ok: false, reason: `${locationCode} has no Clover register (FOODHUB_CLOVER_NO_REGISTER): a paid order could not be printed there.`, reasonFr: `${locationCode} n’a pas de caisse Clover (FOODHUB_CLOVER_NO_REGISTER) : une commande payée ne pourrait pas y être imprimée.` };
   const mid = await explicitMerchantFor(brand, locationCode).catch(() => null);
-  if (!mid) return { ok: false, reason: `No Clover merchant mapped to ${locationCode} (Stores): a payment link would be paid on another kitchen's register.` };
-  if (!ecommKeyFor(mid)) return { ok: false, merchantId: mid, reason: `No Hosted Checkout key for merchant ${mid} (CLOVER_ECOMM_KEYS).` };
-  if (!(await cloverToken(mid).catch(() => null))) return { ok: false, merchantId: mid, reason: `No Clover REST token for merchant ${mid}: the paid order could not be read or printed.` };
+  if (!mid) return { ok: false, reason: `No Clover merchant mapped to ${locationCode} (Stores): a payment link would be paid on another kitchen's register.`, reasonFr: `Aucun marchand Clover relié à ${locationCode} (Magasins) : un lien de paiement serait encaissé sur la caisse d’une autre cuisine.` };
+  if (!ecommKeyFor(mid)) return { ok: false, merchantId: mid, reason: `No Hosted Checkout key for merchant ${mid} (CLOVER_ECOMM_KEYS).`, reasonFr: `Aucune clé Hosted Checkout pour le marchand ${mid} (CLOVER_ECOMM_KEYS).` };
+  if (!(await cloverToken(mid).catch(() => null))) return { ok: false, merchantId: mid, reason: `No Clover REST token for merchant ${mid}: the paid order could not be read or printed.`, reasonFr: `Aucun jeton Clover REST pour le marchand ${mid} : la commande payée ne pourrait être ni lue ni imprimée.` };
   // Read once per 10 minutes (cached): without GST and QST on the merchant, every link would fail — pay at the counter.
-  if (!(await merchantQcTaxRates(mid).catch(() => null))) return { ok: false, merchantId: mid, reason: `Clover merchant ${mid}: GST (5 %) and QST (9.975 %) tax rates not found (or Clover could not be read) — the payment page would charge the wrong total.` };
-  if (opts.needSms !== false && !smsConfigured()) return { ok: false, merchantId: mid, reason: 'Texts are not set up (Twilio): the link cannot be sent.' };
-  if (!/^https:\/\//.test(publicBaseUrl())) return { ok: false, merchantId: mid, reason: 'FOODHUB_PUBLIC_URL is not an https address: the link would not open.' };
+  if (!(await merchantQcTaxRates(mid).catch(() => null))) return { ok: false, merchantId: mid, reason: `Clover merchant ${mid}: GST (5 %) and QST (9.975 %) tax rates not found (or Clover could not be read) — the payment page would charge the wrong total.`, reasonFr: `Marchand Clover ${mid} : taux de TPS (5 %) et de TVQ (9,975 %) introuvables (ou Clover illisible) — la page de paiement facturerait le mauvais total.` };
+  if (opts.needSms !== false && !smsConfigured()) return { ok: false, merchantId: mid, reason: 'Texts are not set up (Twilio): the link cannot be sent.', reasonFr: 'Les textos ne sont pas configurés (Twilio) : le lien ne peut pas être envoyé.' };
+  if (!/^https:\/\//.test(publicBaseUrl())) return { ok: false, merchantId: mid, reason: 'FOODHUB_PUBLIC_URL is not an https address: the link would not open.', reasonFr: 'FOODHUB_PUBLIC_URL n’est pas une adresse https : le lien ne s’ouvrirait pas.' };
   return { ok: true, merchantId: mid };
 }
 

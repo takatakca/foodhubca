@@ -28,6 +28,55 @@
   en bout par plateforme (axe 1), l'épreuve des tablettes et de l'impression (axe 5), Drive en production (axe 4). Le
   chapitre « plan-developpement-profondeur » cité dans la directive n'est pas dans le dépôt ni dans Drive (recherche vide) :
   le propriétaire doit le fournir ou le déposer dans `docs/`.
+## 2026-12-13 — Google visibility kit brought in line with Matt's canonical data (`docs/visibility-canonical-2026-12-13`)
+
+- Docs only. Read first: `docs/visibility/CANONICAL_2026-12.md` (what wins where the October kit and Matt's December notes
+  differ, the 18 franchises with canonical names and domains, the 23 October questions answered or still open, and the nine
+  things only Matt can settle). `docs/visibility/LIVE_CHECK_2026-12-13.md`: read-only check of the 11 live brand sites and the
+  canonical domains (DNS) on 2026-12-13; no Google Maps, Yelp or 411 page was opened.
+- Kit corrected: price promises removed (online pickup is base +15 %, so "the counter price" was false), "boisson" →
+  "breuvage", Poulet Poulet → Poulet Express, six brand domains → canonical (none registered yet), hours, phone and
+  addresses in `NAP.md`, Hochelaga and 6241 Léger no longer called closed kitchens, length counts recomputed and limits
+  re-checked by script, banners on every file. Nothing applied to any live profile: Google Business is parked by Matt.
+- Checks: typecheck, lint 0 errors, 3272 tests passed (52 skipped); validator for the kit (no price promise, no "boisson", no
+  positive "24/7", no old hostnames, no emails or secrets, 350 length counts, 17 JSON-LD blocks parse) 0 failures.
+- Still blocked, exactly: `takatak-v1` is "GARÉ — LECTURE SEULE ABSOLUE" in the Drive master, so the brand-workspace script
+  stays a patch (`docs/patches/takatak-v1-provision-brand-workspaces.patch`); nothing was written there. The patch was
+  re-tried on `takatak-v1` main `d807861` in a throwaway copy: `docs/patches/takatak-v1-provision-brand-workspaces.REFRESH-2026-12-13.md`.
+
+## 2026-12-12 — Small defects of the customer journey and two more brand logos (`fix/small-defects-and-logos-20261211`)
+
+- Production, read only (2026-12-11 15:15 UTC): `/api/release` served `7aaee93`, which contains #335 to #338; `/api/health`
+  7/7 ok; `/commander/<unknown>` answers the new translated 404; `/brand-logos/pi-pita.png` is served; the screen-capture
+  route answers 401 without the relay token (capture is off). Nothing deployed by hand.
+- `/commander` (no restaurant in the address) now lists the live ordering pages in the customer's language, or says none is
+  open, instead of sending the customer to the console's sign-in. `lib/foodhub/storefront/settings.ts` `liveOrderingPages`.
+- Kitchen screen: « Prêtes — attendent le livreur » became « Prêtes — à remettre » (the column also holds pickup orders).
+- Payment badge of an ordering-page order held for online payment: « Paiement en ligne attendu » (no link was texted).
+- Online-payment readiness reasons in Settings → Ordering pages are shown in French in the French console
+  (`reasonFr` next to the English `reason`).
+- « 1 items » on the kitchen screen was already fixed on main (`bb87a8c4`); the 375 px console header was left alone (shared shell).
+- Logos (Drive folder « TAKATAK — Logos et images officiels / Logos »): Crèmerie Bin Molle Bin Dure (same file as the
+  official logo of bmbd.ca, SHA-256 checked) and Poulet Poulet added; both looked at. Still not shipped, and why, in `docs/BRAND_KIT.md`.
+- Checks: typecheck, lint 0, 3263 tests, `next build --webpack`, `verify:foodhub` 660/660.
+
+## 2026-12-10 — Public pages no longer present Uber Eats as live by default (`fix/live-platforms-default-none`)
+
+- Go-live checklist step N.4. `FOODHUB_PUBLIC_LIVE_PLATFORMS` unset used to mean "uber", so the public Uber Eats page
+  was indexed with no « en certification » note while Uber still refuses the production scopes (sync of 2026-12-10
+  15:20 UTC: 7/7 stores `invalid_scope`, `eats.store` not granted). Production check before the change, read only:
+  `/hub/integrations/uber-eats-clover` served `index, follow` without the note.
+- Change: unset or empty now means **no** platform is live (fail closed). A platform is presented as live only once it
+  is listed, e.g. `FOODHUB_PUBLIC_LIVE_PLATFORMS=uber` in Coolify the day Uber grants production access. Code:
+  `lib/foodhub/pricing.ts` (`livePlatforms()`); comments in `lib/foodhub/public-hub.ts`; `docs/FOODHUB.md`.
+- Effect once deployed: the Uber Eats page shows « Intégration en cours de certification avec Uber Eats. », is
+  `noindex`, and leaves the sitemap and `llms.txt`; the console's integration catalog shows Uber as in certification.
+  No order, webhook, menu or Clover path reads this switch.
+- Tests: `tests/public-hub.test.ts` (default = none, the "nothing listed" page and landing text, sitemap and llms.txt
+  with and without `uber`); `tests/integrations-catalog.test.ts` and `tests/public-hub-tour.test.ts` unchanged, green.
+
+— signé : Claude (checklist ON2GO) @ Claude cloud · 2026-12-10
+
 ## 2026-12-08 — Customer journey walked end to end; three defects fixed (`fix/customer-journey-proof`)
 
 - Method: demo build in memory mode with every outside service replaced by a local stand-in, walked in a real browser

@@ -232,7 +232,7 @@ Finance covers every location's money, so it is only for logins that see all loc
 - Status wording, never ahead of the facts: both apps were submitted to the Clover App Market on 2026-10-17, so the
   default is "Les deux applications sont soumises au Clover App Market et en révision chez Clover";
   `FOODHUB_APP_MARKET_STATUS=soon` brings back "bientôt" (only if a listing is withdrawn). Prices are never "planned".
-  `FOODHUB_PUBLIC_LIVE_PLATFORMS` (default `uber`) lists the platforms that approved the integration; the others show
+  `FOODHUB_PUBLIC_LIVE_PLATFORMS` (default: none; set `uber` once Uber grants production access) lists the platforms that approved the integration; the others show
   "Intégration en cours de certification avec …" and their page is not promoted.
 - Public links always point at `https://foodhub.on2go.ca/hub` (its own canonical), never at the bare domain: `/`
   answers a temporary redirect (307, query string kept), because a permanent one would be cached by browsers and hide

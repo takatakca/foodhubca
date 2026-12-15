@@ -31,10 +31,10 @@ export function legalInfo(): LegalInfo {
   return {
     company: process.env.FOODHUB_LEGAL_COMPANY || 'Quadro Holdings LTEE',
     address: process.env.FOODHUB_LEGAL_ADDRESS || '6280, av. Somerled, Montréal (Québec) H3X 2B6, Canada',
-    supportEmail: process.env.FOODHUB_SUPPORT_EMAIL || null,
-    supportPhone: process.env.FOODHUB_SUPPORT_PHONE || null,
+    supportEmail: process.env.FOODHUB_SUPPORT_EMAIL?.trim() || null,
+    supportPhone: process.env.FOODHUB_SUPPORT_PHONE?.trim() || null,
     supportHours: hours ? { fr: hours, en: hours } : SUPPORT_HOURS_DEFAULT,
-    privacyOfficer: process.env.FOODHUB_PRIVACY_OFFICER || '',
+    privacyOfficer: process.env.FOODHUB_PRIVACY_OFFICER?.trim() || '',
     updated: process.env.FOODHUB_LEGAL_UPDATED || '2026-10-16',
     approved: process.env.FOODHUB_LEGAL_APPROVED === 'true',
     pricing: {

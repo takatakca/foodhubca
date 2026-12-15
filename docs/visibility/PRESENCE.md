@@ -1,5 +1,7 @@
 # Presence audit: where each brand can be found today
 
+> **2026-12-13: read [`CANONICAL_2026-12.md`](CANONICAL_2026-12.md) first.** It wins over this file where they differ (hours, addresses, prices, names, domains). This file was drafted on 2026-10-09; the corrections listed in section 3 of that file are applied here. Brand names are the October kit names; the canonical names are in section 2 of that file.
+
 Public facts only. Source of truth for brands and kitchens: pppmtl branch `feature/multi-brand` `src/config/brands.ts`
 (not merged yet). "off" = the store exists but is not live on the app today. Po Poulet NDG (DoorDash 27982486) is never
 linked and is not listed here.
@@ -21,14 +23,14 @@ looks moved to Saint-Léonard; Saint-Léonard is written 5837 in older Food Hub 
 | PPP Pizzeria | pppmtl.com | Saint-Léonard | not recorded | [627d09f0](https://www.ubereats.com/ca/store/ppp-pizzeria-hochelaga/627d09f0-8fb4-57f2-8ec1-6a71984ad267) | - | none recorded | none recorded | ? | ? | ? | ? |
 | OOEUF | ooeuf.ca | NDG | [cid 8027317480379740171](https://maps.google.com/?cid=8027317480379740171) | [6cbb374c](https://www.ubereats.com/ca/store/ooeufs-express-ndg/6cbb374c-c3a2-5951-b88c-11142bd5121a) | [34525477](https://www.doordash.com/store/34525477/) | none recorded | none recorded | ? | ? | ? | ? |
 | OOEUF | ooeuf.ca | Saint-Léonard | not recorded | [c5585882](https://www.ubereats.com/ca/store/ooeufs-express/c5585882-ab06-5a2f-bbc2-66fe5ec9179c) (off) | [33597929](https://www.doordash.com/store/33597929/) (off) | none recorded | none recorded | ? | ? | ? | ? |
-| Déjeuner Montréal | dejeuner.ooeuf.ca | NDG | not recorded | - | - | none recorded | none recorded | ? | ? | ? | ? |
-| Déjeuner Montréal | dejeuner.ooeuf.ca | Saint-Léonard | not recorded | - | - | none recorded | none recorded | ? | ? | ? | ? |
+| Déjeuner Montréal | dejeunermontreal.ca | NDG | not recorded | - | - | none recorded | none recorded | ? | ? | ? | ? |
+| Déjeuner Montréal | dejeunermontreal.ca | Saint-Léonard | not recorded | - | - | none recorded | none recorded | ? | ? | ? | ? |
 | Pi Pita | pipita.ca | NDG | [cid 2408837339277880870](https://maps.google.com/?cid=2408837339277880870) | [c8390129](https://www.ubereats.com/ca/store/pi-pita-ndg/c8390129-1c18-5c51-800e-d9be32a865a3) | [27986352](https://www.doordash.com/store/27986352/) (off) | none recorded | none recorded | ? | ? | ? | ? |
 | Pi Pita | pipita.ca | Saint-Léonard | not recorded | [b6b36ca0](https://www.ubereats.com/ca/store/pi-pita-hochelaga/b6b36ca0-bc57-50d0-a184-1d28bf74771f) (off) | [33598679](https://www.doordash.com/store/33598679/) (off) | none recorded | none recorded | ? | ? | ? | ? |
-| Pita Libanais | pitalibanais.pppmtl.com | NDG | not recorded | [ad89eb6f](https://www.ubereats.com/ca/store/pita-libanais-montreal/ad89eb6f-9244-53fc-b6a7-cd0086e70b43) (off) | [28719391](https://www.doordash.com/store/28719391/) (off) | none recorded | none recorded | ? | ? | ? | ? |
-| Pita Libanais | pitalibanais.pppmtl.com | Saint-Léonard | not recorded | [c6b9e38d](https://www.ubereats.com/ca/store/pita-libanais-hochelaga/c6b9e38d-15da-4771-9bcc-7cfa9f9abea9) (off) | - | none recorded | none recorded | ? | ? | ? | ? |
-| Mythos & Go | mythos.pppmtl.com | NDG | not recorded | [f54cdb63](https://www.ubereats.com/ca/store/mythos-and-go-montreal/f54cdb63-78cb-5ea3-b967-1b58d18c83cf) (off) | [32501513](https://www.doordash.com/store/32501513/) (off) | none recorded | none recorded | ? | ? | ? | ? |
-| Mythos & Go | mythos.pppmtl.com | Saint-Léonard | not recorded | [203c8294](https://www.ubereats.com/ca/store/mythos-and-go-montreal/203c8294-81e6-4fde-ad04-e7158a66f4b4) | - | none recorded | none recorded | ? | ? | ? | ? |
+| Pita Libanais | pitalibanais.ca | NDG | not recorded | [ad89eb6f](https://www.ubereats.com/ca/store/pita-libanais-montreal/ad89eb6f-9244-53fc-b6a7-cd0086e70b43) (off) | [28719391](https://www.doordash.com/store/28719391/) (off) | none recorded | none recorded | ? | ? | ? | ? |
+| Pita Libanais | pitalibanais.ca | Saint-Léonard | not recorded | [c6b9e38d](https://www.ubereats.com/ca/store/pita-libanais-hochelaga/c6b9e38d-15da-4771-9bcc-7cfa9f9abea9) (off) | - | none recorded | none recorded | ? | ? | ? | ? |
+| Mythos & Go | mythosgo.ca | NDG | not recorded | [f54cdb63](https://www.ubereats.com/ca/store/mythos-and-go-montreal/f54cdb63-78cb-5ea3-b967-1b58d18c83cf) (off) | [32501513](https://www.doordash.com/store/32501513/) (off) | none recorded | none recorded | ? | ? | ? | ? |
+| Mythos & Go | mythosgo.ca | Saint-Léonard | not recorded | [203c8294](https://www.ubereats.com/ca/store/mythos-and-go-montreal/203c8294-81e6-4fde-ad04-e7158a66f4b4) | - | none recorded | none recorded | ? | ? | ? | ? |
 | Nutrition Shake | nutrishake.ca | NDG | not recorded | [58f2a0dd](https://www.ubereats.com/ca/store/nutri-shake-ndg/58f2a0dd-a9da-5a27-a130-d858a52e18f9) | [27510307](https://www.doordash.com/store/27510307/) | none recorded | none recorded | ? | ? | ? | ? |
 | Nutrition Shake | nutrishake.ca | Saint-Léonard | [cid 17679975320192778617](https://maps.google.com/?cid=17679975320192778617) | [8c0a69ee](https://www.ubereats.com/ca/store/nutri-shake-hochelaga/8c0a69ee-1667-5aa7-a8e6-7fdb707095da) | [33596565](https://www.doordash.com/store/33596565/) (off) | none recorded | none recorded | ? | ? | ? | ? |
 | Bin Molle & Bin Dure | bmbd.ca | NDG | [cid 5723855720782944465](https://maps.google.com/?cid=5723855720782944465) | [3ca49ac1](https://www.ubereats.com/ca/store/bin-molle-%26-bin-dure-ndg/3ca49ac1-fb4c-562d-b066-0389875f24eb) | [28108457](https://www.doordash.com/store/28108457/) (off) | none recorded | none recorded | ? | ? | ? | ? |
@@ -41,19 +43,19 @@ looks moved to Saint-Léonard; Saint-Léonard is written 5837 in older Food Hub 
 | Taco Mexican | tacomontreal.ca | Saint-Léonard | not recorded | - | [33597179](https://www.doordash.com/store/33597179/) (off) | none recorded | none recorded | ? | ? | ? | ? |
 | Pizza Inntime | inntime.ca | NDG | not recorded | [5d836bb5](https://www.ubereats.com/ca/store/pizza-inntime-montreal/5d836bb5-7e95-5c65-a28f-d0066818349e) (off) | [28519423](https://www.doordash.com/store/28519423/) (off) | none recorded | none recorded | ? | ? | ? | ? |
 | Pizza Inntime | inntime.ca | Saint-Léonard | not recorded | - | - | none recorded | none recorded | ? | ? | ? | ? |
-| Pizza Algérie | pizzaalgerie.pppmtl.com | NDG | not recorded | [baa21fb9](https://www.ubereats.com/ca/store/pizza-algerie-montreal/baa21fb9-e843-4667-895e-1fe7d3dbb0ce) | - | none recorded | none recorded | ? | ? | ? | ? |
+| Pizza Algérie | pizzaalgerie.ca | NDG | not recorded | [baa21fb9](https://www.ubereats.com/ca/store/pizza-algerie-montreal/baa21fb9-e843-4667-895e-1fe7d3dbb0ce) | - | none recorded | none recorded | ? | ? | ? | ? |
 | Po Poulet | popoulet.ca | Saint-Léonard | not recorded | - | [34494017](https://www.doordash.com/store/34494017/) (off) | none recorded | none recorded | ? | ? | ? | ? |
-| Poulet Poulet | pouletpoulet.popoulet.ca | NDG | not recorded | - | [32501399](https://www.doordash.com/store/32501399/), [28719392](https://www.doordash.com/store/28719392/) (off) | none recorded | none recorded | ? | ? | ? | ? |
-| Poulet Poulet | pouletpoulet.popoulet.ca | Saint-Léonard | not recorded | - | [33597093](https://www.doordash.com/store/33597093/) (off) | none recorded | none recorded | ? | ? | ? | ? |
+| Poulet Express | pouletexpress.ca | NDG | not recorded | - | [32501399](https://www.doordash.com/store/32501399/), [28719392](https://www.doordash.com/store/28719392/) (off) | none recorded | none recorded | ? | ? | ? | ? |
+| Poulet Express | pouletexpress.ca | Saint-Léonard | not recorded | - | [33597093](https://www.doordash.com/store/33597093/) (off) | none recorded | none recorded | ? | ? | ? | ? |
 | Café Bolon | bolon.ca | NDG | [cid 13512885180808196559](https://maps.google.com/?cid=13512885180808196559) | [8d911a03](https://www.ubereats.com/ca/store/bolon-cafe-ndg/8d911a03-247c-53a2-92da-593808f33592) | [30831269](https://www.doordash.com/store/30831269/) (off) | none recorded | none recorded | ? | ? | ? | ? |
 | Café Bolon | bolon.ca | Saint-Léonard | [cid 9510640660342127576](https://maps.google.com/?cid=9510640660342127576) | [8179598e](https://www.ubereats.com/ca/store/bolon-cafe-hochelaga/8179598e-a40f-509e-8b03-59ce49d57d77) (off) | - | none recorded | none recorded | ? | ? | ? | ? |
-| Place Afrique | placeafrique.bolon.ca | NDG | not recorded | - | - | none recorded | none recorded | ? | ? | ? | ? |
-| Place Afrique | placeafrique.bolon.ca | Saint-Léonard | not recorded | - | - | none recorded | none recorded | ? | ? | ? | ? |
+| Place Afrique | placeafrique.ca | NDG | not recorded | - | - | none recorded | none recorded | ? | ? | ? | ? |
+| Place Afrique | placeafrique.ca | Saint-Léonard | not recorded | - | - | none recorded | none recorded | ? | ? | ? | ? |
 
 ## Findings from web search (this session cannot open listing sites; only web search works)
 
 - 2026-10-09 | Déjeuner Montréal | **Not on any platform and no public listing** (no Uber Eats, no DoorDash; website is a
-  sub-address of OOEUF, `dejeuner.ooeuf.ca`). **Name vs menu:** in Québec French "déjeuner" means breakfast, but the menu
+  sub-address of OOEUF in the October brand config, `dejeuner.ooeuf.ca`; canonical domain `dejeunermontreal.ca`, not registered yet). **Name vs menu:** in Québec French "déjeuner" means breakfast, but the menu
   (brand config) is a casse-croûte: burgers, steamed and Michigan hot dogs, poutines, no breakfast items. Customers who
   search "déjeuner" expect eggs and toast and will leave bad reviews. And OOEUF, under the same domain, is also a
   casse-croûte (burgers, Michigan hot dogs, poutine) whose Uber Eats store is named "O'OEUFS Déjeuner": two snack-bar
@@ -64,7 +66,7 @@ looks moved to Saint-Léonard; Saint-Léonard is written 5837 in older Food Hub 
   https://www.restomontreal.ca/article/meilleurs-casse-croute-de-montreal/2341/fr/
 
 - 2026-10-09 | Place Afrique | **Not on any platform and no public listing** (no Uber Eats, no DoorDash, nothing in web
-  search; website is a sub-address of Café Bolon, `placeafrique.bolon.ca`). **Name vs menu:** the menu (brand config) is
+  search; website was a sub-address of Café Bolon in the October brand config, `placeafrique.bolon.ca`; canonical domain `placeafrique.ca`, not registered yet). **Name vs menu:** the menu (brand config) is
   samosas, Jamaican patties, empanadas, souvlaki and chicken or pork skewers: none of it is African, so the proposed Google
   category "African restaurant" would mislead customers and draw bad reviews. **Strong competitors next door:** Algrillades,
   an Algerian halal grill at **5872 Jean-Talon E, across the street from the Saint-Léonard kitchen**, Google 4.4 from 700+
@@ -87,13 +89,12 @@ looks moved to Saint-Léonard; Saint-Léonard is written 5837 in older Food Hub 
   (Saint-Henri), La Picada (Lachine). Sources: https://www.restomontreal.ca/resto/bolon-cafe-24-7-equatorien-montreal/22023/en/ ,
   https://www.ubereats.com/ca-fr/store/che-churros-%26-empanadas/j4Z282pqSvaJLta6b8fC0A
 
-- 2026-10-09 | Poulet Poulet | **No public listing surfaces** in web search under "Poulet Poulet" or its DoorDash name
-  "Poulet Express". **Name problems:** three names for one brand (Poulet Poulet in the brand config, "Poulet Express" on
-  DoorDash 32501399, and a website under the Po Poulet domain, `pouletpoulet.popoulet.ca`). Pick one name; the DoorDash
-  display name is fixed through DoorDash support later. **Three DoorDash stores** (NDG 32501399 on but paused for POS
+- 2026-10-09 | Poulet Express | **No public listing surfaces** in web search under "Poulet Express" (called "Poulet Poulet" in the October brand
+  config). **Name:** settled, Poulet Express (DoorDash 32501399 already uses it; the October brand config said "Poulet Poulet"
+  and gave a website under the Po Poulet domain, `pouletpoulet.popoulet.ca`; canonical domain `pouletexpress.ca`, not registered yet). **Three DoorDash stores** (NDG 32501399 on but paused for POS
   cancellations, NDG 28719392 off, Saint-Léonard 33597093 off): all kept, several stores per brand are intentional
   (day and night stores, owner 2026-10-10); never raised with DoorDash.
-  **Keep apart from Po Poulet NDG:** both are chicken brands at the NDG kitchen; nothing for Poulet Poulet may link to,
+  **Keep apart from Po Poulet NDG:** both are chicken brands at the NDG kitchen; nothing for Poulet Express may link to,
   copy from, or be merged with the Po Poulet NDG store (DoorDash 27982486). **Close competitors in NDG:** Freakin Poulet
   (6530 av. Somerled, on the same street), Chalet Bar-B-Q (NDG's well-known rotisserie, on all apps) and Poulet Rouge.
   Sources: https://www.ubereats.com/ca/store/freakin-poulet/SMOet6lAXkiNHXBZX1X0fQ ,
@@ -111,7 +112,7 @@ looks moved to Saint-Léonard; Saint-Léonard is written 5837 in older Food Hub 
   https://www.restomontreal.ca/resto/rotisseries-au-coq-montreal/16822/en/
 
 - 2026-10-09 | Pizza Algérie | **No public listing surfaces** in web search. Platforms: one Uber Eats store (NDG, on),
-  no DoorDash. Website is a sub-address of another brand (`pizzaalgerie.pppmtl.com`), which gives it no local-search
+  no DoorDash. Website was a sub-address of another brand in the October brand config (`pizzaalgerie.pppmtl.com`; canonical `pizzaalgerie.ca`, not registered yet), which gives it no local-search
   strength of its own. **Overlap:** this is the **third pizza brand out of the NDG kitchen** (with PPP Pizzeria and Pizza
   Inntime); see the Pizza Inntime note. **Opportunity:** a June 2026 roundup of Algerian restaurants in Montréal places the
   community mainly in Parc-Extension, Villeray–Saint-Michel, **Saint-Léonard** and Chomedey (Laval), not NDG; the
@@ -214,6 +215,16 @@ looks moved to Saint-Léonard; Saint-Léonard is written 5837 in older Food Hub 
   Montréal-Nord). Our rule is never "24/7" and the kitchens are NDG / Saint-Léonard: this listing should be corrected or
   closed at its source (most likely an old Google Business Profile: check in the Google account). Source:
   https://wanderlog.com/place/details/9407150/ppp-pizzeria-247-montréal-nord
-- 2026-10-09 | DoorDash | "Poulet Express" (DoorDash 32501399) is the Poulet Poulet brand at the NDG kitchen in the brand
-  config (store list name differs from the brand name: fix the DoorDash display name later, through DoorDash).
+- 2026-10-09 | DoorDash | "Poulet Express" (DoorDash 32501399) is the Poulet Express brand at the NDG kitchen (the October brand config
+  called it "Poulet Poulet"; the name is now settled).
 
+## Addendum 2026-12-13: answers found in Matt's notes (findings above stay as dated on 2026-10-09)
+
+- **5837 vs 5839:** the kitchen is **5839** Jean-Talon E; 5837 is the company head office and Délices d'Aden's address. Uber Eats
+  stores that show 5837 (O'Crêpe, O'OEUFS) are to be checked against 5839.
+- **6280 vs 6284:** NDG is **6280**; O'Crêpe is **6284**.
+- **Montréal-Nord (6241 Léger):** the company's tax-file and first-contract address, not a kitchen. Old listings there are stale.
+- **Hochelaga (3583 Sainte-Catherine E):** a real third location where some brands are present; its postal code is not settled.
+- **Round-the-clock hours** shown on some listings are wrong: 11:00-23:00 every day, PPP NDG 16:00-3:00 (`NAP.md` §5).
+- **Poulet Express** is the canonical name (not "Poulet Poulet").
+- Live checks of the 11 brand sites and DNS: `LIVE_CHECK_2026-12-13.md`. No listing site (Google Maps, Yelp, 411...) was opened.

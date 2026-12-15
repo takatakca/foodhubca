@@ -3,16 +3,18 @@
 // the owner saves there always wins. Pure module (no Node imports): the console's brand editor reads it too.
 //
 // Rules for this list: the key is the brand's exact name (data/actual/brands.json, or the name typed in Business →
-// Brands), the file is the restaurant's real logo (never generated, never redrawn), and somebody looked at the file
+// Brands), the file is the owner's own official logo file, exactly as he keeps it in Drive (never made or redrawn by us), and somebody looked at the file
 // before adding the line. Add a logo with `node scripts/add-brand-logo.mjs <source image> <slug>`.
 export const BUILT_IN_BRAND_LOGOS: Readonly<Record<string, string>> = {
   'Cafe Bolon': 'cafe-bolon',
+  'Crèmerie Bin Molle Bin Dure': 'bmbd-cremerie',
   'Nutrition Shake': 'nutrition-shake',
   'OCRÊPE': 'ocrepe',
   'OOeuf': 'ooeuf',
   'PPP Pizzeria': 'ppp-pizzeria',
   'Pi Pita': 'pi-pita',
   'Place Afrique': 'place-afrique',
+  'Poulet Poulet': 'poulet-poulet',
   'Taco Mexican': 'taco-mexican',
 };
 

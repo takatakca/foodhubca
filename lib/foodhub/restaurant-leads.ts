@@ -117,7 +117,7 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 export function parseLead(body: unknown, channel: 'directory' | 'foodhub' = 'directory'): LeadParse {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   // Honeypot: real visitors never see the "company" field; anything in it is a bot.
-  if (b.company !== undefined && b.company !== null && String(b.company).trim() !== '') return { kind: 'honeypot' };
+  if (b.company !== undefined && b.company !== null && (typeof b.company !== 'string' || b.company.trim() !== '')) return { kind: 'honeypot' };
 
   const errors: Record<string, string> = {};
   const required = (key: 'restaurant' | 'contact' | 'city', min = 2) => {
@@ -144,7 +144,10 @@ export function parseLead(body: unknown, channel: 'directory' | 'foodhub' = 'dir
     if ((LEAD_PROVINCES as readonly string[]).includes(p)) province = p as LeadProvince;
     else errors.province = 'invalid';
   }
-  if (province && city.toUpperCase().endsWith(`, ${province}`)) city = city.slice(0, -4).trim();
+  if (province && city.toUpperCase().endsWith(`, ${province}`)) {
+    city = city.slice(0, -4).trim();
+    if (city.length < 2) errors.city = 'required';
+  }
   const address = optional('address');
   const message = optional('message');
   let website = optional('website');
@@ -172,8 +175,9 @@ export function parseLead(body: unknown, channel: 'directory' | 'foodhub' = 'dir
 
   let brands: number | undefined;
   if (b.brands !== undefined && b.brands !== null && b.brands !== '') {
-    const n = Number(b.brands);
-    if (!Number.isInteger(n) || n < 1 || n > 50) errors.brands = 'invalid';
+    // JSON carries a number, FormData a string. Never coerce arrays, booleans or arbitrary objects.
+    const n = typeof b.brands === 'string' && /^\d+$/.test(b.brands.trim()) ? Number(b.brands) : b.brands;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 50) errors.brands = 'invalid';
     else brands = n;
   }
 

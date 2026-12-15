@@ -17,6 +17,7 @@
     "verify:crash": "node scripts/foodhub-crash-e2e.mjs",
     "demo:foodhub": "node scripts/foodhub-e2e.mjs --demo",
     "verify:a11y": "node scripts/a11y-check.mjs",
+    "verify:public-perf": "node scripts/public-hub-perf.mjs",
     "verify:live": "node scripts/verify-live.mjs"
   },
   "dependencies": {

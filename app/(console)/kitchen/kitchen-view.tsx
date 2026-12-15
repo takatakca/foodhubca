@@ -96,7 +96,7 @@ export function KitchenView() {
           {orders && cooking.length === 0 && webCooking.length === 0 && ownCooking.length === 0 && <Card><EmptyState icon={<ChefHat />} title={t('Rien à préparer', 'Nothing to cook')} body={t('Les nouvelles commandes arrivent ici toutes seules, avec une sonnerie.', 'New orders land here by themselves, with a chime.')} /></Card>}
         </section>
         <section>
-          <Hint id="kitchen.pickup"><h2 className="text-heading mb-3 flex items-baseline gap-2 text-ink">{t('Prêtes — attendent le livreur', 'Ready — waiting for courier')}<span className="num text-ink-3">{ready.length + webReady.length + ownReady.length}</span></h2></Hint>
+          <Hint id="kitchen.pickup"><h2 className="text-heading mb-3 flex items-baseline gap-2 text-ink">{t('Prêtes — à remettre', 'Ready — to hand over')}<span className="num text-ink-3">{ready.length + webReady.length + ownReady.length}</span></h2></Hint>
           <div className="flex flex-col gap-3">
             {ready.map((o) => <OrderCard key={o.id} o={o} onOpen={() => setOpen(o.id)} />)}
             {webReady.map((o) => <WebsiteOrderCard key={o.id} o={o} onChanged={web.reload} />)}

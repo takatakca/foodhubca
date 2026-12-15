@@ -95,12 +95,14 @@ describe('open command: the agents accept exactly what Food Hub sends', () => {
       { id: 's02', kind: 'reload' },
       { id: 's01', kind: 'reload' },
       { id: 's01', kind: 'open', url: 'https://evil.example/login' },
+      { id: 's01', kind: 'login-fill' },
       { id: 's01', kind: 'tap', x: 1 },
     ] };
     expect(commandsFor(body, 's01')).toEqual([
       { kind: 'open', url: 'https://merchant-portal.doordash.com/' },
       { kind: 'reload' },
       { kind: 'refused', reason: 'open refused (not a platform address): https://evil.example/login' },
+      { kind: 'login-fill' },
       { kind: 'refused', reason: 'unknown command: tap' },
     ]);
     expect(commandsFor({}, 's01')).toEqual([]);
@@ -125,6 +127,8 @@ describe('Web relay tab selection', () => {
     expect(matchScreenPage('https://auth.uber.com/v2/', uber)).toEqual({ state: 'ok', priority: 1 });
     expect(matchScreenPage('https://order.doordash.com/', 'https://identity.doordash.com/login')).toEqual({ state: 'login', priority: 1 });
     expect(matchScreenPage('https://restaurants.skipthedishes.com/', 'https://restaurants.skipthedishes.com/sign-in')).toEqual({ state: 'login', priority: 2 });
+    expect(matchScreenPage('https://restaurants.skipthedishes.com/', 'https://restaurant.skipthedishes.com/')).toEqual({ state: 'login', priority: 1 });
+    expect(matchScreenPage('https://restaurants.skipthedishes.com/', 'https://restaurant.skipthedishes.com/restaurant/abc/home')).toEqual({ state: 'ok', priority: 1 });
   });
 
   it('ignores internal pages, another provider, consumer domains and lookalikes', () => {

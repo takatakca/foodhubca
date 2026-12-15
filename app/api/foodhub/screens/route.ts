@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { inScope, withPerm } from '@/lib/foodhub/auth';
 import { can } from '@/lib/foodhub/session';
 import { getCatalog } from '@/lib/foodhub/catalog';
@@ -16,8 +17,19 @@ export const GET = withPerm('view', async (_req, _ctx, actor) => {
   const manage = can(actor.role, 'stores:map');
   const visible = (await listScreens()).filter((s) => inScope(actor, s.locationCode));
   const capture = await screenCaptureInfo(visible);
+  // Signed view link for the screens gateway: a signed-in Food Hub user clicks a tile and works inside the
+  // screen; the gateway checks this short HMAC (keyed by the agent token both sides already share), sets its
+  // own cookie and injects the screens' view password upstream server-side. No password reaches the browser.
+  const token = agentToken();
+  const exp = Math.floor(now / 1000) + 3600;
+  const sig = token ? createHmac('sha256', token).update(`screens-view:${exp}`).digest('hex') : '';
+  const signed = (viewUrl: string) => {
+    if (!sig || !viewUrl) return viewUrl;
+    try { const u = new URL(viewUrl); u.searchParams.set('fh_exp', String(exp)); u.searchParams.set('fh_sig', sig); return u.toString(); }
+    catch { return viewUrl; }
+  };
   const screens = visible.map((s) => ({
-    ...s, status: screenStatus(s, now), protectedStoreIds: protectedStoreIds(s), ...(capture ? { capture: capture[s.id] } : {}),
+    ...s, viewUrl: signed(s.viewUrl), status: screenStatus(s, now), protectedStoreIds: protectedStoreIds(s), ...(capture ? { capture: capture[s.id] } : {}),
     // The window may still show the former restaurant. Only an authorized manager needs it to check the assignment.
     ...(s.bindingConfirmationId && !manage ? { viewUrl: '', command: null } : {}),
   }));

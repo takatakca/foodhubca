@@ -8,7 +8,7 @@ import {
   allowedOrigin, buildPublicDirectory, cloverFromEnv, DIRECTORY_SEED, FORBIDDEN_STORE_IDS, isOpenLate, itemsByCloverId,
   rankTrending, readPublicDirectoryWithin, resetPublicDirectoryCache, storefrontUrl, storeUrl, uuidToBase64Url,
 } from '../lib/foodhub/public-directory';
-import { anyPageLive, livePublicPages } from '../lib/foodhub/storefront/settings';
+import { anyPageLive, liveOrderingPages, livePublicPages } from '../lib/foodhub/storefront/settings';
 import { allDayWeek, normalizeWeek } from '../lib/foodhub/hours';
 import type { HoursConfig, MasterMenu, WeeklyHours } from '../lib/foodhub/types';
 
@@ -129,6 +129,10 @@ describe('buildPublicDirectory', () => {
     expect(livePublicPages({ ...settings, enabled: false })).toEqual([]);
     // The console opens its direct-orders board as soon as one page is live (app/(console)/layout.tsx).
     expect(anyPageLive(settings)).toBe(true);
+    // The public index lists every live page by brand name, a brand unknown to the ON2GO directory included.
+    expect(liveOrderingPages(settings).map((p) => p.slug)).toContain('ppp-pizzeria');
+    expect(liveOrderingPages(settings).every((p) => settings.brands[p.brandName]?.enabled)).toBe(true);
+    expect(liveOrderingPages({ ...settings, enabled: false })).toEqual([]);
     expect(anyPageLive({ ...settings, enabled: false })).toBe(false);
     expect(anyPageLive({ enabled: true, brands: { 'Pi Pita': settings.brands['Pi Pita'] } })).toBe(false);
 

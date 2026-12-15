@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../lib/ui/api';
+import { ApiError, api } from '../lib/ui/api';
 import { observeScreens, screenAssignmentKey, SCREEN_MAX_AGE_MS, SCREEN_READ_TIMEOUT_MS, type ScreenObservation } from '../lib/ui/screens-observation';
+import { frameSource, relayView } from '../lib/ui/relay-view';
 
 function reading() {
   const requests: Array<{ signal: AbortSignal; resolve: (data: string) => void; reject: (error: Error) => void }> = [];
@@ -25,9 +27,11 @@ describe('platform screen observations', () => {
     const second = reader.refresh();
     requests[1].reject(new TypeError('network unavailable')); await second;
     expect(changes.at(-1)).toEqual({ state: 'stale', data: 'first', readAt });
+    expect(reader.currentData()).toBeNull();
     const recovery = reader.refresh();
     requests[2].resolve('latest'); await recovery;
     expect(changes.at(-1)).toEqual({ state: 'current', data: 'latest', readAt: Date.now() });
+    expect(reader.currentData()).toBe('latest');
     reader.dispose();
   });
 
@@ -85,6 +89,7 @@ describe('platform screen observations', () => {
     reader.offline();
     expect(changes.map((change) => change.state)).toEqual(['current', state]);
     expect(changes.at(-1)).toEqual({ state, data: null, readAt: null });
+    expect(reader.currentData()).toBeNull();
     reader.dispose();
   });
 
@@ -104,9 +109,27 @@ describe('platform screen observations', () => {
       storeIds: ['B', 'A'], protectedStoreIds: ['C'], status: 'online', name: 'Demo' };
     const refreshed = { ...original, name: 'Renamed', status: 'offline', storeIds: ['A', 'B', 'B'] };
     expect(screenAssignmentKey(refreshed)).toBe(screenAssignmentKey(original));
+    const updatedLink = original.viewUrl + '?fh_exp=100&fh_sig=fixture';
+    expect(screenAssignmentKey({ ...refreshed, viewUrl: updatedLink })).toBe(screenAssignmentKey(original));
+    expect(screenAssignmentKey({ ...refreshed, viewUrl: updatedLink + '&screen=2' })).not.toBe(screenAssignmentKey(original));
     for (const change of [{ id: 's02' }, { platform: 'doordash' }, { createdAt: 'today' }, { locationCode: 'SOUTH' },
       { viewUrl: 'https://relay.example/s02/' }, { storeIds: ['A'] }, { protectedStoreIds: ['D'] }, { bindingConfirmationId: 'new-assignment' }, { bindingRevision: 'returned-to-same-kitchen' }]) {
       expect(screenAssignmentKey({ ...original, ...change })).not.toBe(screenAssignmentKey(original));
+    }
+  });
+
+  it('keeps a loaded view across status polls and uses the latest link at expiry or a destination change', () => {
+    const address = 'https://relay.example/s01/?locale=fr';
+    const current = address + '&fh_exp=100&fh_sig=fixture';
+    const next = address + '&fh_sig=changed&fh_exp=120';
+    expect(relayView(current).address).toBe(address);
+    expect(frameSource(current, next, 99000)).toBe(current);
+    expect(frameSource(current, next, 100000)).toBe(next);
+    expect(frameSource(current, '', 99000)).toBe('');
+    expect(frameSource(address, next, 99000)).toBe(next);
+    expect(frameSource(current, address, 99000)).toBe(address);
+    for (const change of [next.replace('s01', 's02'), next.replace('locale=fr', 'locale=en'), next.replace('relay.', 'other.')]) {
+      expect(frameSource(current, change, 99000)).toBe(change);
     }
   });
 
@@ -122,5 +145,43 @@ describe('platform screen observations', () => {
     requests[1].resolve('after unmount'); await retry;
     vi.advanceTimersByTime(SCREEN_MAX_AGE_MS);
     expect(changes).toEqual([{ state: 'stale', data: null, readAt: null }]);
+  });
+});
+
+
+describe('/grille screen inventory session expiry', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps a 401 observable as expired when reloadOnUnauthorized is disabled', async () => {
+    const reload = vi.fn();
+    vi.stubGlobal('window', { location: { reload } });
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ ok: false, error: 'Session expirée' }),
+    })));
+
+    const changes: ScreenObservation<unknown>[] = [];
+    const reader = observeScreens<unknown>(
+      (signal) => api('/api/foodhub/screens', { signal, reloadOnUnauthorized: false }),
+      (change) => changes.push(change),
+    );
+
+    await reader.refresh();
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(changes.at(-1)).toEqual({ state: 'expired', data: null, readAt: null });
+    expect(reader.currentData()).toBeNull();
+    reader.dispose();
+  });
+});
+
+
+describe('screen entry dialog auth expiry contract', () => {
+  it('keeps the entry-options 401 observable instead of reloading before onChanged()', () => {
+    const src = readFileSync('app/(console)/stores/screens/page.tsx', 'utf8');
+    expect(src).toContain(
+      "api<{ blocked: string | null; stores: EntryStore[] }>(\`/api/foodhub/screens/\${screen.id}/entry\`, { signal: request.signal, reloadOnUnauthorized: false })",
+    );
   });
 });

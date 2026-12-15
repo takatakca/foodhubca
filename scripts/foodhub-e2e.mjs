@@ -1317,7 +1317,7 @@ try {
   check('website order received', w1.status === 200 && /^W-\d+$/.test(w1.json?.number || ''), JSON.stringify(w1.json));
   check('same website order again → no duplicate', (await call('POST', '/api/foodhub/webhooks/website-order', { auth: false, headers: { authorization: 'Bearer web-order-e2e' }, body: webOrder })).json?.duplicate === true);
   const webTicket = sent('POST', /\/atomic_order\/orders$/).find((e) => String(e.body?.orderCart?.title || '').includes(w1.json?.number));
-  check('kitchen ticket in Clover with our number and the delivery address', Boolean(webTicket) && /LIVRAISON: 5555 Av Monkland/.test(webTicket.body.orderCart.note) && webTicket.body.orderCart.lineItems.length === 2, JSON.stringify(webTicket?.body?.orderCart).slice(0, 300));
+  check('kitchen ticket in Clover with our number and the delivery address', Boolean(webTicket) && /LIVRAISON: 5555 Av Monkland/.test(webTicket.body.orderCart.note) && webTicket.body.orderCart.lineItems.length === 2, JSON.stringify(webTicket?.body?.orderCart ?? 'No matching Clover ticket').slice(0, 300));
   check('customer texted the confirmation', sent('POST', /\/Messages\.json$/).some((e) => /W-\d+ reçue/.test(((e) => new URLSearchParams(String(e.body)).get('Body') || '')(e))));
   // Interac e-Transfer (docs/CLOVER_WEBSITE_ORDERS.md § Interac): the fee is declared before checkout and checked, the order is
   // HELD (nothing in Clover) until a person presses "Transfer received", then ONE Clover order; Food Hub never reads a bank.

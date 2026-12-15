@@ -95,3 +95,26 @@ postal), le taux combiné sur la nourriture préparée et le libellé de la lign
 Le panier l'affiche avant que le serveur ne chiffre ; `priceCart` et `totalsFor` chiffrent avec la même table
 (`docs/TAXES.md`). The public menu carries the kitchen's province taxes; the cart shows that rate and label, and the
 server prices with the same table.
+
+## Confirmation du total · Confirming the total
+
+Le panier arrondit chaque taxe séparément, au cent. Au Québec, 10,06 $ donnent 0,50 $ de TPS et 1,00 $ de TVQ,
+soit 11,56 $. Le taux combiné sert à l’affichage. La cuisine du catalogue détermine la province. Le paiement
+hébergé proposé sur la vitrine exige les taux québécois. Vérifier les taux du marchand avant activation.
+
+- `POST /api/storefront/checkout` accepts an optional positive integer `expectedTotalCents` for older clients.
+  New clients should send the final tax-inclusive amount the customer reviewed. The server always prices the
+  lines itself. An old client that omits the field cannot detect a change from its displayed total.
+- A changed total returns HTTP 409 with `reason: "price_changed"`. Refresh the menu and obtain a new confirmation.
+  Do not resubmit automatically. A new kitchen province or a different total at order creation also stops the order.
+- The public page drops invalid saved lines with a warning. It keeps valid lines and never substitutes a modifier.
+  At the 30-line limit remove one before adding another. Duplicate menu identifiers or a missing modifier group
+  hide affected items. Correct the source menu and review the result before publishing.
+- A non-Québec kitchen can offer pickup payment if enabled. Hosted checkout is limited to Québec until the provider
+  adapter supports the kitchen’s tax rates. A hosted total mismatch stops session creation, including renewal.
+  An unsuccessful initial link follows the existing held-order cancellation flow. Investigate any unresolved hold.
+- Exercise locally with `npm test -- tests/storefront-*.test.ts tests/taxes.test.ts tests/paylink-notify.test.ts`.
+  After a build, `FOODHUB_A11Y_PAGES="Ordering page" npm run verify:a11y` runs both languages against local fixtures.
+  No restaurant should be activated solely on this evidence.
+
+— signé : Codex (Écran 10) @ Cloud · 2026-12-15 05:23 UTC

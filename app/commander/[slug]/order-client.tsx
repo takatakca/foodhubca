@@ -7,9 +7,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PublicCategory, PublicGroup, PublicItem, PublicMenu } from '@/lib/foodhub/storefront/catalog';
 import { clockLabel, opensLabel, priceLabel, sfText, type SfLang } from '@/lib/foodhub/storefront/i18n';
+import { foodTaxes } from '@/lib/foodhub/taxes';
+import { CART_LINE_LIMIT, restoreCart, type Picks, type CartLine as Line } from '@/lib/foodhub/storefront/saved-cart';
 
-type Picks = Record<string, Record<string, number>>;
-interface Line { key: string; ref: string; qty: number; picks: Picks; notes?: string }
 interface Last { track: string; number: string; at: number }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -50,23 +50,27 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
   const [error, setError] = useState('');
   const [fallback, setFallback] = useState(false);
   const [last, setLast] = useState<Last | null>(null);
-  const loaded = useRef(false);
+  const [loadedSlug, setLoadedSlug] = useState<string | null>(null);
+  const [cartChanged, setCartChanged] = useState(false);
+  const [refreshRequired, setRefreshRequired] = useState(false);
 
   const canOrder = menu.state.open && !menu.state.paused;
 
   // Per-browser conveniences: the cart survives a reload; the last order links to its tracking page.
   useEffect(() => {
-    const saved = store<Line[]>(`sf_cart:${slug}`);
-    if (Array.isArray(saved)) setCart(saved.filter((l) => items.has(l.ref)).slice(0, 30));
+    const available = new Map([...items].filter(([ref]) => catOf.get(ref)?.available));
+    const saved = restoreCart(store<unknown>(`sf_cart:${slug}`), available);
+    setCart(saved.lines);
+    setCartChanged(saved.changed);
     const l = store<Last>(`sf_last:${slug}`);
-    if (l && Date.now() - l.at < 12 * 3600_000) setLast(l);
-    loaded.current = true;
-  }, [slug, items]);
-  useEffect(() => { if (loaded.current) keep(`sf_cart:${slug}`, cart.length ? cart : null); }, [cart, slug]);
+    setLast(l && typeof l.track === 'string' && typeof l.number === 'string' && Date.now() - l.at < 12 * 3600_000 ? l : null);
+    setLoadedSlug(slug);
+  }, [slug, items, catOf]);
+  useEffect(() => { if (loadedSlug === slug) keep(`sf_cart:${slug}`, cart.length ? cart : null); }, [cart, slug, loadedSlug]);
 
   const lines = cart.map((l) => ({ l, item: items.get(l.ref)! })).filter((x) => x.item);
   const subtotal = r2(lines.reduce((s, { l, item }) => s + unitPrice(item, l.picks) * l.qty, 0));
-  const tax = r2(subtotal * menu.taxes.rate);
+  const { tax } = foodTaxes(menu.taxes.province, subtotal);
   const total = r2(subtotal + tax);
   const nItems = lines.reduce((s, { l }) => s + l.qty, 0);
 
@@ -85,9 +89,9 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
   };
 
   const addFromSheet = () => {
-    if (!sheet) return;
+    if (!sheet || cart.length >= CART_LINE_LIMIT) return;
     const key = `${sheet.item.ref}-${Date.now().toString(36)}`;
-    setCart((c) => [...c, { key, ref: sheet.item.ref, qty: sheet.qty, picks: sheet.picks, ...(sheet.notes.trim() ? { notes: sheet.notes.trim().slice(0, 140) } : {}) }].slice(-30));
+    setCart((c) => [...c, { key, ref: sheet.item.ref, qty: sheet.qty, picks: sheet.picks, ...(sheet.notes.trim() ? { notes: sheet.notes.trim().slice(0, 140) } : {}) }]);
     const upsells = sheet.item.groups.filter((g) => g.upsell);
     setSheet(null);
     // Offered once, right after the item is added; nothing is selected for the customer.
@@ -108,6 +112,7 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
     try {
       const body = {
         slug, lang, pay: how, ...(src ? { src } : {}), website: form.website,
+        expectedTotalCents: Math.round(total * 100),
         customer: { name: form.name, phone: form.phone, ...(form.email.trim() ? { email: form.email.trim() } : {}) },
         lines: cart.map((l) => ({ ref: l.ref, qty: l.qty, ...(l.notes ? { notes: l.notes } : {}), options: Object.entries(l.picks).flatMap(([group, opts]) => Object.entries(opts).map(([ref, qty]) => ({ group, ref, qty }))) })),
       };
@@ -115,6 +120,7 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
       const out = await res.json().catch(() => ({}));
       if (!res.ok || !out.ok) {
         setError(out.error || t.errors.generic);
+        if (out.reason === 'price_changed') setRefreshRequired(true);
         if (out.fallback === 'pay_at_pickup') setFallback(true);
         return;
       }
@@ -126,7 +132,7 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
     } catch {
       setError(t.errors.generic);
     } finally { setBusy(false); }
-  }, [cart, form, lang, slug, src, t]);
+  }, [cart, form, lang, slug, src, t, total]);
 
   const st = menu.state;
   const now = Date.parse(menu.generatedAt); // the instant the server built this menu (pure render)
@@ -134,7 +140,7 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
     : !st.hoursKnown ? t.noHours : st.nextOpenAt ? `${t.closed} · ${opensLabel(Date.parse(st.nextOpenAt), now, lang)}` : t.closed;
   const other = lang === 'fr' ? 'en' : 'fr';
   const langHref = `/commander/${slug}?${new URLSearchParams({ ...(other === 'en' ? { lang: 'en' } : {}), ...(src ? { src } : {}) }).toString()}`;
-  const formOk = form.name.trim().length > 0 && form.phone.replace(/\D/g, '').length >= 10 && lines.length > 0;
+  const formOk = !refreshRequired && loadedSlug === slug && cart.length === lines.length && form.name.trim().length > 0 && form.phone.replace(/\D/g, '').length >= 10 && lines.length > 0;
   const note = lang === 'fr' ? menu.note.fr : menu.note.en || menu.note.fr;
 
   return (
@@ -151,6 +157,7 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
 
       <div className="mx-auto max-w-3xl px-4">
         <div role="status" className={`mt-4 rounded-xl px-4 py-3 text-[15px] font-bold ${canOrder ? 'bg-[var(--sf-ok-soft)] text-[var(--sf-ok)]' : 'bg-[var(--sf-warn-soft)] text-[var(--sf-warn)]'}`}>{statusLine}</div>
+        {cartChanged && <p role="alert" className="mt-3 font-bold">{t.cartChanged}</p>}
         {note && <p className="mt-3 text-sm sf-muted">{note}</p>}
         {menu.brand.description && <p className="mt-3 text-sm sf-muted">{menu.brand.description[lang]}</p>}
         {last && (
@@ -221,9 +228,10 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
           <label className="mt-4 block text-sm font-bold">{t.notes}
             <input className="sf-input mt-1" maxLength={140} placeholder={t.notesHint} value={sheet.notes} onChange={(e) => setSheet({ ...sheet, notes: e.target.value })} />
           </label>
+          {cart.length >= CART_LINE_LIMIT && <p role="alert" className="mt-3 font-bold">{t.cartFull}</p>}
           <div className="mt-5 flex items-center gap-3">
             <Stepper value={sheet.qty} onChange={(q) => setSheet({ ...sheet, qty: q })} labels={{ less: t.decrease, more: t.increase }} />
-            <button type="button" className="sf-btn sf-accent-bg flex-1" disabled={!sheet.item.groups.filter((g) => !g.upsell).every((g) => groupOk(g, sheet.picks))} onClick={addFromSheet}>
+            <button type="button" className="sf-btn sf-accent-bg flex-1" disabled={cart.length >= CART_LINE_LIMIT || !sheet.item.groups.filter((g) => !g.upsell).every((g) => groupOk(g, sheet.picks))} onClick={addFromSheet}>
               {t.addFor(priceLabel(r2(unitPrice(sheet.item, sheet.picks) * sheet.qty), lang))}
             </button>
           </div>
@@ -300,6 +308,7 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
                   {menu.pay.atPickup && <PayChoice checked={pay === 'pickup'} onChange={() => setPay('pickup')} label={t.payAtPickup} />}
                 </fieldset>
                 {error && <p role="alert" className="rounded-lg bg-[var(--sf-warn-soft)] px-3 py-2 text-sm font-bold text-[var(--sf-warn)]">{error}</p>}
+                {refreshRequired && <button type="button" className="sf-btn w-full border-2 border-[var(--sf-accent)]" onClick={() => window.location.reload()}>{t.refreshMenu}</button>}
                 {fallback && menu.pay.atPickup && (
                   <button type="button" className="sf-btn w-full border-2 border-[var(--sf-accent)]" disabled={busy || !formOk} onClick={() => { setPay('pickup'); void submit('pickup'); }}>{t.tryPayAtPickup}</button>
                 )}

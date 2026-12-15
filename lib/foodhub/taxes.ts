@@ -97,8 +97,13 @@ export interface TaxLine { code: TaxCode; label: { fr: string; en: string }; rat
  * GST since 2013).
  */
 export function foodTaxes(province: Province, amount: number): { province: Province; rate: number; lines: TaxLine[]; tax: number } {
-  const base = r2(amount);
-  const lines = foodTaxComponents(province).map((c) => ({ code: c.code, label: c.label, rate: c.rate, amount: r2(base * c.rate) }));
+  // Round the taxable base once. Multiplying dollars by a fractional rate in binary can
+  // turn a half-cent into 0.49999… (for example, GST on $20.70). Rates have ≤5 decimals.
+  const cents = Math.round(r2(amount) * 100);
+  const lines = foodTaxComponents(province).map((c) => ({
+    code: c.code, label: c.label, rate: c.rate,
+    amount: Math.round(cents * Math.round(c.rate * 100_000) / 100_000) / 100 || 0,
+  }));
   return { province, rate: foodTaxRate(province), lines, tax: r2(lines.reduce((s, l) => s + l.amount, 0)) };
 }
 

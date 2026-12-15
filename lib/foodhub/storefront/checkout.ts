@@ -15,7 +15,7 @@
 // brand's own page; it shows the order number, status, brand and ready time — never the customer.
 import crypto from 'node:crypto';
 import type { Actor } from '../activity';
-import { createDirectOrder } from '../delivery/orders';
+import { createDirectOrder, StorefrontQuoteChanged } from '../delivery/orders';
 import { cancelHeldOrder, paylinkReadiness, startPayLink } from '../delivery/paylink';
 import { getDirectOrder, listDirectOrders } from '../delivery/store';
 import type { DirectOrder } from '../delivery/types';
@@ -40,7 +40,7 @@ type TrackRecord = { orderId: string; at: number };
 
 export type CheckoutResult =
   | { ok: true; status: 200; number: string; track: string; trackUrl: string; payUrl?: string; total: number }
-  | { ok: false; status: number; error: string; reason?: 'closed' | 'paused' | 'rate_limited' | 'pay' | 'pickup_limit'; fallback?: 'pay_at_pickup'; retryAfterSec?: number; line?: number };
+  | { ok: false; status: number; error: string; reason?: 'price_changed' | 'closed' | 'paused' | 'rate_limited' | 'pay' | 'pickup_limit'; fallback?: 'pay_at_pickup'; retryAfterSec?: number; line?: number };
 
 /** The ?src= tag kept in the order note by placeStorefrontOrder ("… · instagram"), else 'direct'. */
 function srcOf(notes: string | undefined): string {
@@ -97,16 +97,19 @@ export async function placeStorefrontOrder(body: unknown, ip: string, now = Date
     if (Date.parse(menu.menu.state.closesAt) + 60_000 - now < prep.minutes * 60_000) return { ok: false, status: 409, reason: 'closed', error: t.errors.lastOrder };
   }
   const online = cart.pay === 'online';
-  if (online && !menu.cfg.payOnline) return { ok: false, status: 409, reason: 'pay', error: t.errors.payOnlineOff, ...(menu.cfg.payAtPickup ? { fallback: 'pay_at_pickup' as const } : {}) };
+  if (online && !menu.menu.pay.online) return { ok: false, status: 409, reason: 'pay', error: t.errors.payOnlineOff, ...(menu.cfg.payAtPickup ? { fallback: 'pay_at_pickup' as const } : {}) };
   if (!online && !menu.cfg.payAtPickup) return { ok: false, status: 409, reason: 'pay', error: t.errors.payAtPickupOff };
   const who = cleanCustomer(cart.customer, cart.lang);
   if (!who.ok) return { ok: false, status: 400, error: who.error };
   const priced = priceCart(menu, cart);
   if (!priced.ok) return { ok: false, status: 422, error: priced.error, ...(priced.line !== undefined ? { line: priced.line } : {}) };
+  if (cart.expectedTotalCents !== undefined && cart.expectedTotalCents !== Math.round(priced.total * 100)) {
+    return { ok: false, status: 409, reason: 'price_changed', error: t.errors.priceChanged };
+  }
   if (!online) {
     const items = priced.lines.reduce((s, l) => s + l.quantity, 0);
-    if (items > PICKUP_MAX_ITEMS) return { ok: false, status: 422, reason: 'pickup_limit', error: t.errors.pickupTooMany(PICKUP_MAX_ITEMS, menu.cfg.payOnline) };
-    if (priced.total > menu.cfg.pickupMaxTotal) return { ok: false, status: 422, reason: 'pickup_limit', error: t.errors.pickupTooBig(priceLabel(menu.cfg.pickupMaxTotal, cart.lang), menu.cfg.payOnline) };
+    if (items > PICKUP_MAX_ITEMS) return { ok: false, status: 422, reason: 'pickup_limit', error: t.errors.pickupTooMany(PICKUP_MAX_ITEMS, menu.menu.pay.online) };
+    if (priced.total > menu.cfg.pickupMaxTotal) return { ok: false, status: 422, reason: 'pickup_limit', error: t.errors.pickupTooBig(priceLabel(menu.cfg.pickupMaxTotal, cart.lang), menu.menu.pay.online) };
   }
   // Check and take the slots in one step (parallel requests cannot all pass); given back if no order is placed.
   const slot = await reserveCheckout(ip, who.customer.phone, { slug: cart.slug, payAtPickup: !online }, now);
@@ -124,11 +127,13 @@ export async function placeStorefrontOrder(body: unknown, ip: string, now = Date
     }
     order = await createDirectOrder({
       source: 'website', sourceRef: `sf_${crypto.randomBytes(9).toString('base64url')}`, brandName: menu.brandName, locationCode: menu.locationCode,
+      storefrontQuote: { province: menu.menu.taxes.province, totalCents: Math.round(priced.total * 100) },
       customer: who.customer, fulfillment: 'pickup', lines: priced.lines, payment: online ? 'paid' : 'pay_at_pickup',
       notes: `${ORDER_NOTE}${cart.src ? ` · ${cart.src}` : ''}`, holdForPayment: online, confirmBySms: !online,
     }, STOREFRONT_ACTOR);
   } catch (e) {
     await slot.release();
+    if (e instanceof StorefrontQuoteChanged) return { ok: false, status: 409, reason: 'price_changed', error: t.errors.priceChanged };
     throw e;
   }
 

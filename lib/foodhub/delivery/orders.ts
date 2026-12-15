@@ -35,7 +35,11 @@ export function lineTotal(unitPrice: number, quantity: number, modifiers: Direct
   return round2((unitPrice + modifiers.reduce((s, m) => s + m.unitPrice * (m.quantity || 1), 0)) * quantity);
 }
 
+export class StorefrontQuoteChanged extends Error {}
+
 export interface NewDirectOrder {
+  /** Rechecked after the last catalog read, before taking a number or saving a ticket. */
+  storefrontQuote?: { province: Province; totalCents: number };
   source: DirectSource;
   sourceRef?: string;
   brandName: string;
@@ -73,13 +77,17 @@ export interface NewDirectOrder {
 
 export async function createDirectOrder(input: NewDirectOrder, actor: Actor): Promise<DirectOrder> {
   if (!input.lines.length) throw new Error('An order needs at least one item.');
-  const catalog = await getCatalog();
+  const catalog = await getCatalog({ strict: !!input.storefrontQuote });
   const location = catalog.locations.find((l) => l.code === input.locationCode);
   if (!location) throw new Error(`Unknown location ${input.locationCode}.`);
   const deliveryFee = input.fulfillment === 'delivery' ? round2(input.deliveryFee ?? 0) : 0;
   const tip = round2(Math.max(0, input.tip ?? 0));
   const fees = (input.fees ?? []).filter((f) => f.code === 'interac' && Number(f.amount) > 0).map((f) => ({ code: f.code, name: String(f.name || 'Frais Interac e-Transfer').slice(0, 80), amount: round2(Number(f.amount)) }));
   const totals = input.totals ? { subtotal: round2(input.totals.subtotal), tax: round2(input.totals.tax), total: round2(input.totals.total) } : totalsFor(input.lines, deliveryFee, tip, true, locationProvince(location), fees);
+  if (input.storefrontQuote && (locationProvince(location) !== input.storefrontQuote.province ||
+      Math.round(totals.total * 100) !== input.storefrontQuote.totalCents)) {
+    throw new StorefrontQuoteChanged('Storefront quote changed');
+  }
   const hold = Boolean(input.holdForPayment || input.interac);
   const prep = await prepFor(input.locationCode);
   const now = Date.now();

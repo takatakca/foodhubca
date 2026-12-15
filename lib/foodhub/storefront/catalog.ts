@@ -2,7 +2,7 @@
 //
 //   getBrandMenu (shared menus and per-brand dishes) → menuForLocation (86s at that kitchen)
 //   → hidden: unavailable items and options, alcohol, items whose required choice has nothing left, items with no price
-//     (base price 0 or missing, unless a required choice where every option has a price sets it)
+//     (base price 0, unless a required choice where every option has a price sets it)
 //   → categories outside their own schedule are shown greyed ("dès 7 h") and cannot be ordered
 //   → price = the in-store base price (item.price) + option price — the same price as at the counter.
 // Never returned: Clover ids (posItemRef / posModifierRef), operator notes, merchant or platform store ids.
@@ -20,7 +20,7 @@ import { getBrandMenu } from '../menu/shared';
 import { menuForLocation } from '../ops';
 import { FORBIDDEN_STORE_IDS } from '../public-directory';
 import { getRepo } from '../repo';
-import { foodTaxLabel, foodTaxRate, locationProvince, parseProvince, type Province } from '../taxes';
+import { foodTaxLabel, foodTaxRate, locationProvince, type Province } from '../taxes';
 import { foodhubTimeZone } from '../time';
 import type { ChannelStore, HoursConfig, MasterMenu, MenuItem, MenuModifier, MenuModifierGroup, WeeklyHours } from '../types';
 import { brandForSlug, brandLive, seedBrandOf, seedKitchenOf, type StorefrontBrand } from './settings';
@@ -82,12 +82,26 @@ function publicOption(m: MenuModifier): PublicOption {
   return { ref: m.ref, name: m.name, ...(m.nameFr ? { nameFr: m.nameFr } : {}), price: round2(Number(m.price) || 0) };
 }
 
+// A map normally keeps only the last row for an id. Do not sell an ambiguous item
+// or resolve a modifier against a different row from the one shown to the customer.
+function duplicateRefs(rows: { ref: string }[]): Set<string> {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const { ref } of rows) {
+    if (seen.has(ref)) duplicates.add(ref);
+    seen.add(ref);
+  }
+  return duplicates;
+}
+
 /** Groups of an item with only what can be ordered; null when a required choice has too few options left. */
 function itemGroups(item: MenuItem, groups: Map<string, MenuModifierGroup>): PublicGroup[] | null {
   const out: PublicGroup[] = [];
-  for (const ref of item.modifierGroupRefs ?? []) {
+  const refs = item.modifierGroupRefs ?? [];
+  if (new Set(refs).size !== refs.length) return null;
+  for (const ref of refs) {
     const g = groups.get(ref);
-    if (!g) continue;
+    if (!g || duplicateRefs(g.modifiers).size || g.modifiers.some((m) => m.available !== false && !Number.isFinite(m.price))) return null;
     const options = g.modifiers.filter((m) => m.available !== false).map(publicOption);
     const min = Math.max(0, Math.floor(g.min || 0));
     if (options.length < min) return null;
@@ -175,8 +189,12 @@ export function buildPublicMenu(input: {
   const empty: MasterMenu = { brandName, categories: [], items: [], modifierGroups: [], updatedAt: '' };
   const source = input.menu ? menuForLocation(input.menu, loc, now) : empty;
   const groups = new Map(source.modifierGroups.map((g) => [g.ref, g]));
-  const categories: PublicCategory[] = [...source.categories].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)).map((c) => {
+  for (const ref of duplicateRefs(source.modifierGroups)) groups.delete(ref);
+  const ambiguousItems = duplicateRefs(source.items);
+  const ambiguousCategories = duplicateRefs(source.categories);
+  const categories: PublicCategory[] = source.categories.filter((c) => !ambiguousCategories.has(c.ref)).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)).map((c) => {
     const items = source.items.filter((i) => i.categoryRef === c.ref && i.available !== false && !isAlcoholItem(i)).flatMap((i) => {
+      if (ambiguousItems.has(i.ref) || !Number.isFinite(i.price) || i.price < 0) return [];
       const g = itemGroups(i, groups);
       if (!g) return [];
       const pub = publicItem(i, g);
@@ -187,7 +205,8 @@ export function buildPublicMenu(input: {
   }).filter((c) => c.items.length > 0);
   const seed = seedBrandOf(brandName);
   const kitchen = seedKitchenOf(loc);
-  const province = parseProvince(kitchen?.address.region) ?? locationProvince(input.location);
+  // Use the very same location as createDirectOrder. Seed data must not override a kitchen edit.
+  const province = locationProvince(input.location);
   const state = openState(input.hours, brandName, loc, now);
   const paused = !input.brandActive || !cfg.enabled || pausedByStores(input.stores, brandName, loc, now);
   return {
@@ -202,7 +221,7 @@ export function buildPublicMenu(input: {
       },
       taxes: { province, rate: foodTaxRate(province), label: { fr: foodTaxLabel(province, 'fr'), en: foodTaxLabel(province, 'en') } },
       state: { ...state, paused },
-      pay: { online: cfg.payOnline && input.payOnlineReady !== false, atPickup: cfg.payAtPickup },
+      pay: { online: province === 'QC' && cfg.payOnline && input.payOnlineReady !== false, atPickup: cfg.payAtPickup },
       note: { ...(cfg.noteFr ? { fr: cfg.noteFr } : {}), ...(cfg.noteEn ? { en: cfg.noteEn } : {}) },
       categories,
       generatedAt: new Date(now).toISOString(),
@@ -215,11 +234,11 @@ export async function loadSellableMenu(slug: string, now = Date.now(), opts: { p
   const hit = await brandForSlug(slug);
   if (!hit) return null;
   const { brandName, cfg, settings } = hit;
-  const [catalog, menu, hours, stores] = await Promise.all([getCatalog(), getBrandMenu(brandName), getHours(), getRepo().listStores()]);
+  const [catalog, menu, hours, stores] = await Promise.all([getCatalog({ strict: true }), getBrandMenu(brandName), getHours({ strict: true }), getRepo().listStores()]);
   const brandActive = catalog.brands.some((b) => b.name === brandName && b.active);
   const location = catalog.locations.find((l) => l.code === cfg.locationCode) ?? null;
   const live = brandLive(settings, cfg);
-  const payOnlineReady = opts.payOnlineReady ?? (opts.checkPay && live && cfg.payOnline ? await payReady(brandName, cfg.locationCode) : undefined);
+  const payOnlineReady = opts.payOnlineReady ?? (opts.checkPay && live && cfg.payOnline && locationProvince(location) === 'QC' ? await payReady(brandName, cfg.locationCode) : undefined);
   const built = buildPublicMenu({ slug, brandName, cfg, brandActive, menu, hours, stores, location, now, payOnlineReady });
   return { ...built, brandName, locationCode: cfg.locationCode, cfg, live };
 }

@@ -22,3 +22,10 @@ it('limits standalone updates to the Food Hub service in this Compose project', 
   });
   expect(watchtower.volumes).toEqual(['/var/run/docker.sock:/var/run/docker.sock']);
 });
+
+it('rebuilds the image after docs-only main pushes', () => {
+  const workflow = readFileSync('.github/workflows/image.yml', 'utf8');
+  expect(workflow).toMatch(/push:\s*\n\s*branches: \[main/);
+  expect(workflow).not.toContain('paths-ignore:');
+  expect(workflow).toContain('type=raw,value=latest,enable=${{ github.ref == \'refs/heads/main\' }}');
+});

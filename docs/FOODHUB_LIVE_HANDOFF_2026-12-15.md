@@ -115,3 +115,37 @@ Google Drive reste `DISABLED_BY_ADMIN` / `NOT_AVAILABLE`; aucune lecture ou écr
 Aucune mutation production, deploy/retry/rerun/merge/webhook, reset, upgrade, achat, paiement, crédit, logout, compte/permission admin, code, email ou envoi externe. Append documentaire seulement.
 
 — GPT-6 @ ChatGPT, 2026-12-15 20:31 HNE
+
+
+---
+
+## Relance successeur 23:06 HNE — 15 décembre 2026
+
+**Verdict : NOT DONE — HOLD / NO-GO LIVE.** Cette reprise n'autorise ni retry, ni webhook, ni déploiement, ni merge. Aucun TAKATAK_DONE.
+
+### GitHub / livraison
+- Main relu : `61838ef0569486e26251a9a242e64ba63e940a73`; PR #393 reste OPEN / DRAFT, branche `docs/foodhub-live-handoff-20261215`, head `cd883eca1af8916ab44de89520a85e10e00845f5`, base main inchangée.
+- CI PR #393 : run `49693829759` SUCCESS; image PR : `49693829669` SUCCESS. Ce sont des validations de branche PR, pas une publication production.
+- Déploiements main `49695077088`, `49693841045`, `49640097829` : tous COMPLETED / SKIPPED. Le workflow `.github/workflows/coolify-deploy.yml` contient toujours `if: false && ...`; Coolify natif reste l'unique writer. Aucun workflow de déploiement réactivé.
+- L'API GitHub annonce `main.protected=false`; query des rulesets retourne `[]`. L'endpoint de protection de branche a renvoyé 403 « Resource not accessible by integration » : aucune preuve positive de protection requise n'a pu être obtenue.
+- Claim sur le board #105 impossible : GitHub renvoie 403 « Commenting is disabled on issues with more than 2500 comments ». Cette reprise est documentée dans le PR #393 à la place; aucune claim concurrente FoodHub plus récente que la passe Screen 8 clôturée par #7754084474 n'a été trouvée.
+
+### Coolify / accès opérateur
+- Les reçus terminaux des jobs Coolify 4669, 4671 et 4672 restent non obtenus : UUID, SHA source, statut terminal, première erreur expurgée, ordre de file, digest OCI actif et fallback par replica, routage et rollback ne sont pas corrélés.
+- Tentative de lecture des onglets via Browser : échec exact « Browser access requires the originating browser context. Open ChatGPT in the browser with the connected extension and try again. » Aucun contexte navigateur d'origine ni session Coolify/VPS1 authentifiée accessible. L'ancienne API Coolify avait retourné 401; aucune authentification, Retry ou Deploy tentée.
+- Les sept GET publics (release, health, hub, login, directory, commandes anonymes, relay healthz) ont été refusés par le lecteur Web avant réponse HTTP. Aucun statut HTTP/SHA courant n'est inféré de ces refus. Dernière preuve publique antérieure exploitable : 19:02–19:04 HNE, SHA servi `de9488c8276d1807fc52c70dc5aad5756dd0ad68`, différent de main.
+
+### PostgreSQL / supervision — SELECT uniquement
+Projet Supabase `takatak-foodhub`, ref `uwowuktwcsxbvnfjjpwh`, statut `ACTIVE_HEALTHY`.
+- `public.fh_docs` contient six `platform_screens`. Dernier snapshot retourné autour de 04:11 UTC : s01 DoorDash crashed (956 reloads), s02 DoorDash crashed (956), s09 Uber Eats crashed (968), s10 Uber Eats crashed (966), s15 Skip blank (0), s16 Skip crashed (0). Six agents `agent-1.8.0` signalent encore leur présence, mais les six n'ont aucun pageHost, aucune affectation de magasin et `captureReader=off`.
+- `public.fh_docs` / incidents : six incidents `screen_down` severity critical et status open; un `platform_silent` Uber Eats warning open; un `device_offline` tablette PPP PIZZERIA critical open. Aucun écran utilisable : 0/6.
+- `fh_activity` : six événements `screen_down` à 21:00:34–35 UTC; aucun `screen_open` ni `screen_reload` dans la fenêtre 21:00–21:14 UTC. Ces événements ne prouvent pas le début de panne ni l'activité des onglets.
+- Logs Supabase de cette fenêtre : appels REST `fh_docs` / `fh_kv` observés en HTTP 200; PostgreSQL n'a retourné que `LOG` / SQLSTATE `00000`, aucun ERROR. La fenêtre 04:00–04:12 UTC montre également les GET/POST/PATCH observés sur ces tables en 200 et seulement des entrées PostgreSQL LOG. Cela réduit la piste d'une panne générale PostgREST/PostgreSQL, mais ne remplace pas les journaux navigateur/agent VPS1.
+- `fh_channel_stores` : sept lignes Uber Eats, online=true; aucune ligne DoorDash/Skip dans cette table. `fh_orders` : quatre commandes historiques terminées seulement (deux DoorDash, deux Uber Eats), dernière DoorDash le 27 novembre et dernière Uber Eats le 16 octobre UTC. Aucun test de commande ou paiement n'a été envoyé.
+
+**Note d'horloge :** les dernières lignes Supabase sont estampillées vers 04:11 UTC (23:11 HNE), soit environ cinq minutes après l'heure locale de cette reprise (23:06 HNE). Conserver les horodatages source et ne pas les présenter comme une horloge synchronisée.
+
+### Blocage exact / prochaine action
+**BLOCKED ON OWNER-OPERATOR CONTEXT.** Le propriétaire/opérateur doit ouvrir ChatGPT dans le navigateur d'origine avec l'extension connectée et la session Coolify/VPS1 déjà authentifiée, puis fournir/autoriser une lecture seule des reçus 4669/4671/4672, de la file native, des digests actifs/fallback par replica, du routage/rollback et des logs expurgés des six paires navigateur-agent + passerelle pour 2026-12-15 21:00–21:15 UTC. Ensuite seulement, refaire les sept GET depuis un réseau externe fonctionnel et certifier les six portails. Les validations Clover, fournisseurs, commandes et paiements restent indépendantes et non prouvées.
+
+Aucune donnée Supabase modifiée; aucune commande réelle, transaction, email, paiement, achat, reset, logout, changement de compte, secret, merge, retry, webhook ou déploiement effectué.

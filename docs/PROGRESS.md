@@ -1,5 +1,33 @@
 # Food Hub: progress log and task board
 
+## 2026-12-05 — Directive « parité puis dépassement » : lot 2a, cycle de vie du canal direct (`claude/sharp-turing-mj1t4u`)
+
+- Directive du propriétaire (2026-12-05) : 5 axes dans l'ordre (preuve réelle par plateforme, suite marketing, fidélité /
+  cartes-cadeaux réelles, livraison directe prouvée, promotions / score magasin / marque virtuelle / matériel), puis nos forces.
+- **Fait (code + tests simulés, AUCUNE preuve live)** : `lib/foodhub/marketing/lifecycle.ts` (segments comportementaux
+  new / active / vip / at_risk / lapsed / lost ; plan de campagnes bienvenue, reconquête, VIP, saisonnier ; consentement
+  explicite exigé ; plafond 7 jours ; délai de reprise par campagne ; SMS retenu hors 9 h–21 h locales ; revenus par campagne
+  en dernier contact sur 7 jours) et `lib/foodhub/marketing/data.ts` (audience = clients du canal direct seulement ; les
+  clients Uber / DoorDash / Skip / TGTG ne sont jamais lus ; une commande invitée n'a pas de consentement donc n'est pas
+  marketable). `tests/marketing-lifecycle.test.ts` : 14 tests. typecheck, lint, `npm test` (2966) verts.
+- **Calcul pur : rien n'est envoyé.** Aucun SMS, aucun courriel, aucune action plateforme. Aucune fonction ci-dessus n'est
+  « faite » au sens de la directive tant qu'un envoi réel n'a pas été relevé (capture, journal du fournisseur).
+- **Prochaine étape exacte** : (1) stocker les envois (`marketing_sends`, collection fh_docs) et brancher un exécuteur qui
+  appelle `lib/foodhub/notify` en journalisant chaque envoi réel ; (2) route console `/api/foodhub/marketing` + page ;
+  (3) liste clients unifiée + import CSV avec consentement ; (4) vitrine SEO locale. Preuve live : un envoi réel à un numéro
+  du propriétaire, relevé daté, puis rapport de revenus sur des commandes réelles.
+- **2026-12-10, lot 2b** : `lib/foodhub/marketing/send.ts` : exécuteur du plan. Par défaut plan seulement (rien envoyé, rien
+  enregistré). Envoi réel seulement si `live` ET `FOODHUB_MARKETING_LIVE=true` ET `FOODHUB_MARKETING_UNSUBSCRIBE_URL` (lien de
+  désabonnement dans chaque message). Passe par `lib/foodhub/notify` (journal des messages), consentement revérifié à l'envoi,
+  garde `claimKv` contre le double envoi, plafond par exécution, envoi enregistré dans `marketing_sends` seulement si accepté
+  ou incertain (jamais renvoyé). 7 tests (`tests/marketing-send.test.ts`), suite complète 2973 verts. **Toujours aucune preuve
+  live** : aucun envoi réel n'a eu lieu. Reste : la page de désabonnement elle-même (le lien doit mener à un vrai
+  gestionnaire qui met `marketingConsent` à faux), route console + planificateur, liste clients unifiée / import CSV, vitrine
+  SEO, puis un envoi réel relevé.
+- **Hors de portée d'une session cloud, à faire par le propriétaire ou sur le matériel** : les commandes réelles de bout
+  en bout par plateforme (axe 1), l'épreuve des tablettes et de l'impression (axe 5), Drive en production (axe 4). Le
+  chapitre « plan-developpement-profondeur » cité dans la directive n'est pas dans le dépôt ni dans Drive (recherche vide) :
+  le propriétaire doit le fournir ou le déposer dans `docs/`.
 ## 2026-12-13 — Google visibility kit brought in line with Matt's canonical data (`docs/visibility-canonical-2026-12-13`)
 
 - Docs only. Read first: `docs/visibility/CANONICAL_2026-12.md` (what wins where the October kit and Matt's December notes

@@ -149,3 +149,27 @@ Projet Supabase `takatak-foodhub`, ref `uwowuktwcsxbvnfjjpwh`, statut `ACTIVE_HE
 **BLOCKED ON OWNER-OPERATOR CONTEXT.** Le propriétaire/opérateur doit ouvrir ChatGPT dans le navigateur d'origine avec l'extension connectée et la session Coolify/VPS1 déjà authentifiée, puis fournir/autoriser une lecture seule des reçus 4669/4671/4672, de la file native, des digests actifs/fallback par replica, du routage/rollback et des logs expurgés des six paires navigateur-agent + passerelle pour 2026-12-15 21:00–21:15 UTC. Ensuite seulement, refaire les sept GET depuis un réseau externe fonctionnel et certifier les six portails. Les validations Clover, fournisseurs, commandes et paiements restent indépendantes et non prouvées.
 
 Aucune donnée Supabase modifiée; aucune commande réelle, transaction, email, paiement, achat, reset, logout, changement de compte, secret, merge, retry, webhook ou déploiement effectué.
+
+---
+
+## Contrôle GitHub indépendant — 16 décembre 2026 — reprise P0 sans publication
+
+**Statut : NO-GO LIVE, aucune certification de production.** Contrôle effectué par ChatGPT GPT-6 le 16 décembre, sans accès à la session Coolify et sans tentative d'écriture en production.
+
+- `main` actuel lu depuis l'API GitHub : `61838ef0569486e26251a9a242e64ba63e940a73` ; sa CI [49485300086](https://github.com/takatakca/foodhubca/actions/runs/49485300086) et son image [49485300157](https://github.com/takatakca/foodhubca/actions/runs/49485300157) indiquent `completed/success`, sans certifier le conteneur actif.
+- CI [49716600708](https://github.com/takatakca/foodhubca/actions/runs/49716600708) et image [49716600736](https://github.com/takatakca/foodhubca/actions/runs/49716600736) de la PR documentaire #393, tête `f890db08883927397ccc82d2cc85fae04f9c0f32` avant ce contrôle : `completed/success`. Nouvel append non encore testé au moment de sa rédaction.
+- Le [run de vérification stricte 49548647305](https://github.com/takatakca/foodhubca/actions/runs/49548647305) est `failure` sur le SHA main ; la preuve décrite dans cette PR indique que le serveur exposait `de9488c8276d1807fc52c70dc5aad5756dd0ad68`. Cette mesure est historique et ne vaut pas lecture du LIVE aujourd'hui.
+- Le run planifié de vérification [49755538928](https://github.com/takatakca/foodhubca/actions/runs/49755538928), ainsi que les récents runs de livraison GitHub, sont `skipped`. La livraison native Coolify est le seul contrôleur prévu : ne pas activer l'ancien workflow ni créer de second writer.
+- Inventaire actuel de l'API GitHub : **34 PR ouvertes** et **2 issues ouvertes** (#367 intégrité commande/menu et #358 écrans relais); la coordination #105 et l'issue historique #46 sont fermées et ne doivent pas être présentées comme issues ouvertes. Il reste notamment les PR #374, #376, #377, #380, #381, #389 et #390 à réconcilier/valider, sans les fusionner séparément à l'aveugle. #378 est empilée sur #362.
+- Le guide `AGENTS.md`, le `WORKLOG.md` entier (248 lignes) et `README.md` ont été lus. La PR #393 existe déjà pour cette relève : ne pas créer une seconde PR documentaire concurrente. La politique de coordination #105 impose un claim, mais son historique consigne un refus de commentaire au plafond de 2500; cette relève reste sur la PR existante.
+
+### Ordre de travail recommandé et contrôle de sortie
+
+1. **Geste opérateur personnel (lecture seule)** : dans la session Coolify/VPS1 authentifiée existante, relever le statut terminal et l'UUID des jobs 4669/4671/4672, l'ordre de file, l'image/digest et le SHA réellement actifs par replica, le rollback, et les premières erreurs expurgées. Ne pas cliquer sur Retry/Deploy, ne pas ouvrir de deuxième application.
+2. **Preuve HTTP indépendante** : depuis un réseau externe, exécuter le script `npm run verify:live -- --url https://foodhub.on2go.ca/ --sha 61838ef0569486e26251a9a242e64ba63e940a73` sans identifiants; attendre release exact, santé avec base OK, annuaire/CORS, login 200 et commandes anonymes 401. Documenter les résultats et non seulement le code final du workflow.
+3. **Geste propriétaire** : ouvrir les six portails de plateforme par leurs sessions autorisées; gérer soi-même les MFA/codes et vérifier un à un les rattachements marchand/cuisine. Dernier relevé antérieur : 0/6 utilisables; ne pas prétendre que ce chiffre est une lecture nouvelle.
+4. **Après seulement**, revoir les candidats de durcissement de commande et leur ordre de composition; faire tourner CI + image sur chaque SHA, puis obtenir une autorisation distincte de fusion/publication. Garder connecteurs live désactivés jusqu'à recette Clover/fournisseurs, sans commandes réelles ni achats dans cette mission.
+
+Aucun fichier d'application, workflow, configuration, base, secret, DNS, compte, session de portail, commande ni paiement n'a été modifié. **Ne pas fusionner cette PR ni aucune autre sans le oui explicite du propriétaire pour cette opération.**
+
+— signé : ChatGPT GPT-6 @ Chat · 2026-12-16

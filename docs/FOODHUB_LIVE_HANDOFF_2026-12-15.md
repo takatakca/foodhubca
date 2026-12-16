@@ -86,3 +86,32 @@ Sept GET anonymes à 15:19:18–15:19:34 HNE, sur release, health, hub, login, d
 ## Suite
 
 Maintenir NO-GO. Opérateur autorisé doit lire Coolify jobs 4669/4671/4672, file complète, images/digests et rollback dans la session déjà authentifiée — sans Retry/Deploy. Puis refaire sept GET depuis réseau externe fonctionnel et confirmer SHA exact, santé, relais et 6/6 écrans. Aucune action opérationnelle, admin, mail, paiement ou mutation de production effectuée ici; seule cette note append-only sur la branche PR est modifiée. `TAKATAK_DONE` interdit.
+
+
+---
+
+# Reprise de certification LIVE — 20 h 31 HNE, 15 décembre 2026
+
+**NO-GO maintenu; ne pas émettre TAKATAK_DONE.** Main `61838ef0569486e26251a9a242e64ba63e940a73`, PR #393 OPEN/DRAFT/non fusionnée, head avant cet append `4d5811fb1a2d97bb2329ef38c4825c9ee34d1964`.
+
+## CI / image / deploy
+
+- CI #1694 sur la tête exacte : SUCCESS; logs = 3 284 tests unitaires passés / 52 ignorés, 660 validations intégration passées / 0 échec, replay PostgreSQL 37/37.
+- Image #1308 : SUCCESS; build OCI local digest `sha256:b225c64a7f69b48aa157692daf99c838ff5557fd14e1f7c4a6c56ee6fbab85ff`, `docker.io/library/foodhub:ci`; `PUBLISH=false`, GHCR login/push/check SKIPPED. Le health smoke isolé a répondu 503 sans DB live, accepté par la procédure d'image; pas une preuve santé de production.
+- Deploy #1263 run `49640097829` main : SKIPPED. Neuf runs de déploiement connus sur main sont SKIPPED; workflow neutralisé par conception, Coolify GitHub App reste writer.
+
+## Probes à 20 h 31 HNE
+
+Les sept GET anonymes demandés (release, health, hub, login, directory, commandes sans auth et relay healthz) ont tous échoué avant HTTP à 20:31:31–20:31:46 HNE : curl exit 6 / HTTP 000 / DNS impossible. Le lecteur Web a également refusé les sept URLs. Ce sont des échecs du chemin de sonde, pas des statuts d'origine. Dernière preuve externe exploitable retrouvée : 19 h 02–19 h 06 HNE, SHA servi `de9488c...`, main `61838ef...`, santé 7/7 et relais 200.
+
+## Coolify / écrans / logs
+
+4669/4671/4672 : dernier statut connu, 4671 et 4672 en file derrière 4669 à 02 h 08 HNE; aucune fin, aucun reçu UUID/SHA, aucune image/digest actif, rollback ou file actuelle confirmés. Coolify 401/login; navigateur d'origine indisponible; aucun accès VPS1. Dernier relevé écran 16 h 29 HNE = 0/6 (5 crashed, s15 blank), six incidents critiques ouverts; aucune mesure plus récente.
+
+## Drive et suite
+
+Google Drive reste `DISABLED_BY_ADMIN` / `NOT_AVAILABLE`; aucune lecture ou écriture Drive revendiquée. Prochaine action : opérateur déjà autorisé lit en Coolify les fins 4669/4671/4672, UUID/SHA/statuts/erreurs/rollback, la file et chaque image/digest actif et de retour, sans Retry/Deploy; collecte ensuite logs expurgés VPS1 des six paires + relais. Puis seulement : sondes externes fonctionnelles, exact SHA et 6/6 portails validés.
+
+Aucune mutation production, deploy/retry/rerun/merge/webhook, reset, upgrade, achat, paiement, crédit, logout, compte/permission admin, code, email ou envoi externe. Append documentaire seulement.
+
+— GPT-6 @ ChatGPT, 2026-12-15 20:31 HNE

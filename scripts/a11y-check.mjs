@@ -2,7 +2,7 @@
 //
 // Starts the BUILT app the way scripts/foodhub-e2e.mjs does (`next start`, memory mode, every platform pointed at a
 // local stand-in, owner password), signs in as the owner, then opens the key pages with Playwright + axe-core at phone
-// (375×812) and desktop (1280×800) size. Rules: WCAG 2.0 / 2.1, levels A and AA.
+// (375×812) and desktop (1280×800) size. Rules: WCAG 2.0 / 2.1 / 2.2, levels A and AA.
 //   - any serious or critical violation → exit 1 (each one printed with the elements it was found on);
 //   - moderate and minor ones are printed, they do not fail the run.
 // Both public pricing pages also check that the header cannot hide Tab or Shift+Tab focus.
@@ -34,7 +34,7 @@ const APP = `http://127.0.0.1:${APP_PORT}`;
 const MOCK = `http://127.0.0.1:${MOCK_PORT}`;
 const PASSWORD = 'a11y-dashboard-pass';
 const SCREENS_TOKEN = 'a11y-synthetic-relay-token';
-const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
+const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'];
 /** Optional: also list axe's best-practice findings (landmarks, heading order…) as notes; they never fail the run. */
 const BEST_PRACTICE = process.env.FOODHUB_A11Y_BEST_PRACTICE === '1';
 /** Optional: only the page states whose name contains one of these words (comma-separated), e.g. "alert,kitchen". */
@@ -192,6 +192,19 @@ try {
     { name: 'Go-live', path: '/settings/go-live', who: 'owner' },
     { name: 'Platform screens', path: '/stores/screens', who: 'owner', checkReflow: true, readyText: 'Aucun écran' },
     { name: 'Settings → Autopilot', path: '/settings/autopilot', who: 'owner' },
+  ];
+  // Public acquisition/legal pages are deliberately separate from the console motion sweep: they get axe at
+  // desktop, phone and 320 px reflow, without multiplying the existing reduced-motion state matrix.
+  const PUBLIC_PAGES = [
+    { name: 'Public Hub landing · FR', path: '/hub', who: 'anon', checkReflow: true },
+    { name: 'Public Hub landing · EN', path: '/en/hub', who: 'anon', checkReflow: true },
+    { name: 'Public Hub pricing · FR', path: '/hub/tarifs', who: 'anon', checkReflow: true },
+    { name: 'Public Hub pricing · EN', path: '/en/hub/pricing', who: 'anon', checkReflow: true },
+    { name: 'Public merchant signup · FR', path: '/hub/inscription', who: 'anon', checkReflow: true },
+    { name: 'Public merchant signup · EN', path: '/en/hub/signup', who: 'anon', checkReflow: true },
+    { name: 'Public legal · privacy', path: '/legal/privacy', who: 'anon', checkReflow: true },
+    { name: 'Public legal · terms', path: '/legal/terms', who: 'anon', checkReflow: true },
+    { name: 'Public legal · support', path: '/legal/support', who: 'anon', checkReflow: true },
   ];
 
   browser = await chromium.launch({ executablePath: process.env.FOODHUB_A11Y_CHROMIUM_EXECUTABLE || undefined });
@@ -656,7 +669,7 @@ try {
     }
   }
 
-  await scanAll(picked(PAGES));
+  await scanAll(picked([...PAGES, ...PUBLIC_PAGES]));
   await motionPass(picked(PAGES), false);
   await checkPricingKeyboard();
   await checkFullscreenScreenDialog();
@@ -696,7 +709,7 @@ New DoorDash order on a test store: ${alertUp ? 'received' : `NOT received (stor
   for (const l of motionLines) console.log(l);
 
   // ---------------- summary ----------------
-  console.log('\nSummary (violations = axe rules broken on the page; WCAG 2.1 A/AA)');
+  console.log('\nSummary (violations = axe rules broken on the page; WCAG 2.0 / 2.1 / 2.2 A/AA)');
   console.log('  page                                     | viewport | critical | serious | moderate | minor');
   for (const r of results) console.log(`  ${r.page.padEnd(40).slice(0, 40)} | ${r.viewport.padEnd(8)} | ${String(r.counts.critical).padStart(8)} | ${String(r.counts.serious).padStart(7)} | ${String(r.counts.moderate).padStart(8)} | ${String(r.counts.minor).padStart(5)}`);
   const failingScans = results.filter((r) => r.failing > 0);

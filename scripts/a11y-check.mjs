@@ -168,10 +168,16 @@ try {
   const sf = await call('GET', '/api/foodhub/storefront/settings');
   const brand = sf.json?.brands?.find((b) => b.name === BRAND);
   if (!brand) throw new Error(`storefront settings: ${BRAND} missing (${sf.status})`);
+  const register = await call('POST', '/api/foodhub/stores', { body: {
+    channel: 'tgtg', channelStoreId: 'a11y-pickup', brandName: BRAND,
+    locationCode: brand.locationCode, cloverMerchantId: 'MAINMERCHANT',
+  } });
+  if (register.json?.store?.cloverMerchantId !== 'MAINMERCHANT') throw new Error('Missing mock pickup register');
   const save = await call('PUT', '/api/foodhub/storefront/settings', { body: { enabled: true, brands: { [BRAND]: { enabled: true, slug: brand.slug, locationCode: brand.locationCode, payOnline: false, payAtPickup: true, pickupMaxTotal: brand.pickupMaxTotal } } } });
   if (save.status !== 200) throw new Error(`storefront not switched on: ${save.status} ${save.text.slice(0, 200)}`);
   const slug = brand.slug;
   const order = await call('POST', '/api/storefront/checkout', { auth: false, headers: { origin: APP }, body: { slug, lang: 'fr', pay: 'pickup', customer: { name: 'Test Accessibilité', phone: '+15145550100' }, lines: [{ ref: 'a11y-pita', qty: 1, options: [{ group: 'a11y-size', ref: 'a11y-reg' }] }] } });
+  if (!order.json?.ok) throw new Error(`Mock pickup checkout failed (HTTP ${order.status})`);
   console.log(`  ordering page /commander/${slug} open; test order ${order.json?.ok ? `#${order.json.number} placed` : `not placed (${order.status} ${order.text.slice(0, 120)})`}`);
 
   const PAGES = [

@@ -13,7 +13,7 @@ import { enrollDevice } from '../lib/foodhub/identity/devices';
 import type { OutboxEntry } from '../lib/foodhub/notify';
 import type { CallStatus } from '../lib/foodhub/notify/call-status';
 import { getRepo } from '../lib/foodhub/repo';
-import { addScreen, getScreen, updateScreen, type Heartbeat, type ScreenPlatform } from '../lib/foodhub/screens';
+import { SCREENS, addScreen, getScreen, updateScreen, type Heartbeat, type ScreenPlatform } from '../lib/foodhub/screens';
 import { INCIDENTS, actOnIncident, getIncident, listIncidents, saveWatchSettings, type WatchReport } from '../lib/foodhub/watch/engine';
 
 const BASE = 'https://hub.example.test/api/foodhub';
@@ -135,6 +135,61 @@ describe('Screen relay alerts without a console open', () => {
     expect(incident).toMatchObject({ kind, severity: 'critical', deviceId: screenId, level: 0 });
     return { incident, tick };
   }
+
+  it.each([offlineScreen, { platform: 'doordash' as const, kind: 'screen_waiting', detectedAt: 2 }])(
+    'keeps $kind open without escalating when the relay inventory read fails', async (scenario) => {
+      const { incident } = await openScreenIncident(scenario, KITCHEN_PHONE);
+      const repo = getRepo();
+      const original = repo.listDocs.bind(repo);
+      const read = vi.spyOn(repo, 'listDocs').mockImplementation((collection, filter) => {
+        if (collection === SCREENS) return Promise.reject(new Error('Relay inventory unavailable'));
+        return original(collection, filter);
+      });
+      advanceTo(scenario.detectedAt + 1);
+      try {
+        expect(await runCron()).toMatchObject({ opened: 0, resolved: 0, escalated: 0 });
+        expect(await getIncident(incident.id)).toEqual(incident);
+        expect(fetchMock).not.toHaveBeenCalled();
+      } finally { read.mockRestore(); }
+      advanceTo(scenario.detectedAt + 2);
+      await reportScreen(incident.deviceId!, scenario.platform, 0);
+      expect(await runCron()).toMatchObject({ resolved: 1, escalated: 0 });
+      expect(await getIncident(incident.id)).toMatchObject({ status: 'resolved', resolvedBy: 'auto' });
+    },
+  );
+
+  it('retains an offline screen across closing time and beyond the report window until it checks in', async () => {
+    const { incident } = await openScreenIncident(offlineScreen, KITCHEN_PHONE);
+    const closed = Object.fromEntries(Object.keys(allDayWeek()).map(day => [day, []])) as unknown as ReturnType<typeof allDayWeek>;
+    await saveHours({ locations: { [KITCHEN]: closed }, brands: {}, holidays: [] });
+    advanceTo(7);
+    expect(await runCron()).toMatchObject({ opened: 0, resolved: 0, escalated: 0 });
+    expect(await getIncident(incident.id)).toEqual(incident);
+    advanceTo(4 * 1440);
+    await reportScreen(incident.deviceId!, 'skip', 0);
+    expect(await runCron()).toMatchObject({ opened: 0, resolved: 1, escalated: 0 });
+    expect(await getIncident(incident.id)).toMatchObject({ status: 'resolved', resolvedBy: 'auto' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not clear a waiting alert on lost contact, an unknown Android count or a still positive count', async () => {
+    const { incident } = await openScreenIncident({ platform: 'doordash', kind: 'screen_waiting', detectedAt: 2 });
+    const id = incident.deviceId!;
+    advanceTo(8);
+    expect(await runCron()).toMatchObject({ opened: 1, resolved: 0 });
+    advanceTo(9);
+    expect((await relayRequest({ id, state: 'ok', mode: 'android', waiting: null })).status).toBe(200);
+    expect(await runCron()).toMatchObject({ resolved: 1 }); // Only screen_down has recovered.
+    expect(await getIncident(incident.id)).toMatchObject({ status: 'open' });
+    advanceTo(10);
+    await reportScreen(id, 'doordash', 1);
+    expect(await runCron()).toMatchObject({ opened: 0, resolved: 0, escalated: 0 });
+    advanceTo(11);
+    await reportScreen(id, 'doordash', 0);
+    expect(await runCron()).toMatchObject({ resolved: 1 });
+    expect(await getIncident(incident.id)).toMatchObject({ status: 'resolved', resolvedBy: 'auto' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 
   describe('reassigning a live Uber Eats screen', () => {
     const west = { code: 'TEST_WEST', name: 'Cuisine de relève' };

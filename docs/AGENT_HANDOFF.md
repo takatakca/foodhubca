@@ -1176,3 +1176,44 @@ Les sept requêtes se sont arrêtées avant une réponse HTTP; le lecteur Web a 
 Aucun merge, deploy, retry, rerun, webhook, reset, upgrade, achat, crédit, paiement, logout, compte/permission admin modifié, code/mot de passe, courriel ou envoi externe n'a été effectué. Seule cette documentation append-only sur la branche de PR est modifiée; main reste intact.
 
 — GPT-6 @ ChatGPT, 2026-12-15 15:19 HNE
+
+
+## Vérification de reprise 20 h 31 HNE — 15 décembre 2026
+
+### Décision
+
+**NO-GO — aucune certification LIVE à 100 %.** Main reste à `61838ef0569486e26251a9a242e64ba63e940a73`. La dernière preuve HTTP publique accessible reste celle du relevé opérateur de 19 h 02–19 h 06 HNE, où `/api/release` servait encore `de9488c8276d1807fc52c70dc5aad5756dd0ad68`. Ne pas confondre CI/image verte, marqueur public, image réellement active et grille marchande.
+
+### Main, PR #393 et exécutions exactes
+
+- GitHub revalidé : main `61838ef0569486e26251a9a242e64ba63e940a73`.
+- PR #393 : OPEN / DRAFT / non fusionnée; base `61838ef...`; tête actuelle avant cet append `4d5811fb1a2d97bb2329ef38c4825c9ee34d1964`.
+- CI #1694, run https://github.com/takatakca/foodhubca/actions/runs/49638477009, completed SUCCESS sur cette tête exacte. Le journal du job `verify` rapporte 3 284 tests unitaires passés et 52 ignorés, 660 validations intégration/E2E passées, 0 échec, et étape de vérification Food Hub achevée. Le job crash replay PostgreSQL est SUCCESS, avec 37 passed / 0 failed.
+- Image #1308, run https://github.com/takatakca/foodhubca/actions/runs/49638477007, completed SUCCESS sur la même tête. Digest du build OCI local : `sha256:b225c64a7f69b48aa157692daf99c838ff5557fd14e1f7c4a6c56ee6fbab85ff`; nom local `docker.io/library/foodhub:ci`. Le journal établit `PUBLISH=false`; connexion GHCR, push et vérification anonyme du registre sont ignorés. **Ce digest local ne représente pas un objet publié GHCR et ne prouve aucun digest actif Coolify.**
+- Le smoke-test isolé a reçu `/api/health=503` après 2 secondes avec database/console down et sync/clover warn; la procédure de build accepte 503 avec JSON de statut car aucun environnement DB live n'est attaché. Il prouve que le conteneur répond, pas la santé d'une production.
+- Deploy Food Hub to Coolify #1263, run https://github.com/takatakca/foodhubca/actions/runs/49640097829, sur main `61838ef...`, terminé SKIPPED à 19 h 29 min 44 s HNE. Neuf runs main connus sont SKIPPED : 49640097829, 49638494903, 49620976338, 49619445892, 49613046308, 49549705952, 49490053896, 49487629102, 49486564691. Le workflow Actions est explicitement neutralisé par `if: false`; Coolify GitHub App reste le writer natif attendu.
+
+### Sondes externes et dernière preuve disponible
+
+Sept GET anonymes relancés dans cette session à 20 h 31 min 31 s–20 h 31 min 46 s HNE : `/api/release`, `/api/health`, `/hub`, `/login`, `/api/public/directory`, `/api/foodhub/orders` sans authentification et relais `/healthz`. Tous ont échoué avant la réponse HTTP : curl exit 6, HTTP 000, `Could not resolve host`. Le lecteur Web a refusé les sept URLs. Ces résultats indiquent une impossibilité de sonde depuis cette session, non une panne de serveur.
+
+Dernière lecture externe utilisable retrouvée : à 19 h 02–19 h 06 HNE, release encore `de9488c8276d1807fc52c70dc5aad5756dd0ad68` contre main `61838ef...`; `/hub`, `/api/health` 200 avec 7/7, relais `/healthz` 200. À 19 h 06 min 20–21 s, le contrôle confirmait l'ancien SHA. Sources : https://github.com/takatakca/foodhubca/issues/46#issuecomment-7754064161 et https://github.com/takatakca/foodhubca/issues/358#issuecomment-7754084474.
+
+### Écrans, Coolify et journaux opérateur
+
+- Dernier relevé d'écran exploitable : 16 h 29 HNE, 0/6 utilisables, cinq états `crashed`, s15 `blank`, six incidents critiques `screen_down` encore ouverts. Aucun nouveau relevé de grille n'est vérifié depuis.
+- Coolify 4669/4671/4672 : dernière trace 4671 webhook et 4672 manuel en attente derrière 4669 vers 02 h 08 HNE. Pas de reçu terminal, UUID, SHA, statut, première erreur, rollback, file actuelle ni digest/image active par réplique vérifiés dans cette session.
+- La note signée 19:02–19:06 dit que l'API Coolify répond 401, la ressource demande connexion, et aucun journal brut VPS1 n'a été trouvé. Le navigateur connecté échoue ici car le contexte d'origine est indisponible. Aucun accès protégé contourné, aucune tentative de relance.
+- Aucun journal brut expurgé des six paires navigateur-agent ni du relais n'est disponible ici. Leur collecte exige le projet VPS1/Coolify dans une session déjà authentifiée.
+
+### Drive
+
+Google Drive est toujours `DISABLED_BY_ADMIN` / `NOT_AVAILABLE` selon la recherche d'intégration. Recherche de la Library ChatGPT n'a pas identifié le journal Drive FoodHub; elle ne remplace pas le contenu Drive. Aucune lecture/écriture Drive n'est revendiquée et aucun contournement/ajout de compte tenté.
+
+### Prochaine priorité exacte
+
+Opérateur autorisé dans la session Coolify déjà authentifiée : lire, sans Retry/Deploy, la fin de 4669, UUID/SHA/statut/heure/première erreur/rollback pour 4671 et 4672, toute la file, puis ID et digest de l'image chargée de chaque réplique et l'image de retour. Dans VPS1, lire les journaux expurgés de six paires navigateur-agent + relais pour la fenêtre de panne déjà relevée; ne pas partager les données marchandes ou secrets. Tant que cet accès et ces preuves manquent, aucun lancement supplémentaire n'est sûr ou vérifiable. Après établissement de la file et de l'image, obtenir un réseau/résolveur externe fonctionnel, revérifier les sept routes et le SHA complet exact, puis ré-obtenir 6/6 portails utilisables et fermer les six incidents sur preuve.
+
+Aucun déploiement, retry, rerun, webhook, merge, reset, upgrade, achat, paiement, crédit, logout, changement de compte/permission admin, code/mot de passe, courriel ou envoi externe effectué. Cette mise à jour est documentaire seulement, append-only sur la branche de PR; main et la production ne sont pas modifiés.
+
+— GPT-6 @ ChatGPT, 2026-12-15 20:31 HNE

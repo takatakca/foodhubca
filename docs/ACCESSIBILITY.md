@@ -11,7 +11,7 @@
   Pi Pita), la fenêtre de bienvenue (première connexion), l'accueil de la console, le tableau des commandes, la
   cuisine (`/kitchen`, thème sombre), Go-live, Réglages → Pilote automatique, et l'**alerte de nouvelle commande**
   (cuisine et tableau des commandes) avec une vraie commande DoorDash de test.
-- **Règles :** WCAG 2.1, niveaux A et AA. **Toute violation « grave » ou « critique » fait échouer** la commande (et la
+- **Règles :** WCAG 2.0, 2.1 et 2.2, niveaux A et AA. **Toute violation « grave » ou « critique » fait échouer** la commande (et la
   CI) ; les violations « modérées » sont affichées sans faire échouer.
 - **Mouvement réduit :** avec le réglage « réduire les animations » du système, aucune animation CSS ne doit encore
   tourner, **sauf l'alerte de nouvelle commande, qui doit continuer de sonner** (un halo doux, sans mouvement : c'est
@@ -33,8 +33,9 @@
    password. Nothing leaves the machine; the last line counts the calls the stand-in answered.
 2. Seeds what the pages need: a small made-up menu for the demo brand **Pi Pita** (from the seed catalog), all-day
    hours, the brand's ordering page switched on, and one website order (so the boards are not empty).
-3. Opens each page in Chromium (Playwright) at **phone 375×812** and **desktop 1280×800**, waits until data and entrance
-   animations have settled, and runs **axe-core** with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`.
+3. Opens each page in Chromium (Playwright) at **phone 375×812** and **desktop 1280×800**, plus **320×812** reflow for
+   the public Hub/signup/legal pages and other marked pages, waits until data and entrance animations have settled, and runs **axe-core**
+   with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22a`, `wcag22aa`.
 
    | Page state | Path | Visitor |
    |---|---|---|
@@ -157,9 +158,13 @@ Names (WCAG 2.5.3 label in name, 4.1.2):
 - New-order pop-up: `role="alertdialog"`, `aria-modal`, named by its title (`#fh-incoming-title`). Cancellation pop-up:
   named by its title (`#fh-cancel-title`), icon `aria-hidden`.
 
+### Deterministic public performance baseline
+
+`npm run verify:public-perf` starts the production build on loopback only and samples the public Hub, pricing, signup and legal pages twice. It records HTML bytes plus the exact first-party Next.js JavaScript/CSS resource manifest and bytes, and fails if the resource signature changes between the two samples. It deliberately does **not** use wall-clock thresholds, so CI noise cannot masquerade as a performance regression. The CI log is the baseline; future budgets can be added only after several exact-SHA baselines are stable.
+
 ### Not covered
 
-- Lighthouse itself (performance, SEO) and INP: INP needs the real kitchen tablet (MASTER_PLAN guardrails).
+- Lighthouse scoring itself and field INP: INP needs real-user/device evidence (MASTER_PLAN guardrails). The deterministic baseline above covers payload/resource drift, not Core Web Vitals certification.
 - Pages outside the list above; a cancellation alert is not triggered by the check.
 - What axe cannot judge: reading order that makes sense, focus order in long flows, plain-language text. Check by hand
   with a keyboard and a screen reader (NVDA, VoiceOver) when a page changes a lot.

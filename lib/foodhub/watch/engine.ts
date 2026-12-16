@@ -131,6 +131,17 @@ function sameBinding(previous: ScreenBinding, current: ScreenBinding) {
     && (previous.bindingRevision ?? null) === (current.bindingRevision ?? null);
 }
 
+// An absent detection can also mean closed hours, a failed read or an uncertain order view.
+function screenRecovered(i: Incident, screen: PlatformScreen | undefined, now: number) {
+  if (!screen || screen.state !== 'ok' || screen.foregroundUncertain || screen.orderCountUncertain) return false;
+  const at = Date.parse(screen.lastSeenAt ?? '');
+  if (!(at >= Date.parse(i.lastSeenAt) && at <= now) || screenStatus(screen, now) !== 'online') return false;
+  if (i.kind === 'screen_down') return true;
+  // Android must report zero. A confirmed web order view with no badge also means zero.
+  return !screen.waitingReadInterrupted && (screen.titleCount === 0
+    || (screen.mode !== 'android' && screen.orderCountUncertain === false && screen.titleCount == null));
+}
+
 function resolveReassigned(incident: Incident, at: string) {
   Object.assign(incident, { status: 'resolved', resolvedAt: at, resolvedBy: 'Watchtower', updatedAt: at });
   incident.steps.push({
@@ -569,14 +580,14 @@ function callText(i: Incident, lang: 'fr' | 'en') {
 }
 
 /** Incidents the kitchen itself can fix: the kitchen phone rings first (like Uber calling the restaurant). */
-const SHARED_PHONE_KINDS: IncidentKind[] = ['device_offline', 'screen_down', 'screen_waiting'];
+const DEVICE_ALERT_KINDS: IncidentKind[] = ['device_offline', 'screen_down', 'screen_waiting'];
 const KITCHEN_KINDS: IncidentKind[] = ['order_unaccepted', 'order_unseen', 'device_offline', 'device_muted', 'screen_down', 'screen_waiting', 'courier_waiting', 'pos_failed'];
 const FIRST_SCREEN_CALL_NEEDS_VOICE = 'Premier appel en attente de la configuration de Twilio Voice. / First call pending until Twilio Voice is configured.';
 
 /** The first destination for an incident that can be handled by the kitchen. */
 export function firstAlertCallTarget(kind: IncidentKind, sharedPhone: string | null, kitchenPhone?: string): { to: string; purpose: 'alert_shared_screen' | 'alert_kitchen' } | null {
   if (!KITCHEN_KINDS.includes(kind)) return null;
-  const shared = SHARED_PHONE_KINDS.includes(kind) ? sharedPhone : null;
+  const shared = DEVICE_ALERT_KINDS.includes(kind) ? sharedPhone : null;
   const to = shared ?? kitchenPhone;
   return to ? { to, purpose: shared ? 'alert_shared_screen' : 'alert_kitchen' } : null;
 }
@@ -626,7 +637,7 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
 
   const firstStageDue = elapsed >= s.smsAfterMin;
   const smsDue = firstStageDue && i.level < 1;
-  const screenAlert = SHARED_PHONE_KINDS.includes(i.kind);
+  const screenAlert = DEVICE_ALERT_KINDS.includes(i.kind);
   const pending = screenAlert ? 'screenFirstCallPending' : 'kitchenFirstCallPending';
   if (firstStageDue && (smsDue || i[pending])) {
     const kitchen = i.locationCode ? kitchenPhones?.get(i.locationCode) : undefined;
@@ -718,10 +729,10 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     const since = new Date(now - 3 * 86400_000).toISOString();
     const [recent, activePersistent] = await Promise.all([
       repo.listDocs<Incident>(INCIDENTS, { since, limit: 2000 }),
-      repo.listDocs<Incident>(INCIDENTS, { kinds: ['device_offline', 'platform_auth_failed'], statuses: ['open', 'snoozed', 'acknowledged'] }),
+      repo.listDocs<Incident>(INCIDENTS, { kinds: [...DEVICE_ALERT_KINDS, 'platform_auth_failed'], statuses: ['open', 'snoozed', 'acknowledged'] }),
     ]);
     const all = recent.map((d) => d.data);
-    const live = new Map(all.filter((i) => i.status !== 'resolved' && i.kind !== 'device_offline').map((i) => [i.key, i]));
+    const live = new Map(all.filter((i) => i.status !== 'resolved' && !DEVICE_ALERT_KINDS.includes(i.kind)).map((i) => [i.key, i]));
     // A tablet or provider authorization outage can outlast the report window. Retain the latest active incident.
     const latest = new Map([...all].reverse().map((i) => [i.key, i]));
     for (const { data } of activePersistent) {
@@ -791,13 +802,15 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
       const held = suspendedScreenAlerts.get(i.key);
       if (seen.has(i.key) || (held && sameBinding(i, held))) continue;
       if (i.kind === 'platform_auth_failed' && (!i.channel || !recoveredAuthChannels.has(i.channel))) continue;
-      const current = i.deviceId && (i.kind === 'screen_down' || i.kind === 'screen_waiting') && screenBindings.get(i.deviceId);
+      const isScreen = i.kind === 'screen_down' || i.kind === 'screen_waiting';
+      const current = isScreen && i.deviceId ? screenBindings.get(i.deviceId) : undefined;
       if (current && !sameBinding(i, current)) {
         resolveReassigned(i, iso);
       } else {
         const reason = i.kind === 'device_offline' ? resolutionFor(i) : undefined;
         // Closing time, an unreadable schedule and a missing observation cannot confirm a recovery.
         if (i.kind === 'device_offline' && !reason) continue;
+        if (isScreen && !screenRecovered(i, current, now)) continue;
         Object.assign(i, { status: 'resolved', resolvedAt: iso, resolvedBy: 'auto', updatedAt: iso });
         i.steps.push({ at: iso, kind: 'resolved', by: 'auto', message: reason ? TABLET_RESOLUTION[reason] : 'Réglé / Fixed', ...(reason ? { deviceOfflineResolution: reason } : {}) });
       }
@@ -838,8 +851,8 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     if (!dispatchCatalog) report.catalogUnavailable = true;
     const kitchenPhones = dispatchCatalog && new Map(dispatchCatalog.locations.filter((l) => l.phone).map((l) => [l.code, l.phone!] as const));
     for (const i of dirty.values()) if (await escalate(i, s, users, now, quiet, kitchenPhones)) report.escalated++;
-    // Open incidents not touched this run can still need the next escalation step.
-    for (const i of live.values()) if (i.kind !== 'device_offline' && !dirty.has(i.id) && !suspendedScreenAlerts.has(i.key) && (await escalate(i, s, users, now, quiet, kitchenPhones))) dirty.set(i.id, i);
+    // Only escalate device alerts on a current detection. An unobserved incident remains untouched.
+    for (const i of live.values()) if (!DEVICE_ALERT_KINDS.includes(i.kind) && !dirty.has(i.id) && (await escalate(i, s, users, now, quiet, kitchenPhones))) dirty.set(i.id, i);
 
     for (const i of dirty.values()) await saveIncident(i);
     for (const i of fresh.filter((x) => x.severity === 'critical')) {

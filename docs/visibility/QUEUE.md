@@ -1,10 +1,14 @@
 # Visibility work queue (one agent at a time, nonstop loop)
 
+> **2026-12-13: read [`CANONICAL_2026-12.md`](CANONICAL_2026-12.md) first.** It wins over this file where they differ (hours, addresses, prices, names, domains). This file was drafted on 2026-10-09; the corrections listed in section 3 of that file are applied here. Brand names are the October kit names; the canonical names are in section 2 of that file.
+
 > **Closed out 2026-12-05.** This loop stopped on 2026-10-10. Every item below is done except G1 (live Google Maps
 > checks, blocked by network) and R1 (hourly DoorDash inbox check, now handled by later sessions: see the agent board).
 > The docs stay as the Google visibility kit; check `docs/REGISTRE_TAKATAK.md` and the board before resuming any item.
+>
+> **Update 2026-12-13.** G1 (live checks) was done read-only for the 11 live brand sites and DNS (`LIVE_CHECK_2026-12-13.md`); Google Maps, Yelp and the other listing sites were not opened. The kit was corrected to Matt's canonical data (`CANONICAL_2026-12.md`). Nothing was applied to any live profile: Google Business is parked by Matt.
 
-Owner's goal (2026-10-09): maximum search visibility for every Quadro Holding restaurant brand. Google first, then every
+Owner's goal (2026-10-09): maximum search visibility for every TAKATAK group restaurant brand. Google first, then every
 food-ordering platform / aggregator and every directory (411, Yelp, TripAdvisor, Pages Jaunes...), all linked together,
 written up as the group's restaurant marketing plan for the TAKATAK V1 back end.
 
@@ -15,14 +19,14 @@ Rules for the agent working this queue
 - Never log in, never type a password, never change a live listing from here. Research and prepare; the owner (or a
   desktop session with Claude in Chrome) applies changes, one account at a time, logged in the Drive OPS_LOG.
 - Po Poulet NDG on DoorDash (store 27982486) is never linked anywhere.
-- Never write "24/7". Hours are not final (see Drive 02 APPROVED_VALUES).
+- Never write "24/7". Hours are decided (`NAP.md` §5).
 - Blocked on an item? Write why in its line, move to the next item. Push after every item.
 
 Status: `todo` / `doing` / `done` / `blocked: reason`. Newest work at the top of each file it touches.
 
 ## P1 Google (prepare everything so it can be applied page after page)
 - [ ] G1 doing (table from code done 2026-10-09; live checks blocked: this cloud session's network reaches no listing site, only web search; owner can allow more domains in Network access or a desktop session can check) | Google Maps inventory per brand x kitchen: listing found? name, address, category, website, order link, rating, review count, open/closed flag -> `PRESENCE.md`
-- [x] G2 done 2026-10-09 (draft, waits for owner decisions on 6280/6284, 5837/5839, Hochelaga, names, hours; includes Google's multi-brand eligibility rules) | Standard NAP (name, address) per kitchen and naming rule per brand -> `NAP.md`
+- [x] G2 done 2026-10-09 (draft; the owner decisions on 6280/6284, 5837/5839, Hochelaga, names, hours are answered in `CANONICAL_2026-12.md`; includes Google's multi-brand eligibility rules) | Standard NAP (name, address) per kitchen and naming rule per brand -> `NAP.md`
 - [x] G3 done 2026-10-09 (17 brands: name, proposed categories, FR/EN description <= 750 chars from the owner's brand copy, links, known profiles; hours and A/B listing type wait for the owner) | Google Business Profile target values per brand (title, primary + extra categories, FR/EN description <= 750 chars, website, menu link, order link candidates, attributes: takeout, delivery, late night) -> `GBP_CHANGES.md`
 - [x] G4 done 2026-10-09 (4 posts per brand from the owner's copy; post 4 waits for hours; review-reply templates FR/EN with policy rules) | Google posts plan (first 4 posts per brand) and review-reply templates FR/EN -> `GBP_CHANGES.md`
 
@@ -46,7 +50,7 @@ Status: `todo` / `doing` / `done` / `blocked: reason`. Newest work at the top of
 
 ## P4c Apply kits (added 2026-10-09; for the owner or a logged-in desktop session, one account at a time)
 - [x] A1 done 2026-10-09 (prerequisites, order of work, 13 steps per profile with source file and check, logging, then Apple/Bing/Yelp/TripAdvisor) | Google Business Profile apply checklist, page after page: order of brands, each field with its source file, what to check after saving, what to log in Drive -> `GBP_APPLY.md`
-- [x] H1 done 2026-10-09 (shared FR/EN copy + button matrix for 17 brands from PRESENCE.md; 8 live Uber Eats buttons, 1 live DoorDash button (Nutrition Shake NDG), the rest wait for owner checks) | Order hub page copy per brand FR/EN (pickup at the counter price first, then the apps that carry the brand, then Too Good To Go), never Po Poulet NDG's DoorDash store -> `ORDER_HUB.md`
+- [x] H1 done 2026-10-09 (shared FR/EN copy + button matrix for 17 brands from PRESENCE.md; 8 live Uber Eats buttons, 1 live DoorDash button (Nutrition Shake NDG), the rest wait for owner checks) | Order hub page copy per brand FR/EN (pickup first, then the apps that carry the brand, then Too Good To Go), never Po Poulet NDG's DoorDash store -> `ORDER_HUB.md`
 - [x] Q1 done 2026-10-09 (rules per platform incl. Yelp "don't ask", review links, bag card FR/EN, other moments, replies) | Review kit: bag card / QR text FR/EN, how to get each profile's review link, rules (ask everyone, no reward, no gating) -> `REVIEWS.md`
 - [x] P2 done 2026-10-09 (rules, sizes per place, file names, cover + 5 dishes per brand from the brand copy; OneDrive sorting waits for the Microsoft connector) | Photo shot list per brand (cover, logo, 5 dishes, kitchen, packaging), sizes per platform, file naming; OneDrive photos once the Microsoft connector is on -> `PHOTOS.md`
 - [x] AD1 done 2026-10-09 (NOT launched: 5 gates, structure per kitchen, RSA text FR/EN for 8 first-wave brands, lengths checked, measuring) | Google Ads draft per brand (not to launch: owner waits until stores are back online): campaign type, radius per kitchen, schedule placeholder, budget placeholder, ad text FR/EN, conversion = order click -> `ADS_PLAN.md`

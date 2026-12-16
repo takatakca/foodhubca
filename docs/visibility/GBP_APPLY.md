@@ -1,5 +1,7 @@
 # Google Business Profile apply checklist, page after page (A1, 2026-10-09)
 
+> **2026-12-13: read [`CANONICAL_2026-12.md`](CANONICAL_2026-12.md) first.** It wins over this file where they differ (hours, addresses, prices, names, domains). This file was drafted on 2026-10-09; the corrections listed in section 3 of that file are applied here. Brand names are the October kit names; the canonical names are in section 2 of that file.
+
 This is for the person who applies the changes: the owner, or a desktop session with Claude in Chrome after the owner
 logs in. Cloud sessions never log in. **One Google account at a time, one profile at a time.** Every value comes from a
 file in this folder, so nothing is typed from memory.
@@ -11,7 +13,7 @@ file in this folder, so nothing is typed from memory.
 ## 0. Before the first profile (once)
 
 - [ ] Owner decisions from `PLAN.md` §7 are written in Drive "TAKATAK OPS (private)" > 02 APPROVED_VALUES:
-      address number per kitchen (6280/6284, 5837/5839), hours, storefront (A) or delivery brand (B) per brand and
+      address number per kitchen (decided: 6280, O'Crêpe 6284, 5839), hours (decided), storefront (A) or delivery brand (B) per brand and
       kitchen, the name of each brand, the "Order online" target.
 - [ ] Old kitchens settled: Montréal-Nord and Hochelaga closed or moved (`PLAN.md` §7, items 1 and 2).
 - [ ] Read `NAP.md` §1: Google's rules for several brands in one kitchen. A brand without its own sign and counter
@@ -40,7 +42,7 @@ duplicate**.
 | 2 | Primary category | `GBP_CHANGES.md` "Primary category" | Category shows under the name |
 | 3 | Additional categories | `GBP_CHANGES.md`, at most the ones listed | No category the menu does not serve |
 | 4 | Address or service area | 02 APPROVED_VALUES + `NAP.md` §2. Type A: kitchen address. Type B: hide the address, service area = the areas in `KEYWORDS.md` for that kitchen | Pin on the right building; B shows no street |
-| 5 | Hours | 02 APPROVED_VALUES (Food Hub Settings → Hours). Skip while not approved. Never "24/7" | Same hours as Food Hub and the apps |
+| 5 | Hours | `NAP.md` §5 (11:00-23:00; PPP NDG 16:00-3:00; Food Hub Settings → Hours). Never "24/7" | Same hours as Food Hub and the apps |
 | 6 | Website | The brand site from `GBP_CHANGES.md` | Opens the right brand |
 | 7 | Menu link | `GBP_CHANGES.md` "Menu link" | Opens the menu |
 | 8 | Order online | The order target the owner picked (Phase 0); remove providers that do not carry this brand | Only working links, own page first |

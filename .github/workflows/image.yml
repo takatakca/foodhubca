@@ -14,7 +14,8 @@ on:
   push:
     branches: [main, "ci/**"]
     tags: ["v*"]
-    paths-ignore: ["docs/**", "**/*.md"]
+    # Build after every main push, including docs-only changes: a newer docs commit
+    # cancels the preceding image run, so an ignored final commit would strand :latest.
   pull_request:
     branches: [main]
   workflow_dispatch:

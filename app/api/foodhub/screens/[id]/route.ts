@@ -2,7 +2,7 @@ import { inScope, withPerm } from '@/lib/foodhub/auth';
 import { can } from '@/lib/foodhub/session';
 import { getCatalog } from '@/lib/foodhub/catalog';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
-import { confirmScreenBinding, getScreen, removeScreen, requestOpen, requestReload, updateScreen } from '@/lib/foodhub/screens';
+import { confirmScreenBinding, getScreen, removeScreen, requestLoginFill, requestOpen, requestReload, updateScreen } from '@/lib/foodhub/screens';
 
 export const dynamic = 'force-dynamic';
 type Ctx = { params: Promise<{ id: string }> };
@@ -43,6 +43,11 @@ export const POST = withPerm<Ctx>('orders:act', async (req, ctx, actor) => {
   if (b.action === 'reload') {
     const r = await requestReload(id, actor, commandScope);
     return r ? ok({ screen: r }) : fail('Screen not found', 404);
+  }
+  if (b.action === 'login-fill') {
+    if (!manage) return fail('A manager must ask for sign-in.', 403);
+    const r = await requestLoginFill(id, actor, commandScope);
+    return !r ? fail('Screen not found', 404) : 'error' in r ? fail(r.error) : ok({ screen: r });
   }
   if (b.action === 'open') {
     const r = await requestOpen(id, actor, commandScope);

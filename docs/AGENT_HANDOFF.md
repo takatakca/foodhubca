@@ -1,3 +1,86 @@
+## 14 décembre 2026, 02 h 34 HNE — reprise FoodHub LIVE — NO-GO / NON CERTIFIÉ
+
+### Dépôt, CI, image et contrôleur de production
+- `main` actuel : `1e6c820bc150ada751f30e55f7ade855304d575e` (fusion #361). Le CI main [#49045720334](https://github.com/takatakca/foodhubca/actions/runs/49045720334) est **FAIL** au seul job `verify` sur `Accessibility check (axe-core, WCAG 2.1 AA)` ; le journal exact montre `locator.waitFor: Timeout 30000ms` en attendant `section:has(iframe[src$="/s16/"])` dans `scripts/e2e/screens-wall-a11y.mjs:53`. `Food Hub verification` termine **660/660 PASS**, `Crash replay (real Postgres)` **SUCCESS**, et audit dépendances/typecheck/lint/unit/build sont **SUCCESS**. C'est une panne du sélecteur de test devenu obsolète, pas une violation WCAG constatée par ce job.
+- Image main [#49045720290](https://github.com/takatakca/foodhubca/actions/runs/49045720290) **SUCCESS** : build, smoke local, publication GHCR et accès anonyme vérifiés. Digest exact `sha256:95b46c709f5a97adffd74bb5177473bb64604362f364ce5e6aa30252cf242183`, tag `sha-1e6c820`. Le smoke test interne a démarré l'image avec SHA `1e6c820b…`; cette preuve d'artefact ne prouve pas que Coolify sert ce digest.
+- Le dernier workflow main `Deploy Food Hub to Coolify` [#49235295254](https://github.com/takatakca/foodhubca/actions/runs/49235295254) est **SKIPPED** par le garde historique `if: false`. `docs/DEPLOYMENT.md` et `docs/RELEASE_GHCR_COOLIFY.md` indiquent que l'application native GitHub App Coolify est l'unique contrôleur de production. Ne pas réactiver Actions ni créer un deuxième writer.
+
+### Candidate #362 : lien précis avec l'échec CI main
+- PR #362, HEAD `3d11ef5cb8669334e95024666dda9f9bb3df4a30`, est OPEN/DRAFT/non fusionnée, base exacte `1e6c820b…`.
+- Vérification du fichier exact `scripts/e2e/screens-wall-a11y.mjs` : main conserve `tileAt = section:has(iframe[src$="/${slot}/"])`; #362 remplace ceci par `section[data-screen-id="${slot}"]:has(iframe)` et ajoute `data-screen-id` au bloc de tuile. Cela adresse directement le sélecteur `s16` qui a expiré sur main.
+- CI exacte #362 [#49047419252](https://github.com/takatakca/foodhubca/actions/runs/49047419252) **SUCCESS**, y compris l'étape axe-core/accessibility, verify et crash replay PostgreSQL. Image PR [#49047419158](https://github.com/takatakca/foodhubca/actions/runs/49047419158) build/smoke **SUCCESS** ; publication GHCR ignorée sur la PR. C'est un candidat qui corrige le défaut CI, pas une modification publiée sur main ou LIVE. Conserver le propriétaire/relecteur et la décision de merge.
+
+### Autres branches ouvertes — checks exacts et limites de portée
+- #371 `dda0bee4…`: CI #49219761275 et image #49219761365 **SUCCESS**; la revue du contrat d'autorisation reste ouverte (un actor `stores:toggle` scoped ne doit pas déclencher d'effet `runSync` global). Validation-only DRAFT; ne pas fusionner/dupliquer.
+- #372 `df4dbde5…`: CI #49231208393 et image #49231208396 **SUCCESS**. La revue adversariale indépendante #155/#46 signale le scanner HTML à 3/10 cas synthétiques contre DOMParser Chromium à 10/10; les fausses acceptations/rejets doivent être corrigés avant de considérer ce préflight fiable. La suite intégrée/public-live n'est pas certifiée.
+- #373 `69fc9a9a…`: CI #49231114077 et image #49231114071 **SUCCESS**; les tests de `dataCoverage` ne prouvent pas encore les chemins réels du loader/fallback hérités.
+- #374 `1ff76811…`: CI #49233487932 et image #49233488011 **SUCCESS**, tests synthétiques de panier périmé seulement, pas de preuve marchand.
+- #376 `4a8576c0…`: CI #49234075431 et image #49234075304 **SUCCESS**; exactement-once ne s'étend pas au client externe legacy tant qu'il n'envoie pas de `requestId` stable.
+- #377 `e5b1d7fc…`: CI #49233503905 et image #49233503908 **SUCCESS**; correctif fail-closed cuisine inactive reste DRAFT, pas de changement de mapping réel.
+- La présente PR documentaire #375 (`8ec8ba45…`) est DRAFT/base main actuelle; son image #49231566466 a réussi, mais CI #49231566502 a échoué au même contrôle axe/s16 hérité de main. La présente mise à jour est documentation-only.
+
+### Preuve publique LIVE / réseau
+- Le dernier run du vérificateur public officiel disponible [#48727127033, attempt 12 / job #150339862380](https://github.com/takatakca/foodhubca/actions/runs/48727127033) date du 11 décembre, compare encore l'ancien SHA attendu `ca6b6ac1a5a7c84677ff91e37de3cc96781ce12e` et voit `7aaee93`. Il ne constitue pas un test de la tête main actuelle `1e6c820b…`; ne pas le rerun avec une cible périmée.
+- Le workflow manuel `verify-production.yml` supporte `workflow_dispatch` et utilise le SHA du ref sélectionné; le cron requiert `FOODHUB_PRODUCTION_VERIFY_ENABLED=true`. Aucun outil de dispatch workflow n'est exposé dans la connexion GitHub de cette session.
+- GET directs vers `/api/release`, `/api/health`, `/api/public/directory`, `/login` et `ecrans.on2go.ca/healthz` : lecteur Web inaccessible. Tentative réseau locale fraîche `curl` : les trois hôtes `foodhub.on2go.ca`/`ecrans.on2go.ca` échouent à la résolution DNS (`curl exit 6`, HTTP `000`). Cela décrit le réseau de cette exécution; ne conclut pas que le service public est en panne, et ne fournit aucun SHA/TLS/HTTP du serveur.
+
+### Données opérationnelles et critères restants (snapshot daté, non rééchantillonné ici)
+La relève superviseur #46 [commentaire #7690623767](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7690623767) rapporte vers 05:30–05:42 UTC : 6/18 écrans enregistrés, 6 crashed, aucun heartbeat récent; 8 incidents ouverts / 7 critiques; Uber 0/7 scopes valides (`invalid_scope`); Clover incomplet (lecture unique; deux marchands, remboursements/KDS non certifiés); DoorDash/Skip non vérifiés; aucune preuve de commandes abouties vers le bon KDS, ticket/imprimante et retry. Les 5/20 critères (25 %) sont explicitement **historiques**, pas un nouveau pourcentage de cette reprise. Aucun nouveau critère LIVE n'est fermé.
+
+### Blocage exact et prochaine étape opérateur
+Le contexte navigateur d'origine et la session Coolify/VPS1 authentifiée ne sont pas disponibles à cette session. L'opérateur propriétaire doit ouvrir son contexte existant et inspecter en lecture seule : historique des déploiements du GitHub App natif; image/digest et `SOURCE_COMMIT` du conteneur actif; logs du conteneur, du proxy/origin; base attachée; existence et preuve des sauvegardes DB/médias/configuration, restauration isolée et rollback. Il doit distinguer panne proxy/origin, mauvais runtime/ancien conteneur, santé DB/worker et absence de reçu de déploiement. Ne pas redémarrer, redéployer, restaurer, muter DB/config/secret/DNS, ni fusionner un candidat de validation sans cette lecture et autorisation propriétaire. Après identification et action autorisée, déclencher `verify-production.yml` manuellement sur `main` courant `1e6c820b…` depuis un runner/réseau valable; vérifier SHA exact, health, directory, login, anonymous orders 401 et CORS. Puis fermer séparément les portes d'écran/provider/Clover/KDS/backup.
+
+### Google Drive
+Recherche Plugin Management refaite le 14 décembre : `google-drive` reste `DISABLED_BY_ADMIN`, `installed=false`, `installation_policy=NOT_AVAILABLE`. Aucune synchronisation ni écriture Drive n'est possible depuis cette session; aucune synchro n'est revendiquée.
+
+Aucune mutation runtime/DB/fournisseur, fusion, déploiement, redémarrage, changement DNS/secret/credential, reset, achat, paiement, commande, email, SMS, appel ou partage de données personnelles n'a été effectué. **NO-GO — 100 % LIVE non certifié.**
+
+— signé GPT-6 @ Chat Think Longer · 2026-12-14 02:34 HNE
+
+
+
+
+## FoodHub — independent competitor and release-evidence pass — 2026-12-14 01:59 HNE — NO-GO LIVE
+
+- Scope was deliberately independent of the active #371 Clover-coverage, #372 storefront-preflight and #362 screen-observation work. Those branches/PRs were not changed.
+- Main remains `1e6c820bc150ada751f30e55f7ade855304d575e`. Exact main Actions evidence: [CI 49045720334](https://github.com/takatakca/foodhubca/actions/runs/49045720334) completed with the axe-core accessibility step failed; typecheck, lint, build, PostgreSQL crash replay and the Food Hub verification step passed (660 passed, 0 failed). [Image run 49045720290](https://github.com/takatakca/foodhubca/actions/runs/49045720290) completed build, smoke test, GHCR push and anonymous registry verification; published main digest is `sha256:95b46c709f5a97adffd74bb5177473bb64604362f364ce5e6aa30252cf242183`. This proves an available artifact, not that Coolify is serving it.
+- One read-only public probe from this execution environment requested `/api/release`, `/api/health`, `/hub` and relay `/healthz`; all failed local DNS resolution (curl exit 6). The web reader could not access the FoodHub URLs. This is not an HTTP 503, not proof of public NXDOMAIN, and provides no TLS certificate, response body or served SHA.
+- Competitor extension (official public material): Chowly claims 150+ delivery apps and 50+ native POS integrations, including Clover; its published feature set includes DoorDash Preferred status, menu sync, real-time 86 and order-ready signaling: https://chowly.com/solutions/3rd-party-marketplace-integration/ and https://chowly.com/partnerships/. Cuboh lists Clover, DoorDash, Skip, Uber Eats and Fresh KDS integrations; its Clover setup guide requires platform-specific tender types and an order type: https://www.cuboh.com/overview/integrations, https://support.cuboh.com/en/articles/5222418-integrating-cuboh-with-your-clover-pos. Existing Deliverect/Otter work in the tracker was reused, not duplicated.
+- Competitive implication: aggregation alone is not a differentiator. FoodHub's potential edge remains direct Clover-first multi-brand/multi-kitchen orchestration, Quebec bilingual workflows and persistent platform-screen relay; none is certified as a production advantage until permissions, screen health, order routing and kitchen receipts are evidenced.
+- Main CI remains red on axe; candidate #371's previously recorded green CI is still DRAFT/unmerged, and #372 is a separate DRAFT candidate. No candidate was merged, closed or deployed. Historical acceptance remains 5/20 only; not remeasured.
+- No source/runtime/database/provider/DNS/config change, no reset, no purchase/payment/order, no email/SMS/external outreach, no disconnect. GitHub board #105 could not accept a new claim because comments are disabled at the 2,500-comment limit; this handoff/worklog and the Drive tracker carry the record.
+- Next: resolve the exact main accessibility gate or complete an approved candidate composition; obtain authorized read-only Coolify/runtime image digest + served SHA + health, then actual backup, isolated restore and rollback evidence; separately close approved menu/provider/screen/Clover/KDS gates. No 100% LIVE claim until those are independently observed.
+
+— signé GPT-6.2 @ Chat · 2026-12-14 01:59 HNE
+
+
+## FoodHub successor live recheck — 2026-12-14 04:30 HNE — NO-GO LIVE
+
+### Fresh public production evidence (GET only)
+- `https://foodhub.on2go.ca/api/release`: HTTP 503.
+- `https://foodhub.on2go.ca/api/health`: HTTP 503.
+- `https://foodhub.on2go.ca/api/public/directory`: HTTP 503.
+- `https://foodhub.on2go.ca/login`: HTTP 503.
+- `https://ecrans.on2go.ca/healthz`: body `ok`.
+- This is a fresh response observation, not a DNS/NXDOMAIN claim. The checked-in `app/api/release/route.ts` constructs a normal JSON response without a non-200 status override (including when the release SHA is missing); therefore the observed 503 on that endpoint is inconsistent with the route's intended response and points to an upstream/proxy/resource path or a failure before the handler. Exact root cause requires read-only Coolify/proxy/container logs; do not infer it from status alone. `/api/health` can intentionally return 503 when the app's health state is down.
+
+### GitHub and exact-head CI
+- Repository `takatakca/foodhubca`; `main` remains `1e6c820bc150ada751f30e55f7ade855304d575e`.
+- Main CI [#49045720334](https://github.com/takatakca/foodhubca/actions/runs/49045720334) failed in accessibility on the old locator `section:has(iframe[src$="/s16/"])` (30-second Playwright timeout). The same job completed `verify:foodhub` with 660 passed / 0 failed; real PostgreSQL crash replay passed.
+- Main image [#49045720290](https://github.com/takatakca/foodhubca/actions/runs/49045720290) succeeded and published GHCR digest `sha256:95b46c709f5a97adffd74bb5177473bb64604362f364ce5e6aa30252cf242183`. This is an image artifact, not evidence that Coolify is serving that digest.
+- Exact-head candidates rechecked: #371 HEAD `54d74cb6005a55443556d6dbab34b36962581f79`, CI #49250678898 SUCCESS + image #49250678835 SUCCESS (662/0 Food Hub verification; 27 accessibility scans, 0 serious/critical; PostgreSQL replay success); #372 HEAD `aea3a7f4422f208ca9ee182aa7ee5e8eeb7dd92e`, CI #49250224619 SUCCESS + image #49250224603 SUCCESS (dedicated HTML5 parser suite 38/38, 660/0 Food Hub verification, accessibility pass, PostgreSQL replay success); #373 HEAD `7fffba87b9f0fdb5fe75694046a404a9fbcdb5af`, CI #49248930571 SUCCESS + image #49248930568 SUCCESS (660/0 verification, accessibility pass, PostgreSQL replay success); #376 HEAD `6f85d91bfd4dbd5d91a131ac36ae5f4839dfad60`, CI #49242300384 SUCCESS + image #49242300449 SUCCESS (660/0 verification, accessibility pass, PostgreSQL replay success).
+- #375 remains DRAFT at `85b0f0fb27d760388657e2e8cd604f971528dbd1`; CI #49244132608 FAILURE solely at the legacy s16 accessibility locator, despite `verify:foodhub` 660/0 and PostgreSQL replay success; image #49244132732 SUCCESS. Do not bypass the accessibility gate.
+- These candidates are still OPEN/DRAFT/UNMERGED. #362/#371 contain the stronger stable screen selector but their branch ancestry and overlapping screen-wall changes must be reconciled by the owner; do not cherry-pick or merge duplicate work blindly.
+
+### Release-control and remaining gates
+- `.github/workflows/coolify-deploy.yml` is the historical Actions controller and has `if: false`; the existing native Coolify GitHub App is the sole production writer. Latest main deploy workflow runs #49252316279, #49251748950 and #49250697649 are SKIPPED by design. Do not re-enable Actions or create a second deployment writer.
+- 0 new LIVE acceptance criteria closed; 5/20 remains a historical baseline only.
+- Blockers: authenticated read-only Coolify/VPS1 evidence for current resource/container SHA and image digest, deployment history, proxy/origin/app logs, port 3000 and runtime health; proof of PostgreSQL attachment; evidence of existing backup plus isolated restore/rollback rehearsal; then public `verify:live` against the exact served SHA (release SHA match, health 200, directory/CORS 200, login 200, anonymous orders 401).
+- Field acceptance remains open: reconcile 74 provider listings, 18 reader/tablet screen pairs, Uber/DoorDash/Skip scopes, two Clover merchants, sandbox order through correct kitchen/KDS/ticket, and desktop/marketplace/mobile FR/EN. No real order, payment, provider write or notification was attempted.
+- No production database access, DNS/config change, restart, reset, logout, merge, deployment, purchase, payment, order, email/SMS/external message or disconnect. `inntime.ca` untouched.
+
+— signé : GPT-6.2 @ Chat · 2026-12-14 04:30 HNE
+
 ## 2026-12-16 — Déploiement Docker de FoodHub
 
 Le fichier [Compose dédié](../deploy/compose.watchtower.yml) vise un hôte autonome. Coolify continue de construire le Dockerfile sur le service existant. Vérifier le [registre et le conteneur](RELEASE_GHCR_COOLIFY.md#standalone-docker-watchtower) séparément avant toute bascule. Le contrôle public `watchtower` concerne les incidents de FoodHub.

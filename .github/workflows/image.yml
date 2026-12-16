@@ -120,10 +120,9 @@ jobs:
             echo "main ($head) no longer contains $GITHUB_SHA: not publishing"
             exit 1
           fi
-          changed="$(git diff --name-only "$GITHUB_SHA" "$head" | grep -Ev '^docs/|\.md$' || true)"
-          if [ -n "$changed" ]; then
-            echo "main moved to $head with image changes; its own build publishes instead:"
-            printf '%s\n' "$changed"
+          # A failed diff must also block publication. Exclude exactly the paths ignored above.
+          if ! git diff --quiet "$GITHUB_SHA" "$head" -- . ':(exclude,glob)docs/**' ':(exclude,glob)**/*.md'; then
+            echo "Image inputs changed or could not be compared. Refusing publication."
             exit 1
           fi
           echo "main moved to $head with docs-only changes: publishing $GITHUB_SHA"

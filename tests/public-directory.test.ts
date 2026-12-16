@@ -5,7 +5,7 @@ import path from 'node:path';
 import { NextRequest } from 'next/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  allowedOrigin, buildPublicDirectory, cloverFromEnv, DIRECTORY_SEED, FORBIDDEN_STORE_IDS, isOpenLate, itemsByCloverId,
+  allowedOrigin, buildPublicDirectory, buildPublicDirectoryFromLiveReads, cloverFromEnv, DIRECTORY_SEED, FORBIDDEN_STORE_IDS, isOpenLate, itemsByCloverId,
   rankTrending, readPublicDirectoryWithin, resetPublicDirectoryCache, storefrontUrl, storeUrl, uuidToBase64Url,
 } from '../lib/foodhub/public-directory';
 import { anyPageLive, liveOrderingPages, livePublicPages } from '../lib/foodhub/storefront/settings';
@@ -67,6 +67,11 @@ describe('seed', () => {
 });
 
 describe('buildPublicDirectory', () => {
+  it('defaults pure/snapshot builds to seed provenance', () => {
+    const seed = buildPublicDirectory(DIRECTORY_SEED);
+    expect(seed.source).toBe('seed');
+    expect(seed.dataCoverage).toEqual({ hours: 'seed', menu: 'seed' });
+  });
   it('kitchen hours, open now and open late (NDG 16:30–03:15 is late, Saint-Léonard 9–23 is not)', () => {
     const at10pm = buildPublicDirectory(DIRECTORY_SEED, { now: THU_10PM });
     const ndg = at10pm.kitchens.find((k) => k.id === 'ndg')!;
@@ -186,6 +191,50 @@ describe('buildPublicDirectory', () => {
     const json = JSON.stringify(buildPublicDirectory(DIRECTORY_SEED, { trending: ['ooeuf', 'nope'] }));
     expect(json).not.toMatch(/foodhubLocationCodes|foodhubBrandNames|posItemRef|merchant|customer|subtotal|token/i);
     expect(JSON.parse(json).trending).toEqual(['ooeuf']);
+  });
+});
+
+describe('live read assembly', () => {
+  const hours: HoursConfig = { locations: {}, brands: {}, holidays: [] };
+  const menu: MasterMenu = { brandName: 'PPP Pizzeria', categories: [], modifierGroups: [], updatedAt: '', items: [] };
+  const build = (reads: { hours: HoursConfig | null; menus: MasterMenu[] | null; orders: never[] | null; pages: never[] | null }) =>
+    buildPublicDirectoryFromLiveReads(reads, { now: THU_10PM, clover: null, phone: null }, 'https://foodhub.on2go.ca');
+
+  it('maps seed-only, hours-only, menu-only and both-live reads to independent coverage', () => {
+    const seedOnly = build({ hours: null, menus: null, orders: [], pages: [] });
+    expect(seedOnly.source).toBe('seed');
+    expect(seedOnly.dataCoverage).toEqual({ hours: 'seed', menu: 'seed' });
+
+    const hoursOnly = build({ hours, menus: null, orders: [], pages: [] });
+    expect(hoursOnly.source).toBe('live');
+    expect(hoursOnly.dataCoverage).toEqual({ hours: 'live', menu: 'seed' });
+
+    const menuOnly = build({ hours: null, menus: [menu], orders: [], pages: [] });
+    expect(menuOnly.source).toBe('live');
+    expect(menuOnly.dataCoverage).toEqual({ hours: 'seed', menu: 'live' });
+
+    const both = build({ hours, menus: [menu], orders: [], pages: [] });
+    expect(both.source).toBe('live');
+    expect(both.dataCoverage).toEqual({ hours: 'live', menu: 'live' });
+  });
+
+  it('distinguishes an empty successful menu read from an unavailable menu read', () => {
+    const unavailable = build({ hours: null, menus: null, orders: [], pages: [] });
+    const empty = build({ hours: null, menus: [], orders: [], pages: [] });
+    expect(unavailable.dataCoverage.menu).toBe('seed');
+    expect(empty.dataCoverage.menu).toBe('live');
+    // Legacy aggregate source remains seed when a successful menu query returns no rows.
+    expect(empty.source).toBe('seed');
+  });
+
+  it('preserves partial live coverage when one optional read fails', async () => {
+    const [failedHours, successfulMenus] = await Promise.all([
+      readPublicDirectoryWithin(Promise.reject(new Error('hours unavailable')), 10),
+      readPublicDirectoryWithin(Promise.resolve([menu]), 10),
+    ]);
+    const result = build({ hours: failedHours, menus: successfulMenus, orders: [], pages: [] });
+    expect(result.source).toBe('live');
+    expect(result.dataCoverage).toEqual({ hours: 'seed', menu: 'live' });
   });
 });
 

@@ -1,3 +1,7 @@
+## 2026-12-16 — Déploiement Docker de FoodHub
+
+Le fichier [Compose dédié](../deploy/compose.watchtower.yml) vise un hôte autonome. Coolify continue de construire le Dockerfile sur le service existant. Vérifier le [registre et le conteneur](RELEASE_GHCR_COOLIFY.md#standalone-docker-watchtower) séparément avant toute bascule. Le contrôle public `watchtower` concerne les incidents de FoodHub.
+
 ## 16 décembre 2026 — contrôles de la PR #381
 
 La simulation associe les commandes web et à emporter à une caisse explicite. Le contrôle du billet exige la caisse attendue. Le test du mur accepte les paramètres de signature et vérifie les 16 chemins, le clavier et les descriptions FR et EN. Compilation locale, 62 tests ciblés, 662 contrôles simulés et mur FR/EN réussis. Revoir les résultats Actions et les interactions avec #374, #376 et #377. Les portails marchands et la réception sur une vraie caisse restent à confirmer séparément. Aucun déploiement.

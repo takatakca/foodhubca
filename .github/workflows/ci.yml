@@ -44,6 +44,9 @@ jobs:
       - name: Build
         id: build
         run: npm run build
+      - name: Native tablet API contracts on the isolated local server
+        timeout-minutes: 2
+        run: bash apps/foodhub-play/fixtures/run.sh --api-only
       - name: Public Hub deterministic performance baseline
         run: npm run verify:public-perf
       # Accessibility (MASTER PLAN Phase 3, docs/ACCESSIBILITY.md): axe-core, WCAG 2.2 A/AA, phone + desktop, reduced
@@ -71,23 +74,6 @@ jobs:
       - name: Accessibility check (axe-core, WCAG 2.2 AA)
         timeout-minutes: 8
         run: npm run verify:a11y
-      - name: Read-only exact release proof for PR base (no health or runtime writes)
-        if: ${{ always() && !cancelled() }}
-        continue-on-error: true
-        env:
-          EXPECTED_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
-        run: |
-          node --input-type=module -e '
-            const expected = process.env.EXPECTED_SHA;
-            if (!/^[0-9a-f]{40}$/i.test(expected || "")) throw new Error("EXPECTED_SHA must be a full commit");
-            const response = await fetch("https://foodhub.on2go.ca/api/release", { method: "GET", redirect: "manual", signal: AbortSignal.timeout(15000) });
-            if (response.status !== 200) throw new Error("/api/release HTTP " + response.status);
-            const release = await response.json();
-            if (release?.app !== "foodhub" || release?.ok !== true || release?.sha !== expected) {
-              throw new Error("/api/release did not prove exact base SHA");
-            }
-            console.log("PASS exact release " + release.sha);
-          '
       - name: Food Hub verification
         # Runs even when the accessibility check failed: the two report different things.
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -175,8 +161,33 @@ jobs:
         run: |
           test -n "$FOODHUB_CRASH_POSTGREST_URL"
           npm test -- tests/recon-case-document-concurrency.test.mjs
+      - name: Direct-order sequence and state CAS on PostgreSQL
+        env:
+          FOODHUB_DIRECT_ORDER_POSTGRES_E2E: '1'
+        run: npx vitest run tests/direct-order-atomicity-postgres.test.mjs
       - name: Crash replay check (npm run verify:crash)
         run: npm run verify:crash
       - name: PostgREST log
         if: failure()
         run: docker logs postgrest 2>&1 | tail -100
+
+  public-release-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read-only exact release proof for PR base (no health or runtime writes)
+        if: ${{ always() && !cancelled() }}
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          node --input-type=module -e '
+            const expected = process.env.EXPECTED_SHA;
+            if (!/^[0-9a-f]{40}$/i.test(expected || "")) throw new Error("EXPECTED_SHA must be a full commit");
+            const response = await fetch("https://foodhub.on2go.ca/api/release", { method: "GET", redirect: "manual", signal: AbortSignal.timeout(15000) });
+            if (response.status !== 200) throw new Error("/api/release HTTP " + response.status);
+            const release = await response.json();
+            if (release?.app !== "foodhub" || release?.ok !== true || release?.sha !== expected) {
+              throw new Error("/api/release did not prove exact base SHA");
+            }
+            console.log("PASS exact release " + release.sha);
+          '

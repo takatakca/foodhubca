@@ -85,6 +85,12 @@ Aucune mutation runtime/DB/fournisseur, fusion, déploiement, redémarrage, chan
 
 Le fichier [Compose dédié](../deploy/compose.watchtower.yml) vise un hôte autonome. Coolify continue de construire le Dockerfile sur le service existant. Vérifier le [registre et le conteneur](RELEASE_GHCR_COOLIFY.md#standalone-docker-watchtower) séparément avant toute bascule. Le contrôle public `watchtower` concerne les incidents de FoodHub.
 
+## 12 décembre 2026 — MEV simulator gate (review only)
+
+FoodHub main `52999cb7`, QCMEV receiver `fc277e61`. Receiver contract lists SIMULATOR, DEV, ESSAI, PROD. Training flag maps to FOR; receiver sale path does not itself establish client environment intent. Candidate: simulator accepts only explicit SIMULATOR, fresh before each POST; malformed/missing/unknown health holds job without submission attempt. Synthetic tests cover blocked cases, recovery and cached environment change; existing uncertain POST tests remain distinct. No production, fiscal or provider calls; no merge/deploy. CI pending; official fiscal certification separate.
+
+— signé : ChatGPT · 2026-12-12
+
 ## 10 décembre 2026, 19 h 53 HNE — lecture secondaire indisponible après une sonde réussie
 
 Base [54bc3f25](https://github.com/takatakca/foodhubca/commit/54bc3f2558cb41d20d952d23e964b70baf61d079) après #349. [Coordination](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7605784558). Le site servait toujours 7aaee938 à 19 h 49. À 19 h 49 min 39 s, HTTP 503 avec database et watchtower au vert, sync en échec, recovery et inbox en avertissement. Le dernier cycle enregistré datait de 19 h 47 min 54 s. Un GET de sync:at a répondu 200 côté base à 19 h 49 min 42 s. Les journaux ne démontrent ni une réception à temps par FoodHub ni une cause commune avec les erreurs de la passerelle.
@@ -98,6 +104,12 @@ Trois tests de régression en échec avant correction. Après correction, 126 te
 ## 16 décembre 2026 — Reprise des alertes écran
 
 Un échec de lecture ou la fermeture de la cuisine conserve le même incident sans relancer les appels. Un signal récent de la même affectation confirme la reprise. Une alerte de commandes en attente exige aussi une file vide confirmée. Les scénarios simulés se trouvent dans `tests/relay-alert-delivery.test.ts`. La santé publique ne certifie aucune session marchande.
+
+## 16 décembre 2026 — contrôles de la PR #381
+
+La simulation associe les commandes web et à emporter à une caisse explicite. Le contrôle du billet exige la caisse attendue. Le test du mur accepte les paramètres de signature et vérifie les 16 chemins, le clavier et les descriptions FR et EN. Compilation locale, 62 tests ciblés, 662 contrôles simulés et mur FR/EN réussis. Revoir les résultats Actions et les interactions avec #374, #376 et #377. Les portails marchands et la réception sur une vraie caisse restent à confirmer séparément. Aucun déploiement.
+
+— Codex @ ChatGPT · 2026-12-16 11 h HNE
 
 ## 10 décembre 2026 — #46, lecture tardive de la sonde et contrôles omis
 
@@ -124,6 +136,12 @@ Base [62508bb3](https://github.com/takatakca/foodhubca/commit/62508bb3a0d2a5d044
 - Vérification isolée avec Node 24, une fausse alerte reproduite sur deux sondes avant correction, puis 2 000 contrôles réussis avec 20 clés réutilisées. Échec conservé en cas de relecture incohérente, exception et dépassement. Vérifier la CI, l’image, puis le déploiement natif et `verify:live` au SHA de main. Aucun changement des commandes, de la configuration Coolify ou du schéma.
 
 — ChatGPT écran 10, 10 décembre 2026
+
+## 2026-12-10, 18 h 50 HNE — Annuaire de Pita Libanais
+
+[La fiche PPP](https://pppmtl.com/marques/pitalibanais) publie 11 h à 23 h aux deux adresses. [ON2GO](https://on2go.ca/restaurants/pita-libanais/) et le [flux public](https://foodhub.on2go.ca/api/public/directory) affichaient 16 h à 3 h à NDG et 9 h à 21 h à Saint-Léonard. La branche propose les heures de la fiche pour cette marque seule. Un horaire explicite de marque garde priorité. Les exceptions de jours fériés continuent de déterminer l’ouverture du moment. La page Clover partagée ne constitue pas une destination vérifiée pour Pita Libanais.
+
+Confirmer les heures avant fusion. Vérifier ensuite les deux entrées du flux, puis la version statique ON2GO qui peut réintroduire le lien Clover. Aucune modification des horaires marchands, des intégrations ou des données de production.
 
 ## 2026-12-10, 17 h 18 HNE — #155, parcours publics FR et EN
 

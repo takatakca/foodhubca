@@ -13,6 +13,8 @@ import {
   EXTRA_BRAND_PLATFORM_CAD, formatCadLabel, monthlyTotalCad, PHONE_APP_NAME, PHONE_MINUTE_CAD, PHONE_MONTHLY_CAD, PHONE_TRIAL_DAYS,
   STANDARD_MONTHLY_CAD, TRIAL_DAYS, type HubPlatform, type Lang,
 } from './pricing';
+import type { HubPageKey } from './public-language-paths';
+export { HUB_PATHS, HUB_PAGE_KEYS, type HubPageKey } from './public-language-paths';
 import { TOKEN_DELETION } from './legal';
 
 const fr$ = (n: number) => formatCadLabel(n, 'fr');
@@ -23,20 +25,6 @@ const en$ = (n: number) => formatCadLabel(n, 'en');
 export const HUB_TAGLINE: Record<Lang, string> = {
   fr: 'Uber Eats, DoorDash et SkipTheDishes directement dans votre caisse Clover : un seul écran, des menus et des ruptures synchronisés, des versements vérifiés.',
   en: 'Uber Eats, DoorDash and SkipTheDishes straight into your Clover register: one screen, synced menus and sold-out items, verified payouts.',
-};
-
-export type HubPageKey = 'landing' | 'pricing' | 'uber' | 'doordash' | 'skip' | 'kitchen' | 'phone';
-
-export const HUB_PAGE_KEYS: HubPageKey[] = ['landing', 'pricing', 'uber', 'doordash', 'skip', 'kitchen', 'phone'];
-
-export const HUB_PATHS: Record<HubPageKey, Record<Lang, string>> = {
-  landing: { fr: '/hub', en: '/en/hub' },
-  pricing: { fr: '/hub/tarifs', en: '/en/hub/pricing' },
-  uber: { fr: '/hub/integrations/uber-eats-clover', en: '/en/hub/integrations/uber-eats-clover' },
-  doordash: { fr: '/hub/integrations/doordash-clover', en: '/en/hub/integrations/doordash-clover' },
-  skip: { fr: '/hub/integrations/skipthedishes-clover', en: '/en/hub/integrations/skipthedishes-clover' },
-  kitchen: { fr: '/hub/ecran-de-cuisine-clover', en: '/en/hub/clover-kitchen-display' },
-  phone: { fr: '/hub/telephone-ia-restaurant', en: '/en/hub/ai-phone-for-restaurants' },
 };
 
 export interface Card { title: string; text: string }

@@ -24,7 +24,7 @@ const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAf
 export function createMockQcmev({ secret, tenant = 'takatak', locations = null, environment = 'SIMULATOR', certified = false } = {}) {
   const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const state = {
-    environment, certified, down: false, mevDown: false, unauthorized: false,
+    environment, certified, down: false, postDown: false, mevDown: false, unauthorized: false,
     calls: [], events: new Map(), keys: new Map(), seq: new Map(), chain: [], transactions: [],
   };
   const allowed = (loc) => !locations || locations.includes(loc);
@@ -162,7 +162,7 @@ export function createMockQcmev({ secret, tenant = 'takatak', locations = null, 
   /** (method, path, headers lower-cased, raw body) → { status, json }. */
   function handle(method, path, headers, raw) {
     state.calls.push({ method, path, at: Date.now(), headers: { 'x-event-id': headers['x-event-id'], 'idempotency-key': headers['idempotency-key'], 'x-tenant-id': headers['x-tenant-id'] }, body: raw ? JSON.parse(raw) : null });
-    if (state.down) return { status: 503, json: { error: 'down' } };
+    if (state.down || (state.postDown && method === 'POST')) return { status: 503, json: { error: 'down' } };
     if (!path.startsWith(PREFIX)) return { status: 404, json: { error: 'not_found' } };
     if (state.unauthorized || !verify(headers, raw)) return { status: 401, json: { error: 'invalid_signature' } };
     const p = path.slice(PREFIX.length);

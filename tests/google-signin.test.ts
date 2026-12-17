@@ -50,8 +50,8 @@ async function seedTeam() {
 const reasonOf = (r: Awaited<ReturnType<typeof finishGoogleSignIn>>) => (r.ok ? 'ok' : r.reason);
 
 /** Plays the browser: /start gives the cookie, Google would come back with ?code&state. */
-function startAndCookie(next = '/orders') {
-  const { url, cookie } = beginGoogleSignIn({ next, lang: 'fr' });
+function startAndCookie(next = '/orders', lang = 'fr') {
+  const { url, cookie } = beginGoogleSignIn({ next, lang });
   const u = new URL(url);
   const raw = readCookie(cookie.split(';')[0], GOOGLE_STATE_COOKIE);
   return { u, raw: raw!, state: u.searchParams.get('state')!, nonce: u.searchParams.get('nonce')!, saved: decodeState(raw)! };
@@ -78,7 +78,8 @@ describe('start: Google authorization URL + one-shot cookie', () => {
     const off = renderToStaticMarkup(createElement(LoginView, { next: '/', error: null, firstRun: false, recovery: true, needsKey: false, googleEnabled: false }));
     expect(off).toContain('Continuer avec Google'); // never hidden: the owner's rule is Google sign-in everywhere
     expect(off).toContain('data-configured="no"');
-    expect(off).toContain('GOOGLE_OAUTH_CLIENT_ID');
+    expect(off).toContain('La connexion Google est désactivée.');
+    expect(off).not.toContain('GOOGLE_OAUTH_CLIENT_ID');
     expect(off).toContain('Recevoir mon code');
     expect(off).toContain('Connexion de secours');
     const on = renderToStaticMarkup(createElement(LoginView, { next: '/orders', error: null, firstRun: false, recovery: true, needsKey: false, googleEnabled: true }));
@@ -87,6 +88,12 @@ describe('start: Google authorization URL + one-shot cookie', () => {
     expect(on).toContain('data-configured="yes"');
     const refused = renderToStaticMarkup(createElement(LoginView, { next: '/', error: null, firstRun: false, recovery: false, needsKey: false, googleEnabled: true, google: 'not_on_team' }));
     expect(refused).toContain('n’est pas encore dans une équipe Food Hub');
+  });
+
+  it('preserves a Spanish language choice through the Google redirect and saved state', () => {
+    const { u, saved } = startAndCookie('/orders', 'es');
+    expect(u.searchParams.get('hl')).toBe('es');
+    expect(saved.lang).toBe('es');
   });
 
   it('asks Google for openid email profile with state, nonce and S256 PKCE, and keeps them in an httpOnly Lax cookie', () => {

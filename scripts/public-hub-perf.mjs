@@ -9,7 +9,7 @@ const APP = `http://127.0.0.1:${PORT}`;
 const ROUTES = [
   '/hub', '/en/hub',
   '/hub/tarifs', '/en/hub/pricing',
-  '/hub/inscription', '/en/hub/signup',
+  '/hub/inscription', '/en/hub/signup', '/es/hub/registro',
   '/legal/privacy', '/legal/terms', '/legal/support',
 ];
 

@@ -127,6 +127,8 @@ describe('Web relay tab selection', () => {
     expect(matchScreenPage('https://auth.uber.com/v2/', uber)).toEqual({ state: 'ok', priority: 1 });
     expect(matchScreenPage('https://order.doordash.com/', 'https://identity.doordash.com/login')).toEqual({ state: 'login', priority: 1 });
     expect(matchScreenPage('https://restaurants.skipthedishes.com/', 'https://restaurants.skipthedishes.com/sign-in')).toEqual({ state: 'login', priority: 2 });
+    expect(matchScreenPage('https://restaurants.skipthedishes.com/', 'https://restaurant.skipthedishes.com/')).toEqual({ state: 'login', priority: 1 });
+    expect(matchScreenPage('https://restaurants.skipthedishes.com/', 'https://restaurant.skipthedishes.com/restaurant/abc/home')).toEqual({ state: 'ok', priority: 1 });
   });
 
   it('ignores internal pages, another provider, consumer domains and lookalikes', () => {

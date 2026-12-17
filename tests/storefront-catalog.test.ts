@@ -172,6 +172,26 @@ describe('settings and the live page', () => {
     expect(JSON.stringify(logs)).toContain('Commander direct');
   });
 
+  it('fails closed when a configured kitchen becomes inactive and never remaps the page silently', async () => {
+    const catalog = seedCatalog();
+    const activeAlternative = catalog.locations.find((l) => l.code !== LOC && l.active)!;
+    const stored = { enabled: true, brands: { [BRAND]: { ...CFG, enabled: true, locationCode: LOC } } };
+    const inactive = {
+      ...catalog,
+      locations: catalog.locations.map((l) => l.code === LOC ? { ...l, active: false } : l),
+    };
+    const resolved = resolveSettings(stored, inactive);
+    expect(resolved.brands[BRAND]).toMatchObject({ enabled: false, locationCode: LOC });
+    expect(resolved.brands[BRAND].locationCode).not.toBe(activeAlternative.code);
+
+    await getRepo().setKv('catalog', { locations: [{ ...catalog.locations.find((l) => l.code === LOC)!, active: false }] });
+    const base = await getStorefrontSettings();
+    await expect(saveStorefrontSettings({
+      enabled: true,
+      brands: { [BRAND]: { ...base.brands[BRAND], enabled: true, locationCode: LOC } },
+    }, owner)).rejects.toThrow(/inactive/);
+  });
+
   it('refuses a slug used twice, a bad slug and an unknown kitchen', async () => {
     const base = await getStorefrontSettings();
     await expect(saveStorefrontSettings({ enabled: false, brands: { [BRAND]: { ...base.brands[BRAND], slug: 'po-poulet' } } }, owner)).rejects.toThrow(/same address|used by/);

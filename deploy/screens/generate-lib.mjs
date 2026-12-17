@@ -33,9 +33,9 @@ export const CAPTURE_DIR = './capture';
 export const CAPTURE_MOUNT = '/capture';
 export const CAPTURE_ENV = Object.freeze({ SCREEN_ORDER_RULES: '${SCREEN_ORDER_RULES:-}', SCREEN_CALIBRATE: '${SCREEN_CALIBRATE:-}', SCREEN_CALIBRATION_ORIGINS: '${SCREEN_CALIBRATION_ORIGINS:-}' });
 export const LOGIN_ENV = Object.freeze({
-  doordash: Object.freeze({ FOODHUB_DOORDASH_USERNAME: '${FOODHUB_DOORDASH_USERNAME:-}', FOODHUB_DOORDASH_PASSWORD: '${FOODHUB_DOORDASH_PASSWORD:-}' }),
-  uber: Object.freeze({ FOODHUB_UBER_USERNAME: '${FOODHUB_UBER_USERNAME:-}', FOODHUB_UBER_PASSWORD: '${FOODHUB_UBER_PASSWORD:-}' }),
-  skip: Object.freeze({ FOODHUB_SKIP_USERNAME: '${FOODHUB_SKIP_USERNAME:-}', FOODHUB_SKIP_PASSWORD: '${FOODHUB_SKIP_PASSWORD:-}' }),
+  doordash: Object.freeze({ FOODHUB_DOORDASH_USERNAME: '${FOODHUB_DOORDASH_USERNAME:-}', FOODHUB_DOORDASH_PASSWORD: '${FOODHUB_DOORDASH_PASSWORD:-}', FOODHUB_DOORDASH_LOGIN_ROUTE: '${FOODHUB_DOORDASH_LOGIN_ROUTE:-auto}' }),
+  uber: Object.freeze({ FOODHUB_UBER_USERNAME: '${FOODHUB_UBER_USERNAME:-}', FOODHUB_UBER_PASSWORD: '${FOODHUB_UBER_PASSWORD:-}', FOODHUB_UBER_LOGIN_ROUTE: '${FOODHUB_UBER_LOGIN_ROUTE:-auto}' }),
+  skip: Object.freeze({ FOODHUB_SKIP_USERNAME: '${FOODHUB_SKIP_USERNAME:-}', FOODHUB_SKIP_PASSWORD: '${FOODHUB_SKIP_PASSWORD:-}', FOODHUB_SKIP_LOGIN_ROUTE: '${FOODHUB_SKIP_LOGIN_ROUTE:-auto}' }),
 });
 export const MAX_SCREENS = 99; // e.g. 18 DoorDash + 18 Uber Eats + 18 Skip = 54, one account each
 // Optional built-in https front (--domain ecrans.on2go.ca): Caddy gets and renews the certificate by itself and sends
@@ -279,6 +279,9 @@ export function envTemplate(screens) {
       'FOODHUB_DOORDASH_USERNAME=', 'FOODHUB_DOORDASH_PASSWORD=',
       'FOODHUB_UBER_USERNAME=', 'FOODHUB_UBER_PASSWORD=',
       'FOODHUB_SKIP_USERNAME=', 'FOODHUB_SKIP_PASSWORD=',
+      '# Optional sign-in route per platform (not a secret): auto = provider form, Google fallback on rejection;',
+      '# google = Continue with Google first; provider = provider form only.',
+      'FOODHUB_DOORDASH_LOGIN_ROUTE=auto', 'FOODHUB_UBER_LOGIN_ROUTE=auto', 'FOODHUB_SKIP_LOGIN_ROUTE=auto',
     ] : []),
     ...(screens.some((s) => !SLOT_ID_RE.test(s.id)) ? ['# Screen ids shown in Food Hub → Stores → Platform screens → edit (one per screen).'] : []),
     ...screens.filter((s) => !SLOT_ID_RE.test(s.id)).map((s) => `${envVarFor(s.id)}=`),

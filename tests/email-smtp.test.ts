@@ -1,4 +1,4 @@
-// Email sending: SMTP (the owner's own mailbox) or Resend, chosen from the environment. The SMTP transport and
+// SMTP-only email sending; legacy HTTP credentials must never enable delivery.
 // fetch are mocked everywhere: no real network.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,7 +15,6 @@ const PASS = 'S3cret-pw!';
 function smtpEnv(extra: Record<string, string> = {}) {
   Object.assign(process.env, { SMTP_HOST: 'mail.takatak.example', SMTP_USER: 'connexion@takatak.example', SMTP_PASS: PASS, AUTH_EMAIL_FROM: 'TAKATAK <connexion@takatak.example>', ...extra });
 }
-const jsonRes = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const msg = { to: ['a@b.co'], subject: 'Hello', text: 'Body' };
 
 beforeEach(() => {
@@ -33,24 +32,24 @@ afterEach(() => {
 });
 
 describe('which way email goes out', () => {
-  it('nothing set: no provider, not configured, and the message names both options', () => {
+  it('nothing set: no provider, not configured, and the message names SMTP', () => {
     expect(emailProvider()).toBeNull();
     expect(emailConfigured()).toBe(false);
     const m = emailSetupMessage('auth');
     expect(m).toContain('SMTP_HOST');
     expect(m).toContain('SMTP_USER');
     expect(m).toContain('SMTP_PASS');
-    expect(m).toContain('RESEND_API_KEY');
+    expect(m).not.toContain('RESEND_API_KEY');
     expect(m).toContain('AUTH_EMAIL_FROM');
     expect(emailSetupMessage('report')).toContain('REPORT_EMAIL_FROM');
   });
 
-  it('RESEND_API_KEY alone: Resend', () => {
+  it('RESEND_API_KEY alone cannot enable email', () => {
     process.env.RESEND_API_KEY = 're_test';
-    expect(emailProvider()).toBe('resend');
+    expect(emailProvider()).toBeNull();
     expect(emailConfigured()).toBe(false); // still needs a From address
     process.env.AUTH_EMAIL_FROM = 'a@takatak.example';
-    expect(emailConfigured()).toBe(true);
+    expect(emailConfigured()).toBe(false);
   });
 
   it('SMTP_HOST + SMTP_USER + SMTP_PASS: SMTP, and it wins over a Resend key', () => {
@@ -61,7 +60,7 @@ describe('which way email goes out', () => {
     expect(emailProvider()).toBe('smtp');
   });
 
-  it('SMTP half set: not SMTP. Resend if its key is there, else not configured, and the message says what is missing', () => {
+  it('SMTP half set fails closed even with legacy HTTP credentials', () => {
     process.env.SMTP_HOST = 'mail.takatak.example';
     process.env.AUTH_EMAIL_FROM = 'a@takatak.example';
     expect(smtpSettings()).toBeNull();
@@ -69,8 +68,8 @@ describe('which way email goes out', () => {
     expect(emailConfigured()).toBe(false);
     expect(emailSetupMessage()).toContain('SMTP_HOST is set, but SMTP_USER and SMTP_PASS must be set too');
     process.env.RESEND_API_KEY = 're_test';
-    expect(emailProvider()).toBe('resend');
-    expect(emailConfigured()).toBe(true);
+    expect(emailProvider()).toBeNull();
+    expect(emailConfigured()).toBe(false);
   });
 
   it('a provider without a From address is not configured, and the message asks for the address', () => {
@@ -174,34 +173,13 @@ describe('sending by SMTP', () => {
   });
 });
 
-describe('sending by Resend (unchanged)', () => {
-  beforeEach(() => { process.env.RESEND_API_KEY = 're_test'; process.env.AUTH_EMAIL_FROM = 'TAKATAK <connexion@takatak.example>'; });
-
-  it('posts to the Resend API with the bearer key, the From address, base64 attachments, and no SMTP transport', async () => {
-    fetchMock.mockReset().mockResolvedValueOnce(jsonRes(200, { id: 'email-1' }));
-    const r = await sendMail({ ...msg, html: '<b>x</b>', attachments: [{ filename: 'r.csv', content: Buffer.from('a,b') }] }, 'auth');
-    expect(r).toEqual({ ok: true, provider: 'resend', ref: 'email-1' });
+describe('legacy HTTP credentials', () => {
+  it('never opens a network connection when SMTP is absent', async () => {
+    process.env.RESEND_API_KEY = 're_test';
+    process.env.AUTH_EMAIL_FROM = 'a@takatak.example';
+    expect(await sendMail(msg)).toMatchObject({ ok: false, provider: null, failure: { kind: 'config' } });
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(h.createTransport).not.toHaveBeenCalled();
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(String(url)).toBe('https://api.resend.com/emails');
-    expect((init!.headers as Record<string, string>).Authorization).toBe('Bearer re_test');
-    expect(JSON.parse(String(init!.body))).toEqual({
-      from: 'TAKATAK <connexion@takatak.example>', to: ['a@b.co'], subject: 'Hello', text: 'Body', html: '<b>x</b>',
-      attachments: [{ filename: 'r.csv', content: Buffer.from('a,b').toString('base64') }],
-    });
-  });
-
-  it('RESEND_BASE_URL is honoured, and an HTTP error carries the provider message', async () => {
-    process.env.RESEND_BASE_URL = 'http://127.0.0.1:9/resend/';
-    fetchMock.mockReset().mockResolvedValueOnce(jsonRes(422, { message: 'Invalid `to` field' }));
-    const r = await sendMail(msg, 'auth');
-    expect(String(fetchMock.mock.calls[0][0])).toBe('http://127.0.0.1:9/resend/emails');
-    expect(r).toEqual({ ok: false, provider: 'resend', failure: { kind: 'http', status: 422, detail: 'Invalid `to` field' } });
-  });
-
-  it('a network error is a failure, not an exception', async () => {
-    fetchMock.mockReset().mockRejectedValueOnce(new Error('ECONNRESET'));
-    expect(await sendMail(msg, 'auth')).toEqual({ ok: false, provider: 'resend', failure: { kind: 'network', detail: 'ECONNRESET' } });
   });
 });
 
@@ -213,7 +191,7 @@ describe('nothing configured', () => {
       expect(r.provider).toBeNull();
       expect(r.failure.kind).toBe('config');
       expect(r.failure.detail).toContain('SMTP_HOST');
-      expect(r.failure.detail).toContain('RESEND_API_KEY');
+      expect(r.failure.detail).not.toContain('RESEND_API_KEY');
     }
     expect(h.createTransport).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -238,12 +216,12 @@ describe('callers: sign-in / alert email (notify) and reports', () => {
     expect(JSON.stringify(out)).not.toContain(PASS);
   });
 
-  it('notify.sendEmail reports an SMTP failure in words, and "not set up" lists both options', async () => {
+  it('notify.sendEmail reports an SMTP failure in words, and "not set up" lists SMTP', async () => {
     const { sendEmail } = await import('../lib/foodhub/notify');
     const none = await sendEmail({ to: 'a@b.co', subject: 's', text: 't' }, { purpose: 'test' });
     expect(none).toMatchObject({ ok: false, skipped: true, channel: 'email' });
     expect(none.message).toContain('SMTP_HOST');
-    expect(none.message).toContain('RESEND_API_KEY');
+    expect(none.message).not.toContain('RESEND_API_KEY');
     smtpEnv();
     h.sendMail.mockRejectedValueOnce(Object.assign(new Error('Connection timeout'), { code: 'ETIMEDOUT' }));
     const bad = await sendEmail({ to: 'a@b.co', subject: 's', text: 't' }, { purpose: 'test' });
@@ -251,14 +229,12 @@ describe('callers: sign-in / alert email (notify) and reports', () => {
     expect(bad.message).toMatch(/^SMTP error: ETIMEDOUT: Connection timeout/);
   });
 
-  it('notify.sendEmail through Resend keeps its old messages', async () => {
-    process.env.RESEND_API_KEY = 're_test'; process.env.AUTH_EMAIL_FROM = 'a@takatak.example';
+  it('notify.sendEmail fails closed with legacy HTTP credentials', async () => {
+    process.env.RESEND_API_KEY = 're_test';
+    process.env.AUTH_EMAIL_FROM = 'a@takatak.example';
     const { sendEmail } = await import('../lib/foodhub/notify');
-    fetchMock.mockReset().mockResolvedValueOnce(jsonRes(200, { id: 'email-9' })).mockResolvedValueOnce(jsonRes(403, { message: 'domain not verified' })).mockRejectedValueOnce(new Error('boom'));
-    expect(await sendEmail({ to: 'a@b.co', subject: 's', text: 't' }, { purpose: 'test' })).toMatchObject({ ok: true, message: 'Sent', ref: 'email-9' });
-    expect(await sendEmail({ to: 'a@b.co', subject: 's', text: 't' }, { purpose: 'test' })).toMatchObject({ ok: false, message: 'Resend HTTP 403: domain not verified' });
-    expect(await sendEmail({ to: 'a@b.co', subject: 's', text: 't' }, { purpose: 'test' })).toMatchObject({ ok: false, message: 'Network error: boom' });
-    expect(h.createTransport).not.toHaveBeenCalled();
+    expect(await sendEmail({ to: 'a@b.co', subject: 's', text: 't' }, { purpose: 'test' })).toMatchObject({ ok: false, skipped: true, channel: 'email' });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('reports go out by SMTP with the file attached, using AUTH_EMAIL_FROM when REPORT_EMAIL_FROM is not set', async () => {
@@ -280,7 +256,7 @@ describe('callers: sign-in / alert email (notify) and reports', () => {
     const none = await emailReport(table, ['x@y.co'], 'csv');
     expect(none.ok).toBe(false);
     expect(none.message).toContain('SMTP_HOST');
-    expect(none.message).toContain('RESEND_API_KEY');
+    expect(none.message).not.toContain('RESEND_API_KEY');
     expect(none.message).toContain('REPORT_EMAIL_FROM');
     smtpEnv();
     h.sendMail.mockRejectedValueOnce(Object.assign(new Error('Invalid login'), { code: 'EAUTH' }));

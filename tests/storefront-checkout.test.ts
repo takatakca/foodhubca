@@ -9,10 +9,12 @@ const h = vi.hoisted(() => ({
   sms: [] as Array<{ to: string; body: string }>,
   linkFails: false,
   ready: true,
+  merchant: true,
 }));
 
 vi.mock('../lib/foodhub/delivery/clover-direct', async (orig) => ({
   ...(await orig<typeof import('../lib/foodhub/delivery/clover-direct')>()),
+  storefrontMerchantFor: vi.fn(async () => (h.merchant ? 'MID-TEST' : null)),
   createDirectOrderInClover: vi.fn(async (o: any) => { h.clover.push(o); return { ok: true, posOrderId: `CLV-TEST-${h.clover.length}`, merchantId: 'MID-TEST' }; }),
 }));
 vi.mock('../lib/foodhub/notify', async (orig) => ({
@@ -34,7 +36,7 @@ import { saveHours } from '../lib/foodhub/hours';
 import { getDirectOrder, listDirectOrders } from '../lib/foodhub/delivery/store';
 import { cancelHeldOrder, startPayLink } from '../lib/foodhub/delivery/paylink';
 import { getRepo } from '../lib/foodhub/repo';
-import { clearStorefrontCache } from '../lib/foodhub/storefront/catalog';
+import { clearStorefrontCache, publicMenu } from '../lib/foodhub/storefront/catalog';
 import { TRACK_TTL_MS, ordersBySource, placeStorefrontOrder, trackOrder } from '../lib/foodhub/storefront/checkout';
 import { PICKUP_PAGE_LIMIT, reserveCheckout, resetStorefrontRateLimits } from '../lib/foodhub/storefront/rate-limit';
 import { getStorefrontSettings, saveStorefrontSettings } from '../lib/foodhub/storefront/settings';
@@ -62,7 +64,7 @@ beforeEach(async () => {
   process.env.FOODHUB_FORCE_MEMORY = 'true';
   (globalThis as any).__foodhubMem = undefined;
   delete process.env.FOODHUB_FEATURE_STOREFRONT;
-  h.clover = []; h.sms = []; h.linkFails = false; h.ready = true;
+  h.clover = []; h.sms = []; h.linkFails = false; h.ready = true; h.merchant = true;
   vi.mocked(startPayLink).mockClear();
   vi.mocked(cancelHeldOrder).mockClear();
   resetStorefrontRateLimits();
@@ -85,6 +87,35 @@ describe('refusals', () => {
     clearStorefrontCache();
     expect(await placeStorefrontOrder(cart(), 'ip-1', NOW)).toMatchObject({ ok: false, status: 409, reason: 'paused' });
     expect(await listDirectOrders({ limit: 10 })).toHaveLength(0);
+  });
+
+  it('a stale displayed menu cannot create an order after the item or selected modifier becomes unavailable', async () => {
+    await setup();
+
+    const shown = await publicMenu(SLUG, NOW);
+    expect(shown?.categories.flatMap((category) => category.items).some((item) => item.ref === 'i-pita')).toBe(true);
+
+    const itemOff = fixtureMenu();
+    itemOff.items = itemOff.items.map((item) => item.ref === 'i-pita' ? { ...item, available: false } : item);
+    await getRepo().saveMenu(itemOff);
+    // Keep the public-menu cache intact: this simulates a customer submitting a cart from a page rendered just before the 86.
+    expect((await publicMenu(SLUG, NOW))?.categories.flatMap((category) => category.items).some((item) => item.ref === 'i-pita')).toBe(true);
+    const unavailableItem = await placeStorefrontOrder(cart(), 'ip-stale-item', NOW);
+    expect(unavailableItem).toMatchObject({ ok: false, status: 422, line: 0 });
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(0);
+    expect(h.clover).toHaveLength(0);
+    expect(h.sms).toHaveLength(0);
+
+    const modifierOff = fixtureMenu();
+    modifierOff.modifierGroups = modifierOff.modifierGroups.map((group) => group.ref === 'g-duo'
+      ? { ...group, modifiers: group.modifiers.map((option) => option.ref === 'd-pepsi' ? { ...option, available: false } : option) }
+      : group);
+    await getRepo().saveMenu(modifierOff);
+    const unavailableModifier = await placeStorefrontOrder(cart(), 'ip-stale-modifier', NOW);
+    expect(unavailableModifier).toMatchObject({ ok: false, status: 422, line: 0 });
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(0);
+    expect(h.clover).toHaveLength(0);
+    expect(h.sms).toHaveLength(0);
   });
 
   it('honeypot filled, bad cart, unknown item, bad phone: refused, nothing created', async () => {
@@ -124,6 +155,17 @@ describe('refusals', () => {
     const samePhone = await Promise.all(Array.from({ length: 10 }, (_, i) => placeStorefrontOrder(cart({ customer: { name: 'Client', phone: '5145550300' } }), `ip-p${i}`, NOW)));
     expect(samePhone.filter((r) => r.ok)).toHaveLength(3);
     expect(await listDirectOrders({ limit: 50 })).toHaveLength(8);
+  });
+
+  it('no exact brand+kitchen Clover merchant → no public order, no Clover call and no confirmation text', async () => {
+    await setup();
+    h.merchant = false;
+    expect(await placeStorefrontOrder(cart(), 'ip-merchant-1', NOW)).toMatchObject({ ok: false, status: 503, reason: 'merchant' });
+    expect(await placeStorefrontOrder(cart({ pay: 'online' }), 'ip-merchant-2', NOW)).toMatchObject({ ok: false, status: 503, reason: 'merchant' });
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(0);
+    expect(h.clover).toHaveLength(0);
+    expect(h.sms).toHaveLength(0);
+    expect(startPayLink).not.toHaveBeenCalled();
   });
 
   it('a failed online attempt gives its slot back (payment not ready → no order, not counted)', async () => {

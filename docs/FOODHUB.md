@@ -17,7 +17,7 @@ TGTG ──────┘
 
 | What | How it works |
 |---|---|
-| **Sign-in without passwords** | `/login`: email or cell → a 6-digit code (email by SMTP or Resend, or Twilio SMS, valid 10 min, 5 tries, 5 requests per 15 min) or the one-tap link in the same message. Unknown contacts get the same answer (nobody can probe who has access). Phones auto-fill the code (WebOTP). Sessions last 14 days. |
+| **Sign-in without passwords** | `/login`: email or cell → a 6-digit code (email by SMTP, or Twilio SMS, valid 10 min, 5 tries, 5 requests per 15 min) or the one-tap link in the same message. Unknown contacts get the same answer (nobody can probe who has access). Phones auto-fill the code (WebOTP). Sessions last 14 days. |
 | **First run** | No account yet → *Create the owner account* (name + your email or cell). In production it only works with `FOODHUB_OWNER_EMAIL` / `FOODHUB_OWNER_PHONE`, or with `DASHBOARD_PASSWORD` typed as the setup key. |
 | **Recovery** | *Owner recovery sign-in* (user `owner` + `DASHBOARD_PASSWORD`) if email / SMS are down. Type it yourself — never in chat. |
 | **Kitchen tablets** | Settings → Tablets → *Enrol this screen* (on the tablet). It keeps a signed device cookie for a year and shows the **PIN screen** (`/kitchen/lock`) instead of the email sign-in. Staff tap their name + PIN → 14-hour session on that tablet. *Lock* returns to the PIN screen. Lost tablet → *Remove*: it is signed out at once. |
@@ -25,7 +25,7 @@ TGTG ──────┘
 | **New order pop-up** | Full screen, beep loop until someone looks: brand, location, items, allergies, total, countdown to the platform deadline (Uber 11.5 min, Skip 5 min, DoorDash 3–8 min — the countdown shows 3). *Accept* with the prep time (10–45 min; DoorDash receives it), *Reject* with a reason, *Later (1 min)*, *Next*. Auto-accepted orders still pop up until someone taps *Seen*. Keyboard: Enter / Esc / →. |
 | **Cancellation alarm** | Customer or platform cancels → every screen of that kitchen turns red and beeps until someone taps *Got it — stopping* (once clears it everywhere; logged). The locked PIN screen shows it too. |
 | **Manager PIN** | Settings → Manager PIN: per action *Open* / *Manager PIN* / *Always PIN*. Defaults: reject, cancel, missing-item refund, text a customer, pause a store and change a price need a manager. The screen asks for the PIN, the approver's name goes on the order and in the activity log. 5 wrong PINs → 5-minute lock. PINs are 4–6 digits, unique, never trivial, stored hashed (scrypt). Staff never see Money at all. |
-| **Watchtower** | Checks every 20 s while a screen is open, every 30 s on a long-running server, and every minute from your scheduler (below): orders waiting / not seen / late, couriers waiting, Clover failures, stores offline or deactivated, tablets off or muted, cancellation spikes, sync stale, unreadable messages, refused actions, money to recover. Escalation: screen + chat → after 2 min **the kitchen phone rings** (Settings → Business) and **the managers on duty are texted** → 5 min (urgent) they are **called** → 10 min the **owner** and the **support line** are texted and called. *I'm on it* stops it; it closes by itself when fixed. Quiet hours: only urgent alerts escalate. |
+| **Watchtower** | Checks every 20 s while a screen is open, every 30 s on a long-running server, and every minute from your scheduler (below): orders waiting / not seen / late, couriers waiting, Clover failures, stores offline or deactivated, tablets off or muted, cancellation spikes, sync stale, provider OAuth / permission refusals, unreadable messages, refused actions, money to recover. Escalation: screen + chat → after 2 min **the kitchen phone rings** (Settings → Business) and **the managers on duty are texted** → 5 min (urgent) they are **called** → 10 min the **owner** and the **support line** are texted and called. *I'm on it* stops it; it closes by itself when fixed. Quiet hours: only urgent alerts escalate. |
 | **AI** | With `ANTHROPIC_API_KEY`, Claude explains each alert in plain French and answers the **Copilot** ("what's wrong right now?"). Without it, built-in rules do. AI never approves, refunds, posts or deletes anything. |
 | **Customers** | Order → *Text the customer* (when the platform shares a real mobile number) with ready-made late messages; *Call* dials the platform relay number with its access code. Optional: text late customers automatically. |
 | **Team chat** | `ALERT_WEBHOOK_URL` (Slack, Teams, Google Chat, Discord): warnings and urgent alerts are posted there. |
@@ -269,7 +269,7 @@ Finance covers every location's money, so it is only for logins that see all loc
 | Store Hours | Opening hours, brand exceptions, holidays → published to every platform. |
 | Stores | Map store ids, connect Uber stores, pause/resume a whole location, prep time and busy mode. |
 | Analytics | Sales, orders, average order, cancellations (who / when / why), items, busiest hours, accept & prep times, store uptime — vs the previous period. |
-| Reports | 7 reports in CSV or Excel; *Email* sends one now, *Schedule* sends it daily / weekly / monthly (needs email set up: `SMTP_HOST` + `SMTP_USER` + `SMTP_PASS`, or `RESEND_API_KEY`, plus `REPORT_EMAIL_FROM` or `AUTH_EMAIL_FROM`; owner/manager only). The `vercel.json` reports cron runs at 13:05 UTC (08:05 EST / 09:05 EDT) and catches up: a late or missed run still sends the latest completed period. |
+| Reports | 7 reports in CSV or Excel; *Email* sends one now, *Schedule* sends it daily / weekly / monthly (needs email set up: `SMTP_HOST` + `SMTP_USER` + `SMTP_PASS`, plus `REPORT_EMAIL_FROM` or `AUTH_EMAIL_FROM`; owner/manager only). The `vercel.json` reports cron runs at 13:05 UTC (08:05 EST / 09:05 EDT) and catches up: a late or missed run still sends the latest completed period. |
 | Activity Log | Who paused, 86'd, published, changed hours or users, signed in — and whether the platform accepted it. |
 | Settings | Profile + PIN, Team, Tablets, Manager PIN rules, Alerts, Platforms & Clover, Business, Go-live. |
 | TGTG Bags | 10 seconds at closing: bags offered, sold, price per location. |
@@ -298,7 +298,7 @@ desktop notifications for that device (kitchen tablet and office PC can differ).
 npm run check                              # typecheck + lint + 285 unit tests (incl. sessions, PINs, approvals,
                                            # sign-in codes, Watchtower detection and escalation)
 npm run build && npm run verify:foodhub    # 409 end-to-end checks against simulated Uber Eats (incl. Reporting API),
-                                           # DoorDash, Skip (JET Connect), Clover, Resend, Twilio and a team chat
+                                           # DoorDash, Skip (JET Connect), Clover, SMTP, Twilio and a team chat
 npm run demo:foodhub                       # same, then keeps running with a new order every 40 s
 ```
 
@@ -317,10 +317,9 @@ npm run demo:foodhub                       # same, then keeps running with a new
 - Too Good To Go has no public store API: bags are logged, not synced.
 - Texting a customer only works when the platform shares a real mobile number; Uber Eats and DoorDash
   usually give a relay number with an access code, which can be called but not texted.
-- SMS and calls need your own Twilio account (pay-per-use on their side). Email needs either a mailbox on your own
+- SMS and calls need your own Twilio account (pay-per-use on their side). Email needs a mailbox on your own
   domain (SMTP: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` = the full mailbox address, `SMTP_PASS`, plus `AUTH_EMAIL_FROM`; port 465
-  = TLS, 587 = STARTTLS; no extra account) or a Resend account (`RESEND_API_KEY`). SMTP is used whenever its three values
-  are set. Without email and SMS, sign-in uses the owner recovery password and alerts stay on screen and in the team chat.
+  = TLS, 587 = STARTTLS; no extra account). Without email and SMS, sign-in uses the owner recovery password and alerts stay on screen and in the team chat.
 - The Watchtower needs a screen open, a long-running server, or the 1-minute cron call to watch
   24/7 (see *Keep the Watchtower running*).
 - What Atlas has that is not built yet (combos, ratings and reviews, own-courier dispatch for phone

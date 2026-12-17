@@ -9,7 +9,6 @@ import { getRepo } from '../lib/foodhub/repo';
 import type { ActivityEntry, NormalizedOrder } from '../lib/foodhub/types';
 
 const manager = { username: 'marie', name: 'Marie', source: 'dashboard' as const };
-const jsonRes = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 describe('report schedule periods (catch-up, Montréal time)', () => {
   beforeEach(() => { process.env.FOODHUB_TIMEZONE = 'America/Toronto'; });
@@ -124,15 +123,15 @@ describe('order reference provenance in merchant exports', () => {
 
 describe('schedules in the memory store: strict reads, send-then-claim, retry, no clobber', () => {
   const now = Date.parse('2026-10-02T13:00:00Z'); // 09:00 EDT, Friday
-  const fetchMock = vi.fn<typeof fetch>();
+  const fetchMock = smtpMock;
   beforeEach(() => {
     process.env.FOODHUB_FORCE_MEMORY = 'true';
     process.env.FOODHUB_TIMEZONE = 'America/Toronto';
-    process.env.RESEND_API_KEY = 're_test';
+    Object.assign(process.env, { SMTP_HOST: 'smtp.example.test', SMTP_USER: 'test', SMTP_PASS: 'test' });
     process.env.REPORT_EMAIL_FROM = 'reports@takatak.example';
     (globalThis as any).__foodhubMem = undefined;
     fetchMock.mockReset();
-    vi.stubGlobal('fetch', fetchMock);
+
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -155,12 +154,12 @@ describe('schedules in the memory store: strict reads, send-then-claim, retry, n
     const { listReportSchedules, saveReportSchedule, sendDueReports } = await import('../lib/foodhub/reports');
     const s = await saveReportSchedule({ report: 'items_summary', frequency: 'daily', emails: ['a@b.co'], format: 'csv', filter: {} }, manager);
 
-    fetchMock.mockResolvedValueOnce(jsonRes(403, { name: 'validation_error', message: 'The takatak.example domain is not verified' }));
+    fetchMock.mockRejectedValueOnce(new Error('The takatak.example domain is not verified'));
     expect(await sendDueReports(now)).toBe(0);
     let [after] = await listReportSchedules();
     expect(after.lastPeriod).toBeUndefined();
     expect(after.lastSentAt).toBeUndefined();
-    expect(after.lastError).toBe('Email provider returned HTTP 403: The takatak.example domain is not verified');
+    expect(after.lastError).toBe('Email failed (SMTP): The takatak.example domain is not verified');
     const failed = (await getRepo().listActivity({ kinds: ['settings'] })).filter((e) => e.action === 'report_email');
     expect(failed).toHaveLength(1);
     expect(failed[0]).toMatchObject({ status: 'failed', source: 'schedule' });
@@ -171,7 +170,7 @@ describe('schedules in the memory store: strict reads, send-then-claim, retry, n
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     // Next run after the back-off: sent, claimed, error cleared.
-    fetchMock.mockResolvedValueOnce(jsonRes(200, { id: 'email-1' }));
+    fetchMock.mockResolvedValueOnce({ messageId: 'email-1', accepted: ['a@b.co'] });
     expect(await sendDueReports(now + 2 * 3600_000)).toBe(1);
     [after] = await listReportSchedules();
     expect(after).toMatchObject({ id: s.id, lastPeriod: 'd:2026-10-01', lastError: null });
@@ -186,7 +185,7 @@ describe('schedules in the memory store: strict reads, send-then-claim, retry, n
     const bad = await saveReportSchedule({ report: 'order_transactions', frequency: 'weekly', emails: ['a@b.co'], format: 'csv', filter: {} }, manager);
     const good = await saveReportSchedule({ report: 'store_actions', frequency: 'daily', emails: ['a@b.co'], format: 'csv', filter: {} }, manager);
     vi.spyOn(getRepo(), 'listOrders').mockRejectedValueOnce(new Error('Supabase: canceling statement due to statement timeout'));
-    fetchMock.mockResolvedValue(jsonRes(200, { id: 'email-2' }));
+    fetchMock.mockResolvedValue({ messageId: 'email-2', accepted: ['a@b.co'] });
     expect(await sendDueReports(now)).toBe(1);
     const all = await listReportSchedules();
     expect(all.find((x) => x.id === bad.id)).toMatchObject({ lastError: expect.stringMatching(/^Report failed: .*statement timeout/) });
@@ -202,7 +201,7 @@ describe('schedules in the memory store: strict reads, send-then-claim, retry, n
     fetchMock.mockImplementationOnce(async () => {
       // Someone saves a second schedule while the first report is being emailed.
       added = (await saveReportSchedule({ report: 'option_wise', frequency: 'monthly', emails: ['z@b.co'], format: 'xlsx', filter: {} }, manager)).id;
-      return jsonRes(200, { id: 'email-3' });
+      return { messageId: 'email-3', accepted: ['a@b.co'] };
     });
     expect(await sendDueReports(now)).toBe(1);
     const ids = (await listReportSchedules()).map((x) => x.id).sort();
@@ -210,15 +209,15 @@ describe('schedules in the memory store: strict reads, send-then-claim, retry, n
     expect((await getRepo().getKv<any[]>('report_schedules'))!.find((x) => x.id === first.id).lastPeriod).toBe('d:2026-10-01');
   });
 
-  it('Resend error bodies are surfaced (truncated to 300 chars)', async () => {
+  it('SMTP errors are surfaced (truncated to 300 chars)', async () => {
     const { emailReport } = await import('../lib/foodhub/reports');
     const table = { key: 'items_summary' as const, title: 'Items', filename: 'f', columns: ['a'], rows: [] };
-    fetchMock.mockResolvedValueOnce(jsonRes(422, { message: 'Invalid `to` field' }));
-    expect((await emailReport(table, ['x@y.z'], 'csv')).message).toBe('Email provider returned HTTP 422: Invalid `to` field');
-    fetchMock.mockResolvedValueOnce(new Response('x'.repeat(1000), { status: 500 }));
+    fetchMock.mockRejectedValueOnce(new Error('Invalid `to` field'));
+    expect((await emailReport(table, ['x@y.z'], 'csv')).message).toBe('Email failed (SMTP): Invalid `to` field');
+    fetchMock.mockRejectedValueOnce(new Error('x'.repeat(1000)));
     const long = (await emailReport(table, ['x@y.z'], 'csv')).message;
-    expect(long.startsWith('Email provider returned HTTP 500: xxx')).toBe(true);
-    expect(long.length).toBeLessThanOrEqual('Email provider returned HTTP 500: '.length + 300);
+    expect(long.startsWith('Email failed (SMTP): xxx')).toBe(true);
+    expect(long.length).toBeLessThanOrEqual('Email failed (SMTP): '.length + 300);
   });
 });
 
@@ -293,3 +292,6 @@ describe('analytics: previous period in local days, uptime seed, limits', () => 
     } finally { vi.useRealTimers(); }
   });
 });
+
+const smtpMock = vi.hoisted(() => vi.fn());
+vi.mock('nodemailer', () => ({ createTransport: () => ({ sendMail: smtpMock, close: () => {} }) }));

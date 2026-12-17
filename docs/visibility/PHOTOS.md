@@ -1,5 +1,7 @@
 # Photo shot list per brand (P2, 2026-10-09)
 
+> **2026-12-13: read [`CANONICAL_2026-12.md`](CANONICAL_2026-12.md) first.** It wins over this file where they differ (hours, addresses, prices, names, domains). This file was drafted on 2026-10-09; the corrections listed in section 3 of that file are applied here. Brand names are the October kit names; the canonical names are in section 2 of that file.
+
 What to photograph for each brand, once, then reuse everywhere (Google, Apple, Bing, Yelp, the apps, Facebook,
 Instagram, the brand site and order page). The owner's existing photos are in OneDrive; this session cannot open them
 (the Microsoft 365 connector is not connected), so first sort the OneDrive photos against this list and shoot only what
@@ -56,7 +58,7 @@ photos with faces or tickets in this public repo.
 | Pizza Inntime | all-dressed pizza | Neapolitan pizza | vegetarian pizza | pizza + poutine deal | cheesy magic bread | bag with the brand sticker; counter and sign only if the brand has a real sign (storefront type A) |
 | Pizza Algérie | pizza + fried drumsticks combo | pizza + wings combo | Philly steak pizza | magic bread | two medium Deluxe pizzas | bag with the brand sticker; counter and sign only if the brand has a real sign (storefront type A) |
 | Po Poulet | 3-piece fried chicken meal | 15-piece family feast | wings | nuggets | chicken burger combo with onion rings | bag with the brand sticker; counter and sign only if the brand has a real sign (storefront type A); Saint-Léonard only |
-| Poulet Poulet | 10 wings with fries and sauce | 25-piece platter | nuggets | burger + wings combo | sauce choices lined up | bag with the brand sticker; counter and sign only if the brand has a real sign (storefront type A) |
+| Poulet Express | 10 wings with fries and sauce | 25-piece platter | nuggets | burger + wings combo | sauce choices lined up | bag with the brand sticker; counter and sign only if the brand has a real sign (storefront type A) |
 | Café Bolon | empanadas | steak nachos | black-bean quesadilla | steak taco | taco poutine | bag with the brand sticker; counter and sign only if the brand has a real sign (storefront type A) |
 | Place Afrique | two-skewer plate | samosas | Jamaican patty | empanadas | chicken drumstick with coleslaw and fries | bag with the brand sticker; counter and sign only if the brand has a real sign (storefront type A) |
 

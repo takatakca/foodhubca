@@ -29,7 +29,8 @@
 - `dishes[]`: Clover item id, name FR/EN, counter price (CAD), photo (Food Hub media when the master menu has one), `deal`
   (meals to share), `available`.
 - `trending[]`: brand ids ranked by Food Hub orders over 7 days (3 orders minimum). A rank only, never a count.
-- `source`: `live` when hours or the menu came from the database, `seed` otherwise.
+- `source`: legacy aggregate marker, `live` when at least one hours/menu read returned data, `seed` otherwise. It does not prove complete coverage.
+- `dataCoverage.hours` and `dataCoverage.menu`: independent `live`/`seed` markers for whether each optional database read succeeded. This records read provenance only; it does not prove that every brand, dish, price, modifier or kitchen mapping was reconciled. Snapshot/pure builds default to `seed`/`seed`.
 
 Never in the feed: orders, customers, totals, payouts, merchant ids, tokens, store meta, staff notes. Po Poulet NDG (DoorDash)
 is never linked (owner's order; the test checks the seed and every link).

@@ -192,7 +192,8 @@ function CallStatusCheck({ id, incidentId, outcome }: { id: string; incidentId?:
 }
 
 function IncidentCard({ i, focus, defaultOpen, onChanged }: { i: Incident; focus: boolean; defaultOpen: boolean; onChanged: () => void }) {
-  const { t, lang, loc } = useI18n();
+  const { t, lang: selectedLang, loc } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const { can, locName, allLocations, viewer } = useViewer();
   const toast = useToast();
   // Only the first alert (or the one a link points to) opens by itself: the others show their title and open on a tap.
@@ -372,7 +373,8 @@ function stepLabel(t: (a: string, b: string) => string, k: string) {
 }
 
 function TextDialog({ i, onClose, onSent }: { i: Incident; onClose: () => void; onSent: () => void }) {
-  const { t, lang } = useI18n();
+  const { t, lang: selectedLang } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const toast = useToast();
   const [text, setText] = useState((lang === 'fr' ? i.customer?.draftFr : i.customer?.draftEn) ?? '');
   const [busy, setBusy] = useState(false);

@@ -195,6 +195,10 @@ export async function runDirectAction(orderId: string, action: DirectAction, act
   if (!held && (action === 'resend_paylink' || action === 'pay_at_counter' || action === 'interac_resend')) throw new Error(`Order ${order.number} is not waiting for a payment.`);
   if (INTERAC_ACTIONS.includes(action) && !interac) throw new Error(`Order ${order.number} is not paid by Interac e-Transfer.`);
   let next: DirectOrder;
+  // Revalidate the state in the repository revision that is actually being replaced. A stale request must never
+  // resurrect a cancelled/completed order after it passed the checks above.
+  const sameOpenState = (current: DirectOrder) =>
+    current.status === order.status && current.status !== 'cancelled' && current.status !== 'completed';
   switch (action) {
     case 'resend_paylink': {
       const { resendPayLink } = await import('./paylink');
@@ -228,16 +232,16 @@ export async function runDirectAction(orderId: string, action: DirectAction, act
       break;
     }
     case 'ready':
-      next = await addDirectEvent(order, 'ready', 'Ready', actor.name, { status: order.status === 'out_for_delivery' ? order.status : 'ready' });
+      next = await addDirectEvent(order, 'ready', 'Ready', actor.name, { status: order.status === 'out_for_delivery' ? order.status : 'ready' }, sameOpenState);
       // DoorDash Drive: order_ready_time on the booked delivery, so the Dasher is sent / hurried. Never blocks the kitchen.
       if (order.fulfillment === 'delivery') await tellDriveOrderReady(order.id).catch(() => undefined);
       break;
     case 'picked_up':
       if (order.fulfillment !== 'pickup') throw new Error('A delivery order is picked up by the courier.');
-      next = await addDirectEvent(order, 'picked_up', 'Picked up by the customer', actor.name, { status: 'completed' });
+      next = await addDirectEvent(order, 'picked_up', 'Picked up by the customer', actor.name, { status: 'completed' }, sameOpenState);
       break;
     case 'complete':
-      next = await addDirectEvent(order, 'completed', 'Completed', actor.name, { status: 'completed', attention: undefined });
+      next = await addDirectEvent(order, 'completed', 'Completed', actor.name, { status: 'completed', attention: undefined }, sameOpenState);
       break;
     case 'cancel':
       if (held && interac) {
@@ -252,10 +256,10 @@ export async function runDirectAction(orderId: string, action: DirectAction, act
         next = await cancelHeldOrder(order.id, `Cancelled${opts.reason ? ` — ${opts.reason}` : ''}`, actor.name);
         break;
       }
-      next = await addDirectEvent(order, 'cancelled', `Cancelled${opts.reason ? ` — ${opts.reason}` : ''}${order.payment === 'paid' ? ' (already paid: refund it in Clover if needed)' : ''}`, actor.name, { status: 'cancelled', attention: undefined });
+      next = await addDirectEvent(order, 'cancelled', `Cancelled${opts.reason ? ` — ${opts.reason}` : ''}${order.payment === 'paid' ? ' (already paid: refund it in Clover if needed)' : ''}`, actor.name, { status: 'cancelled', attention: undefined }, sameOpenState);
       break;
     case 'mark_paid':
-      next = await addDirectEvent(order, 'paid', 'Payment taken', actor.name, { payment: 'paid', attention: order.attention && /pay|paie/i.test(order.attention) ? undefined : order.attention });
+      next = await addDirectEvent(order, 'paid', 'Payment taken', actor.name, { payment: 'paid', attention: order.attention && /pay|paie/i.test(order.attention) ? undefined : order.attention }, sameOpenState);
       break;
     case 'retry_clover': {
       if (order.posOrderId) throw new Error('This order is already in Clover.');

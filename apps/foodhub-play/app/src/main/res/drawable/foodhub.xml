@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Cloche, fourchette en réserve et point de service. -->
+    <path android:fillColor="#FFBA46" android:pathData="M49.6,33a4.4,4.4 0,1 0,8.8 0a4.4,4.4 0,1 0,-8.8 0"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M28,64C28,50.2 39.7,39 54,39C68.3,39 80,50.2 80,64L57.2,64L56.6,59.8C59.2,58.6 61,56.2 61,53L60.4,46.2Q60.15,44.6 58.65,44.6Q57.2,44.6 57.2,46.2L57.2,52.3Q57.2,53.45 56.1,53.45Q55,53.45 55,52.3L55,45.2Q55,44 54,44Q53,44 53,45.2L53,52.3Q53,53.45 51.9,53.45Q50.8,53.45 50.8,52.3L50.8,46.2Q50.8,44.6 49.35,44.6Q47.85,44.6 47.6,46.2L47,53C47,56.2 48.8,58.6 51.4,59.8L50.8,64Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M28,68H80Q81,68 80.4,69L77.3,73Q76.5,74 74.7,74H33.3Q31.5,74 30.7,73L27.6,69Q27,68 28,68Z"/>
+</vector>

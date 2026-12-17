@@ -25,6 +25,177 @@ afterEach(() => {
 });
 
 describe('/api/health', () => {
+  it('isolates overlapping checks and reuses their keys once the reads finish', async () => {
+    const writes = vi.spyOn(getRepo(), 'setKv');
+    const now = Date.now();
+    const reports = await Promise.all([
+      buildHealth({ now }), buildHealth({ now: now + 1, includeWatchBackgroundCompletion: true }),
+    ]);
+    expect(reports.map(h => h.checks.database.status)).toEqual(['warn', 'warn']);
+    const keys = () => writes.mock.calls.map(([key]) => key).filter(key => key.startsWith('health:ping:'));
+    expect(new Set(keys()).size).toBe(2);
+    expect(keys()).not.toContain(`health:ping:${process.pid}`);
+    await buildHealth({ now: now + 2 });
+    expect(keys()).toHaveLength(3);
+    expect(new Set(keys()).size).toBe(2);
+  });
+
+  it('continues to report a failed read-back or write as down', async () => {
+    const repo = getRepo();
+    vi.spyOn(repo, 'getKv').mockResolvedValueOnce({ at: 'stale' });
+    expect((await buildHealth()).checks.database.status).toBe('down');
+    vi.spyOn(repo, 'setKv').mockRejectedValueOnce(new Error('offline'));
+    expect((await buildHealth()).checks.database.status).toBe('down');
+    expect((await buildHealth()).checks.database.status).toBe('warn');
+  });
+
+  it('keeps a timed-out key reserved until the underlying write settles', async () => {
+    vi.useFakeTimers();
+    const repo = getRepo();
+    let resume!: () => void;
+    const blocked = new Promise<void>(resolve => { resume = resolve; });
+    const writes = vi.spyOn(repo, 'setKv').mockImplementationOnce(() => blocked);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const first = buildHealth();
+    try {
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect((await first).checks.database.status).toBe('down');
+      expect(log).toHaveBeenCalledWith('[foodhub] health: database check failed',
+        expect.objectContaining({ phase: 'write', reason: 'timeout', limitMs: 4_000 }));
+      expect((await buildHealth()).checks.database.status).toBe('warn');
+      const keys = writes.mock.calls.map(([key]) => key).filter(key => key.startsWith('health:ping:'));
+      expect(new Set(keys).size).toBe(2);
+    } finally {
+      resume();
+    }
+  });
+
+  it('marks skipped checks when a saved ping cannot be read back before the deadline', async () => {
+    vi.useFakeTimers();
+    process.env.CLOVER_MERCHANT_ID = 'M1';
+    process.env.CLOVER_ACCESS_TOKEN = 'test';
+    const repo = getRepo();
+    const mode = repo.mode;
+    const now = Date.now();
+    const at = new Date(now).toISOString();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const orders = vi.spyOn(repo, 'listOrders');
+    const stores = vi.spyOn(repo, 'listStores');
+    const writes = vi.spyOn(repo, 'setKv');
+    let finish!: () => void;
+    const late = new Promise<void>(resolve => { finish = resolve; });
+    const reads = vi.spyOn(repo, 'getKv').mockImplementationOnce(async () => { await late; return { at }; });
+    try {
+      // The in-memory adapter exercises the production fallback without any remote requests.
+      repo.mode = 'supabase';
+      const pending = buildHealth({ now, uptimeSec: 7_200, includeWatchBackgroundCompletion: true });
+      await vi.advanceTimersByTimeAsync(4_000);
+      const h = await pending;
+      expect(writes).toHaveBeenCalledWith(expect.stringMatching(/^health:ping:/), { at });
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(stores).not.toHaveBeenCalled();
+      expect(orders).not.toHaveBeenCalled();
+      expect(h.status).toBe('down');
+      expect(h.checks.database.status).toBe('down');
+      expect(h.checks.watchtower.status).toBe('down');
+      expect(h.checks.clover.status).toBe('warn');
+      for (const name of ['sync', 'watchtower', 'recovery', 'inbox', 'clover'] as const) {
+        expect(h.checks[name].detail).toContain('Not checked');
+        expect(h.checks[name].detailFr).toContain('Contrôle omis');
+      }
+      expect(log).toHaveBeenCalledWith('[foodhub] health: database check failed',
+        { at, phase: 'read-back', reason: 'timeout', elapsedMs: 4_000, limitMs: 4_000 });
+      expect(JSON.stringify(h)).not.toContain('elapsedMs');
+    } finally {
+      repo.mode = mode;
+      finish();
+    }
+  });
+
+  it('logs the failing stage without disclosing exception messages or stale values', async () => {
+    const repo = getRepo();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(repo, 'setKv').mockRejectedValueOnce(new Error('private write details'));
+    expect((await buildHealth()).checks.database.status).toBe('down');
+    const reads = vi.spyOn(repo, 'getKv').mockRejectedValueOnce(new Error('private read details'));
+    expect((await buildHealth()).checks.database.status).toBe('down');
+    // The memory adapter can perform other reads during a check. Arm the next ping only now.
+    reads.mockResolvedValueOnce({ at: 'private stale data' });
+    expect((await buildHealth()).checks.database.status).toBe('down');
+    const failures = log.mock.calls.filter(([msg]) => msg === '[foodhub] health: database check failed');
+    expect(failures.map(([, event]) => [event.phase, event.reason])).toEqual([
+      ['write', 'error'], ['read-back', 'error'], ['read-back', 'mismatch'],
+    ]);
+    expect(JSON.stringify(log.mock.calls)).not.toContain('private');
+  });
+
+  it.each(['timeout', 'error'] as const)('distinguishes a secondary %s from a scheduler that never ran', async reason => {
+    vi.useFakeTimers();
+    const repo = getRepo();
+    const original = repo.getKv.bind(repo);
+    const now = Date.now();
+    const at = new Date(now - 60_000).toISOString();
+    await repo.setKv('sync:at', { at, cloverDown: 0 });
+    await repo.setKv('recovery:last', { at });
+    await repo.setKv('watch:last', { at });
+    process.env.CLOVER_MERCHANT_ID = 'M1';
+    process.env.CLOVER_ACCESS_TOKEN = 'test';
+    vi.stubEnv('FOODHUB_HEALTH_SYNC_MAX_MIN', '20');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const mode = repo.mode;
+    let resume!: () => void;
+    const blocked = new Promise<void>(resolve => { resume = resolve; });
+    const reads = vi.spyOn(repo, 'getKv').mockImplementation(async key => {
+      if (key === 'sync:at' || key === 'recovery:last') {
+        if (reason === 'error') throw new Error('private backend message');
+        await blocked;
+      }
+      return original(key);
+    });
+    try {
+      repo.mode = 'supabase';
+      const pending = buildHealth({ now, uptimeSec: 7200 });
+      await vi.advanceTimersByTimeAsync(4000);
+      const h = await pending;
+      expect(h.status).toBe('down');
+      expect(h.checks.database.status).toBe('ok');
+      expect(h.checks.watchtower.status).toBe('ok');
+      expect(h.checks.sync.status).toBe('down');
+      expect(h.checks.recovery.status).toBe('warn');
+      expect(h.checks.clover.status).toBe('warn');
+      for (const name of ['sync', 'recovery'] as const) {
+        expect(h.checks[name].detail).toMatch(/timed out|could not be read/);
+        expect(h.checks[name].detailFr).toMatch(/délai|Lecture impossible/);
+        expect(log).toHaveBeenCalledWith('[foodhub] health: read failed', {
+          at: h.at, check: name, reason, limitMs: 4000,
+        });
+      }
+      expect(JSON.stringify([h, log.mock.calls])).not.toContain('private backend message');
+      reads.mockRestore();
+      resume();
+      const next = await buildHealth({ now, uptimeSec: 7200 });
+      expect(next.checks.sync.status).toBe('ok');
+      expect(next.checks.clover.status).toBe('ok');
+    } finally {
+      repo.mode = mode;
+      resume();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('distinguishes an absent watch signal from an unreadable order list', async () => {
+    process.env.CLOVER_MERCHANT_ID = 'M1';
+    process.env.CLOVER_ACCESS_TOKEN = 'test';
+    const repo = getRepo();
+    const initial = await buildHealth({ uptimeSec: 7200 });
+    expect(initial.checks.watchtower.detail).toMatch(/never ran/);
+    vi.spyOn(repo, 'listOrders').mockRejectedValueOnce(new Error('unavailable'));
+    const h = await buildHealth({ uptimeSec: 7200 });
+    expect(h.checks.clover.status).toBe('warn');
+    expect(h.checks.clover.detail).toContain('could not be read');
+    expect(h.checks.clover.detailFr).toContain('Lecture impossible');
+  });
+
   it('nothing has run yet: the Watchtower is "down" (nobody would be alerted) → 503; memory mode is a warning', async () => {
     const h = await buildHealth();
     expect(h.status).toBe('down');
@@ -66,6 +237,15 @@ describe('/api/health', () => {
     const h = await buildHealth();
     expect(h.checks.clover.status).toBe('down');
     expect(h.status).toBe('down');
+    const original = repo.getKv.bind(repo);
+    vi.spyOn(repo, 'getKv').mockImplementation(async key => {
+      if (key === 'sync:at') throw new Error('unavailable');
+      return original(key);
+    });
+    const partial = await buildHealth();
+    expect(partial.checks.sync.detail).toContain('could not be read');
+    expect(partial.checks.clover.status).toBe('down');
+    expect(partial.checks.clover.detail).toContain('did not receive');
   });
 
   it('shows allowlisted background completion only in the authenticated health detail', async () => {

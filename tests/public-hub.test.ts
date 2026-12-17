@@ -15,6 +15,7 @@ import {
   HUB_CONTENT, HUB_PAGE_KEYS, HUB_PATHS, HUB_PRODUCTION_BASE, hubBase, hubMarketUrl, hubFaq, hubFeatures, hubIndexable, hubJsonLd, hubLlmsTxt, hubMetadata,
   hubPageAt, hubPageForSlug, hubRequirements, hubRobots, hubSitemap, hubTagline, jsonLdScript, postalAddress, publicSameAs, type HubContext,
 } from '../lib/foodhub/public-hub';
+import { PUBLIC_MERCHANT_SIGNUP_PATHS } from '../lib/foodhub/public-merchant-signup';
 import { LANG_COOKIE } from '../lib/i18n';
 import { isIndexablePath, isPublicSitePath, isStorefrontIndexablePath, PUBLIC_LANG_HEADER, PUBLIC_PAGE_CACHE, publicHomeEnabled, publicSiteLang, storefrontPageLang } from '../lib/foodhub/public-site';
 import { DEVICE_COOKIE, ownerSessionVersion, SESSION_COOKIE, signDevice, signSession } from '../lib/foodhub/session';
@@ -33,6 +34,7 @@ const INDEXED_KEYS = HUB_PAGE_KEYS.filter((k) => !PENDING_KEYS.includes(k));
 /** With FOODHUB_PUBLIC_LIVE_PLATFORMS unset (the default), no platform is live: all three platform pages wait. */
 const DEFAULT_PENDING_KEYS = ['uber', 'doordash', 'skip'];
 const DEFAULT_INDEXED_KEYS = HUB_PAGE_KEYS.filter((k) => !DEFAULT_PENDING_KEYS.includes(k));
+const SIGNUP_COUNT = Object.keys(PUBLIC_MERCHANT_SIGNUP_PATHS).length;
 const render = (page: (typeof HUB_PAGE_KEYS)[number], lang: 'fr' | 'en', c = ctx()) => renderToStaticMarkup(createElement(HubPage, { page, lang, ctx: c }));
 const ldOf = (html: string) => {
   const m = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
@@ -87,7 +89,7 @@ describe('proxy.ts with a sign-in configured', () => {
   const get = (path: string, headers: Record<string, string> = {}) => proxy(new NextRequest(`http://hub.local${path}`, { headers }));
 
   it('lets the public pages through without a session, with their language fixed by the path', async () => {
-    for (const [path, lang] of [['/hub', 'fr'], ['/hub/tarifs', 'fr'], ['/en/hub', 'en'], ['/en/hub/integrations/doordash-clover', 'en']] as const) {
+    for (const [path, lang] of [['/hub', 'fr'], ['/hub/tarifs', 'fr'], ['/en/hub', 'en'], ['/en/hub/integrations/doordash-clover', 'en'], ['/es/hub/registro', 'es']] as const) {
       const res = await get(path, { cookie: `${LANG_COOKIE}=${lang === 'fr' ? 'en' : 'fr'}` }); // a cookie that disagrees with the path
       expect(res.headers.get('x-middleware-next'), path).toBe('1');
       expect(res.headers.get(`x-middleware-request-${PUBLIC_LANG_HEADER}`), path).toBe(lang);
@@ -100,20 +102,40 @@ describe('proxy.ts with a sign-in configured', () => {
       expect(res.headers.get('x-robots-tag'), path).toBeNull();
     }
   });
-  it('gives the ordering pages their own language: French, or English with ?lang=en, whatever the console cookie says', async () => {
-    for (const [path, lang] of [['/commander/pi-pita', 'fr'], ['/commander/pi-pita?lang=en', 'en'], ['/commander/pi-pita?lang=EN-ca', 'en'], ['/commander/pi-pita?lang=es', 'fr'],
+  it('gives ordering pages their own FR/EN/ES language independent of the merchant console', async () => {
+    for (const [path, lang] of [['/commander/pi-pita', 'fr'], ['/commander/pi-pita?lang=en', 'en'], ['/commander/pi-pita?lang=EN-ca', 'en'], ['/commander/pi-pita?lang=es', 'es'],
       ['/commander/pi-pita/suivi/abc123?lang=en', 'en'], ['/commander/pi-pita/suivi/abc123', 'fr']] as const) {
       const res = await get(path, { cookie: `${LANG_COOKIE}=${lang === 'fr' ? 'en' : 'fr'}` });
       expect(res.headers.get('x-middleware-next'), path).toBe('1');
       expect(res.headers.get(`x-middleware-request-${PUBLIC_LANG_HEADER}`), path).toBe(lang);
     }
     expect(storefrontPageLang('/commander/pi-pita', new URLSearchParams('lang=en'))).toBe('en');
-    for (const path of ['/commander', '/commanderx/pi-pita', '/orders', '/api/storefront/menu']) expect(storefrontPageLang(path, new URLSearchParams('lang=en')), path).toBeNull();
+    // The index of the ordering pages (/commander, no restaurant) is a storefront page too: public, in the address's language.
+    expect(storefrontPageLang('/commander', new URLSearchParams('lang=en'))).toBe('en');
+    expect(storefrontPageLang('/commander', new URLSearchParams())).toBe('fr');
+    const index = await get('/commander');
+    expect(index.headers.get('x-middleware-next')).toBe('1');
+    expect(index.headers.get(`x-middleware-request-${PUBLIC_LANG_HEADER}`)).toBe('fr');
+    for (const path of ['/commanderx/pi-pita', '/orders', '/api/storefront/menu']) expect(storefrontPageLang(path, new URLSearchParams('lang=en')), path).toBeNull();
     // A console page never gets the header from ?lang: its language stays the signed-in person's choice.
     expect((await get('/login?lang=en')).headers.get(`x-middleware-request-${PUBLIC_LANG_HEADER}`)).toBeNull();
   });
+  it('remembers the selected storefront language, with browser detection for first visits', async () => {
+    const header = `x-middleware-request-${PUBLIC_LANG_HEADER}`;
+    const browser = { 'accept-language': 'de, en-CA;q=0.5, es-MX;q=0.9, fr;q=0' };
+    const first = await get('/commander', browser);
+    expect(first.headers.get(header)).toBe('es');
+    expect(first.headers.get('set-cookie')).toBeNull();
+    const choice = await get('/commander?lang=fr', { ...browser, cookie: 'sf_lang=es' });
+    expect(choice.headers.get(header)).toBe('fr');
+    expect(choice.cookies.get('sf_lang')).toMatchObject({ value: 'fr', path: '/commander', httpOnly: true });
+    expect((await get('/commander/pi-pita/suivi/test', { ...browser, cookie: 'sf_lang=fr' })).headers.get(header)).toBe('fr');
+    expect((await get('/commander?lang=es-MX', { ...browser, cookie: 'sf_lang=fr' })).headers.get(header)).toBe('es');
+    expect((await get('/commander?lang=xx', { ...browser, cookie: 'sf_lang=en' })).headers.get(header)).toBe('en');
+    expect((await get('/commander', { 'accept-language': 'es;q=0, de' })).headers.get(header)).toBe('fr');
+  });
   it('keeps look-alikes and the API private', async () => {
-    for (const path of ['/hubx', '/hub-admin', '/en/hubx']) {
+    for (const path of ['/hubx', '/hub-admin', '/en/hubx', '/es/hub/registro-extra', '/es/hub/registro/private']) {
       const res = await get(path);
       expect(res.status, path).toBe(307);
       expect(res.headers.get('location'), path).toContain('/login?next=');
@@ -519,29 +541,41 @@ describe('robots.txt, sitemap.xml and llms.txt', () => {
   it('the sitemap lists every live hub page in both languages with language links; legal pages and pending platforms wait', async () => {
     delete process.env.FOODHUB_LEGAL_APPROVED;
     const map = (await import('../app/sitemap')).default();
-    expect(map.length).toBe(DEFAULT_INDEXED_KEYS.length * 2);
+    expect(map.length).toBe(DEFAULT_INDEXED_KEYS.length * 2 + SIGNUP_COUNT);
     expect(map.some((e) => /uber-eats|doordash|skipthedishes/.test(e.url))).toBe(false); // integrations in certification are not promoted
     process.env.FOODHUB_PUBLIC_LIVE_PLATFORMS = 'uber';
     try {
-      expect((await import('../app/sitemap')).default().length).toBe(INDEXED_KEYS.length * 2);
+      expect((await import('../app/sitemap')).default().length).toBe(INDEXED_KEYS.length * 2 + SIGNUP_COUNT);
     } finally { delete process.env.FOODHUB_PUBLIC_LIVE_PLATFORMS; }
     process.env.FOODHUB_PUBLIC_LIVE_PLATFORMS = 'uber,doordash,skip';
     try {
-      expect((await import('../app/sitemap')).default().length).toBe(HUB_PAGE_KEYS.length * 2);
+      expect((await import('../app/sitemap')).default().length).toBe(HUB_PAGE_KEYS.length * 2 + SIGNUP_COUNT);
     } finally { delete process.env.FOODHUB_PUBLIC_LIVE_PLATFORMS; }
     expect(map.some((e) => e.url.includes('/legal/'))).toBe(false); // the draft (banner on) is not promoted
-    expect(map.map((e) => e.url)).toEqual(expect.arrayContaining([`${BASE}/hub`, `${BASE}/en/hub/pricing`]));
+    expect(map.map((e) => e.url)).toEqual(expect.arrayContaining([
+      `${BASE}/hub`, `${BASE}/en/hub/pricing`, `${BASE}${PUBLIC_MERCHANT_SIGNUP_PATHS.fr}`, `${BASE}${PUBLIC_MERCHANT_SIGNUP_PATHS.en}`,
+    ]));
     process.env.FOODHUB_LEGAL_APPROVED = 'true';
     try {
       const approved = (await import('../app/sitemap')).default();
-      expect(approved.length).toBe(DEFAULT_INDEXED_KEYS.length * 2 + 3);
+      expect(approved.length).toBe(DEFAULT_INDEXED_KEYS.length * 2 + SIGNUP_COUNT + 3);
       expect(approved.map((e) => e.url)).toEqual(expect.arrayContaining([`${BASE}/legal/privacy`, `${BASE}/legal/terms`, `${BASE}/legal/support`]));
     } finally { delete process.env.FOODHUB_LEGAL_APPROVED; }
-    expect(hubSitemap(BASE, false).length).toBe(DEFAULT_INDEXED_KEYS.length * 2);
-    expect(hubSitemap(BASE, true).length).toBe(DEFAULT_INDEXED_KEYS.length * 2 + 3);
-    expect(hubSitemap(BASE, true, ['uber']).length).toBe(INDEXED_KEYS.length * 2 + 3);
-    expect(hubSitemap(BASE, true, ALL_LIVE).length).toBe(HUB_PAGE_KEYS.length * 2 + 3);
+    expect(hubSitemap(BASE, false).length).toBe(DEFAULT_INDEXED_KEYS.length * 2 + SIGNUP_COUNT);
+    expect(hubSitemap(BASE, true).length).toBe(DEFAULT_INDEXED_KEYS.length * 2 + SIGNUP_COUNT + 3);
+    expect(hubSitemap(BASE, true, ['uber']).length).toBe(INDEXED_KEYS.length * 2 + SIGNUP_COUNT + 3);
+    expect(hubSitemap(BASE, true, ALL_LIVE).length).toBe(HUB_PAGE_KEYS.length * 2 + SIGNUP_COUNT + 3);
     expect(map.find((e) => e.url === `${BASE}/hub/tarifs`)?.alternates?.languages).toMatchObject({ 'en-CA': `${BASE}/en/hub/pricing` });
+    for (const path of Object.values(PUBLIC_MERCHANT_SIGNUP_PATHS)) {
+      const entries = map.filter(entry => entry.url === BASE + path);
+      expect(entries).toHaveLength(1);
+      expect(entries[0].alternates?.languages).toEqual({
+        'fr-CA': BASE + PUBLIC_MERCHANT_SIGNUP_PATHS.fr,
+        'en-CA': BASE + PUBLIC_MERCHANT_SIGNUP_PATHS.en,
+        es: BASE + '/es/hub/registro',
+        'x-default': BASE + PUBLIC_MERCHANT_SIGNUP_PATHS.fr,
+      });
+    }
     expect(map.every((e) => !('lastModified' in e))).toBe(true);
     expect(hubSitemap(BASE).every((e) => !e.url.includes('/login'))).toBe(true);
   });
@@ -575,6 +609,8 @@ describe('robots.txt, sitemap.xml and llms.txt', () => {
     expect(text).toContain('# TAKATAK Food Hub');
     expect(text).toContain('On2GO (https://on2go.ca/)');
     expect(text).not.toContain('ON2GO.ca');
+    expect(text).not.toContain('utilisée chaque jour dans ses propres cuisines');
+    expect(text).not.toContain('used every day in its own kitchens');
     expect(text).not.toMatch(/@[a-z0-9-]+\.[a-z]/i); // no email unless FOODHUB_SUPPORT_EMAIL is set
     expect(hubLlmsTxt(ctx({ supportEmail: 'support@example.com' }))).toContain('Contact : support@example.com');
     expect(banned(text)).toEqual([]);

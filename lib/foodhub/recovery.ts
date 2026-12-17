@@ -129,5 +129,6 @@ export async function runOrderRecovery(opts: { now?: number; trigger?: string; f
 }
 
 export async function lastRecoveryRun(): Promise<{ at: string; trigger?: string } | null> {
-  return getRepo().getKv<{ at: string; trigger?: string }>(LAST_KEY).catch(() => null);
+  // The health reader distinguishes a missing row from an I/O error.
+  return getRepo().getKv<{ at: string; trigger?: string }>(LAST_KEY);
 }

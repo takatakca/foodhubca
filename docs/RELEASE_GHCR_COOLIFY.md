@@ -94,3 +94,12 @@ Certify real provider authorization, durable order receipt, Clover and kitchen r
 ## Historical registry evidence
 
 On October 9, 2026, PR #30 merged as `df9adb4263b29f3993d339b494ff52711b354ac3`. CI and image publishing passed, publishing `:main` and `:sha-df9adb4`. The image workflow's package-visibility request returned HTTP 404 at 12:45 UTC. That record establishes the original image publication and the unsuccessful visibility request. [PR #30](https://github.com/takatakca/foodhubca/pull/30), [CI](https://github.com/takatakca/foodhubca/actions/runs/37931778873), [Image](https://github.com/takatakca/foodhubca/actions/runs/37931778864)
+
+## Standalone Docker Watchtower
+
+The [standalone stack](../deploy/compose.watchtower.yml) is opt-in. Native Coolify continues to build the Dockerfile. Never start this stack with production settings while another instance processes orders. Docker Watchtower updates images. Food Hub’s public `checks.watchtower` measures its internal incident loop.
+
+1. Verify that the digests for `ghcr.io/takatakca/foodhubca:latest`, `:main` and the approved `:sha-<short>` match. Save the prior digest for rollback before cleanup. Use a dedicated Docker host. Access to the Docker socket gives the updater control of that host. Only Food Hub carries the enable label in the selected Compose project.
+2. Use Docker Compose 2.30 or newer. Set `FOODHUB_ENV_FILE` to an absolute path outside the checkout (raw key=value lines, no release SHA overrides) and `FOODHUB_MEDIA_VOLUME` to the existing media volume. Rehearse with isolated data and providers disabled. Check with `docker compose -f deploy/compose.watchtower.yml config --quiet`. Never publish expanded configuration.
+3. On the selected standalone host, run `docker compose -f deploy/compose.watchtower.yml up -d --pull always`. Route the host proxy to loopback port 3000. Verify both services, the updater’s scan result, the running image digest and OCI revision, then compare `/api/release` and `/api/health` with the approved SHA and all seven checks. A registry push alone cannot prove an update.
+4. For rollback, stop the updater first. Pin the previously verified digest in a local Compose override and recreate only Food Hub with the same volume and environment. Repeat the release and health checks before enabling automatic updates again.

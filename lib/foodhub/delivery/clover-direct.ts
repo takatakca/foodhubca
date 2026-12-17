@@ -43,6 +43,17 @@ export async function explicitMerchantFor(brandName: string, locationCode: strin
   return here.find((s) => s.brandName === brandName)?.cloverMerchantId ?? here[0]?.cloverMerchantId ?? null;
 }
 
+/** Public storefront: exact brand + kitchen mapping only. Never borrow another brand's register or the global default. */
+export async function storefrontMerchantFor(brandName: string, locationCode: string): Promise<string | null> {
+  if (kitchenHasNoRegister(locationCode)) return null;
+  const stores = await getRepo().listStores();
+  const merchants = [...new Set(stores
+    .filter((s) => s.locationCode === locationCode && s.brandName === brandName && s.cloverMerchantId)
+    .map((s) => s.cloverMerchantId!))];
+  // Public checkout needs one canonical destination. Zero is unconfigured; two distinct IDs are ambiguous.
+  return merchants.length === 1 ? merchants[0] : null;
+}
+
 export async function orderTypeId(mid: string, token: string, fulfillment: DirectOrder['fulfillment'], source: DirectOrder['source']): Promise<string | null> {
   try {
     const res = await timedFetch(`${cloverBaseUrl()}/v3/merchants/${encodeURIComponent(mid)}/order_types?limit=200`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
@@ -106,8 +117,16 @@ export async function createDirectOrderInClover(order: DirectOrder, opts: { prin
   if (!cloverInjectionEnabled()) return { ok: false, skipped: true, error: 'Clover injection is turned off (FOODHUB_POS_INJECTION=off).' };
   if (!order.lines.length) return { ok: false, error: 'The order has no items.' };
   if (kitchenHasNoRegister(order.locationCode)) return { ok: false, skipped: true, error: `${order.locationCode} has no Clover register (FOODHUB_CLOVER_NO_REGISTER): the order stays on Food Hub's kitchen screen.` };
-  const mid = await merchantFor(order.brandName, order.locationCode);
-  if (!mid) return { ok: false, skipped: true, error: 'No Clover merchant for this location — the order stays in Food Hub only.' };
+  const mid = order.source === 'website'
+    ? await storefrontMerchantFor(order.brandName, order.locationCode)
+    : await merchantFor(order.brandName, order.locationCode);
+  if (!mid) return {
+    ok: false,
+    skipped: true,
+    error: order.source === 'website'
+      ? 'No explicit Clover merchant mapped to this storefront brand and kitchen — public order was not sent to another register.'
+      : 'No Clover merchant for this location — the order stays in Food Hub only.',
+  };
   const token = await cloverToken(mid);
   if (!token) return { ok: false, error: `No Clover API token for merchant ${mid}.` };
 

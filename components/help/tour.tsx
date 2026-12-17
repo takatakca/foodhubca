@@ -13,7 +13,8 @@ import { useHelp } from './help-provider';
 
 export function Tour() {
   const help = useHelp();
-  const { lang, t } = useI18n();
+  const { lang: selectedLang, t } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const tour = help.tour;
   const [rect, setRect] = useState<DOMRect | null>(null);
   // Steps whose control is not on this screen for this person (no permission, empty list) are left out, so the tour

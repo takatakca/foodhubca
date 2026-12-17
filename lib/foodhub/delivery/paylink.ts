@@ -27,7 +27,7 @@ import {
 import { printKitchenTicket } from '../pos/clover-order';
 import { prepFor } from '../prep';
 import { getRepo } from '../repo';
-import { createDirectOrderInClover, explicitMerchantFor, kitchenHasNoRegister, orderTypeId } from './clover-direct';
+import { createDirectOrderInClover, explicitMerchantFor, kitchenHasNoRegister, orderTypeId, storefrontMerchantFor } from './clover-direct';
 import { MAX_AUTO_ATTEMPTS } from './dispatch';
 import { claimFresh, withOrderLock as withLock } from './lock';
 import { confirmToCustomer } from './orders';
@@ -59,10 +59,10 @@ export interface PaylinkReady { ok: boolean; merchantId?: string; reason?: strin
  * `needSms: false` (the online ordering page opens the link in the customer's browser, nothing is texted) skips the
  * texts check only; every other check stays.
  */
-export async function paylinkReadiness(brand: string, locationCode: string, opts: { needSms?: boolean } = {}): Promise<PaylinkReady> {
+export async function paylinkReadiness(brand: string, locationCode: string, opts: { needSms?: boolean; strictMerchant?: boolean } = {}): Promise<PaylinkReady> {
   if (!ecommConfigured()) return { ok: false, reason: 'No Clover Hosted Checkout key on this server (CLOVER_ECOMM_PRIVATE_KEY).', reasonFr: 'Aucune clé Clover Hosted Checkout sur ce serveur (CLOVER_ECOMM_PRIVATE_KEY).' };
   if (kitchenHasNoRegister(locationCode)) return { ok: false, reason: `${locationCode} has no Clover register (FOODHUB_CLOVER_NO_REGISTER): a paid order could not be printed there.`, reasonFr: `${locationCode} n’a pas de caisse Clover (FOODHUB_CLOVER_NO_REGISTER) : une commande payée ne pourrait pas y être imprimée.` };
-  const mid = await explicitMerchantFor(brand, locationCode).catch(() => null);
+  const mid = await (opts.strictMerchant ? storefrontMerchantFor(brand, locationCode) : explicitMerchantFor(brand, locationCode)).catch(() => null);
   if (!mid) return { ok: false, reason: `No Clover merchant mapped to ${locationCode} (Stores): a payment link would be paid on another kitchen's register.`, reasonFr: `Aucun marchand Clover relié à ${locationCode} (Magasins) : un lien de paiement serait encaissé sur la caisse d’une autre cuisine.` };
   if (!ecommKeyFor(mid)) return { ok: false, merchantId: mid, reason: `No Hosted Checkout key for merchant ${mid} (CLOVER_ECOMM_KEYS).`, reasonFr: `Aucune clé Hosted Checkout pour le marchand ${mid} (CLOVER_ECOMM_KEYS).` };
   if (!(await cloverToken(mid).catch(() => null))) return { ok: false, merchantId: mid, reason: `No Clover REST token for merchant ${mid}: the paid order could not be read or printed.`, reasonFr: `Aucun jeton Clover REST pour le marchand ${mid} : la commande payée ne pourrait être ni lue ni imprimée.` };
@@ -173,7 +173,7 @@ export function payLinkNotify(pl: PayLink | undefined): 'sms' | 'none' {
 export async function startPayLink(order: DirectOrder, opts: StartPayLinkOptions): Promise<{ ok: true; order: DirectOrder; smsOk: boolean } | { ok: false; error: string }> {
   if (order.status !== 'awaiting_payment') return { ok: false, error: 'The order is not waiting for a payment.' };
   const notify = opts.notify === 'none' ? 'none' : 'sms';
-  const ready = await paylinkReadiness(order.brandName, order.locationCode, { needSms: notify !== 'none' });
+  const ready = await paylinkReadiness(order.brandName, order.locationCode, { needSms: notify !== 'none', strictMerchant: order.source === 'website' });
   if (!ready.ok || !ready.merchantId) return { ok: false, error: ready.reason ?? 'Payment link not available.' };
   const token = crypto.randomBytes(18).toString('base64url');
   const first = await newSession(order, token, ready.merchantId);
@@ -212,6 +212,11 @@ export async function orderIdForSession(sessionId: string): Promise<string | nul
 
 export type PayLinkState = 'pending' | 'paid' | 'expired' | 'cancelled';
 
+function paymentNeedsReview(o: DirectOrder | null | undefined): boolean {
+  const pl = o?.paylink;
+  return Boolean(o?.status === 'awaiting_payment' && pl?.flag && pl.cloverOrderId && typeof pl.paidCents === 'number');
+}
+
 export function payLinkState(o: DirectOrder, now = Date.now()): PayLinkState {
   const pl = o.paylink;
   if (!pl) return 'cancelled';
@@ -227,6 +232,7 @@ export async function openPayLink(token: string, now = Date.now()): Promise<{ ok
   if (!o?.paylink) return { ok: false, state: 'unknown', message: 'Unknown link.' };
   const state = payLinkState(o, now);
   if (state !== 'pending') return { ok: false, state, message: state };
+  if (paymentNeedsReview(o)) return { ok: false, state: 'error', message: 'A Clover payment is awaiting staff review; do not pay again.' };
   const pl = o.paylink;
   const young = [...pl.sessions].reverse().find((s) => now - Date.parse(s.createdAt) < REUSE_SESSION_MS);
   if (young) {
@@ -246,7 +252,7 @@ export async function openPayLink(token: string, now = Date.now()): Promise<{ ok
 // Release — exactly once (one release at a time per order: lock.ts, shared with the Interac e-Transfer)
 
 export interface PaymentEvidence { paymentId: string; cloverOrderId?: string; amountCents?: number; via: 'webhook' | 'poller' | 'page' | 'phone' | 'clover_event' }
-export type ReleaseResult = { state: 'released' | 'already' | 'pending' | 'late' | 'extra' | 'declined' | 'retry' | 'unknown'; message: string; order?: DirectOrder };
+export type ReleaseResult = { state: 'released' | 'already' | 'pending' | 'late' | 'extra' | 'declined' | 'amount_mismatch' | 'retry' | 'unknown'; message: string; order?: DirectOrder };
 
 const ICON: Record<DirectOrder['source'], string> = { phone: '📞', phone_ai: '📞', clover: '🧾', website: '🌐', manual: '✍️', clover_online: '🌐' };
 
@@ -299,12 +305,20 @@ export async function releasePaidOrder(orderId: string, ev: PaymentEvidence, now
     }
     const paidAt = new Date(now).toISOString();
     const off = Math.abs((amountCents ?? 0) - pl.expectedCents);
-    const offFlag = off > 2 ? `Montant payé ${((amountCents ?? 0) / 100).toFixed(2)} $ ≠ total ${(pl.expectedCents / 100).toFixed(2)} $ — vérifiez dans Clover.` : '';
+    if (off > 2) {
+      const flag = `Montant payé ${((amountCents ?? 0) / 100).toFixed(2)} $ ≠ total ${(pl.expectedCents / 100).toFixed(2)} $ — vérifiez dans Clover.`;
+      // A mismatched payment is evidence to review, not permission to cook. Keep the order held and clear only this
+      // release claim so a corrected/verified payment can be processed later. No print, kitchen release, SMS or courier.
+      o = await addDirectEvent(o, 'paylink_amount_mismatch', `Payment amount mismatch — ${((amountCents ?? 0) / 100).toFixed(2)} $ received for ${(pl.expectedCents / 100).toFixed(2)} $ expected (Clover payment ${ev.paymentId}, via ${ev.via})`, 'Clover', {
+        attention: flag,
+        paylink: { ...pl, paymentId: ev.paymentId, paidCents: amountCents, cloverOrderId, flag, releaseClaim: undefined, releaseClaimAt: undefined },
+      });
+      return { state: 'amount_mismatch', message: flag, order: o };
+    }
     // 1) The Clover order id FIRST: from here the website mirror and the "Delivery" importer know it is ours.
     o = await addDirectEvent(o, 'paid', `Paid online by the payment link — ${((amountCents ?? 0) / 100).toFixed(2)} $ (Clover payment ${ev.paymentId}, via ${ev.via})`, 'Clover', {
       payment: 'paid', posOrderId: cloverOrderId, posMerchantId: mid, posError: undefined,
-      paylink: { ...pl, paymentId: ev.paymentId, paidAt, paidCents: amountCents, cloverOrderId, ...(offFlag ? { flag: offFlag } : {}) },
-      ...(offFlag ? { attention: offFlag } : {}),
+      paylink: { ...pl, paymentId: ev.paymentId, paidAt, paidCents: amountCents, cloverOrderId },
     });
     // 2) Title, note, order type (the register and the ticket read like every Food Hub order).
     const token = await cloverToken(mid);
@@ -341,13 +355,14 @@ export async function releasePaidOrder(orderId: string, ev: PaymentEvidence, now
     const readyMs = Number.isFinite(wanted) && wanted > now + prep.minutes * 60_000 ? wanted - (o.fulfillment === 'delivery' ? 20 : 0) * 60_000 : now + prep.minutes * 60_000;
     const rule = ruleFor(await getDeliverySettings(), o.locationCode);
     const needCourier = o.fulfillment === 'delivery' && !rule.autoDispatch && !o.attention;
-    // Kitchen closed or amount off: a person decides first — no courier is booked automatically for this order.
-    const holdCourier = o.fulfillment === 'delivery' && (closed || !!offFlag);
+    // Kitchen closed: a person decides first — no courier is booked automatically for this order.
+    // Amount mismatches have already failed closed above and never reach this release path.
+    const holdCourier = o.fulfillment === 'delivery' && closed;
     o = await addDirectEvent(o, 'paylink_released', `Released to the kitchen${printed ? ` — ${printed}` : ''}${holdCourier ? ' — no automatic courier (a person checks first)' : ''}`, SYSTEM, {
       status: 'in_kitchen', readyAt: new Date(readyMs).toISOString(),
       paylink: { ...o.paylink!, releasedAt: new Date().toISOString(), releaseClaim: undefined, releaseClaimAt: undefined },
       ...(needCourier ? { attention: 'Payée — appelez un livreur (envoi automatique éteint pour cette cuisine).' } : {}),
-      ...(holdCourier ? { autoDispatch: { attempts: MAX_AUTO_ATTEMPTS, lastAt: new Date(now).toISOString(), stoppedReason: closed ? 'paid_while_closed' : 'amount_mismatch' } } : {}),
+      ...(holdCourier ? { autoDispatch: { attempts: MAX_AUTO_ATTEMPTS, lastAt: new Date(now).toISOString(), stoppedReason: 'paid_while_closed' } } : {}),
     });
     // 5) The customer.
     const sms = await textCustomer(o, closed ? PAYLINK_SMS.paidClosed(o, pl.lang) : PAYLINK_SMS.paid(o, await pickupAddress(o.locationCode), pl.lang), 'paylink_paid');
@@ -379,10 +394,14 @@ export async function checkPayLink(orderId: string, via: PaymentEvidence['via'],
   const ours = found.filter((p) => p.amountCents >= due - 2);
   if (short.length && !ours.length) {
     const flag = `Paiement Clover ${short.map((p) => `${(p.amountCents / 100).toFixed(2)} $`).join(', ')} trouvé pour ${o.number}, moins que le total ${(due / 100).toFixed(2)} $ — vérifiez dans Clover (pas envoyée en cuisine).`;
+    const evidence = short[0];
     o = await withLock(orderId, async () => {
       const cur = await getDirectOrder(orderId);
       if (!cur || cur.status !== 'awaiting_payment' || cur.attention === flag) return cur ?? o!;
-      return addDirectEvent(cur, 'paylink_amount_short', flag, SYSTEM, { attention: flag });
+      return addDirectEvent(cur, 'paylink_amount_short', flag, SYSTEM, {
+        attention: flag,
+        paylink: { ...cur.paylink!, paymentId: evidence.paymentId, paidCents: evidence.amountCents, cloverOrderId: evidence.cloverOrderId, flag },
+      });
     });
     return { state: payLinkState(o, now), order: o };
   }
@@ -407,6 +426,7 @@ export async function cancelHeldOrder(orderId: string, reason: string, by = SYST
   const r = await withLock(orderId, async () => {
     const o = await getDirectOrder(orderId);
     if (!o) throw new Error('Order not found.');
+    if (paymentNeedsReview(o)) throw new Error('A Clover payment with a different amount is awaiting staff review; verify or refund it before cancelling.');
     // A release that just finished (or is running) wins: a paid order is never cancelled here. A claim older than
     // CLAIM_STALE_MS is a release that died half-way: it no longer blocks.
     if (o.status !== 'awaiting_payment' || claimFresh(o.paylink)) return { o, done: false };
@@ -425,6 +445,7 @@ export async function cancelHeldOrder(orderId: string, reason: string, by = SYST
 export async function resendPayLink(orderId: string, actor: Actor): Promise<DirectOrder> {
   const o = await getDirectOrder(orderId);
   if (!o?.paylink || o.status !== 'awaiting_payment') throw new Error('This order has no payment link waiting.');
+  if (paymentNeedsReview(o)) throw new Error('A Clover payment with a different amount is awaiting staff review; do not send another payment link.');
   const left = Math.max(1, Math.round((Date.parse(o.paylink.expiresAt) - Date.now()) / 60_000));
   const sms = await textCustomer(o, PAYLINK_SMS.link(o, payUrl(o.paylink.token), left, o.paylink.lang), 'paylink_resend');
   if (!sms.ok) throw new Error(`The text was not sent: ${sms.message}`);
@@ -439,9 +460,11 @@ export async function payAtCounter(orderId: string, actor: Actor): Promise<Direc
   // Clover may already hold a payment (paid this very second): check once before converting.
   const check = await checkPayLink(o.id, 'phone');
   if (check.state === 'paid') return check.order!;
+  if (paymentNeedsReview(check.order ?? o)) throw new Error('A Clover payment with a different amount is awaiting staff review; do not charge again at the counter.');
   const converted = await withLock(o.id, async () => {
     const cur = await getDirectOrder(o.id);
     if (!cur || cur.status !== 'awaiting_payment' || claimFresh(cur.paylink)) return null;
+    if (paymentNeedsReview(cur)) throw new Error('A Clover payment with a different amount is awaiting staff review; do not charge again at the counter.');
     return addDirectEvent(cur, 'pay_at_counter', 'The customer pays at the counter (payment link stopped)', actor.name, {
       status: 'new', payment: 'pay_at_pickup', ...(cur.paylink ? { paylink: { ...cur.paylink, cancelledAt: new Date().toISOString(), cancelReason: 'pay at the counter' } } : {}),
     });
@@ -475,6 +498,9 @@ export async function tickPaylinks(now = Date.now()): Promise<{ checked: number;
         o = r.order ?? o;
       }
       const p = o.paylink!;
+      // A mismatched Clover payment is neither "unpaid" nor safe to charge again. Keep the order held for a person:
+      // no reminder, no expiry cancellation and especially no "nothing was charged" message.
+      if (paymentNeedsReview(o)) continue;
       const lastSession = Math.max(0, ...p.sessions.map((s) => Date.parse(s.createdAt)));
       const cancelAt = Math.max(Date.parse(p.expiresAt), lastSession + CLOVER_SESSION_MS + 60_000);
       if (now >= cancelAt) {

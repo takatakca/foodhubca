@@ -6,7 +6,9 @@
 // again from the menu (lib/foodhub/storefront/cart.ts). Mobile first, 48 px touch targets.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PublicCategory, PublicGroup, PublicItem, PublicMenu } from '@/lib/foodhub/storefront/catalog';
-import { clockLabel, opensLabel, priceLabel, sfText, type SfLang } from '@/lib/foodhub/storefront/i18n';
+import { clockLabel, opensLabel, priceLabel, sfLocale, sfText, type SfLang } from '@/lib/foodhub/storefront/i18n';
+import { StorefrontPrivacyLink } from '../privacy-link';
+import { storefrontHref } from '@/lib/foodhub/storefront/language';
 import { foodTaxes } from '@/lib/foodhub/taxes';
 import { CART_LINE_LIMIT, restoreCart, type Picks, type CartLine as Line } from '@/lib/foodhub/storefront/saved-cart';
 
@@ -35,7 +37,7 @@ function groupOk(g: PublicGroup, picks: Picks): boolean {
   return n >= g.min && n <= g.max;
 }
 
-export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lang: SfLang; src: string | null }) {
+export default function OrderClient({ menu, lang, src, privacyPath }: { menu: PublicMenu; lang: SfLang; src: string | null; privacyPath: string }) {
   const t = sfText(lang);
   const slug = menu.slug;
   const items = useMemo(() => new Map(menu.categories.flatMap((c) => c.items.map((i) => [i.ref, i] as const))), [menu]);
@@ -116,7 +118,7 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
         customer: { name: form.name, phone: form.phone, ...(form.email.trim() ? { email: form.email.trim() } : {}) },
         lines: cart.map((l) => ({ ref: l.ref, qty: l.qty, ...(l.notes ? { notes: l.notes } : {}), options: Object.entries(l.picks).flatMap(([group, opts]) => Object.entries(opts).map(([ref, qty]) => ({ group, ref, qty }))) })),
       };
-      const res = await fetch('/api/storefront/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' });
+      const res = await fetch('/api/storefront/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept-Language': lang }, body: JSON.stringify(body), cache: 'no-store' });
       const out = await res.json().catch(() => ({}));
       if (!res.ok || !out.ok) {
         setError(out.error || t.errors.generic);
@@ -128,7 +130,7 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
       keep(`sf_last:${slug}`, l);
       keep(`sf_cart:${slug}`, null);
       setCart([]);
-      window.location.href = out.payUrl || `${out.trackUrl}${lang === 'en' ? '?lang=en' : ''}`;
+      window.location.href = out.payUrl || storefrontHref(out.trackUrl, lang, src ?? undefined);
     } catch {
       setError(t.errors.generic);
     } finally { setBusy(false); }
@@ -138,20 +140,17 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
   const now = Date.parse(menu.generatedAt); // the instant the server built this menu (pure render)
   const statusLine = st.paused ? t.paused : st.open ? (st.closesAt ? `${t.open} · ${t.closesAt(clockLabel(Date.parse(st.closesAt), lang))}` : t.open)
     : !st.hoursKnown ? t.noHours : st.nextOpenAt ? `${t.closed} · ${opensLabel(Date.parse(st.nextOpenAt), now, lang)}` : t.closed;
-  const other = lang === 'fr' ? 'en' : 'fr';
-  const langHref = `/commander/${slug}?${new URLSearchParams({ ...(other === 'en' ? { lang: 'en' } : {}), ...(src ? { src } : {}) }).toString()}`;
   const formOk = !refreshRequired && loadedSlug === slug && cart.length === lines.length && form.name.trim().length > 0 && form.phone.replace(/\D/g, '').length >= 10 && lines.length > 0;
   const note = lang === 'fr' ? menu.note.fr : menu.note.en || menu.note.fr;
 
   return (
-    <div lang={lang === 'fr' ? 'fr-CA' : 'en-CA'} style={{ ['--sf-accent' as string]: menu.brand.color }} className="pb-28">
+    <div lang={sfLocale(lang)} style={{ ['--sf-accent' as string]: menu.brand.color }} className="pb-28">
       <header className="sf-accent-bg">
-        <div className="mx-auto flex max-w-3xl items-start justify-between gap-3 px-4 pb-5 pt-6">
+        <div className="mx-auto max-w-3xl px-4 pb-5 pt-6">
           <div className="min-w-0">
             <h1 className="text-2xl font-extrabold leading-tight sm:text-3xl">{menu.brand.name}</h1>
             <p className="mt-1 text-sm font-semibold opacity-90">{t.pickupOnly} · {t.pickupAt} {menu.location.street}, {menu.location.city}</p>
           </div>
-          <a href={langHref} className="sf-chip shrink-0 !border-transparent !bg-white/15 !text-inherit" hrefLang={other === 'en' ? 'en-CA' : 'fr-CA'}>{t.language}</a>
         </div>
       </header>
 
@@ -159,9 +158,9 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
         <div role="status" className={`mt-4 rounded-xl px-4 py-3 text-[15px] font-bold ${canOrder ? 'bg-[var(--sf-ok-soft)] text-[var(--sf-ok)]' : 'bg-[var(--sf-warn-soft)] text-[var(--sf-warn)]'}`}>{statusLine}</div>
         {cartChanged && <p role="alert" className="mt-3 font-bold">{t.cartChanged}</p>}
         {note && <p className="mt-3 text-sm sf-muted">{note}</p>}
-        {menu.brand.description && <p className="mt-3 text-sm sf-muted">{menu.brand.description[lang]}</p>}
+        {menu.brand.description && <p className="mt-3 text-sm sf-muted">{menu.brand.description[lang] || menu.brand.description.en || menu.brand.description.fr}</p>}
         {last && (
-          <a href={`/commander/${slug}/suivi/${last.track}${lang === 'en' ? '?lang=en' : ''}`} className="sf-card mt-4 flex min-h-12 items-center justify-between px-4 py-3 text-sm font-bold">
+          <a href={storefrontHref(`/commander/${slug}/suivi/${last.track}`, lang, src ?? undefined)} className="sf-card mt-4 flex min-h-12 items-center justify-between px-4 py-3 text-sm font-bold">
             <span>{t.lastOrder} · {t.number} {last.number}</span><span aria-hidden>→</span>
           </a>
         )}
@@ -295,6 +294,7 @@ export default function OrderClient({ menu, lang, src }: { menu: PublicMenu; lan
               </dl>
               <form className="mt-5 grid gap-3" onSubmit={(e) => { e.preventDefault(); if (formOk && !busy) void submit(pay); }}>
                 <h3 className="text-lg font-extrabold">{t.yourInfo}</h3>
+                <div><StorefrontPrivacyLink lang={lang} privacyPath={privacyPath} newTab /></div>
                 <label className="text-sm font-bold">{t.name}<input className="sf-input mt-1" autoComplete="name" required maxLength={60} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
                 <label className="text-sm font-bold">{t.phone}<input className="sf-input mt-1" type="tel" inputMode="tel" autoComplete="tel" required maxLength={30} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /><span className="mt-1 block text-xs font-normal sf-muted">{t.phoneHint}</span></label>
                 <label className="text-sm font-bold">{t.email}<input className="sf-input mt-1" type="email" autoComplete="email" maxLength={120} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>

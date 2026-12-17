@@ -1,7 +1,7 @@
 // Brand phone lines: one Twilio number per restaurant brand, every number rings ONE main number.
 //   incoming   → <Dial> the main number; the person who answers first hears "Appel pour <marque>" (whisper), then is connected
 //   dial-done  → connected: hang up; not answered: bilingual greeting + voicemail (<Record>)
-//   voicemail  → the recording is emailed (existing notify email: Resend or SMTP) with a signed listen link
+//   voicemail  → the recording is emailed (existing notify email: SMTP) with a signed listen link
 //   sms        → a text sent to a brand number (e.g. a Google verification code) is emailed to the owner
 //   recording  → the listen link: streams the recording from Twilio so nobody needs a Twilio login
 // No phone numbers in git: the map comes from FOODHUB_BRAND_PHONES (JSON), the destination from FOODHUB_MAIN_PHONE.

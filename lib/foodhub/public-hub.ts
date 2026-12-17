@@ -25,7 +25,7 @@ import {
 import { CLOVER_APPS, cloverAppMarketUrl, liveCloverApps, type CloverAppListing } from './clover-apps';
 import { CLOVER_APP_NAME } from './product';
 import { HUB_CONTENT, HUB_PAGE_KEYS, HUB_PATHS, HUB_TAGLINE, HUB_UI, PLATFORM_NAME, type Card, type Faq, type HubPageKey } from './public-hub-content';
-import { PUBLIC_MERCHANT_SIGNUP_PATHS } from './public-merchant-signup';
+import { PUBLIC_MERCHANT_SIGNUP_PATHS, signupLanguageUrls } from './public-merchant-signup';
 import { publicBaseUrl } from './config';
 import { HUB_SHOTS, shotSrc, TOUR, type ShotKey } from './public-hub-tour';
 
@@ -334,12 +334,10 @@ export function hubSitemap(base = hubBase(), legalApproved = legalInfo().approve
     const languages = { 'fr-CA': hubUrl(base, key, 'fr'), 'en-CA': hubUrl(base, key, 'en'), 'x-default': hubUrl(base, key, 'fr') };
     for (const lang of ['fr', 'en'] as const) out.push({ url: hubUrl(base, key, lang), alternates: { languages } });
   }
-  const signupLanguages = {
-    'fr-CA': `${base}${PUBLIC_MERCHANT_SIGNUP_PATHS.fr}`,
-    'en-CA': `${base}${PUBLIC_MERCHANT_SIGNUP_PATHS.en}`,
-    'x-default': `${base}${PUBLIC_MERCHANT_SIGNUP_PATHS.fr}`,
-  };
-  for (const lang of ['fr', 'en'] as const) out.push({ url: `${base}${PUBLIC_MERCHANT_SIGNUP_PATHS[lang]}`, alternates: { languages: signupLanguages } });
+  const signupLanguages = signupLanguageUrls(base);
+  for (const path of Object.values(PUBLIC_MERCHANT_SIGNUP_PATHS)) {
+    out.push({ url: base + path, alternates: { languages: signupLanguages } });
+  }
   if (legalApproved) for (const p of [LEGAL_PATHS.support, LEGAL_PATHS.privacy, LEGAL_PATHS.terms]) out.push({ url: `${base}${p}` });
   return out;
 }

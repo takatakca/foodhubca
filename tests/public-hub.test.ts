@@ -89,7 +89,7 @@ describe('proxy.ts with a sign-in configured', () => {
   const get = (path: string, headers: Record<string, string> = {}) => proxy(new NextRequest(`http://hub.local${path}`, { headers }));
 
   it('lets the public pages through without a session, with their language fixed by the path', async () => {
-    for (const [path, lang] of [['/hub', 'fr'], ['/hub/tarifs', 'fr'], ['/en/hub', 'en'], ['/en/hub/integrations/doordash-clover', 'en']] as const) {
+    for (const [path, lang] of [['/hub', 'fr'], ['/hub/tarifs', 'fr'], ['/en/hub', 'en'], ['/en/hub/integrations/doordash-clover', 'en'], ['/es/hub/registro', 'es']] as const) {
       const res = await get(path, { cookie: `${LANG_COOKIE}=${lang === 'fr' ? 'en' : 'fr'}` }); // a cookie that disagrees with the path
       expect(res.headers.get('x-middleware-next'), path).toBe('1');
       expect(res.headers.get(`x-middleware-request-${PUBLIC_LANG_HEADER}`), path).toBe(lang);
@@ -102,8 +102,8 @@ describe('proxy.ts with a sign-in configured', () => {
       expect(res.headers.get('x-robots-tag'), path).toBeNull();
     }
   });
-  it('gives the ordering pages their own language: French, or English with ?lang=en, whatever the console cookie says', async () => {
-    for (const [path, lang] of [['/commander/pi-pita', 'fr'], ['/commander/pi-pita?lang=en', 'en'], ['/commander/pi-pita?lang=EN-ca', 'en'], ['/commander/pi-pita?lang=es', 'fr'],
+  it('gives ordering pages their own FR/EN/ES language independent of the merchant console', async () => {
+    for (const [path, lang] of [['/commander/pi-pita', 'fr'], ['/commander/pi-pita?lang=en', 'en'], ['/commander/pi-pita?lang=EN-ca', 'en'], ['/commander/pi-pita?lang=es', 'es'],
       ['/commander/pi-pita/suivi/abc123?lang=en', 'en'], ['/commander/pi-pita/suivi/abc123', 'fr']] as const) {
       const res = await get(path, { cookie: `${LANG_COOKIE}=${lang === 'fr' ? 'en' : 'fr'}` });
       expect(res.headers.get('x-middleware-next'), path).toBe('1');
@@ -120,8 +120,22 @@ describe('proxy.ts with a sign-in configured', () => {
     // A console page never gets the header from ?lang: its language stays the signed-in person's choice.
     expect((await get('/login?lang=en')).headers.get(`x-middleware-request-${PUBLIC_LANG_HEADER}`)).toBeNull();
   });
+  it('remembers the selected storefront language, with browser detection for first visits', async () => {
+    const header = `x-middleware-request-${PUBLIC_LANG_HEADER}`;
+    const browser = { 'accept-language': 'de, en-CA;q=0.5, es-MX;q=0.9, fr;q=0' };
+    const first = await get('/commander', browser);
+    expect(first.headers.get(header)).toBe('es');
+    expect(first.headers.get('set-cookie')).toBeNull();
+    const choice = await get('/commander?lang=fr', { ...browser, cookie: 'sf_lang=es' });
+    expect(choice.headers.get(header)).toBe('fr');
+    expect(choice.cookies.get('sf_lang')).toMatchObject({ value: 'fr', path: '/commander', httpOnly: true });
+    expect((await get('/commander/pi-pita/suivi/test', { ...browser, cookie: 'sf_lang=fr' })).headers.get(header)).toBe('fr');
+    expect((await get('/commander?lang=es-MX', { ...browser, cookie: 'sf_lang=fr' })).headers.get(header)).toBe('es');
+    expect((await get('/commander?lang=xx', { ...browser, cookie: 'sf_lang=en' })).headers.get(header)).toBe('en');
+    expect((await get('/commander', { 'accept-language': 'es;q=0, de' })).headers.get(header)).toBe('fr');
+  });
   it('keeps look-alikes and the API private', async () => {
-    for (const path of ['/hubx', '/hub-admin', '/en/hubx']) {
+    for (const path of ['/hubx', '/hub-admin', '/en/hubx', '/es/hub/registro-extra', '/es/hub/registro/private']) {
       const res = await get(path);
       expect(res.status, path).toBe(307);
       expect(res.headers.get('location'), path).toContain('/login?next=');
@@ -552,11 +566,16 @@ describe('robots.txt, sitemap.xml and llms.txt', () => {
     expect(hubSitemap(BASE, true, ['uber']).length).toBe(INDEXED_KEYS.length * 2 + SIGNUP_COUNT + 3);
     expect(hubSitemap(BASE, true, ALL_LIVE).length).toBe(HUB_PAGE_KEYS.length * 2 + SIGNUP_COUNT + 3);
     expect(map.find((e) => e.url === `${BASE}/hub/tarifs`)?.alternates?.languages).toMatchObject({ 'en-CA': `${BASE}/en/hub/pricing` });
-    expect(map.find((e) => e.url === `${BASE}${PUBLIC_MERCHANT_SIGNUP_PATHS.fr}`)?.alternates?.languages).toEqual({
-      'fr-CA': `${BASE}${PUBLIC_MERCHANT_SIGNUP_PATHS.fr}`,
-      'en-CA': `${BASE}${PUBLIC_MERCHANT_SIGNUP_PATHS.en}`,
-      'x-default': `${BASE}${PUBLIC_MERCHANT_SIGNUP_PATHS.fr}`,
-    });
+    for (const path of Object.values(PUBLIC_MERCHANT_SIGNUP_PATHS)) {
+      const entries = map.filter(entry => entry.url === BASE + path);
+      expect(entries).toHaveLength(1);
+      expect(entries[0].alternates?.languages).toEqual({
+        'fr-CA': BASE + PUBLIC_MERCHANT_SIGNUP_PATHS.fr,
+        'en-CA': BASE + PUBLIC_MERCHANT_SIGNUP_PATHS.en,
+        es: BASE + '/es/hub/registro',
+        'x-default': BASE + PUBLIC_MERCHANT_SIGNUP_PATHS.fr,
+      });
+    }
     expect(map.every((e) => !('lastModified' in e))).toBe(true);
     expect(hubSitemap(BASE).every((e) => !e.url.includes('/login'))).toBe(true);
   });

@@ -1,15 +1,19 @@
 # schema.org structured data per brand (S1, 2026-10-09)
 
+> **2026-12-13: read [`CANONICAL_2026-12.md`](CANONICAL_2026-12.md) first.** It wins over this file where they differ (hours, addresses, prices, names, domains). This file was drafted on 2026-10-09; the corrections listed in section 3 of that file are applied here. Brand names are the October kit names; the canonical names are in section 2 of that file.
+
+> **Reference only.** The live brand sites already carry their own titles, descriptions and structured data (`LIVE_CHECK_2026-12-13.md`). Nothing here is to be pasted over a live site without Matt's yes for that item.
+
 Paste one block per brand site in a `<script type="application/ld+json">` tag (every page, or at least the home and
 order pages). It tells Google the brand, each kitchen's address, the cuisine, the menu and the order page. Generated
 from the brand config values in `GBP_CHANGES.md` and `NAP.md`; every block below is checked as valid JSON.
 
 Before publishing (owner decisions, `PLAN.md` §7):
 - **Address numbers:** NDG uses 6280 avenue Somerled, Saint-Léonard 5839 rue Jean-Talon Est, the brand config's values.
-  If the owner picks 6284 or 5837, change `streetAddress` everywhere at the same time as Google.
+  Addresses are decided (`NAP.md` §2): NDG 6280 (O'Crêpe 6284), Saint-Léonard 5839. If one changes, change `streetAddress` everywhere at the same time as Google.
 - **Delivery-only brand (listing type B) at a kitchen:** remove that kitchen's `address` and add
   `"areaServed": {"@type": "City", "name": "Montréal"}` instead, so the site never shows an address Google hides.
-- **Hours:** not final, so no `openingHoursSpecification` yet; add it from Food Hub Settings → Hours when approved.
+- **Hours:** decided (`NAP.md` §5). The live sites' JSON-LD carries them where published; add `openingHoursSpecification` from Food Hub Settings → Hours only on a site Matt has approved.
   Never "24/7".
 - **Order page:** `/commander` is a placeholder until the owner picks the order target (Clover pickup page, ON2GO brand
   page or brand-site store page). `DeliveryModeOwnFleet` stands for delivery; drop it if only pickup is offered.
@@ -78,7 +82,7 @@ Note: NDG only (owner's own copy).
 
 ## OOEUF (`ooeuf.ca`)
 
-Note: Spelling waits for the owner.
+Note: spelling settled (`CANONICAL_2026-12.md` §2).
 
 ```json
 {
@@ -175,9 +179,9 @@ Note: Spelling waits for the owner.
 }
 ```
 
-## Déjeuner Montréal (`dejeuner.ooeuf.ca`)
+## Déjeuner Montréal (`dejeunermontreal.ca`)
 
-Note: Name waits for the owner.
+Note: the name is Matt's (same menu in all 18, so name vs menu is not a decision).
 
 ```json
 {
@@ -185,17 +189,17 @@ Note: Name waits for the owner.
   "@graph": [
     {
       "@type": "Organization",
-      "@id": "https://dejeuner.ooeuf.ca/#brand",
+      "@id": "https://dejeunermontreal.ca/#brand",
       "name": "Déjeuner Montréal",
-      "url": "https://dejeuner.ooeuf.ca/"
+      "url": "https://dejeunermontreal.ca/"
     },
     {
       "@type": "FastFoodRestaurant",
-      "@id": "https://dejeuner.ooeuf.ca/#ndg",
+      "@id": "https://dejeunermontreal.ca/#ndg",
       "name": "Déjeuner Montréal (Notre-Dame-de-Grâce (NDG))",
-      "url": "https://dejeuner.ooeuf.ca/",
+      "url": "https://dejeunermontreal.ca/",
       "parentOrganization": {
-        "@id": "https://dejeuner.ooeuf.ca/#brand"
+        "@id": "https://dejeunermontreal.ca/#brand"
       },
       "address": {
         "@type": "PostalAddress",
@@ -210,13 +214,13 @@ Note: Name waits for the owner.
         "Hot dogs",
         "Poutine"
       ],
-      "hasMenu": "https://dejeuner.ooeuf.ca/",
+      "hasMenu": "https://dejeunermontreal.ca/",
       "acceptsReservations": false,
       "potentialAction": {
         "@type": "OrderAction",
         "target": {
           "@type": "EntryPoint",
-          "urlTemplate": "https://dejeuner.ooeuf.ca/commander",
+          "urlTemplate": "https://dejeunermontreal.ca/commander",
           "inLanguage": "fr-CA",
           "actionPlatform": [
             "https://schema.org/DesktopWebPlatform",
@@ -231,11 +235,11 @@ Note: Name waits for the owner.
     },
     {
       "@type": "FastFoodRestaurant",
-      "@id": "https://dejeuner.ooeuf.ca/#saint-leonard",
+      "@id": "https://dejeunermontreal.ca/#saint-leonard",
       "name": "Déjeuner Montréal (Saint-Léonard)",
-      "url": "https://dejeuner.ooeuf.ca/",
+      "url": "https://dejeunermontreal.ca/",
       "parentOrganization": {
-        "@id": "https://dejeuner.ooeuf.ca/#brand"
+        "@id": "https://dejeunermontreal.ca/#brand"
       },
       "address": {
         "@type": "PostalAddress",
@@ -250,13 +254,13 @@ Note: Name waits for the owner.
         "Hot dogs",
         "Poutine"
       ],
-      "hasMenu": "https://dejeuner.ooeuf.ca/",
+      "hasMenu": "https://dejeunermontreal.ca/",
       "acceptsReservations": false,
       "potentialAction": {
         "@type": "OrderAction",
         "target": {
           "@type": "EntryPoint",
-          "urlTemplate": "https://dejeuner.ooeuf.ca/commander",
+          "urlTemplate": "https://dejeunermontreal.ca/commander",
           "inLanguage": "fr-CA",
           "actionPlatform": [
             "https://schema.org/DesktopWebPlatform",
@@ -368,7 +372,7 @@ Note: Name waits for the owner.
 }
 ```
 
-## Pita Libanais (`pitalibanais.pppmtl.com`)
+## Pita Libanais (`pitalibanais.ca`)
 
 Note: Name may change.
 
@@ -378,17 +382,17 @@ Note: Name may change.
   "@graph": [
     {
       "@type": "Organization",
-      "@id": "https://pitalibanais.pppmtl.com/#brand",
+      "@id": "https://pitalibanais.ca/#brand",
       "name": "Pita Libanais",
-      "url": "https://pitalibanais.pppmtl.com/"
+      "url": "https://pitalibanais.ca/"
     },
     {
       "@type": "Restaurant",
-      "@id": "https://pitalibanais.pppmtl.com/#ndg",
+      "@id": "https://pitalibanais.ca/#ndg",
       "name": "Pita Libanais (Notre-Dame-de-Grâce (NDG))",
-      "url": "https://pitalibanais.pppmtl.com/",
+      "url": "https://pitalibanais.ca/",
       "parentOrganization": {
-        "@id": "https://pitalibanais.pppmtl.com/#brand"
+        "@id": "https://pitalibanais.ca/#brand"
       },
       "address": {
         "@type": "PostalAddress",
@@ -401,13 +405,13 @@ Note: Name may change.
       "servesCuisine": [
         "Lebanese"
       ],
-      "hasMenu": "https://pitalibanais.pppmtl.com/",
+      "hasMenu": "https://pitalibanais.ca/",
       "acceptsReservations": false,
       "potentialAction": {
         "@type": "OrderAction",
         "target": {
           "@type": "EntryPoint",
-          "urlTemplate": "https://pitalibanais.pppmtl.com/commander",
+          "urlTemplate": "https://pitalibanais.ca/commander",
           "inLanguage": "fr-CA",
           "actionPlatform": [
             "https://schema.org/DesktopWebPlatform",
@@ -422,11 +426,11 @@ Note: Name may change.
     },
     {
       "@type": "Restaurant",
-      "@id": "https://pitalibanais.pppmtl.com/#saint-leonard",
+      "@id": "https://pitalibanais.ca/#saint-leonard",
       "name": "Pita Libanais (Saint-Léonard)",
-      "url": "https://pitalibanais.pppmtl.com/",
+      "url": "https://pitalibanais.ca/",
       "parentOrganization": {
-        "@id": "https://pitalibanais.pppmtl.com/#brand"
+        "@id": "https://pitalibanais.ca/#brand"
       },
       "address": {
         "@type": "PostalAddress",
@@ -439,13 +443,13 @@ Note: Name may change.
       "servesCuisine": [
         "Lebanese"
       ],
-      "hasMenu": "https://pitalibanais.pppmtl.com/",
+      "hasMenu": "https://pitalibanais.ca/",
       "acceptsReservations": false,
       "potentialAction": {
         "@type": "OrderAction",
         "target": {
           "@type": "EntryPoint",
-          "urlTemplate": "https://pitalibanais.pppmtl.com/commander",
+          "urlTemplate": "https://pitalibanais.ca/commander",
           "inLanguage": "fr-CA",
           "actionPlatform": [
             "https://schema.org/DesktopWebPlatform",
@@ -462,7 +466,7 @@ Note: Name may change.
 }
 ```
 
-## Mythos & Go (`mythos.pppmtl.com`)
+## Mythos & Go (`mythosgo.ca`)
 
 Note: Not before the trademark check.
 
@@ -472,17 +476,17 @@ Note: Not before the trademark check.
   "@graph": [
     {
       "@type": "Organization",
-      "@id": "https://mythos.pppmtl.com/#brand",
+      "@id": "https://mythosgo.ca/#brand",
       "name": "Mythos & Go",
-      "url": "https://mythos.pppmtl.com/"
+      "url": "https://mythosgo.ca/"
     },
     {
       "@type": "Restaurant",
-      "@id": "https://mythos.pppmtl.com/#ndg",
+      "@id": "https://mythosgo.ca/#ndg",
       "name": "Mythos & Go (Notre-Dame-de-Grâce (NDG))",
-      "url": "https://mythos.pppmtl.com/",
+      "url": "https://mythosgo.ca/",
       "parentOrganization": {
-        "@id": "https://mythos.pppmtl.com/#brand"
+        "@id": "https://mythosgo.ca/#brand"
       },
       "address": {
         "@type": "PostalAddress",
@@ -495,13 +499,13 @@ Note: Not before the trademark check.
       "servesCuisine": [
         "Greek"
       ],
-      "hasMenu": "https://mythos.pppmtl.com/",
+      "hasMenu": "https://mythosgo.ca/",
       "acceptsReservations": false,
       "potentialAction": {
         "@type": "OrderAction",
         "target": {
           "@type": "EntryPoint",
-          "urlTemplate": "https://mythos.pppmtl.com/commander",
+          "urlTemplate": "https://mythosgo.ca/commander",
           "inLanguage": "fr-CA",
           "actionPlatform": [
             "https://schema.org/DesktopWebPlatform",
@@ -516,11 +520,11 @@ Note: Not before the trademark check.
     },
     {
       "@type": "Restaurant",
-      "@id": "https://mythos.pppmtl.com/#saint-leonard",
+      "@id": "https://mythosgo.ca/#saint-leonard",
       "name": "Mythos & Go (Saint-Léonard)",
-      "url": "https://mythos.pppmtl.com/",
+      "url": "https://mythosgo.ca/",
       "parentOrganization": {
-        "@id": "https://mythos.pppmtl.com/#brand"
+        "@id": "https://mythosgo.ca/#brand"
       },
       "address": {
         "@type": "PostalAddress",
@@ -533,13 +537,13 @@ Note: Not before the trademark check.
       "servesCuisine": [
         "Greek"
       ],
-      "hasMenu": "https://mythos.pppmtl.com/",
+      "hasMenu": "https://mythosgo.ca/",
       "acceptsReservations": false,
       "potentialAction": {
         "@type": "OrderAction",
         "target": {
           "@type": "EntryPoint",
-          "urlTemplate": "https://mythos.pppmtl.com/commander",
+          "urlTemplate": "https://mythosgo.ca/commander",
           "inLanguage": "fr-CA",
           "actionPlatform": [
             "https://schema.org/DesktopWebPlatform",
@@ -752,7 +756,9 @@ Note: Not before the trademark check.
 
 ## OCRÊPE (`ocrepe.ca`)
 
-Note: Spelling waits for the owner.
+> **Address check:** the canonical NDG address for O'Crêpe is **6284** Somerled (`CANONICAL_2026-12.md` §1); this section and the live site `ocrepe.ca` use 6280. Matt confirms before any use.
+
+Note: spelling settled (`CANONICAL_2026-12.md` §2).
 
 ```json
 {
@@ -1134,7 +1140,7 @@ Note: Name may change.
 }
 ```
 
-## Pizza Algérie (`pizzaalgerie.pppmtl.com`)
+## Pizza Algérie (`pizzaalgerie.ca`)
 
 Note: NDG only today.
 
@@ -1144,17 +1150,17 @@ Note: NDG only today.
   "@graph": [
     {
       "@type": "Organization",
-      "@id": "https://pizzaalgerie.pppmtl.com/#brand",
+      "@id": "https://pizzaalgerie.ca/#brand",
       "name": "Pizza Algérie",
-      "url": "https://pizzaalgerie.pppmtl.com/"
+      "url": "https://pizzaalgerie.ca/"
     },
     {
       "@type": "Restaurant",
-      "@id": "https://pizzaalgerie.pppmtl.com/#ndg",
+      "@id": "https://pizzaalgerie.ca/#ndg",
       "name": "Pizza Algérie",
-      "url": "https://pizzaalgerie.pppmtl.com/",
+      "url": "https://pizzaalgerie.ca/",
       "parentOrganization": {
-        "@id": "https://pizzaalgerie.pppmtl.com/#brand"
+        "@id": "https://pizzaalgerie.ca/#brand"
       },
       "address": {
         "@type": "PostalAddress",
@@ -1167,13 +1173,13 @@ Note: NDG only today.
       "servesCuisine": [
         "Pizza"
       ],
-      "hasMenu": "https://pizzaalgerie.pppmtl.com/",
+      "hasMenu": "https://pizzaalgerie.ca/",
       "acceptsReservations": false,
       "potentialAction": {
         "@type": "OrderAction",
         "target": {
           "@type": "EntryPoint",
-          "urlTemplate": "https://pizzaalgerie.pppmtl.com/commander",
+          "urlTemplate": "https://pizzaalgerie.ca/commander",
           "inLanguage": "fr-CA",
           "actionPlatform": [
             "https://schema.org/DesktopWebPlatform",
@@ -1247,9 +1253,9 @@ Note: Saint-Léonard only. Never any NDG node, never the NDG DoorDash store 2798
 }
 ```
 
-## Poulet Poulet (`pouletpoulet.popoulet.ca`)
+## Poulet Express (`pouletexpress.ca`)
 
-Note: Name waits for the owner; separate from Po Poulet NDG.
+Note: Poulet Express is the canonical name; separate from Po Poulet NDG.
 
 ```json
 {
@@ -1257,17 +1263,17 @@ Note: Name waits for the owner; separate from Po Poulet NDG.
   "@graph": [
     {
       "@type": "Organization",
-      "@id": "https://pouletpoulet.popoulet.ca/#brand",
-      "name": "Poulet Poulet",
-      "url": "https://pouletpoulet.popoulet.ca/"
+      "@id": "https://pouletexpress.ca/#brand",
+      "name": "Poulet Express",
+      "url": "https://pouletexpress.ca/"
     },
     {
       "@type": "FastFoodRestaurant",
-      "@id": "https://pouletpoulet.popoulet.ca/#ndg",
-      "name": "Poulet Poulet (Notre-Dame-de-Grâce (NDG))",
-      "url": "https://pouletpoulet.popoulet.ca/",
+      "@id": "https://pouletexpress.ca/#ndg",
+      "name": "Poulet Express (Notre-Dame-de-Grâce (NDG))",
+      "url": "https://pouletexpress.ca/",
       "parentOrganization": {
-        "@id": "https://pouletpoulet.popoulet.ca/#brand"
+        "@id": "https://pouletexpress.ca/#brand"
       },
       "address": {
         "@type": "PostalAddress",
@@ -1280,13 +1286,13 @@ Note: Name waits for the owner; separate from Po Poulet NDG.
       "servesCuisine": [
         "Chicken wings"
       ],
-      "hasMenu": "https://pouletpoulet.popoulet.ca/",
+      "hasMenu": "https://pouletexpress.ca/",
       "acceptsReservations": false,
       "potentialAction": {
         "@type": "OrderAction",
         "target": {
           "@type": "EntryPoint",
-          "urlTemplate": "https://pouletpoulet.popoulet.ca/commander",
+          "urlTemplate": "https://pouletexpress.ca/commander",
           "inLanguage": "fr-CA",
           "actionPlatform": [
             "https://schema.org/DesktopWebPlatform",
@@ -1301,11 +1307,11 @@ Note: Name waits for the owner; separate from Po Poulet NDG.
     },
     {
       "@type": "FastFoodRestaurant",
-      "@id": "https://pouletpoulet.popoulet.ca/#saint-leonard",
-      "name": "Poulet Poulet (Saint-Léonard)",
-      "url": "https://pouletpoulet.popoulet.ca/",
+      "@id": "https://pouletexpress.ca/#saint-leonard",
+      "name": "Poulet Express (Saint-Léonard)",
+      "url": "https://pouletexpress.ca/",
       "parentOrganization": {
-        "@id": "https://pouletpoulet.popoulet.ca/#brand"
+        "@id": "https://pouletexpress.ca/#brand"
       },
       "address": {
         "@type": "PostalAddress",
@@ -1318,13 +1324,13 @@ Note: Name waits for the owner; separate from Po Poulet NDG.
       "servesCuisine": [
         "Chicken wings"
       ],
-      "hasMenu": "https://pouletpoulet.popoulet.ca/",
+      "hasMenu": "https://pouletexpress.ca/",
       "acceptsReservations": false,
       "potentialAction": {
         "@type": "OrderAction",
         "target": {
           "@type": "EntryPoint",
-          "urlTemplate": "https://pouletpoulet.popoulet.ca/commander",
+          "urlTemplate": "https://pouletexpress.ca/commander",
           "inLanguage": "fr-CA",
           "actionPlatform": [
             "https://schema.org/DesktopWebPlatform",
@@ -1439,7 +1445,7 @@ Note: Check both profiles first (PLAN.md §7, item 1: one may still be the old M
 }
 ```
 
-## Place Afrique (`placeafrique.bolon.ca`)
+## Place Afrique (`placeafrique.ca`)
 
 Note: Lowest priority.
 
@@ -1449,17 +1455,17 @@ Note: Lowest priority.
   "@graph": [
     {
       "@type": "Organization",
-      "@id": "https://placeafrique.bolon.ca/#brand",
+      "@id": "https://placeafrique.ca/#brand",
       "name": "Place Afrique",
-      "url": "https://placeafrique.bolon.ca/"
+      "url": "https://placeafrique.ca/"
     },
     {
       "@type": "Restaurant",
-      "@id": "https://placeafrique.bolon.ca/#ndg",
+      "@id": "https://placeafrique.ca/#ndg",
       "name": "Place Afrique (Notre-Dame-de-Grâce (NDG))",
-      "url": "https://placeafrique.bolon.ca/",
+      "url": "https://placeafrique.ca/",
       "parentOrganization": {
-        "@id": "https://placeafrique.bolon.ca/#brand"
+        "@id": "https://placeafrique.ca/#brand"
       },
       "address": {
         "@type": "PostalAddress",
@@ -1473,13 +1479,13 @@ Note: Lowest priority.
         "Grill",
         "Snacks"
       ],
-      "hasMenu": "https://placeafrique.bolon.ca/",
+      "hasMenu": "https://placeafrique.ca/",
       "acceptsReservations": false,
       "potentialAction": {
         "@type": "OrderAction",
         "target": {
           "@type": "EntryPoint",
-          "urlTemplate": "https://placeafrique.bolon.ca/commander",
+          "urlTemplate": "https://placeafrique.ca/commander",
           "inLanguage": "fr-CA",
           "actionPlatform": [
             "https://schema.org/DesktopWebPlatform",
@@ -1494,11 +1500,11 @@ Note: Lowest priority.
     },
     {
       "@type": "Restaurant",
-      "@id": "https://placeafrique.bolon.ca/#saint-leonard",
+      "@id": "https://placeafrique.ca/#saint-leonard",
       "name": "Place Afrique (Saint-Léonard)",
-      "url": "https://placeafrique.bolon.ca/",
+      "url": "https://placeafrique.ca/",
       "parentOrganization": {
-        "@id": "https://placeafrique.bolon.ca/#brand"
+        "@id": "https://placeafrique.ca/#brand"
       },
       "address": {
         "@type": "PostalAddress",
@@ -1512,13 +1518,13 @@ Note: Lowest priority.
         "Grill",
         "Snacks"
       ],
-      "hasMenu": "https://placeafrique.bolon.ca/",
+      "hasMenu": "https://placeafrique.ca/",
       "acceptsReservations": false,
       "potentialAction": {
         "@type": "OrderAction",
         "target": {
           "@type": "EntryPoint",
-          "urlTemplate": "https://placeafrique.bolon.ca/commander",
+          "urlTemplate": "https://placeafrique.ca/commander",
           "inLanguage": "fr-CA",
           "actionPlatform": [
             "https://schema.org/DesktopWebPlatform",

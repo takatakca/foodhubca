@@ -9,7 +9,6 @@ import { LEAD_LIMITS, LEAD_PROVINCES } from '@/lib/foodhub/restaurant-leads';
 import { MerchantSignupForm } from './merchant-signup-form';
 import styles from './merchant-signup.module.css';
 
-const SITE_NAME = 'ON2GO Hub';
 
 const copy = {
   fr: {
@@ -56,7 +55,8 @@ export function merchantSignupMetadata(lang: Lang): Metadata {
   const base = hubBase();
   const canonical = base + PUBLIC_MERCHANT_SIGNUP_PATHS[lang];
   const { title, description } = copy[lang];
-  const pageTitle = `${title} | ${SITE_NAME}`;
+  const pageTitle = `${title} | ${HUB_NAME}`;
+  const image = { url: base + OG_IMAGE[lang], width: 1200, height: 630, alt: `${HUB_NAME} — ${title}` };
 
   return {
     title: { absolute: pageTitle },
@@ -74,10 +74,12 @@ export function merchantSignupMetadata(lang: Lang): Metadata {
       description,
       url: canonical,
       locale: LOCALE[lang].replace('-', '_'),
-      siteName: SITE_NAME,
+      siteName: HUB_NAME,
       type: 'website',
-      images: [base + OG_IMAGE[lang]],
+      alternateLocale: [LOCALE[lang === 'fr' ? 'en' : 'fr'].replace('-', '_')],
+      images: [image],
     },
+    twitter: { card: 'summary_large_image', title: pageTitle, description, images: [image.url] },
   };
 }
 
@@ -91,7 +93,7 @@ export function MerchantSignup({ lang }: { lang: Lang }) {
       <header className={styles.header}>
         <a className={styles.brand} href={HUB_PATHS.landing[lang]}>
           <TakatakMark size="sm" />
-          <span>{SITE_NAME}</span>
+          <span>{HUB_NAME}</span>
         </a>
         <a className={styles.language} href={PUBLIC_MERCHANT_SIGNUP_PATHS[other]} hrefLang={LOCALE[other]} lang={LOCALE[other]}>
           {other === 'fr' ? 'Français' : 'English'}
@@ -133,7 +135,7 @@ export function MerchantSignup({ lang }: { lang: Lang }) {
         </div>
       </main>
       <footer className={styles.footer}>
-        <span>{SITE_NAME}</span>
+        <span>{HUB_NAME}</span>
         <a href={LEGAL_PATHS.privacy + legalSection}>{ui.privacy}</a>
         <a href={LEGAL_PATHS.support + legalSection}>{ui.support}</a>
       </footer>

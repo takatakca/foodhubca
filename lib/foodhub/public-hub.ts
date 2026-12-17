@@ -25,6 +25,7 @@ import {
 import { CLOVER_APPS, cloverAppMarketUrl, liveCloverApps, type CloverAppListing } from './clover-apps';
 import { CLOVER_APP_NAME } from './product';
 import { HUB_CONTENT, HUB_PAGE_KEYS, HUB_PATHS, HUB_TAGLINE, HUB_UI, PLATFORM_NAME, type Card, type Faq, type HubPageKey } from './public-hub-content';
+import { PUBLIC_MERCHANT_SIGNUP_PATHS } from './public-merchant-signup';
 import { publicBaseUrl } from './config';
 import { HUB_SHOTS, shotSrc, TOUR, type ShotKey } from './public-hub-tour';
 
@@ -333,6 +334,12 @@ export function hubSitemap(base = hubBase(), legalApproved = legalInfo().approve
     const languages = { 'fr-CA': hubUrl(base, key, 'fr'), 'en-CA': hubUrl(base, key, 'en'), 'x-default': hubUrl(base, key, 'fr') };
     for (const lang of ['fr', 'en'] as const) out.push({ url: hubUrl(base, key, lang), alternates: { languages } });
   }
+  const signupLanguages = {
+    'fr-CA': `${base}${PUBLIC_MERCHANT_SIGNUP_PATHS.fr}`,
+    'en-CA': `${base}${PUBLIC_MERCHANT_SIGNUP_PATHS.en}`,
+    'x-default': `${base}${PUBLIC_MERCHANT_SIGNUP_PATHS.fr}`,
+  };
+  for (const lang of ['fr', 'en'] as const) out.push({ url: `${base}${PUBLIC_MERCHANT_SIGNUP_PATHS[lang]}`, alternates: { languages: signupLanguages } });
   if (legalApproved) for (const p of [LEGAL_PATHS.support, LEGAL_PATHS.privacy, LEGAL_PATHS.terms]) out.push({ url: `${base}${p}` });
   return out;
 }
@@ -367,8 +374,8 @@ export function hubLlmsTxt(ctx: HubContext = hubContext(), legalApproved = legal
       `> ${hubTagline(lang)}`,
       '',
       fr
-        ? `${HUB_NAME} (même nom sur le Clover App Market) est une application pour restaurants qui utilisent Clover, au Canada. Elle reçoit les commandes des plateformes de livraison par l’API de chaque plateforme, sans agrégateur, et les met dans la caisse Clover. Conçue à Montréal par ${ctx.company}, utilisée chaque jour dans ses propres cuisines. Elle se connecte à On2GO (https://on2go.ca/), l’annuaire local de restaurants : un projet distinct.`
-        : `${HUB_NAME} (same name on the Clover App Market) is an app for restaurants that use Clover, in Canada. It receives delivery platform orders through each platform’s own API, with no aggregator, and puts them in the Clover register. Built in Montréal by ${ctx.company}, used every day in its own kitchens. It connects to On2GO (https://on2go.ca/), the local restaurant directory: a separate project.`,
+        ? `${HUB_NAME} (même nom sur le Clover App Market) est une application pour restaurants qui utilisent Clover, au Canada. Elle reçoit les commandes des plateformes de livraison par l’API de chaque plateforme, sans agrégateur, et les met dans la caisse Clover. Conçue à Montréal par ${ctx.company}. Elle se connecte à On2GO (https://on2go.ca/), l’annuaire local de restaurants : un projet distinct.`
+        : `${HUB_NAME} (same name on the Clover App Market) is an app for restaurants that use Clover, in Canada. It receives delivery platform orders through each platform’s own API, with no aggregator, and puts them in the Clover register. Built in Montréal by ${ctx.company}. It connects to On2GO (https://on2go.ca/), the local restaurant directory: a separate project.`,
       '',
       fr ? '### Fonctions' : '### Features',
       ...hubFeatures(lang).map((f) => `- ${f.title}${colon(lang)}${f.text}`),

@@ -15,6 +15,7 @@ import {
   HUB_CONTENT, HUB_PAGE_KEYS, HUB_PATHS, HUB_PRODUCTION_BASE, hubBase, hubMarketUrl, hubFaq, hubFeatures, hubIndexable, hubJsonLd, hubLlmsTxt, hubMetadata,
   hubPageAt, hubPageForSlug, hubRequirements, hubRobots, hubSitemap, hubTagline, jsonLdScript, postalAddress, publicSameAs, type HubContext,
 } from '../lib/foodhub/public-hub';
+import { PUBLIC_MERCHANT_SIGNUP_PATHS } from '../lib/foodhub/public-merchant-signup';
 import { LANG_COOKIE } from '../lib/i18n';
 import { isIndexablePath, isPublicSitePath, isStorefrontIndexablePath, PUBLIC_LANG_HEADER, PUBLIC_PAGE_CACHE, publicHomeEnabled, publicSiteLang, storefrontPageLang } from '../lib/foodhub/public-site';
 import { DEVICE_COOKIE, ownerSessionVersion, SESSION_COOKIE, signDevice, signSession } from '../lib/foodhub/session';
@@ -33,6 +34,7 @@ const INDEXED_KEYS = HUB_PAGE_KEYS.filter((k) => !PENDING_KEYS.includes(k));
 /** With FOODHUB_PUBLIC_LIVE_PLATFORMS unset (the default), no platform is live: all three platform pages wait. */
 const DEFAULT_PENDING_KEYS = ['uber', 'doordash', 'skip'];
 const DEFAULT_INDEXED_KEYS = HUB_PAGE_KEYS.filter((k) => !DEFAULT_PENDING_KEYS.includes(k));
+const SIGNUP_COUNT = Object.keys(PUBLIC_MERCHANT_SIGNUP_PATHS).length;
 const render = (page: (typeof HUB_PAGE_KEYS)[number], lang: 'fr' | 'en', c = ctx()) => renderToStaticMarkup(createElement(HubPage, { page, lang, ctx: c }));
 const ldOf = (html: string) => {
   const m = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
@@ -525,29 +527,36 @@ describe('robots.txt, sitemap.xml and llms.txt', () => {
   it('the sitemap lists every live hub page in both languages with language links; legal pages and pending platforms wait', async () => {
     delete process.env.FOODHUB_LEGAL_APPROVED;
     const map = (await import('../app/sitemap')).default();
-    expect(map.length).toBe(DEFAULT_INDEXED_KEYS.length * 2);
+    expect(map.length).toBe(DEFAULT_INDEXED_KEYS.length * 2 + SIGNUP_COUNT);
     expect(map.some((e) => /uber-eats|doordash|skipthedishes/.test(e.url))).toBe(false); // integrations in certification are not promoted
     process.env.FOODHUB_PUBLIC_LIVE_PLATFORMS = 'uber';
     try {
-      expect((await import('../app/sitemap')).default().length).toBe(INDEXED_KEYS.length * 2);
+      expect((await import('../app/sitemap')).default().length).toBe(INDEXED_KEYS.length * 2 + SIGNUP_COUNT);
     } finally { delete process.env.FOODHUB_PUBLIC_LIVE_PLATFORMS; }
     process.env.FOODHUB_PUBLIC_LIVE_PLATFORMS = 'uber,doordash,skip';
     try {
-      expect((await import('../app/sitemap')).default().length).toBe(HUB_PAGE_KEYS.length * 2);
+      expect((await import('../app/sitemap')).default().length).toBe(HUB_PAGE_KEYS.length * 2 + SIGNUP_COUNT);
     } finally { delete process.env.FOODHUB_PUBLIC_LIVE_PLATFORMS; }
     expect(map.some((e) => e.url.includes('/legal/'))).toBe(false); // the draft (banner on) is not promoted
-    expect(map.map((e) => e.url)).toEqual(expect.arrayContaining([`${BASE}/hub`, `${BASE}/en/hub/pricing`]));
+    expect(map.map((e) => e.url)).toEqual(expect.arrayContaining([
+      `${BASE}/hub`, `${BASE}/en/hub/pricing`, `${BASE}${PUBLIC_MERCHANT_SIGNUP_PATHS.fr}`, `${BASE}${PUBLIC_MERCHANT_SIGNUP_PATHS.en}`,
+    ]));
     process.env.FOODHUB_LEGAL_APPROVED = 'true';
     try {
       const approved = (await import('../app/sitemap')).default();
-      expect(approved.length).toBe(DEFAULT_INDEXED_KEYS.length * 2 + 3);
+      expect(approved.length).toBe(DEFAULT_INDEXED_KEYS.length * 2 + SIGNUP_COUNT + 3);
       expect(approved.map((e) => e.url)).toEqual(expect.arrayContaining([`${BASE}/legal/privacy`, `${BASE}/legal/terms`, `${BASE}/legal/support`]));
     } finally { delete process.env.FOODHUB_LEGAL_APPROVED; }
-    expect(hubSitemap(BASE, false).length).toBe(DEFAULT_INDEXED_KEYS.length * 2);
-    expect(hubSitemap(BASE, true).length).toBe(DEFAULT_INDEXED_KEYS.length * 2 + 3);
-    expect(hubSitemap(BASE, true, ['uber']).length).toBe(INDEXED_KEYS.length * 2 + 3);
-    expect(hubSitemap(BASE, true, ALL_LIVE).length).toBe(HUB_PAGE_KEYS.length * 2 + 3);
+    expect(hubSitemap(BASE, false).length).toBe(DEFAULT_INDEXED_KEYS.length * 2 + SIGNUP_COUNT);
+    expect(hubSitemap(BASE, true).length).toBe(DEFAULT_INDEXED_KEYS.length * 2 + SIGNUP_COUNT + 3);
+    expect(hubSitemap(BASE, true, ['uber']).length).toBe(INDEXED_KEYS.length * 2 + SIGNUP_COUNT + 3);
+    expect(hubSitemap(BASE, true, ALL_LIVE).length).toBe(HUB_PAGE_KEYS.length * 2 + SIGNUP_COUNT + 3);
     expect(map.find((e) => e.url === `${BASE}/hub/tarifs`)?.alternates?.languages).toMatchObject({ 'en-CA': `${BASE}/en/hub/pricing` });
+    expect(map.find((e) => e.url === `${BASE}${PUBLIC_MERCHANT_SIGNUP_PATHS.fr}`)?.alternates?.languages).toEqual({
+      'fr-CA': `${BASE}${PUBLIC_MERCHANT_SIGNUP_PATHS.fr}`,
+      'en-CA': `${BASE}${PUBLIC_MERCHANT_SIGNUP_PATHS.en}`,
+      'x-default': `${BASE}${PUBLIC_MERCHANT_SIGNUP_PATHS.fr}`,
+    });
     expect(map.every((e) => !('lastModified' in e))).toBe(true);
     expect(hubSitemap(BASE).every((e) => !e.url.includes('/login'))).toBe(true);
   });
@@ -581,6 +590,8 @@ describe('robots.txt, sitemap.xml and llms.txt', () => {
     expect(text).toContain('# TAKATAK Food Hub');
     expect(text).toContain('On2GO (https://on2go.ca/)');
     expect(text).not.toContain('ON2GO.ca');
+    expect(text).not.toContain('utilisée chaque jour dans ses propres cuisines');
+    expect(text).not.toContain('used every day in its own kitchens');
     expect(text).not.toMatch(/@[a-z0-9-]+\.[a-z]/i); // no email unless FOODHUB_SUPPORT_EMAIL is set
     expect(hubLlmsTxt(ctx({ supportEmail: 'support@example.com' }))).toContain('Contact : support@example.com');
     expect(banned(text)).toEqual([]);

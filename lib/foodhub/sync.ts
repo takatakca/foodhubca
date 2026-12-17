@@ -25,7 +25,7 @@ import { runDuePublishes } from './menu/schedule';
 import { fireDueScheduled } from './scheduling';
 import { applyHolidayClosures, reenableExpiredItems, reopenExpiredPauses } from './ops';
 import { sendDueReports } from './reports';
-import { cloverReadiness, cloverSalesSince, allCloverMerchants, type CloverSales } from './pos/clover';
+import { cloverReadiness, cloverSalesSince, allCloverMerchants, knownCloverMerchants, type CloverSales } from './pos/clover';
 import { importCloverPlatformOrders } from './pos/clover-platform-orders';
 import { importCloverWebsiteOrders } from './pos/clover-website-orders';
 import { tickExtraBrandBilling } from './pos/clover-extra-brands';
@@ -76,6 +76,8 @@ export interface SyncReport {
   stores: StoreSyncRow[];
   clover: Array<CloverSales & { locationCodes: string[]; platformOrders?: number; platformOrdersError?: string; websiteOrders?: number; websiteOrdersPending?: true; websiteOrdersError?: string }>;
   cloverConfigured: boolean;
+  /** Merchant IDs enumerated for this run; omitted when the OAuth merchant registry could not be read. */
+  cloverExpectedMerchantIds?: string[];
   /** Per-platform problems of this run (a platform that stopped answering, Clover sales failures…). Partial reports are still saved. */
   platformErrors?: Partial<Record<ChannelKey | 'clover', string>>;
   /** Watchtower run that followed the sync. */
@@ -289,7 +291,10 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
     const dayStart = startOfLocalDayMs();
     const todays = await repo.listOrders({ since: new Date(dayStart).toISOString(), limit: 2000 });
     const injected = new Set(todays.map((o) => o.posOrderId).filter(Boolean) as string[]);
-    const merchants = await allCloverMerchants(stores.map((s) => s.cloverMerchantId));
+    const storeMerchantIds = stores.map((s) => s.cloverMerchantId);
+    const expectedMerchants = await allCloverMerchants(storeMerchantIds, { strict: true }).catch(() => null);
+    // Preserve the prior best-effort sync of known merchants, but do not certify complete recovery on a registry failure.
+    const merchants = expectedMerchants ?? knownCloverMerchants(storeMerchantIds);
 
     // Each platform polls with its own pool, so one platform that hangs never starves the others; after
     // MAX_CONSECUTIVE_TIMEOUTS in a row the rest of that platform is skipped for this run (reported, not hidden).
@@ -366,6 +371,7 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
       stores: storeRows,
       clover,
       cloverConfigured: cloverReadiness().configured,
+      ...(expectedMerchants !== null ? { cloverExpectedMerchantIds: expectedMerchants } : {}),
       ...(Object.keys(platformErrors).length ? { platformErrors } : {}),
     };
     await repo.setKv(LAST_KEY, report);

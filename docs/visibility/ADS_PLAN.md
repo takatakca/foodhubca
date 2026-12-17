@@ -1,5 +1,7 @@
 # Google Ads draft per brand (AD1, 2026-10-09) - NOT TO LAUNCH YET
 
+> **2026-12-13: read [`CANONICAL_2026-12.md`](CANONICAL_2026-12.md) first.** It wins over this file where they differ (hours, addresses, prices, names, domains). This file was drafted on 2026-10-09; the corrections listed in section 3 of that file are applied here. Brand names are the October kit names; the canonical names are in section 2 of that file.
+
 Owner's order: no Google Ads until the DoorDash stores are back online. This draft is ready for that day. Launching
 needs the owner logged in to Google Ads (cloud sessions never log in).
 
@@ -22,14 +24,13 @@ needs the owner logged in to Google Ads (cloud sessions never log in).
 - **Location:** a radius around the kitchen, starting at 3 km (only where the kitchen really delivers), option
   "Presence: people in or regularly in the area".
 - **Languages:** French and English. French ads are required in Québec; English ads run alongside, never alone.
-- **Schedule:** the approved hours only, with more weight in the evening. Never "24/7".
+- **Schedule:** the hours of `NAP.md` §5 only, with more weight in the evening. Never "24/7".
 - **Budget:** the owner's small daily plan (the $1/day idea per brand to confirm). Start with Maximize clicks and a
   cost-per-click cap; switch to Maximize conversions after about 30 conversions.
 - **Keywords:** `KEYWORDS.md`, phrase match, one brand per term per area (overlap table there); the negative list there
   on every campaign; the brand's own name as a keyword in its own ad group.
 - **Landing page:** the brand's order page (`ORDER_HUB.md`), never an app page directly.
-- **Assets:** location (from the Business Profile), sitelinks (Menu, Order, Pickup), callout "Cueillette au prix du
-  comptoir / Pickup at the counter price", images from `PHOTOS.md`.
+- **Assets:** location (from the Business Profile), sitelinks (Menu, Order, Pickup), callout "Cueillette ou livraison / Pickup or delivery", images from `PHOTOS.md`.
 - **Never:** competitors' names as keywords or in ads, prices that differ from the menu, "best" claims, "24/7", Po
   Poulet NDG.
 
@@ -44,10 +45,10 @@ Order follows `PLAN.md` §7 group E. Other brands get ads once their names are s
 | Headline 1 | OOEUF Casse-croûte (18) | OOEUF Snack Bar (15) |
 | Headline 2 | Burgers et poutines (19) | Burgers and Poutine (19) |
 | Headline 3 | Hot-dog Michigan (16) | Michigan Hot Dogs (17) |
-| Headline 4 | Cueillette au prix comptoir (27) | Pickup at Counter Price (23) |
+| Headline 4 | Cueillette ou livraison (23) | Pickup or Delivery (18) |
 | Headline 5 | Commandez en ligne (18) | Order Online Now (16) |
 | Description 1 | Burgers, hot-dogs Michigan et poutines, préparés à NDG et Saint-Léonard. (72) | Burgers, Michigan hot dogs and poutine made in NDG and Saint-Léonard. (69) |
-| Description 2 | Commandez en ligne : cueillette au prix du comptoir ou livraison. (65) | Order online: pickup at the counter price or delivery. (54) |
+| Description 2 | Commandez en ligne : cueillette ou livraison. (45) | Order online: pickup or delivery. (33) |
 
 ### OCRÊPE (NDG + Saint-Léonard)
 
@@ -71,7 +72,7 @@ Order follows `PLAN.md` §7 group E. Other brands get ads once their names are s
 | Headline 4 | Ailes et croquettes (19) | Wings and Nuggets (17) |
 | Headline 5 | Commandez en ligne (18) | Order Online Now (16) |
 | Description 1 | Poulet frit de 3 à 15 morceaux, ailes et burgers au poulet, à Saint-Léonard. (76) | Fried chicken, 3 to 15 pieces, wings and chicken burgers in Saint-Léonard. (74) |
-| Description 2 | Commandez en ligne : cueillette au prix du comptoir ou livraison. (65) | Order online: pickup at the counter price or delivery. (54) |
+| Description 2 | Commandez en ligne : cueillette ou livraison. (45) | Order online: pickup or delivery. (33) |
 
 Saint-Léonard campaign only; no NDG targeting, never the NDG DoorDash store 27982486.
 
@@ -85,7 +86,7 @@ Saint-Léonard campaign only; no NDG targeting, never the NDG DoorDash store 279
 | Headline 4 | Pita ou wrap au choix (21) | Pita or Wrap, Your Way (22) |
 | Headline 5 | Commandez en ligne (18) | Order Online Now (16) |
 | Description 1 | Shawarma, shish taouk et assiettes libanaises, à NDG et Saint-Léonard. (70) | Shawarma, shish taouk and Lebanese plates in NDG and Saint-Léonard. (67) |
-| Description 2 | Commandez en ligne : cueillette au prix du comptoir ou livraison. (65) | Order online: pickup at the counter price or delivery. (54) |
+| Description 2 | Commandez en ligne : cueillette ou livraison. (45) | Order online: pickup or delivery. (33) |
 
 ### PPP Pizzeria (NDG only)
 
@@ -94,10 +95,10 @@ Saint-Léonard campaign only; no NDG targeting, never the NDG DoorDash store 279
 | Headline 1 | PPP Pizzeria NDG (16) | PPP Pizzeria NDG (16) |
 | Headline 2 | Pizza, poulet, poutine (22) | Pizza, Chicken, Poutine (23) |
 | Headline 3 | Pizza toute garnie (18) | All-Dressed Pizza (17) |
-| Headline 4 | Cueillette au prix comptoir (27) | Pickup at Counter Price (23) |
+| Headline 4 | Cueillette ou livraison (23) | Pickup or Delivery (18) |
 | Headline 5 | Commandez en ligne (18) | Order Online Now (16) |
 | Description 1 | Pizzas, poulet rôti et poutines préparés à Notre-Dame-de-Grâce (NDG). (69) | Pizzas, rotisserie chicken and poutine made in Notre-Dame-de-Grâce (NDG). (73) |
-| Description 2 | Commandez en ligne : cueillette au prix du comptoir ou livraison. (65) | Order online: pickup at the counter price or delivery. (54) |
+| Description 2 | Commandez en ligne : cueillette ou livraison. (45) | Order online: pickup or delivery. (33) |
 
 ### Bin Molle & Bin Dure (NDG + Saint-Léonard)
 
@@ -133,7 +134,7 @@ Saint-Léonard campaign only; no NDG targeting, never the NDG DoorDash store 279
 | Headline 4 | Quesadillas et tacos (20) | Quesadillas and Tacos (21) |
 | Headline 5 | Commandez en ligne (18) | Order Online Now (16) |
 | Description 1 | Empanadas, nachos, quesadillas et tacos, à NDG et Saint-Léonard. (64) | Empanadas, nachos, quesadillas and tacos in NDG and Saint-Léonard. (66) |
-| Description 2 | Commandez en ligne : cueillette au prix du comptoir ou livraison. (65) | Order online: pickup at the counter price or delivery. (54) |
+| Description 2 | Commandez en ligne : cueillette ou livraison. (45) | Order online: pickup or delivery. (33) |
 
 ## Measure (monthly, per brand and kitchen)
 

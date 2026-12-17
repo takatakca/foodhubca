@@ -44,7 +44,7 @@ export const SCREEN_MODES = ['web', 'android'] as const;
 export type ScreenMode = (typeof SCREEN_MODES)[number];
 
 /** reload = reload the page (Android: bring the order app back); open = go to the platform's start page (`url`). */
-export interface ScreenCommand { kind: 'reload' | 'open'; url?: string; at: string; by: string }
+export interface ScreenCommand { kind: 'reload' | 'open' | 'login-fill'; url?: string; at: string; by: string }
 
 /** Each platform's merchant page a screen opens on (its sign-in page while signed out). Override per environment. */
 const DEFAULT_START: Record<ScreenPlatform, string | null> = {
@@ -415,6 +415,19 @@ export async function requestReload(id: string, actor: Actor, inScope?: ScreenCo
   return screen;
 }
 
+/** Owner-authorized sign-in inside the assigned screen. Credentials live only in secret relay-host env vars. */
+export async function requestLoginFill(id: string, actor: Actor, inScope?: ScreenCommandScope): Promise<PlatformScreen | { error: string } | null> {
+  const result = await changeScreen(id, (s) => {
+    if (inScope && !inScope(s.locationCode, s.bindingConfirmationId)) return null;
+    if (s.platform === 'other') return { error: 'Connexion automatique seulement pour DoorDash, Uber Eats ou Skip. / Automatic sign-in is only for DoorDash, Uber Eats or Skip.' };
+    return { ...s, command: { kind: 'login-fill', at: new Date().toISOString(), by: actor.name } };
+  });
+  if (!result || 'error' in result) return result;
+  const { screen } = result;
+  await logActivity({ actor: actor.name, source: actor.source, kind: 'device', action: 'screen_login_fill', status: 'queued', locationCode: screen.locationCode, summary: `Sign-in asked for platform screen "${screen.name}"` });
+  return screen;
+}
+
 // ---- Relay agent (deploy/screens/agent.mjs) ----
 
 export function agentToken(): string | null {
@@ -558,6 +571,7 @@ export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<
     const command = previous.command;
     if (command?.kind === 'open' && allowedScreenUrl(command.url)) commands.push({ id: screen.id, kind: 'open', url: currentPortalEntry(screen.platform, command.url!) });
     else if (command?.kind === 'reload') commands.push({ id: screen.id, kind: 'reload' });
+    else if (command?.kind === 'login-fill') commands.push({ id: screen.id, kind: 'login-fill' });
     if (!webSignalUnknown && screen.state === 'login' && previous.state !== 'login') {
       await logActivity({ actor: 'Screen relay', source: 'automation', kind: 'device', action: 'screen_signed_out', status: 'failed', locationCode: screen.locationCode, summary: `Platform screen "${screen.name}" asks to sign in again` });
     }

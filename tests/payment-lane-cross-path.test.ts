@@ -9,6 +9,7 @@ vi.mock('../lib/foodhub/notify', async (importOriginal) => ({
 }));
 
 import { startInterac } from '../lib/foodhub/delivery/interac';
+import { saveDirectOrder } from '../lib/foodhub/delivery/store';
 import { beginBmoCheckout, type BmoFlowDependencies, type BmoFlowRecord } from '../lib/foodhub/delivery/bmo-flow';
 import { createPaymentLaneStore, type PaymentLaneStore } from '../lib/foodhub/delivery/payment-lane';
 import type { DirectOrder, InteracTransfer } from '../lib/foodhub/delivery/types';
@@ -102,6 +103,7 @@ describe('shared manual Interac / BMO payment lane', () => {
   it('manual Interac reserves the order before instructions; BMO cannot request money for that order', async () => {
     const lanes = sharedLanes();
     const manual = directOrder('dir_shared_manual_1001', true);
+    await saveDirectOrder(manual);
     const eligibleProjection = directOrder(manual.id, false);
     const before = outbound.sms.mock.calls.length;
 
@@ -119,6 +121,7 @@ describe('shared manual Interac / BMO payment lane', () => {
     const lanes = sharedLanes();
     const held = directOrder('dir_shared_bmo_1002', false);
     const manualProjection = directOrder(held.id, true);
+    await saveDirectOrder(held);
     const bmo = bmoDependencies(lanes, held);
     const before = outbound.sms.mock.calls.length;
 
@@ -148,6 +151,7 @@ describe('shared manual Interac / BMO payment lane', () => {
     const manualStore = makeStore();
     const bmoStore = makeStore();
     const manual = directOrder('dir_race_1003', true);
+    await saveDirectOrder(manual);
     const held = directOrder(manual.id, false);
     const bmo = bmoDependencies(bmoStore, held);
     const before = outbound.sms.mock.calls.length;

@@ -108,13 +108,13 @@ async function restaurantData(html, path, parseHtml) {
 }
 
 function storefrontSlugs(anchors, lang) {
-  const suffix = lang === 'en-CA' ? '?lang=en' : '';
+  // storefrontHref pins the index language. The default French canonical path also has a bare form.
   const slugs = new Set();
   for (const href of anchors) {
     if (typeof href !== 'string') continue;
-    const match = /^\/commander\/([a-z0-9-]{2,40})(\?lang=en)?$/.exec(href);
+    const match = /^\/commander\/([a-z0-9-]{2,40})(?:\?lang=(fr|en))?$/.exec(href);
     if (!match) continue;
-    if ((match[2] ?? '') !== suffix) continue;
+    if ((match[2] ?? 'fr') !== (lang === 'en-CA' ? 'en' : 'fr')) continue;
     slugs.add(match[1]);
   }
   return [...slugs].sort();
@@ -126,7 +126,7 @@ async function verifyMenuPage({ slug, lang, request, parseHtml }) {
   const menu = await (await request(menuPath, 'text/html')).text();
   const data = await restaurantData(menu, menuPath, parseHtml);
   check(typeof data.name === 'string' && data.name.trim().length > 0 && data.name.length <= 120, `${menuPath}: restaurant name missing`);
-  check(data.url === `${origin}/commander/${slug}`, `${menuPath}: restaurant URL mismatch`);
+  check(data.url === `${origin}${menuPath}`, `${menuPath}: restaurant URL mismatch`);
   check(data.hasMenu?.inLanguage === lang, `${menuPath}: structured menu language mismatch`);
   const sections = data.hasMenu?.hasMenuSection;
   check(Array.isArray(sections) && sections.length > 0, `${menuPath}: no structured menu sections`);
@@ -222,10 +222,10 @@ export async function verifyPublicStorefront({ sha, slug, brand, fetchImpl = fet
     const index = await (await request(indexPath, 'text/html')).text();
     // Only a real DOM-like anchor in active HTML counts; comments, templates, textareas and attribute strings do not.
     const anchors = (await parseHtml(index, indexPath)).anchors;
-    check(anchors.includes(menuPath), `${indexPath}: approved storefront link missing`);
+    check(storefrontSlugs(anchors, lang).includes(slug), `${indexPath}: approved storefront link missing`);
     const menu = await (await request(menuPath, 'text/html')).text();
     const data = await restaurantData(menu, menuPath, parseHtml);
-    check(data.name === brand && data.url === `${origin}/commander/${slug}`, `${menuPath}: approved restaurant identity not proved`);
+    check(data.name === brand && data.url === `${origin}${menuPath}`, `${menuPath}: approved restaurant identity not proved`);
     check(data.hasMenu?.inLanguage === lang, `${menuPath}: structured menu language mismatch`);
     const sections = data.hasMenu?.hasMenuSection;
     check(Array.isArray(sections) && sections.length > 0, `${menuPath}: no structured menu sections`);

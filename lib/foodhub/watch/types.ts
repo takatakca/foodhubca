@@ -25,6 +25,7 @@ export type IncidentKind =
   | 'screen_waiting'     // orders wait on a platform order screen and nobody has answered them
   | 'cancel_spike'       // several cancellations in the last hour at one location
   | 'sync_stale'         // store statuses not refreshed
+  | 'platform_auth_failed' // provider refused an OAuth scope or credential
   | 'webhook_unreadable' // a platform sent something Food Hub could not read
   | 'menu_failed'        // a menu / 86 / pause did not reach a platform
   | 'payout_gap'         // money to recover from the platforms
@@ -160,7 +161,7 @@ export interface WatchSettings {
 
 export const INCIDENT_KINDS: IncidentKind[] = [
   'order_unaccepted', 'order_unseen', 'order_late', 'courier_waiting', 'pos_failed', 'store_unmapped', 'store_offline', 'store_deactivated',
-  'device_offline', 'device_muted', 'screen_down', 'screen_waiting', 'cancel_spike', 'sync_stale', 'webhook_unreadable', 'menu_failed', 'payout_gap', 'customer_issue', 'platform_silent', 'mev_pending',
+  'device_offline', 'device_muted', 'screen_down', 'screen_waiting', 'cancel_spike', 'sync_stale', 'platform_auth_failed', 'webhook_unreadable', 'menu_failed', 'payout_gap', 'customer_issue', 'platform_silent', 'mev_pending',
 ];
 
 export const KIND_LABEL: Record<IncidentKind, { fr: string; en: string }> = {
@@ -178,6 +179,7 @@ export const KIND_LABEL: Record<IncidentKind, { fr: string; en: string }> = {
   screen_waiting: { fr: 'Commande ou notification sur un écran de plateforme', en: 'Order or notification on a platform screen' },
   cancel_spike: { fr: 'Annulations en hausse', en: 'Cancellation spike' },
   sync_stale: { fr: 'Statuts pas à jour', en: 'Statuses not refreshed' },
+  platform_auth_failed: { fr: 'Autorisation de plateforme refusée', en: 'Platform authorization refused' },
   webhook_unreadable: { fr: 'Message illisible d’une plateforme', en: 'Unreadable platform message' },
   menu_failed: { fr: 'Action non reçue par une plateforme', en: 'Action not received by a platform' },
   payout_gap: { fr: 'Argent à récupérer', en: 'Money to recover' },
@@ -191,7 +193,7 @@ const on = (escalate = true): RuleSetting => ({ enabled: true, escalate });
 export const DEFAULT_RULES: Record<IncidentKind, RuleSetting> = {
   order_unaccepted: on(), order_unseen: on(), order_late: on(), courier_waiting: on(), pos_failed: on(), store_unmapped: on(),
   store_offline: on(), store_deactivated: on(), device_offline: on(), device_muted: on(), screen_down: on(), screen_waiting: on(),
-  cancel_spike: on(false), sync_stale: on(), webhook_unreadable: on(false), menu_failed: on(), payout_gap: on(false), customer_issue: on(false), platform_silent: on(), mev_pending: on(),
+  cancel_spike: on(false), sync_stale: on(), platform_auth_failed: on(false), webhook_unreadable: on(false), menu_failed: on(), payout_gap: on(false), customer_issue: on(false), platform_silent: on(), mev_pending: on(),
 };
 
 export const DEFAULT_WATCH: WatchSettings = {

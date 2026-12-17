@@ -1,0 +1,68 @@
+name: FoodHub native tablet tests
+
+on:
+  pull_request:
+    paths:
+      - 'apps/foodhub-play/**'
+      - '.github/workflows/foodhub-play-tests.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: foodhub-play-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-tablet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-disabled: true
+      - name: Check Android platform and build tools
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -d "$ANDROID_HOME/build-tools/35.0.0" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0'
+          fi
+      - name: Build the local web fixture
+        run: |
+          npm ci
+          npm run build
+      - name: Compile the debug tests and cache Robolectric dependencies
+        working-directory: apps/foodhub-play
+        run: gradle --console=plain :app:testDebugUnitTest
+      - name: Run the native client against the isolated local server
+        working-directory: apps/foodhub-play
+        run: bash fixtures/run.sh
+      - name: Require both fixture tests to run without skips
+        working-directory: apps/foodhub-play
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          reports = Path("app/build/test-results/testDebugUnitTest")
+          required = {"tabletReceivesAllThreeFeedsAndClearsExpiredSession", "localApiSignInPollAndLogout"}
+          passed = set()
+          for report in reports.glob("TEST-*.xml"):
+              for case in ET.parse(report).iter("testcase"):
+                  if any(case.find(tag) is not None for tag in ("skipped", "failure", "error")):
+                      raise SystemExit("Incomplete native test: " + case.attrib["name"])
+                  if case.attrib["classname"] == "ca.foodhub.app.NativeFlowTest":
+                      passed.add(case.attrib["name"])
+          if required - passed:
+              raise SystemExit("Missing native flows: " + str(sorted(required - passed)))
+          print("Both native tablet flows exercised the isolated server.")
+          PY

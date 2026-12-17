@@ -29,7 +29,7 @@
 `scripts/a11y-check.mjs`, run with `npm run verify:a11y`:
 
 1. Starts the **built** app the way `scripts/foodhub-e2e.mjs` does: `next start`, memory mode
-   (`FOODHUB_FORCE_MEMORY=true`), every platform, Clover, Twilio and Resend pointed at a local stand-in, the owner
+   (`FOODHUB_FORCE_MEMORY=true`), every platform, Clover, Twilio and SMTP pointed at a local stand-in, the owner
    password. Nothing leaves the machine; the last line counts the calls the stand-in answered.
 2. Seeds what the pages need: a small made-up menu for the demo brand **Pi Pita** (from the seed catalog), all-day
    hours, the brand's ordering page switched on, and one website order (so the boards are not empty).

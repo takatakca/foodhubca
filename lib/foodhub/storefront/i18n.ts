@@ -1,15 +1,25 @@
-// Strings of the public ordering page ("Commander direct"), French first (Québec), English second. Used by the server
+// Strings of the public ordering page ("Commander direct"), in French (Québec), English and Spanish. Used by the server
 // (errors, metadata) and the client page. No platform names; real brick-and-mortar restaurant wording only.
 import { foodhubTimeZone, localParts } from '../time';
+import { supportedStorefrontLang } from './language';
 
-export type SfLang = 'fr' | 'en';
+export type SfLang = 'fr' | 'en' | 'es';
+
+const LOCALES = { fr: 'fr-CA', en: 'en-CA', es: 'es' } as const;
+export const sfLocale = (lang: SfLang) => LOCALES[lang];
 
 export function sfLang(raw: unknown): SfLang {
-  return String(raw ?? '').toLowerCase().startsWith('en') ? 'en' : 'fr';
+  return typeof raw === 'string' ? supportedStorefrontLang(raw) ?? 'fr' : 'fr';
 }
+
+const esTime = (time: string) => `${time.startsWith('1:') ? 'la' : 'las'} ${time}`;
 
 export const SF_TEXT = {
   fr: {
+    chooseRestaurant: 'Choisissez un restaurant.',
+    noRestaurants: 'Aucune page de commande en ligne n’est ouverte pour le moment.',
+    pageNotFound: 'Page introuvable',
+    languageLabel: 'Langue',
     order: 'Commander',
     orderOnline: 'Commander en ligne',
     metaDescription: (brand: string, city: string) => `Commandez ${brand} en ligne pour emporter${city ? ` à ${city}` : ''}. Menu à jour, prix du restaurant, paiement sécurisé ou au comptoir.`,
@@ -43,6 +53,8 @@ export const SF_TEXT = {
     total: 'Total',
     remove: 'Retirer',
     yourInfo: 'Vos coordonnées',
+    privacyPolicy: 'Politique de confidentialité',
+    opensNewTab: 's’ouvre dans un nouvel onglet',
     name: 'Prénom et nom',
     phone: 'Téléphone',
     email: 'Courriel (facultatif)',
@@ -113,6 +125,10 @@ export const SF_TEXT = {
     },
   },
   en: {
+    chooseRestaurant: 'Choose a restaurant.',
+    noRestaurants: 'No online ordering page is open right now.',
+    pageNotFound: 'Page not found',
+    languageLabel: 'Language',
     order: 'Order',
     orderOnline: 'Order online',
     metaDescription: (brand: string, city: string) => `Order ${brand} online for pickup${city ? ` in ${city}` : ''}. Up-to-date menu, restaurant prices, secure online payment or pay at the counter.`,
@@ -146,6 +162,8 @@ export const SF_TEXT = {
     total: 'Total',
     remove: 'Remove',
     yourInfo: 'Your details',
+    privacyPolicy: 'Privacy policy',
+    opensNewTab: 'opens in a new tab',
     name: 'Full name',
     phone: 'Phone',
     email: 'Email (optional)',
@@ -215,6 +233,119 @@ export const SF_TEXT = {
       invalid: 'The order is incomplete.',
     },
   },
+  es: {
+    chooseRestaurant: 'Elija un restaurante.',
+    noRestaurants: 'En este momento, ningún restaurante acepta pedidos en línea.',
+    pageNotFound: 'Página no encontrada',
+    languageLabel: 'Idioma',
+    order: 'Hacer un pedido',
+    orderOnline: 'Pedir en línea',
+    metaDescription: (brand: string, city: string) => `Haga su pedido en línea en ${brand} para recogerlo${city ? ` en ${city}` : ''}. Consulte el menú y los precios del restaurante. Pague en línea de forma segura o al recoger su pedido.`,
+    pickupOnly: 'Solo para recoger',
+    pickupAt: 'Recogida en',
+    open: 'Abierto',
+    closesAt: (t: string) => `Cierra a ${esTime(t)}`,
+    closed: 'Cerrado',
+    opensToday: (t: string) => `Abre hoy a ${esTime(t)}`,
+    opensTomorrow: (t: string) => `Abre mañana a ${esTime(t)}`,
+    opensOn: (day: string, t: string) => `Abre el ${day} a ${esTime(t)}`,
+    noHours: 'El restaurante aún no ha publicado su horario. Vuelva más tarde.',
+    paused: 'El restaurante no acepta pedidos en línea en este momento. Vuelva más tarde.',
+    from: (t: string) => `a partir de ${esTime(t)}`,
+    add: 'Añadir',
+    addFor: (p: string) => `Añadir · ${p}`,
+    required: 'Obligatorio',
+    optional: 'Opcional',
+    chooseN: (min: number, max: number) => (min === max ? `Elija ${min}` : min > 0 ? `Elija entre ${min} y ${max}` : `Hasta ${max}`),
+    notes: 'Instrucciones para la cocina',
+    notesHint: 'Ejemplo: sin cebolla (140 caracteres)',
+    meal: 'Conviértalo en un combo',
+    mealIntro: 'Si lo desea, añada una bebida y los acompañamientos que incluya el combo.',
+    mealNo: 'No, gracias',
+    mealPickDrink: 'Elija su bebida',
+    cart: 'Carrito',
+    viewCart: 'Ver el carrito',
+    emptyCart: 'Su carrito está vacío.',
+    subtotal: 'Subtotal',
+    taxes: 'Impuestos (GST + QST)',
+    total: 'Total',
+    remove: 'Quitar',
+    yourInfo: 'Datos de contacto',
+    privacyPolicy: 'Política de privacidad',
+    opensNewTab: 'se abre en otra pestaña',
+    name: 'Nombre y apellido',
+    phone: 'Teléfono',
+    email: 'Correo electrónico (opcional)',
+    phoneHint: 'Para comunicarnos con usted sobre su pedido.',
+    payment: 'Pago',
+    payOnline: 'Pagar ahora en línea con tarjeta a través de Clover',
+    payAtPickup: 'Pagar en el mostrador al recoger el pedido',
+    placeOrder: 'Hacer el pedido',
+    placeAndPay: 'Continuar al pago',
+    placing: 'Enviando…',
+    fallbackPayAtPickup: 'El pago en línea no está disponible en este momento. Su pedido no se ha enviado. Puede hacerlo y pagar en el mostrador.',
+    tryPayAtPickup: 'Hacer el pedido y pagar en el mostrador',
+    track: 'Seguimiento de su pedido',
+    lastOrder: 'Su último pedido',
+    status: {
+      awaiting_payment: 'Pendiente de pago',
+      new: 'Recibido',
+      in_kitchen: 'En preparación',
+      ready: 'Listo para recoger',
+      out_for_delivery: 'En camino',
+      completed: 'Recogido. ¡Gracias!',
+      cancelled: 'Cancelado',
+    } as Record<string, string>,
+    readyAround: (t: string) => `Listo para recoger alrededor de ${esTime(t)}`,
+    number: 'Pedido',
+    refresh: 'Esta página se actualiza automáticamente.',
+    interac: {
+      title: 'Pago por transferencia Interac',
+      recipient: 'Destinatario',
+      amount: 'Importe exacto',
+      message: 'Mensaje de la transferencia',
+      question: 'Pregunta de seguridad',
+      answerByText: 'Le hemos enviado la respuesta por mensaje de texto.',
+      before: (t: string) => `Envíe la transferencia antes de ${esTime(t)}.`,
+      then: 'La cocina comenzará a preparar su pedido cuando nuestro equipo confirme que ha recibido la transferencia.',
+    },
+    backToMenu: 'Volver al menú',
+    allergens: 'Alérgenos',
+    allergensList: (list: string) => `Alérgenos: ${list}`,
+    close: 'Cerrar',
+    decrease: 'Reducir la cantidad',
+    increase: 'Aumentar la cantidad',
+    categories: 'Categorías del menú',
+    poweredBy: 'Pida directamente al restaurante, sin cargos por servicio.',
+    language: 'Français',
+    unknownTrack: 'Este enlace de seguimiento no es válido.',
+    alcoholNote: 'No se ofrecen bebidas alcohólicas en línea.',
+    errors: {
+      generic: 'No se pudo enviar el pedido. Vuelva a intentarlo en un momento.',
+      closed: 'El restaurante está cerrado en este momento.',
+      paused: 'El restaurante no acepta pedidos en línea en este momento.',
+      notFound: 'Esta página de pedidos no existe.',
+      unknownItem: (n: string) => `«${n}» ya no está en el menú.`,
+      itemUnavailable: (n: string) => `«${n}» ya no está disponible.`,
+      categoryClosed: (n: string) => `«${n}» no se sirve a esta hora.`,
+      unknownOption: (n: string) => `Una de las opciones de «${n}» ya no está en el menú.`,
+      optionUnavailable: (o: string, n: string) => `«${o}» ya no está disponible para «${n}».`,
+      groupMin: (g: string, min: number, n: string) => `Para «${n}», elija al menos ${min} ${min === 1 ? 'opción' : 'opciones'} de «${g}».`,
+      groupMax: (g: string, max: number, n: string) => `Para «${n}», elija como máximo ${max} ${max === 1 ? 'opción' : 'opciones'} de «${g}».`,
+      oneMeal: (n: string) => `Solo puede añadir un combo (Duo, Trio o Combo) por unidad de «${n}».`,
+      phone: 'Introduzca un número de teléfono válido de Canadá o de Estados Unidos.',
+      lastOrder: 'La cocina cierra pronto y ya no acepta pedidos. Vuelva cuando abra de nuevo.',
+      pickupTooBig: (max: string, online: boolean) => `El importe máximo para pagar en el mostrador es de ${max}.${online ? ' Para pedidos de mayor importe, elija el pago en línea.' : ' Para pedidos de mayor importe, llame al restaurante.'}`,
+      pickupTooMany: (n: number, online: boolean) => `Los pedidos para pagar en el mostrador admiten hasta ${n} ${n === 1 ? 'artículo' : 'artículos'}.${online ? ' Para pedidos más grandes, elija el pago en línea.' : ' Para pedidos más grandes, llame al restaurante.'}`,
+      forbidden: 'No se aceptó el pedido. Hágalo desde la página de pedidos del restaurante.',
+      name: 'Introduzca su nombre.',
+      tooMany: 'Se han recibido demasiados pedidos en poco tiempo. Vuelva a intentarlo en unos minutos.',
+      payOnlineOff: 'Este restaurante no ofrece pago en línea.',
+      payAtPickupOff: 'Este restaurante requiere el pago en línea.',
+      tooBig: 'El pedido es demasiado grande.',
+      invalid: 'El pedido está incompleto.',
+    },
+  },
 } as const;
 
 export type SfText = (typeof SF_TEXT)[SfLang];
@@ -222,13 +353,15 @@ export const sfText = (lang: SfLang): SfText => SF_TEXT[lang];
 
 const DAY_NAMES: Record<SfLang, string[]> = {
   fr: ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'],
+  es: ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'],
   en: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
 };
 
-/** "16 h" / "16 h 30" (Québec) or "4 PM" / "4:30 PM", in the hub's zone. */
+/** Opening and pickup times use the kitchen's local time in every language. */
 export function clockLabel(ms: number, lang: SfLang, tz = foodhubTimeZone()): string {
   const p = localParts(ms, tz);
   if (lang === 'fr') return `${p.hour} h${p.minute ? ` ${String(p.minute).padStart(2, '0')}` : ''}`;
+  if (lang === 'es') return `${p.hour}:${String(p.minute).padStart(2, '0')}`;
   const h12 = p.hour % 12 || 12;
   return `${h12}${p.minute ? `:${String(p.minute).padStart(2, '0')}` : ''} ${p.hour < 12 ? 'AM' : 'PM'}`;
 }
@@ -246,7 +379,10 @@ export function opensLabel(nextOpenMs: number, nowMs: number, lang: SfLang, tz =
   return t.opensOn(DAY_NAMES[lang][dow], at);
 }
 
-/** Dollars the local way: "12,99 $" / "$12.99". */
+const spanishPrice = new Intl.NumberFormat('es', { style: 'currency', currency: 'CAD', currencyDisplay: 'code' });
+
+/** Prices are always in Canadian dollars. */
 export function priceLabel(n: number, lang: SfLang): string {
+  if (lang === 'es') return spanishPrice.format(n);
   return lang === 'fr' ? `${n.toFixed(2).replace('.', ',')} $` : `$${n.toFixed(2)}`;
 }

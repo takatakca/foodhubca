@@ -198,7 +198,8 @@ export async function runDirectAction(orderId: string, action: DirectAction, act
   const interac = Boolean(order.interac);
   // A held order is paid through its link (or its Interac transfer): "Payment taken" or a Clover send now would make a
   // second Clover order (and a second ticket) when it is released. "Pay at the counter" converts it properly.
-  if (held && (action === 'mark_paid' || action === 'retry_clover')) throw new Error(interac ? `Order ${order.number} waits for its Interac e-Transfer: press "Transfer received", "Pay at the counter" (pickup) or cancel it.` : `Order ${order.number} waits for its payment link: use "Pay at the counter" (pickup) or cancel it.`);
+  const interruptedInteracRetry = action === 'retry_clover' && Boolean(interac && order.interac?.receivedAt && order.interac?.cloverSentAt && !order.interac?.releasedAt);
+  if (held && (action === 'mark_paid' || (action === 'retry_clover' && !interruptedInteracRetry))) throw new Error(interac ? `Order ${order.number} waits for its Interac e-Transfer: press "Transfer received", "Pay at the counter" (pickup) or cancel it.` : `Order ${order.number} waits for its payment link: use "Pay at the counter" (pickup) or cancel it.`);
   if (held && (action === 'ready' || action === 'picked_up' || action === 'complete')) throw new Error(`Order ${order.number} is not paid yet: it has not gone to the kitchen.`);
   if (!held && (action === 'resend_paylink' || action === 'pay_at_counter' || action === 'interac_resend')) throw new Error(`Order ${order.number} is not waiting for a payment.`);
   if (INTERAC_ACTIONS.includes(action) && !interac) throw new Error(`Order ${order.number} is not paid by Interac e-Transfer.`);
@@ -271,7 +272,12 @@ export async function runDirectAction(orderId: string, action: DirectAction, act
       break;
     case 'retry_clover': {
       if (order.posOrderId) throw new Error('This order is already in Clover.');
-      const pos = await createDirectOrderInClover(order);
+      if (interruptedInteracRetry) {
+        const { retryInteracCloverAfterReview } = await import('./interac');
+        next = await retryInteracCloverAfterReview(order.id, actor);
+        break;
+      }
+      const pos = await createDirectOrderInClover(order, { allowCreateAfterReview: true });
       next = pos.ok
         ? await addDirectEvent(order, 'pos_injected', `Created in Clover (${pos.posOrderId})`, actor.name, { posOrderId: pos.posOrderId, posError: undefined, status: order.status === 'new' ? 'in_kitchen' : order.status })
         : await addDirectEvent(order, 'pos_failed', pos.error, actor.name, { posError: pos.error });

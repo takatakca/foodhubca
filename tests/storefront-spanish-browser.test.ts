@@ -133,6 +133,7 @@ it.skipIf(!chrome && process.env.REQUIRE_RELAY_CHROMIUM !== '1')('keeps the Span
     expect(trackingUrl.searchParams.get('src')).toBe('table-7');
     const expected = {
       slug: SLUG, src: 'table-7', lang: 'es', website: '',
+      expectedTotalCents: 345, // 300 cents plus 15 GST and 30 QST, for both attempts.
       customer: { name: 'Cliente de prueba', phone: '5145550100', email: 'cliente@example.test' },
       lines: [{ ref: 'i-juice', qty: 1, notes: 'Sin hielo', options: [] }],
     };

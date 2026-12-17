@@ -236,7 +236,7 @@ export function clearStorefrontCache(): void { cache().clear(); }
 /** Online payment ready for a kitchen (Clover Hosted Checkout, no texts needed). */
 export async function payReady(brandName: string, locationCode: string): Promise<boolean> {
   const { paylinkReadiness } = await import('../delivery/paylink');
-  return (await paylinkReadiness(brandName, locationCode, { needSms: false }).catch(() => ({ ok: false }))).ok;
+  return (await paylinkReadiness(brandName, locationCode, { needSms: false, strictMerchant: true }).catch(() => ({ ok: false }))).ok;
 }
 
 /** The public menu of a slug (cached 60 s). Null when unknown or not live. */

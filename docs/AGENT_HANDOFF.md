@@ -99,6 +99,12 @@ Trois tests de régression en échec avant correction. Après correction, 126 te
 
 Un échec de lecture ou la fermeture de la cuisine conserve le même incident sans relancer les appels. Un signal récent de la même affectation confirme la reprise. Une alerte de commandes en attente exige aussi une file vide confirmée. Les scénarios simulés se trouvent dans `tests/relay-alert-delivery.test.ts`. La santé publique ne certifie aucune session marchande.
 
+## 16 décembre 2026 — contrôles de la PR #381
+
+La simulation associe les commandes web et à emporter à une caisse explicite. Le contrôle du billet exige la caisse attendue. Le test du mur accepte les paramètres de signature et vérifie les 16 chemins, le clavier et les descriptions FR et EN. Compilation locale, 62 tests ciblés, 662 contrôles simulés et mur FR/EN réussis. Revoir les résultats Actions et les interactions avec #374, #376 et #377. Les portails marchands et la réception sur une vraie caisse restent à confirmer séparément. Aucun déploiement.
+
+— Codex @ ChatGPT · 2026-12-16 11 h HNE
+
 ## 10 décembre 2026 — #46, lecture tardive de la sonde et contrôles omis
 
 Branche de diagnostic séparée de [#347](https://github.com/takatakca/foodhubca/pull/347), basée sur [13c10bed](https://github.com/takatakca/foodhubca/commit/13c10bedc66ed2f57f7566a5cee79e9f8af7e6bb). La fusion de #347 reste suivie par son auteur. Vérifier la base avant de proposer ce complément.

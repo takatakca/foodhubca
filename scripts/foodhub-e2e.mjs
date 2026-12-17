@@ -1319,13 +1319,16 @@ try {
   await call('POST', '/api/foodhub/catalog', { body: { location: { ...ndgLoc, phone: '514 555-0100' } } });
   const rules = await call('PUT', '/api/foodhub/delivery/settings', { body: { settings: { compareQuotes: false, smsTracking: true, locations: { NDG_MAIN: { enabled: true, autoDispatch: false, leadMinutes: 10, maxDistanceKm: 8, postalPrefixes: [], maxAutoFee: 15 } } } } });
   check('delivery rule saved for NDG', rules.json?.settings?.locations?.NDG_MAIN?.enabled === true, JSON.stringify(rules.json).slice(0, 200));
+  // Website tickets require an explicit brand/kitchen mapping, even with a global mock register.
+  const webStore = await mk({ channel: 'tgtg', channelStoreId: 'web-ndg-e2e', brandName: 'Po Poulet', locationCode: 'NDG_MAIN', cloverMerchantId: 'MAINMERCHANT' });
+  check('website fixture maps Po Poulet NDG to its own Clover register', webStore?.cloverMerchantId === 'MAINMERCHANT');
   const webOrder = { id: 'WEB-1001', brand: 'Po Poulet', location: 'NDG_MAIN', customer: { name: 'Ana Bel', phone: '514-555-1234' }, fulfillment: 'delivery', address: { street: '5555 Av Monkland', unit: '3', city: 'Montréal', postalCode: 'H4A 1E1', instructions: 'Code 1234' }, items: [{ name: 'Poulet Grillé', quantity: 2, price: 14.99 }], tip: 3, paid: true };
   check('website order refused with a wrong token', (await call('POST', '/api/foodhub/webhooks/website-order', { auth: false, headers: { authorization: 'Bearer nope' }, body: webOrder })).status === 401);
   const w1 = await call('POST', '/api/foodhub/webhooks/website-order', { auth: false, headers: { authorization: 'Bearer web-order-e2e' }, body: webOrder });
   check('website order received', w1.status === 200 && /^W-\d+$/.test(w1.json?.number || ''), JSON.stringify(w1.json));
   check('same website order again → no duplicate', (await call('POST', '/api/foodhub/webhooks/website-order', { auth: false, headers: { authorization: 'Bearer web-order-e2e' }, body: webOrder })).json?.duplicate === true);
-  const webTicket = sent('POST', /\/atomic_order\/orders$/).find((e) => String(e.body?.orderCart?.title || '').includes(w1.json?.number));
-  check('kitchen ticket in Clover with our number and the delivery address', Boolean(webTicket) && /LIVRAISON: 5555 Av Monkland/.test(webTicket.body.orderCart.note) && webTicket.body.orderCart.lineItems.length === 2, JSON.stringify(webTicket?.body?.orderCart).slice(0, 300));
+  const webTicket = sent('POST', /\/merchants\/MAINMERCHANT\/atomic_order\/orders$/).find((e) => String(e.body?.orderCart?.title || '').includes(w1.json?.number));
+  check('kitchen ticket in Clover with our number and the delivery address', Boolean(webTicket) && /LIVRAISON: 5555 Av Monkland/.test(webTicket.body.orderCart.note) && webTicket.body.orderCart.lineItems.length === 2, JSON.stringify(webTicket?.body?.orderCart ?? null).slice(0, 300));
   check('customer texted the confirmation', sent('POST', /\/Messages\.json$/).some((e) => /W-\d+ reçue/.test(((e) => new URLSearchParams(String(e.body)).get('Body') || '')(e))));
   // Interac e-Transfer (docs/CLOVER_WEBSITE_ORDERS.md § Interac): the fee is declared before checkout and checked, the order is
   // HELD (nothing in Clover) until a person presses "Transfer received", then ONE Clover order; Food Hub never reads a bank.
@@ -1638,6 +1641,8 @@ try {
     const allDay = Object.fromEntries(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map((d) => [d, [{ open: '00:00', close: '23:59' }]]));
     const sf = (await call('GET', '/api/foodhub/storefront/settings')).json;
     const brand = sf?.brands?.find((b) => b.name === SF_BRAND);
+    const pickupStore = await mk({ channel: 'tgtg', channelStoreId: 'pickup-e2e', brandName: SF_BRAND, locationCode: brand?.locationCode, cloverMerchantId: 'MAINMERCHANT' });
+    check('pickup fixture maps the menu to its kitchen register', pickupStore?.cloverMerchantId === 'MAINMERCHANT' && pickupStore.locationCode === brand?.locationCode);
     const hours0 = (await call('GET', '/api/foodhub/hours')).json?.hours ?? {};
     await call('PUT', '/api/foodhub/hours', { body: { hours: { ...hours0, locations: { ...(hours0.locations ?? {}), [brand?.locationCode]: allDay }, brands: hours0.brands ?? {}, holidays: hours0.holidays ?? [] } } });
     const save = await call('PUT', '/api/foodhub/storefront/settings', { body: { enabled: true, brands: { [SF_BRAND]: { enabled: true, slug: brand?.slug, locationCode: brand?.locationCode, payOnline: false, payAtPickup: true, pickupMaxTotal: brand?.pickupMaxTotal } } } });

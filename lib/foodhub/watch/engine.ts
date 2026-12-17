@@ -17,6 +17,7 @@ import { aiConfigured, callConfigured, maskContact, normalizePhone, placeCall, p
 import { listCases, RECOVERABLE } from '../recon/engine';
 import { getRepo } from '../repo';
 import { isWaitingScheduled } from '../scheduling';
+import type { SyncReport } from '../sync';
 import { foodhubTimeZone, localParts, localTimestamp } from '../time';
 import type { ChannelKey, ChannelStore, FoodHubUser, HoursConfig, PlatformStatus, StoredOrder } from '../types';
 import { explainIncident, PLAYBOOK } from './ai';
@@ -221,7 +222,7 @@ async function detect(s: WatchSettings, now: number) {
   const tz = foodhubTimeZone();
   const [savedCatalog, savedHours, orders, stores, devices, jobs, sync, screens] = await Promise.all([
     getCatalog({ strict: true }).catch(() => null), getHours({ strict: true }).catch(() => null), repo.listOrders({ since: new Date(now - 24 * 3600_000).toISOString(), limit: 3000, excludeCloverOperatorTests: true }),
-    repo.listStores(), listDevices({ all: true }), repo.listJobs(200), repo.getKv<{ at: string }>('sync:last').catch(() => null), listScreens().catch(() => []),
+    repo.listStores(), listDevices({ all: true }), repo.listJobs(200), repo.getKv<Pick<SyncReport, 'at' | 'platformErrors' | 'stores' | 'clover' | 'cloverConfigured' | 'cloverExpectedMerchantIds'>>('sync:last').catch(() => null), listScreens().catch(() => []),
   ]);
   const catalog = savedCatalog ?? seedCatalog();
   const loc = (code?: string | null) => (code ? catalog.locations.find((l) => l.code === code)?.name ?? code : 'magasin non relié');
@@ -450,6 +451,64 @@ async function detect(s: WatchSettings, now: number) {
   if (on('sync_stale') && polled && (!sync || now - Date.parse(sync.at) > 15 * 60_000)) {
     out.push({ key: 'sync_stale', kind: 'sync_stale', severity: 'warning', title: 'Statuts des magasins pas à jour depuis 15+ min', titleEn: 'Store statuses not refreshed for 15+ min' });
   }
+  const syncAt = sync?.at ? Date.parse(sync.at) : NaN;
+  const syncAgeMs = now - syncAt;
+  const syncFresh = Number.isFinite(syncAt) && syncAgeMs >= -60_000 && syncAgeMs <= 15 * 60_000;
+  const authFailure = /\b(?:invalid_scope|insufficient_scope|missing_scope|invalid_token|access_denied|unauthorized)\b|(?:token|credential)s?\s+(?:has\s+)?expired|expired\s+(?:token|credential)|(?:OAuth|API)\s+(?:scope|credential).*(?:refused|denied|missing)|permission\s+denied/i;
+  const refusedAuthChannels = new Set<string>();
+  if (syncFresh && sync) {
+    for (const [channel, error] of Object.entries(sync.platformErrors ?? {})) {
+      if (typeof error !== 'string' || !authFailure.test(error)) continue;
+      if (channel !== 'clover' && !Object.prototype.hasOwnProperty.call(CHANNEL_LABELS, channel)) continue;
+      refusedAuthChannels.add(channel);
+    }
+    // The adapters report individual HTTP failures in rows, not necessarily in platformErrors.
+    // Recognize only explicit authorization responses on actual status/payment reads, never 400/404/5xx or relay rows.
+    for (const row of Array.isArray(sync.stores) ? sync.stores : []) {
+      if (row.polled !== true || row.ok !== false) continue;
+      if (row.channel === 'doordash' && /^DoorDash store_details HTTP (401|403)$/.test(row.error ?? '')) refusedAuthChannels.add(row.channel);
+      if (row.channel === 'uber_eats' && /^Uber status HTTP (401|403)$/.test(row.error ?? '')) refusedAuthChannels.add(row.channel);
+    }
+    if (Array.isArray(sync.clover) && sync.clover.some((row) => row.ok === false && /^Clover payments HTTP (401|403)$/.test(row.error ?? ''))) {
+      refusedAuthChannels.add('clover');
+    }
+  }
+  if (on('platform_auth_failed')) {
+    for (const channel of refusedAuthChannels) {
+      const label = channel === 'clover' ? 'Clover' : CHANNEL_LABELS[channel as ChannelKey];
+      out.push({
+        key: 'platform_auth_failed:' + channel,
+        kind: 'platform_auth_failed',
+        severity: 'critical',
+        channel,
+        title: 'Autorisation ' + label + ' refusée',
+        titleEn: label + ' authorization refused',
+        detail: 'Le fournisseur refuse une autorisation de l’intégration. Les commandes ou les statuts de ce canal peuvent ne pas être synchronisés. Vérifiez les droits et les portées dans le portail marchand du fournisseur.',
+        detailEn: 'The provider refused an integration authorization. Orders or store statuses for this channel may not sync. Verify the required permissions and OAuth scopes in the provider’s merchant portal.',
+      });
+    }
+  }
+  // A missing/stale/partial sync is not evidence of restored authorization. Only a fresh
+  // successful provider read for every currently mapped API store can close this incident.
+  const recoveredAuthChannels = new Set<string>();
+  if (syncFresh && sync) {
+    for (const channel of ['uber_eats', 'doordash'] as const) {
+      if (sync.platformErrors?.[channel]) continue;
+      const expected = stores.filter((store) => store.channel === channel && !isRelayStore(store));
+      const rows = Array.isArray(sync.stores) ? sync.stores.filter((row) => row.channel === channel && row.polled === true) : [];
+      if (expected.length > 0 && expected.every((store) => rows.some((row) => row.storeId === store.id && row.ok === true)) && rows.every((row) => row.ok === true)) {
+        recoveredAuthChannels.add(channel);
+      }
+    }
+    // A non-empty but incomplete Clover report is not positive recovery evidence. The sync must
+    // have enumerated the merchant inventory successfully and returned a successful payment read for each.
+    const expectedClover = sync.cloverExpectedMerchantIds;
+    if (!sync.platformErrors?.clover && sync.cloverConfigured === true && Array.isArray(expectedClover) && expectedClover.length > 0
+      && Array.isArray(sync.clover) && sync.clover.every((row) => row.ok === true)
+      && expectedClover.every((id) => sync.clover.some((row) => row.merchantId === id && row.ok === true))) {
+      recoveredAuthChannels.add('clover');
+    }
+  }
   const hourAgo = new Date(now - 3600_000).toISOString();
   const unparsed = jobs.filter((j) => j.kind === 'webhook_unparsed' && j.createdAt >= hourAgo).length;
   if (on('webhook_unreadable') && unparsed) out.push({ key: 'webhook_unreadable', kind: 'webhook_unreadable', severity: 'warning', title: `${unparsed} message(s) de plateforme illisible(s)`, titleEn: `${unparsed} unreadable platform message(s)` });
@@ -495,7 +554,7 @@ async function detect(s: WatchSettings, now: number) {
         detail: `${j.lastError ?? j.wait ?? ''}`.slice(0, 200) || undefined, detailEn: `${j.lastError ?? j.wait ?? ''}`.slice(0, 200) || undefined });
     }
   }
-  return { detections: out, suspendedScreenAlerts, screenBindings: new Map(screens.map(sc => [sc.id, sc])), tablets, inactive, hoursUnavailable: savedHours === null, catalogUnavailable: savedCatalog === null };
+  return { detections: out, recoveredAuthChannels, suspendedScreenAlerts, screenBindings: new Map(screens.map(sc => [sc.id, sc])), tablets, inactive, hoursUnavailable: savedHours === null, catalogUnavailable: savedCatalog === null };
 }
 
 // ---------- escalation ----------
@@ -662,21 +721,21 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
   try {
     await repo.setKv(LAST_KEY, { at: new Date(now).toISOString() });
     const report = empty(true);
-    const { detections, suspendedScreenAlerts, screenBindings, tablets, inactive, hoursUnavailable, catalogUnavailable } = await detect(s, now);
+    const { detections, recoveredAuthChannels, suspendedScreenAlerts, screenBindings, tablets, inactive, hoursUnavailable, catalogUnavailable } = await detect(s, now);
     if (catalogUnavailable) report.catalogUnavailable = true;
     if (hoursUnavailable) report.hoursUnavailable = true;
     const resolutionFor = (incident: Incident) => tabletResolution(incident, tablets, inactive, s.rules.device_offline.enabled);
     report.detections = detections.length;
     const since = new Date(now - 3 * 86400_000).toISOString();
-    const [recent, activeDeviceAlerts] = await Promise.all([
+    const [recent, activePersistent] = await Promise.all([
       repo.listDocs<Incident>(INCIDENTS, { since, limit: 2000 }),
-      repo.listDocs<Incident>(INCIDENTS, { kinds: DEVICE_ALERT_KINDS, statuses: ['open', 'snoozed', 'acknowledged'] }),
+      repo.listDocs<Incident>(INCIDENTS, { kinds: [...DEVICE_ALERT_KINDS, 'platform_auth_failed'], statuses: ['open', 'snoozed', 'acknowledged'] }),
     ]);
     const all = recent.map((d) => d.data);
     const live = new Map(all.filter((i) => i.status !== 'resolved' && !DEVICE_ALERT_KINDS.includes(i.kind)).map((i) => [i.key, i]));
-    // A tablet or relay screen can remain silent for longer than the report window. Retain its call claim on the latest occurrence.
+    // A tablet or provider authorization outage can outlast the report window. Retain the latest active incident.
     const latest = new Map([...all].reverse().map((i) => [i.key, i]));
-    for (const { data } of activeDeviceAlerts) {
+    for (const { data } of activePersistent) {
       if (!latest.has(data.key)) {
         const [record] = await repo.listDocs<Incident>(INCIDENTS, { keys: [data.key], limit: 1 });
         if (record) latest.set(data.key, record.data);
@@ -742,6 +801,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     for (const i of live.values()) {
       const held = suspendedScreenAlerts.get(i.key);
       if (seen.has(i.key) || (held && sameBinding(i, held))) continue;
+      if (i.kind === 'platform_auth_failed' && (!i.channel || !recoveredAuthChannels.has(i.channel))) continue;
       const isScreen = i.kind === 'screen_down' || i.kind === 'screen_waiting';
       const current = isScreen && i.deviceId ? screenBindings.get(i.deviceId) : undefined;
       if (current && !sameBinding(i, current)) {

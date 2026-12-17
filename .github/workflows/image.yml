@@ -105,7 +105,27 @@ jobs:
 
       - name: Reject a stale main build before publishing rolling tags
         if: env.PUBLISH == 'true' && github.ref == 'refs/heads/main'
-        run: test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+        shell: bash
+        run: |
+          set -euo pipefail
+          head="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "main is still $GITHUB_SHA: publishing"
+            exit 0
+          fi
+          # main moved while this image was built. Commits that only touch docs/** or *.md never start a
+          # build (paths-ignore above), so refusing here would leave the last code commit unpublished.
+          git fetch --no-tags --quiet --depth=200 origin "$head"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "$head"; then
+            echo "main ($head) no longer contains $GITHUB_SHA: not publishing"
+            exit 1
+          fi
+          # A failed diff must also block publication. Exclude exactly the paths ignored above.
+          if ! git diff --quiet "$GITHUB_SHA" "$head" -- . ':(exclude,glob)docs/**' ':(exclude,glob)**/*.md'; then
+            echo "Image inputs changed or could not be compared. Refusing publication."
+            exit 1
+          fi
+          echo "main moved to $head with docs-only changes: publishing $GITHUB_SHA"
 
       - name: Log in to GitHub Container Registry
         if: env.PUBLISH == 'true'

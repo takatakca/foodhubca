@@ -314,9 +314,10 @@ export async function cloverSalesSince(merchantId: string, sinceMs: number, excl
 }
 
 /** Same as knownCloverMerchants, plus every merchant connected through the Clover app. */
-export async function allCloverMerchants(storeMerchantIds: Array<string | null | undefined> = []): Promise<string[]> {
+export async function allCloverMerchants(storeMerchantIds: Array<string | null | undefined> = [], opts: { strict?: boolean } = {}): Promise<string[]> {
   const set = new Set(knownCloverMerchants(storeMerchantIds));
-  for (const m of await connectedCloverMerchantIds().catch(() => [] as string[])) set.add(m);
+  const connected = opts.strict ? await connectedCloverMerchantIds() : await connectedCloverMerchantIds().catch(() => [] as string[]);
+  for (const m of connected) set.add(m);
   return [...set];
 }
 

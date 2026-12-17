@@ -135,6 +135,9 @@ jobs:
           check_200 "/sitemap.xml" "application/xml"
           check_200 "/llms.txt" "text/plain"
 
+          # Check public directory CORS, database health, login and anonymous denial before the final SHA check.
+          node scripts/verify-live.mjs --url "$base/" --sha "$expected_sha"
+
           release_body_2="$(mktemp)"
           release_code_2="$(curl --silent --show-error --connect-timeout 8 --max-time 20 --output "$release_body_2" --write-out '%{http_code}' "$base/api/release")"
           test "$release_code_2" = "200"

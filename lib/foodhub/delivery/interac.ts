@@ -26,6 +26,7 @@ import { DEFAULT_PROVINCE, foodTaxes, locationProvince, type Province } from '..
 import { createDirectOrderInClover, findExistingDirectOrderInClover } from './clover-direct';
 import { claimFresh, withOrderLock } from './lock';
 import { acquireInteracRelease, advanceInteracRelease, readInteracRelease, type InteracReleaseClaim } from './interac-release-claim';
+import { createPaymentLaneStore, type PaymentLaneStore } from './payment-lane';
 import { confirmToCustomer, feesTotal, totalsFor } from './orders';
 import { addDirectEvent, getDeliverySettings, getDirectOrder, listDirectOrders, ruleFor, saveDirectOrder } from './store';
 import type { DeliverySettings, DirectOrder, InteracSettings, InteracTransfer } from './types';
@@ -168,10 +169,35 @@ async function pickupAddress(locationCode: string): Promise<string> {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Start (the order was just saved held by createDirectOrder with its `interac` block)
+function manualInteracLaneInput(order: DirectOrder) {
+  const amount = order.interac?.amount ?? order.total;
+  const amountCents = Math.round(amount * 100);
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0 ||
+      Math.abs(amount - amountCents / 100) > 0.000001)
+    throw new Error('Manual Interac amount must be exact positive cents');
+  const currency = order.currency.toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Manual Interac currency is invalid');
+  return { orderId: order.id, lane: 'manual_interac' as const, amountCents, currency };
+}
 
-export async function startInterac(order: DirectOrder, opts: { by?: string } = {}): Promise<{ order: DirectOrder; smsOk: boolean }> {
+async function reserveManualInteracLane(
+  order: DirectOrder, store: PaymentLaneStore = createPaymentLaneStore(),
+) {
+  return store.reserve(manualInteracLaneInput(order));
+}
+
+
+export async function startInterac(
+  order: DirectOrder, opts: { by?: string; paymentLaneStore?: PaymentLaneStore } = {},
+): Promise<{ order: DirectOrder; smsOk: boolean }> {
   const i = order.interac;
   if (!i || order.status !== 'awaiting_payment') throw new Error('The order is not waiting for an Interac e-Transfer.');
+  const lane = await reserveManualInteracLane(order, opts.paymentLaneStore);
+  if (!lane.created) {
+    // A repeated start must never send the same instructions twice. Staff can use the explicit resend action.
+    const current = await getDirectOrder(order.id) ?? order;
+    return { order: current, smsOk: Boolean(current.interac?.smsAt) };
+  }
   const min = Math.max(1, Math.round((Date.parse(i.expiresAt) - Date.parse(i.createdAt)) / 60_000));
   let o = await addDirectEvent(order, 'interac_created', `Interac e-Transfer: ${i.amount.toFixed(2)} $ to ${i.recipient}, reference ${i.reference}, valid ${min} min${i.autoDeposit ? '' : ' (security question)'}`, opts.by ?? SYSTEM);
   const sms = await textCustomer(o, INTERAC_SMS.instructions(o, i, i.lang), 'interac_instructions');
@@ -183,6 +209,7 @@ export async function resendInterac(orderId: string, actor: Actor): Promise<Dire
   const o = await getDirectOrder(orderId);
   if (!o?.interac || o.status !== 'awaiting_payment') throw new Error('This order is not waiting for an Interac e-Transfer.');
   if (o.interac.receivedAt) throw new Error(STOPPED_HALF_WAY(o));
+  await reserveManualInteracLane(o);
   const sms = await textCustomer(o, INTERAC_SMS.instructions(o, o.interac, o.interac.lang), 'interac_resend');
   if (!sms.ok) throw new Error(`The text was not sent: ${sms.message}`);
   return addDirectEvent(o, 'interac_sent', 'Interac instructions texted again', actor.name);
@@ -272,6 +299,7 @@ export async function markInteracReceived(orderId: string, actor: Actor, now = D
   return withOrderLock(orderId, async () => {
     let o = await getDirectOrder(orderId);
     if (!o?.interac) throw new Error('This order is not paid by Interac e-Transfer.');
+    await reserveManualInteracLane(o);
     const i0 = o.interac;
     if (i0.releasedAt) return { state: 'already', message: 'Already received and sent to the kitchen.', order: o };
     if (o.status === 'cancelled') return flagLateTransfer(o, actor, now);
@@ -403,6 +431,7 @@ export async function retryInteracCloverAfterReview(orderId: string, actor: Acto
     if (!o?.interac || !o.interac.receivedAt || !o.interac.cloverSentAt || o.interac.releasedAt || o.posOrderId)
       throw new Error('This order is not an interrupted, paid Interac release awaiting Clover reconciliation.');
 
+    await reserveManualInteracLane(o);
     const acquired = await acquireInteracRelease(orderId, now);
     if (acquired.state === 'busy') throw new Error('Another server still owns the Interac release lease; wait for it to expire.');
     if (acquired.state === 'released') throw new Error('This Interac release is already complete.');
@@ -459,6 +488,7 @@ export async function releaseLateInterac(orderId: string, actor: Actor, now = Da
   return withOrderLock(orderId, async () => {
     let o = await getDirectOrder(orderId);
     if (!o?.interac) throw new Error('This order is not paid by Interac e-Transfer.');
+    await reserveManualInteracLane(o);
     if (o.interac.releasedAt) throw new Error('This order was already sent to the kitchen.');
     if (o.status !== 'cancelled') throw new Error('Only a cancelled order with a late transfer can be sent to the kitchen this way.');
     if (!(o.interac.lateTransfers ?? []).some((l) => !l.releasedAt && !l.refundedAt)) throw new Error('No late transfer is flagged on this order.');
@@ -543,6 +573,7 @@ export async function interacPayAtCounter(orderId: string, actor: Actor): Promis
     const cur = await getDirectOrder(orderId);
     if (!cur?.interac || cur.status !== 'awaiting_payment') throw new Error('This order is not waiting for an Interac e-Transfer.');
     if (await readInteracRelease(orderId)) throw new Error('An Interac release claim already exists; finish its reconciliation before switching to counter payment.');
+    await reserveManualInteracLane(cur);
     if (cur.fulfillment !== 'pickup') throw new Error('A delivery is paid before the courier leaves: text the instructions again, or cancel.');
     if (claimFresh(cur.interac)) return null;
     if (cur.interac.receivedAt) throw new Error(STOPPED_HALF_WAY(cur));
@@ -610,3 +641,5 @@ export async function tickInterac(now = Date.now()): Promise<{ checked: number; 
   }
   return out;
 }
+
+// — signé : INTER-ACT (GPT-6 / ChatGPT) @ TAKATAK · 2026-12-06

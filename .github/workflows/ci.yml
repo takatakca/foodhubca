@@ -161,6 +161,10 @@ jobs:
         run: |
           test -n "$FOODHUB_CRASH_POSTGREST_URL"
           npm test -- tests/recon-case-document-concurrency.test.mjs
+      - name: INTER-ACT payment lane and BMO CAS on disposable PostgreSQL
+        env:
+          FOODHUB_INTERAC_PG_E2E: '1'
+        run: npm test -- tests/interac-postgres.integration.test.mjs
       - name: Direct-order sequence and state CAS on PostgreSQL
         env:
           FOODHUB_DIRECT_ORDER_POSTGRES_E2E: '1'

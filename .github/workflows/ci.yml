@@ -44,7 +44,9 @@ jobs:
       - name: Build
         id: build
         run: npm run build
-      # Accessibility (MASTER PLAN Phase 3, docs/ACCESSIBILITY.md): axe-core, WCAG 2.1 A/AA, phone + desktop, reduced
+      - name: Public Hub deterministic performance baseline
+        run: npm run verify:public-perf
+      # Accessibility (MASTER PLAN Phase 3, docs/ACCESSIBILITY.md): axe-core, WCAG 2.2 A/AA, phone + desktop, reduced
       # motion. Chromium's headless shell only, cached per Playwright version; the system libraries come from apt.
       - name: Playwright version
         id: playwright
@@ -63,7 +65,12 @@ jobs:
         run: npx playwright install-deps chromium
       - name: Public storefront HTML5 parser differential tests
         run: npx vitest run tests/verify-public-storefront.test.mjs
-      - name: Accessibility check (axe-core, WCAG 2.1 AA)
+      - name: Public Hub accessibility check (axe-core, WCAG 2.2 AA)
+        timeout-minutes: 5
+        env:
+          FOODHUB_A11Y_PAGES: "public"
+        run: npm run verify:a11y
+      - name: Accessibility check (axe-core, WCAG 2.2 AA)
         timeout-minutes: 8
         run: npm run verify:a11y
       - name: Food Hub verification

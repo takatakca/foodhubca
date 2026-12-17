@@ -1,3 +1,21 @@
+## Actualisation vérifiée — 2026-12-14T08:25:22.833Z — branche documentaire de PR #375
+
+Cette section supplante les lignes d'état du 13 novembre plus bas; elles sont conservées uniquement comme historique.
+
+- **Dépôt** : `main` reste `1e6c820bc150ada751f30e55f7ade855304d575e` (fusion #361). Aucun changement de main dans cette relève.
+- **CI main** : #49045720334 reste rouge au contrôle axe-core uniquement; le journal attend le sélecteur périmé `section:has(iframe[src$="/s16/"])`. Les contrôles Food Hub 660/660 et le replay PostgreSQL réussissent. Le run CI #49231420659, lancé ensuite sur ce même SHA, a été annulé dès le setup (jobs annulés avant les scénarios); ce n'est pas un second résultat de test.
+- **Correction candidate** : #362 reste OPEN/DRAFT au SHA `3d11ef5cb8669334e95024666dda9f9bb3df4a30`; CI #49047419252 SUCCESS, y compris axe-core et replay PostgreSQL; image #49047419158 SUCCESS pour build/smoke. GHCR n'a pas été publié depuis le run PR. La correction n'est pas dans main et n'est pas déployée.
+- **PR documentaire #375** : HEAD `ff7ea3031e42bc4ebfaded383cca94464948e4b2`; CI #49237065223 FAILURE uniquement à axe-core (même harness/selector), Food Hub verification 660/660 PASS et PostgreSQL crash replay PASS. Image #49237065304 build/smoke SUCCESS, GHCR login/push/anonymous verification SKIPPED. Cette validation de documentation ne constitue pas une release.
+- **PR #371** : HEAD courant constaté `a5d68c0ce8a7aeb1c5511272daa8101726f83c90`, DRAFT; ses runs exacts #49243579767 (CI) et #49243579801 (image) étaient IN_PROGRESS à 08:22:52Z. Branche de l'agent actif laissée intacte.
+- **Production** : le workflow historique Actions `coolify-deploy.yml` conserve `if: false`; exécution main #49243232094 SKIPPED. Les notes du dépôt désignent l'application GitHub App native Coolify comme contrôleur unique. Aucun accès à la ressource, aux logs d'origine, au conteneur ou au digest runtime; aucune preuve actuelle du SHA servi, de la santé live, ni du backup/restore/rollback.
+- **Accès externe** : les tentatives de lecture web des endpoints FoodHub depuis cette session n'ont pas fourni de réponse HTTP; ne pas leur attribuer un statut 503. Une mesure antérieure datée 05:33:50Z indiquait 503/503, sans SHA servi. Google Drive est documenté `DISABLED_BY_ADMIN / NOT_AVAILABLE / installed=false`; aucun connecteur Drive utilisable ici. Le navigateur d'origine n'est pas accessible (`UNAVAILABLE: Sheep MCP session closed: RPC INTERNAL`).
+- **Décision** : NO-GO / LIVE non certifié. Aucun merge, déploiement, restart, reset, achat, paiement, commande, email, SMS, secret, DNS, DB ou configuration de production modifié.
+
+Prochaine étape distincte : le propriétaire/opérateur ouvre son navigateur d'origine déjà authentifié et inspecte en lecture seule l'application FoodHub existante dans Coolify/VPS1 : historique Webhook/SUCCESS, commit et digest du conteneur, proxy/origine et logs, attachement DB/santé. Fournir ensuite preuve de sauvegarde et restauration isolée/rollback, puis exécuter uniquement le GET `verify:live` au SHA observé; toute action de réparation/déploiement relève d'une autorisation séparée.
+
+---
+
+
 # FOODHUB / ON2GO Hub — état vérifiable du projet
 
 Dernière actualisation : **2026-11-13** (reprise TAKATAK — audit complet, 5 registres section par section).

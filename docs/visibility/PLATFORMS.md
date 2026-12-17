@@ -1,4 +1,6 @@
-# Platforms: everywhere a Quadro Holding brand can take orders or be found
+# Platforms: everywhere a TAKATAK group brand can take orders or be found
+
+> **2026-12-13: read [`CANONICAL_2026-12.md`](CANONICAL_2026-12.md) first.** It wins over this file where they differ (hours, addresses, prices, names, domains). This file was drafted on 2026-10-09; the corrections listed in section 3 of that file are applied here. Brand names are the October kit names; the canonical names are in section 2 of that file.
 
 Public facts only. Researched 2026-10-09 with web search (this session cannot open the sites themselves); items marked
 **verify** need a check on the platform's own page before anyone signs up. Rule: each platform hears only about itself

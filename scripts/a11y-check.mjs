@@ -28,6 +28,7 @@ import { chromium } from 'playwright';
 import AxeBuilder from '@axe-core/playwright';
 import { checkTabletStatus } from './check-tablet-status.mjs';
 import { verifyScreensWallStatus } from './e2e/screens-wall-a11y.mjs';
+import { verifyStorefrontQuote } from './e2e/storefront-quote.mjs';
 
 const MOCK_PORT = Number(process.env.FOODHUB_A11Y_MOCK_PORT || process.env.FOODHUB_E2E_MOCK_PORT) || 4797;
 const APP_PORT = Number(process.env.FOODHUB_A11Y_APP_PORT || process.env.FOODHUB_E2E_APP_PORT) || 4798;
@@ -60,7 +61,7 @@ const A11Y_MENU = {
   ],
   items: [
     { ref: 'a11y-pita', name: 'Chicken pita', nameFr: 'Pita au poulet', description: 'Grilled chicken, garlic sauce', descriptionFr: 'Poulet grillé, sauce à l’ail', price: 12.5, categoryRef: 'a11y-mains', available: true, allergens: ['wheat'], modifierGroupRefs: ['a11y-size', 'a11y-extra'] },
-    { ref: 'a11y-plate', name: 'Shish plate', nameFr: 'Assiette shish', price: 18, categoryRef: 'a11y-mains', available: true, modifierGroupRefs: [] },
+    { ref: 'a11y-plate', name: 'Shish plate', nameFr: 'Assiette shish', price: 10.06, categoryRef: 'a11y-mains', available: true, modifierGroupRefs: [] },
     { ref: 'a11y-juice', name: 'Juice', nameFr: 'Jus', price: 3, categoryRef: 'a11y-drinks', available: true, modifierGroupRefs: [] },
   ],
   modifierGroups: [
@@ -206,6 +207,7 @@ try {
   ];
 
   browser = await chromium.launch({ executablePath: process.env.FOODHUB_A11Y_CHROMIUM_EXECUTABLE || undefined });
+  if (picked([{ name: 'Ordering page' }]).length) await verifyStorefrontQuote(browser, APP, slug);
   if (picked([{ name: 'Sign-in code' }]).length) {
     const user = await call('POST', '/api/foodhub/users', { body: {
       name: 'Sign-in fixture', role: 'manager', locations: ['HOCHELAGA'], email: 'signin-a11y@takatak.example', phone: '+15145550142',

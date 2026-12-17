@@ -117,15 +117,16 @@ export function resolveSettings(stored: Stored | null, catalog: Catalog): Storef
   return { enabled: stored?.enabled === true, brands, ...(stored?.updatedAt ? { updatedAt: stored.updatedAt } : {}), ...(stored?.updatedBy ? { updatedBy: stored.updatedBy } : {}) };
 }
 
-export async function getStorefrontSettings(): Promise<StorefrontSettings> {
-  const stored = await getRepo().getKv<Stored>(KEY).catch(() => null);
-  return resolveSettings(stored, await getCatalog());
+export async function getStorefrontSettings(opts: { strict?: boolean } = {}): Promise<StorefrontSettings> {
+  const read = getRepo().getKv<Stored>(KEY);
+  const stored = await (opts.strict ? read : read.catch(() => null));
+  return resolveSettings(stored, await getCatalog(opts));
 }
 
 /** The brand behind a public slug (only brands of the catalog; enabled or not — the caller decides). */
 export async function brandForSlug(slug: string): Promise<{ brandName: string; cfg: StorefrontBrand; settings: StorefrontSettings } | null> {
   if (!SLUG_RE.test(slug)) return null;
-  const settings = await getStorefrontSettings();
+  const settings = await getStorefrontSettings({ strict: true });
   const hit = Object.entries(settings.brands).find(([, c]) => c.slug === slug);
   return hit ? { brandName: hit[0], cfg: hit[1], settings } : null;
 }
@@ -186,7 +187,7 @@ export type StorefrontInput = z.input<typeof settingsSchema>;
 export async function saveStorefrontSettings(input: unknown, actor: Actor): Promise<StorefrontSettings> {
   const parsed = settingsSchema.safeParse(input);
   if (!parsed.success) throw new Error(parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).slice(0, 4).join('; '));
-  const catalog = await getCatalog();
+  const catalog = await getCatalog({ strict: true });
   const known = new Set(catalog.brands.map((b) => b.name));
   const slugs = new Map<string, string>();
   for (const [name, b] of Object.entries(parsed.data.brands)) {
@@ -198,7 +199,8 @@ export async function saveStorefrontSettings(input: unknown, actor: Actor): Prom
     if (b.enabled && !b.payOnline && !b.payAtPickup) throw new Error(`${name}: choose at least one way to pay.`);
     slugs.set(b.slug, name);
   }
-  const before = await getStorefrontSettings();
+  // A failed read is not an empty configuration. Never overwrite other brands with defaults.
+  const before = await getStorefrontSettings({ strict: true });
   const stored: Stored = { enabled: parsed.data.enabled, brands: { ...Object.fromEntries(Object.entries(before.brands)), ...parsed.data.brands }, updatedAt: new Date().toISOString(), updatedBy: actor.name };
   // A default slug of a brand not in this save may clash with a slug just saved: resolveSettings re-picks it.
   const next = resolveSettings(stored, catalog);

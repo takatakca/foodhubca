@@ -333,3 +333,50 @@ describe('tracking', () => {
     expect((await getDirectOrder(o.id))?.customer.name).toBe('Client Test'); // kept on the order, never on the tracking page
   });
 });
+
+describe('confirmation of the displayed quote', () => {
+  it.each(['online', 'pickup'])('stops a stale %s total before any side effect, then accepts a reviewed total', async (pay) => {
+    await setup();
+    const options = { pay, lang: 'en', expectedTotalCents: 1724 };
+    expect(await placeStorefrontOrder(cart(options), 'quoted', NOW)).toMatchObject({
+      ok: false, status: 409, reason: 'price_changed', error: expect.stringMatching(/total/i),
+    });
+    expect(await listDirectOrders()).toHaveLength(0);
+    expect(h.clover).toHaveLength(0);
+    expect(h.sms).toHaveLength(0);
+    expect(startPayLink).not.toHaveBeenCalled();
+    expect(await placeStorefrontOrder(cart({ ...options, expectedTotalCents: 1725 }), 'quoted', NOW))
+      .toMatchObject({ ok: true, total: 17.25 });
+  });
+
+  it('aborts on a late kitchen province change before saving, texting or charging', async () => {
+    await setup();
+    const repo = getRepo();
+    const read = repo.getKv.bind(repo);
+    let catalogReads = 0;
+    const spy = vi.spyOn(repo, 'getKv').mockImplementation(async (key) => {
+      if (key === 'catalog' && ++catalogReads >= 3) return { locations: [{ code: LOC, province: 'ON' }] };
+      return read(key);
+    });
+    try {
+      expect(await placeStorefrontOrder(cart(), 'moved', NOW)).toMatchObject({ status: 409, reason: 'price_changed' });
+      expect(await listDirectOrders()).toHaveLength(0);
+      expect(h.clover).toHaveLength(0);
+      expect(h.sms).toHaveLength(0);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('rejects malformed totals and nonpositive lines even when combined with a payable item', async () => {
+    await setup();
+    for (const amount of [-5, 15.5, '1725', null]) {
+      expect((await placeStorefrontOrder(cart({ expectedTotalCents: amount }), 'invalid', NOW)).status).toBe(400);
+    }
+    const menu = fixtureMenu();
+    menu.modifierGroups[0].modifiers[0].price = -13;
+    await getRepo().saveMenu(menu);
+    const lines = [{ ref: 'i-pita', qty: 1, options: [{ group: 'g-size', ref: 'm-reg' }] }, { ref: 'i-juice', qty: 1 }];
+    expect((await placeStorefrontOrder(cart({ lines }), 'bad-line', NOW)).status).toBe(422);
+    expect(await listDirectOrders()).toHaveLength(0);
+    expect(h.clover).toHaveLength(0);
+  });
+});

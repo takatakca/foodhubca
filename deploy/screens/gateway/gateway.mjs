@@ -32,7 +32,19 @@ const tokenAuth = (req, url) => {
   return m && sigOk(m[1], m[2]) ? 'cookie' : null;
 };
 const basicAuth = (req) => basicOk(req.headers.authorization, USER, PASSWORD, crypto.timingSafeEqual);
-const authOk = (req, url) => basicAuth(req) || !!tokenAuth(req, url);
+// The viewer's short-lived authorization belongs to this gateway only. Keep
+// unrelated screen parameters and cookies, including for websocket upgrades.
+function screenPath(url) {
+  const path = new URL(url);
+  if (path.searchParams.has('fh_exp') || path.searchParams.has('fh_sig')) {
+    path.searchParams.delete('fh_exp');
+    path.searchParams.delete('fh_sig');
+  }
+  return path.pathname + path.search;
+}
+function screenCookies(header) {
+  return (header || '').split(';').map((c) => c.trim()).filter((c) => c && !/^fh_view\s*=/.test(c)).join('; ');
+}
 const upstreamAuth = () => 'Basic ' + Buffer.from(`${USER}:${PASSWORD}`).toString('base64');
 const cookieHeader = (url) => `fh_view=${url.searchParams.get('fh_exp')}.${url.searchParams.get('fh_sig')}; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=None; Partitioned`;
 const deny = (res) => { res.writeHead(401, { 'www-authenticate': 'Basic realm="TAKATAK screens", charset="UTF-8"', 'content-type': 'text/plain; charset=utf-8' }); res.end('Sign in to the screens (relay host view password).'); };
@@ -44,10 +56,20 @@ const server = http.createServer((req, res) => {
   if (!screen) { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); res.end('No such screen.'); return; }
   const via = tokenAuth(req, url);
   if (!basicAuth(req) && !via) return deny(res);
-  const setCookie = via === 'link' ? { 'set-cookie': cookieHeader(url) } : {};
-  if (needsSlash(url.pathname, screen)) { res.writeHead(301, { location: `/${screen}/${url.search}`, ...setCookie }); res.end(); return; }
+  const setCookie = via === 'link' ? { 'set-cookie': cookieHeader(url), 'cache-control': 'private, no-store' } : {};
+  if (needsSlash(url.pathname, screen)) {
+    url.pathname += '/';
+    res.writeHead(via === 'link' ? 302 : 301, { location: screenPath(url), ...setCookie });
+    res.end();
+    return;
+  }
   const up = upstreamOf(screen, TEMPLATE);
-  const fwd = http.request({ host: up.host, port: up.port, method: req.method, path: req.url, headers: { ...req.headers, ...(via ? { authorization: upstreamAuth() } : {}), 'x-forwarded-proto': 'https', 'x-forwarded-host': req.headers.host ?? '' } }, (r) => {
+  const headers = { ...req.headers, 'x-forwarded-proto': 'https', 'x-forwarded-host': req.headers.host ?? '' };
+  const cookies = screenCookies(headers.cookie);
+  if (cookies) headers.cookie = cookies;
+  else delete headers.cookie;
+  if (via) headers.authorization = upstreamAuth();
+  const fwd = http.request({ host: up.host, port: up.port, method: req.method, path: screenPath(url), headers }, (r) => {
     res.writeHead(r.statusCode ?? 502, { ...rewriteHeaders(r.headers, POLICY), ...setCookie });
     r.pipe(res);
   });
@@ -63,9 +85,15 @@ server.on('upgrade', (req, socket, head) => {
   if (!screen || (!basicAuth(req) && !via)) { socket.end('HTTP/1.1 401 Unauthorized\r\nconnection: close\r\n\r\n'); return; }
   const up = upstreamOf(screen, TEMPLATE);
   const upstream = net.connect(up.port, up.host, () => {
-    const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
+    const lines = [`${req.method} ${screenPath(url)} HTTP/${req.httpVersion}`];
     for (let i = 0; i < req.rawHeaders.length; i += 2) {
-      if (via && req.rawHeaders[i].toLowerCase() === 'authorization') continue;
+      const name = req.rawHeaders[i].toLowerCase();
+      if (via && name === 'authorization') continue;
+      if (name === 'cookie') {
+        const cookies = screenCookies(req.rawHeaders[i + 1]);
+        if (cookies) lines.push(`cookie: ${cookies}`);
+        continue;
+      }
       lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
     }
     if (via) lines.push(`authorization: ${upstreamAuth()}`);

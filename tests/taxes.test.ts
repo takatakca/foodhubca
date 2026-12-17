@@ -83,3 +83,13 @@ describe('the public menu carries its kitchen taxes', () => {
     expect(bc.menu.taxes.rate).toBe(0.05);
   });
 });
+
+it('rounds each component in cents, including exact half cents', () => {
+  expect(foodTaxes('QC', 10.06).tax).toBe(1.50);
+  expect(foodTaxes('QC', 20.70).tax).toBe(3.10);
+  // Same integer arithmetic as the hosted checkout across $0.01 to $150.00.
+  for (let cents = 1; cents <= 15000; cents++) {
+    const expected = Math.round(cents * 5 / 100) + Math.round(cents * 9975 / 100000);
+    if (Math.round(foodTaxes('QC', cents / 100).tax * 100) !== expected) throw new Error('QC mismatch at ' + cents);
+  }
+});

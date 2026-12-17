@@ -11,6 +11,7 @@ import type { MenuItem, MenuModifier, MenuModifierGroup } from '../types';
 import type { PublicGroup, PublicItem, SellableMenu } from './catalog';
 import { sfText, type SfLang } from './i18n';
 import { SLUG_RE } from './settings';
+import { CART_LINE_LIMIT } from './saved-cart';
 
 export const SRC_RE = /^(google|instagram|facebook|site|qr|table-\d{1,3})$/;
 
@@ -29,7 +30,9 @@ const lineSchema = z.object({
 });
 export const cartSchema = z.object({
   slug: z.string().regex(SLUG_RE),
-  lines: z.array(lineSchema).min(1).max(30),
+  lines: z.array(lineSchema).min(1).max(CART_LINE_LIMIT),
+  /** Optional for older clients. A comparison only, never the price to charge. */
+  expectedTotalCents: z.number().int().positive().optional(),
   customer: z.object({
     name: z.string().trim().min(1).max(60),
     phone: z.string().trim().min(7).max(30),
@@ -78,7 +81,7 @@ export function priceCart(menu: Pick<SellableMenu, 'menu' | 'source'>, cart: Pic
         const known = srcGroups.get(group.ref)?.modifiers.find((m) => m.ref === o.ref);
         return { ok: false, line: n, error: known ? t.errors.optionUnavailable(label(known, cart.lang), name) : t.errors.unknownOption(name) };
       }
-      const key = `${group.ref}|${option.ref}`;
+      const key = JSON.stringify([group.ref, option.ref]);
       const prev = picked.get(key);
       picked.set(key, { group, option, qty: (prev?.qty ?? 0) + (o.qty ?? 1) });
     }
@@ -94,19 +97,23 @@ export function priceCart(menu: Pick<SellableMenu, 'menu' | 'source'>, cart: Pic
     for (const g of pub.item.groups) {
       const srcGroup = srcGroups.get(g.ref);
       for (const opt of g.options) {
-        const p = picked.get(`${g.ref}|${opt.ref}`);
+        const p = picked.get(JSON.stringify([g.ref, opt.ref]));
         if (!p) continue;
         const m: MenuModifier | undefined = srcGroup?.modifiers.find((x) => x.ref === opt.ref);
         modifiers.push({ externalId: opt.ref, ...(m?.posModifierRef ? { posModifierRef: m.posModifierRef } : {}), name: m?.name ?? opt.name, quantity: p.qty, unitPrice: opt.price });
       }
     }
     const unitPrice = pub.item.price;
+    const total = lineTotal(unitPrice, line.qty, modifiers);
+    if (!Number.isSafeInteger(Math.round(total * 100)) || total <= 0) return { ok: false, line: n, error: t.errors.itemUnavailable(name) };
     lines.push({
       externalId: src.ref, ...(src.posItemRef ? { posItemRef: src.posItemRef } : {}), name: src.name, quantity: line.qty, unitPrice,
-      total: lineTotal(unitPrice, line.qty, modifiers), ...(line.notes ? { notes: line.notes } : {}), modifiers,
+      total, ...(line.notes ? { notes: line.notes } : {}), modifiers,
     });
   }
-  return { ok: true, lines, ...totalsFor(lines, 0, 0, true, menu.menu.taxes.province) };
+  const totals = totalsFor(lines, 0, 0, true, menu.menu.taxes.province);
+  if (!Number.isSafeInteger(Math.round(totals.total * 100)) || totals.total <= 0) return { ok: false, error: t.errors.invalid };
+  return { ok: true, lines, ...totals };
 }
 
 // North American Numbering Plan areas outside Canada and the United States (Caribbean and Atlantic countries, billed as

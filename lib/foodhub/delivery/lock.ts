@@ -1,9 +1,7 @@
-// One release (or cancel, or conversion) at a time per direct order in this process. Shared by the payment link
-// (paylink.ts) and the Interac e-Transfer (interac.ts), so a cancel on one path never interleaves with a release on
-// the other. SINGLE INSTANCE: the claim written and re-read by the callers narrows the window between two server
-// processes but is not an atomic compare-and-set (saveDirectOrder overwrites). "Exactly once" (one Clover order, one
-// print, one courier) holds with ONE Food Hub process, which is how it is deployed (one Coolify container). Before
-// running several instances, add an atomic claim to the repo (INSERT … ON CONFLICT DO NOTHING on release:<id>).
+// Process-local serialization for one direct order. The Interac release also uses the durable PostgreSQL
+// lease/CAS in interac-release-claim.ts; this Map is only a same-process optimization for that path. Other direct
+// payment-link/cancel transitions still rely on the single-instance deployment and need their own durable CAS before
+// horizontal scaling. Never describe this Map itself as cross-process or exactly-once protection.
 const locks = (): Map<string, Promise<unknown>> => {
   const g = globalThis as unknown as { __fhPaylinkLocks?: Map<string, Promise<unknown>> };
   g.__fhPaylinkLocks ??= new Map();

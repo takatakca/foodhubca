@@ -7,6 +7,7 @@
 //   - The ticket prints on that kitchen's printer (CLOVER_PRINT_DEVICES "MID|LOCATION"), else the merchant's default.
 //   - A kitchen with no Clover register (FOODHUB_CLOVER_NO_REGISTER=HOCHELAGA,...) never gets a Clover order: the order
 //     stays on Food Hub's kitchen screen (never printed on another kitchen's register).
+import crypto from 'node:crypto';
 import { timedFetch, toCents } from '../config';
 import { cloverAutoPrintEnabled, cloverBaseUrl, cloverInjectionEnabled, cloverToken, defaultCloverMerchant } from '../pos/clover';
 import { printKitchenTicket } from '../pos/clover-order';
@@ -43,6 +44,17 @@ export async function explicitMerchantFor(brandName: string, locationCode: strin
   return here.find((s) => s.brandName === brandName)?.cloverMerchantId ?? here[0]?.cloverMerchantId ?? null;
 }
 
+/** Public storefront: exact brand + kitchen mapping only. Never borrow another brand's register or the global default. */
+export async function storefrontMerchantFor(brandName: string, locationCode: string): Promise<string | null> {
+  if (kitchenHasNoRegister(locationCode)) return null;
+  const stores = await getRepo().listStores();
+  const merchants = [...new Set(stores
+    .filter((s) => s.locationCode === locationCode && s.brandName === brandName && s.cloverMerchantId)
+    .map((s) => s.cloverMerchantId!))];
+  // Public checkout needs one canonical destination. Zero is unconfigured; two distinct IDs are ambiguous.
+  return merchants.length === 1 ? merchants[0] : null;
+}
+
 export async function orderTypeId(mid: string, token: string, fulfillment: DirectOrder['fulfillment'], source: DirectOrder['source']): Promise<string | null> {
   try {
     const res = await timedFetch(`${cloverBaseUrl()}/v3/merchants/${encodeURIComponent(mid)}/order_types?limit=200`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
@@ -56,9 +68,65 @@ export async function orderTypeId(mid: string, token: string, fulfillment: Direc
   }
 }
 
-export type CloverDirectResult = { ok: true; posOrderId: string; merchantId: string; printed?: string } | { ok: false; skipped?: boolean; error: string };
+export type CloverDirectResult =
+  | { ok: true; posOrderId: string; merchantId: string; printed?: string; recovered?: boolean }
+  | { ok: false; skipped?: boolean; error: string; requestStarted?: boolean };
 
-type DirectCartOrder = Pick<DirectOrder, 'source' | 'number' | 'brandName' | 'lines' | 'deliveryFee' | 'customer' | 'fulfillment' | 'dropoff' | 'containsAlcohol' | 'payment' | 'notes'> & Partial<Pick<DirectOrder, 'fees' | 'interac'>>;
+export function directOrderRecoveryMarker(orderId: string): string {
+  const digest = crypto.createHash('sha256').update(orderId).digest('hex').slice(0, 24);
+  return `FoodHub ref ${digest}`;
+}
+
+export async function findExistingDirectOrderInClover(
+  order: DirectOrder,
+  sinceMs: number,
+): Promise<{ posOrderId: string; merchantId: string; matchedBy: 'marker' | 'legacy_title' } | null> {
+  const mid = order.source === 'website'
+    ? await storefrontMerchantFor(order.brandName, order.locationCode)
+    : await merchantFor(order.brandName, order.locationCode);
+  if (!mid) throw new Error('The original Clover merchant cannot be resolved; manual reconciliation required.');
+  const token = await cloverToken(mid);
+  if (!token) throw new Error(`No Clover API token for merchant ${mid}; manual reconciliation required.`);
+  const qs = new URLSearchParams({ filter: `createdTime>=${Math.max(0, Math.floor(sinceMs))}`, limit: '100' });
+  const res = await timedFetch(`${cloverBaseUrl()}/v3/merchants/${encodeURIComponent(mid)}/orders?${qs}`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  });
+  if (!res.ok) throw new Error(`Clover order lookup returned HTTP ${res.status}; no retry is safe.`);
+  const rows: Array<{ id?: unknown; title?: unknown; note?: unknown; total?: unknown }> = (await res.json())?.elements ?? [];
+  const marker = directOrderRecoveryMarker(order.id);
+  const marked = rows.filter((row) => typeof row.id === 'string' && String(row.note ?? '').includes(marker));
+  const title = String(buildDirectCloverCart(order, null).orderCart.title ?? '');
+  const legacyCandidates = rows.filter((row) => typeof row.id === 'string' && String(row.title ?? '') === title);
+  const expectedCents = toCents(order.total);
+  const legacy = legacyCandidates.filter((row) =>
+    Number.isFinite(Number(row.total)) && Math.abs(Number(row.total) - expectedCents) <= 5);
+  if (legacyCandidates.length && !marked.length && !legacy.length)
+    throw new Error('A legacy Clover title matched but its total could not be verified; manual reconciliation required.');
+  const matches = marked.length ? marked : legacy;
+  if (matches.length > 1) throw new Error('More than one Clover order matches this Interac order; manual reconciliation required.');
+  if (!matches.length) return null;
+  if (marked.length && matches[0].total != null &&
+      Number.isFinite(Number(matches[0].total)) && Math.abs(Number(matches[0].total) - expectedCents) > 5)
+    throw new Error('The Clover order marker matched but the total differs; manual reconciliation required.');
+  return {
+    posOrderId: String(matches[0].id),
+    merchantId: mid,
+    matchedBy: marked.length ? 'marker' : 'legacy_title',
+  };
+}
+
+async function printDirectTicketOnce(order: DirectOrder, posOrderId: string, merchantId: string): Promise<string> {
+  const key = `direct_clover_print:${crypto.createHash('sha256').update(order.id).digest('hex').slice(0, 40)}`;
+  const repo = getRepo();
+  const claim = { version: 1, orderId: order.id, posOrderId, merchantId, state: 'sending', at: new Date().toISOString() };
+  if (!await repo.claimKv(key, claim))
+    return 'Print not repeated: a previous print attempt is recorded or uncertain; check the Clover kitchen ticket.';
+  const result = await printKitchenTicket(posOrderId, merchantId, order.locationCode);
+  if (result.ok) await repo.setKv(key, { ...claim, state: 'done', completedAt: new Date().toISOString() });
+  return result.message;
+}
+
+type DirectCartOrder = Pick<DirectOrder, 'source' | 'number' | 'brandName' | 'lines' | 'deliveryFee' | 'customer' | 'fulfillment' | 'dropoff' | 'containsAlcohol' | 'payment' | 'notes'> & Partial<Pick<DirectOrder, 'id' | 'fees' | 'interac'>>;
 
 /**
  * The atomic-order body of a direct order. One Clover line per unit: an inventory item carries its linked options as
@@ -93,42 +161,83 @@ export function buildDirectCloverCart(order: DirectCartOrder, typeId: string | n
     cents,
     orderCart: {
       title: `${ICON[order.source]} ${order.number} · ${order.brandName}`.slice(0, 127),
-      note: [where, who, order.containsAlcohol ? '🔞 ID 18+' : '', paidHow, order.notes ?? ''].filter(Boolean).join(' | ').slice(0, 255),
+      note: (() => {
+        const base = [where, who, order.containsAlcohol ? '🔞 ID 18+' : '', paidHow, order.notes ?? ''].filter(Boolean).join(' | ');
+        if (!order.id) return base.slice(0, 255);
+        const marker = directOrderRecoveryMarker(order.id);
+        return `${base.slice(0, Math.max(0, 251 - marker.length))} | ${marker}`.slice(0, 255);
+      })(),
       lineItems,
       ...(typeId ? { orderType: { id: typeId } } : {}),
     },
   };
 }
 
-export async function createDirectOrderInClover(order: DirectOrder, opts: { print?: boolean } = {}): Promise<CloverDirectResult> {
+export async function createDirectOrderInClover(
+  order: DirectOrder,
+  opts: { print?: boolean; allowCreateAfterReview?: boolean; recoverySinceMs?: number } = {},
+): Promise<CloverDirectResult> {
   // A Clover online order is already in Clover (Clover printed it and sent it to its KDS): never sent a second time.
-  if (order.source === 'clover_online') return { ok: false, skipped: true, error: 'Clover online order: it is already in Clover — never sent again.' };
-  if (!cloverInjectionEnabled()) return { ok: false, skipped: true, error: 'Clover injection is turned off (FOODHUB_POS_INJECTION=off).' };
-  if (!order.lines.length) return { ok: false, error: 'The order has no items.' };
-  if (kitchenHasNoRegister(order.locationCode)) return { ok: false, skipped: true, error: `${order.locationCode} has no Clover register (FOODHUB_CLOVER_NO_REGISTER): the order stays on Food Hub's kitchen screen.` };
-  const mid = await merchantFor(order.brandName, order.locationCode);
-  if (!mid) return { ok: false, skipped: true, error: 'No Clover merchant for this location — the order stays in Food Hub only.' };
+  if (order.source === 'clover_online') return { ok: false, skipped: true, requestStarted: false, error: 'Clover online order: it is already in Clover — never sent again.' };
+  if (!cloverInjectionEnabled()) return { ok: false, skipped: true, requestStarted: false, error: 'Clover injection is turned off (FOODHUB_POS_INJECTION=off).' };
+  if (!order.lines.length) return { ok: false, requestStarted: false, error: 'The order has no items.' };
+  if (kitchenHasNoRegister(order.locationCode)) return { ok: false, skipped: true, requestStarted: false, error: `${order.locationCode} has no Clover register (FOODHUB_CLOVER_NO_REGISTER): the order stays on Food Hub's kitchen screen.` };
+
+  // Once cloverSentAt exists, a previous request may have reached Clover. Search by the immutable order marker first.
+  // A normal retry is fail-closed; only the first claimed attempt or an explicit operator retry may create a new order.
+  const recoverySinceMs = opts.recoverySinceMs ??
+    (order.interac?.cloverSentAt ? Date.parse(order.interac.cloverSentAt) - 3 * 60_000 : undefined);
+  if (recoverySinceMs !== undefined) {
+    try {
+      const existing = await findExistingDirectOrderInClover(order, recoverySinceMs);
+      if (existing) {
+        let printed: string | undefined;
+        // New marker proves this version reserved printing before the print call. Legacy title matches may already
+        // have been printed by the previous implementation, so never print them again automatically.
+        if (opts.print !== false && cloverAutoPrintEnabled() && existing.matchedBy === 'marker')
+          printed = await printDirectTicketOnce(order, existing.posOrderId, existing.merchantId);
+        else if (existing.matchedBy === 'legacy_title')
+          printed = 'Existing legacy Clover order adopted; print not repeated. Verify the kitchen ticket.';
+        return { ok: true, posOrderId: existing.posOrderId, merchantId: existing.merchantId, printed, recovered: true };
+      }
+      if (order.interac?.cloverSentAt && !opts.allowCreateAfterReview)
+        return { ok: false, requestStarted: false, error: 'Previous Clover result is uncertain and no matching order was found. Check the original register; a new order was not sent.' };
+    } catch (e) {
+      return { ok: false, requestStarted: false, error: `Could not safely reconcile Clover before retry: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  }
+
+  const mid = order.source === 'website'
+    ? await storefrontMerchantFor(order.brandName, order.locationCode)
+    : await merchantFor(order.brandName, order.locationCode);
+  if (!mid) return {
+    ok: false,
+    skipped: true,
+    requestStarted: false,
+    error: order.source === 'website'
+      ? 'No explicit Clover merchant mapped to this storefront brand and kitchen — public order was not sent to another register.'
+      : 'No Clover merchant for this location — the order stays in Food Hub only.',
+  };
   const token = await cloverToken(mid);
-  if (!token) return { ok: false, error: `No Clover API token for merchant ${mid}.` };
+  if (!token) return { ok: false, requestStarted: false, error: `No Clover API token for merchant ${mid}.` };
 
   const typeId = await orderTypeId(mid, token, order.fulfillment, order.source);
   const body = { orderCart: buildDirectCloverCart(order, typeId).orderCart };
+  let requestStarted = false;
   try {
+    requestStarted = true;
     const res = await timedFetch(`${cloverBaseUrl()}/v3/merchants/${encodeURIComponent(mid)}/atomic_order/orders`, {
       method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
     });
     const text = await res.text();
-    if (!res.ok) return { ok: false, error: `Clover returned HTTP ${res.status}: ${text.slice(0, 300)}` };
+    if (!res.ok) return { ok: false, requestStarted, error: `Clover returned HTTP ${res.status}: ${text.slice(0, 300)}` };
     const id = text ? JSON.parse(text)?.id : null;
-    if (!id) return { ok: false, error: 'Clover response did not include an order id.' };
+    if (!id) return { ok: false, requestStarted, error: 'Clover response did not include an order id.' };
     let printed: string | undefined;
-    if (opts.print !== false && cloverAutoPrintEnabled()) {
-      // That kitchen's printer (CLOVER_PRINT_DEVICES "MID|LOCATION"), else the merchant's default.
-      const p = await printKitchenTicket(String(id), mid, order.locationCode);
-      printed = p.message;
-    }
+    if (opts.print !== false && cloverAutoPrintEnabled())
+      printed = await printDirectTicketOnce(order, String(id), mid);
     return { ok: true, posOrderId: String(id), merchantId: mid, printed };
   } catch (e) {
-    return { ok: false, error: `Clover network error: ${e instanceof Error ? e.message : String(e)}` };
+    return { ok: false, requestStarted, error: `Clover network error: ${e instanceof Error ? e.message : String(e)}` };
   }
 }

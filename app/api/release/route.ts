@@ -14,7 +14,9 @@ function releaseSha(): string {
 
 // Public release proof for deployment automation: commit SHA only, no settings or secrets.
 export async function GET() {
-  const sha = releaseSha();
+  // A misconfigured build marker must never disclose arbitrary environment text.
+  const candidate = releaseSha();
+  const sha = /^[0-9a-f]{40}$/i.test(candidate) ? candidate : '';
   return NextResponse.json({
     ok: Boolean(sha),
     app: 'foodhub',

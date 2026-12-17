@@ -101,9 +101,13 @@ export function resolveSettings(stored: Stored | null, catalog: Catalog): Storef
       slug = candidates.find((c) => SLUG_RE.test(c) && !taken.has(c)) ?? `${base.slice(0, 30)}-${b.name.length}`;
       taken.add(slug);
     }
-    const loc = s.locationCode && catalog.locations.some((l) => l.code === s.locationCode) ? s.locationCode : defaultLocationFor(b.name, catalog);
+    // A previously configured kitchen is an identity, not a hint: keep it even if it later becomes inactive or
+    // disappears. Never silently move a live ordering page to another kitchen. It fails closed until that kitchen is
+    // active again or the owner explicitly chooses another active location.
+    const loc = s.locationCode || defaultLocationFor(b.name, catalog);
+    const locationActive = Boolean(loc && catalog.locations.some((l) => l.code === loc && l.active));
     brands[b.name] = {
-      enabled: s.enabled === true, slug, locationCode: loc,
+      enabled: s.enabled === true && locationActive, slug, locationCode: loc,
       payOnline: s.payOnline !== false, payAtPickup: s.payAtPickup !== false,
       pickupMaxTotal: Number.isFinite(s.pickupMaxTotal) && s.pickupMaxTotal! >= PICKUP_MAX_RANGE.min && s.pickupMaxTotal! <= PICKUP_MAX_RANGE.max ? Math.round(s.pickupMaxTotal!) : PICKUP_MAX_TOTAL,
       ...(clean(s.noteFr, 280) ? { noteFr: clean(s.noteFr, 280) } : {}),
@@ -113,15 +117,16 @@ export function resolveSettings(stored: Stored | null, catalog: Catalog): Storef
   return { enabled: stored?.enabled === true, brands, ...(stored?.updatedAt ? { updatedAt: stored.updatedAt } : {}), ...(stored?.updatedBy ? { updatedBy: stored.updatedBy } : {}) };
 }
 
-export async function getStorefrontSettings(): Promise<StorefrontSettings> {
-  const stored = await getRepo().getKv<Stored>(KEY).catch(() => null);
-  return resolveSettings(stored, await getCatalog());
+export async function getStorefrontSettings(opts: { strict?: boolean } = {}): Promise<StorefrontSettings> {
+  const read = getRepo().getKv<Stored>(KEY);
+  const stored = await (opts.strict ? read : read.catch(() => null));
+  return resolveSettings(stored, await getCatalog(opts));
 }
 
 /** The brand behind a public slug (only brands of the catalog; enabled or not — the caller decides). */
 export async function brandForSlug(slug: string): Promise<{ brandName: string; cfg: StorefrontBrand; settings: StorefrontSettings } | null> {
   if (!SLUG_RE.test(slug)) return null;
-  const settings = await getStorefrontSettings();
+  const settings = await getStorefrontSettings({ strict: true });
   const hit = Object.entries(settings.brands).find(([, c]) => c.slug === slug);
   return hit ? { brandName: hit[0], cfg: hit[1], settings } : null;
 }
@@ -182,17 +187,20 @@ export type StorefrontInput = z.input<typeof settingsSchema>;
 export async function saveStorefrontSettings(input: unknown, actor: Actor): Promise<StorefrontSettings> {
   const parsed = settingsSchema.safeParse(input);
   if (!parsed.success) throw new Error(parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).slice(0, 4).join('; '));
-  const catalog = await getCatalog();
+  const catalog = await getCatalog({ strict: true });
   const known = new Set(catalog.brands.map((b) => b.name));
   const slugs = new Map<string, string>();
   for (const [name, b] of Object.entries(parsed.data.brands)) {
     if (!known.has(name)) throw new Error(`Unknown brand: ${name}`);
-    if (!catalog.locations.some((l) => l.code === b.locationCode)) throw new Error(`${name}: unknown kitchen ${b.locationCode}`);
+    const location = catalog.locations.find((l) => l.code === b.locationCode);
+    if (!location) throw new Error(`${name}: unknown kitchen ${b.locationCode}`);
+    if (b.enabled && !location.active) throw new Error(`${name}: kitchen ${b.locationCode} is inactive`);
     if (slugs.has(b.slug)) throw new Error(`The address /commander/${b.slug} is used by ${slugs.get(b.slug)} and ${name}.`);
     if (b.enabled && !b.payOnline && !b.payAtPickup) throw new Error(`${name}: choose at least one way to pay.`);
     slugs.set(b.slug, name);
   }
-  const before = await getStorefrontSettings();
+  // A failed read is not an empty configuration. Never overwrite other brands with defaults.
+  const before = await getStorefrontSettings({ strict: true });
   const stored: Stored = { enabled: parsed.data.enabled, brands: { ...Object.fromEntries(Object.entries(before.brands)), ...parsed.data.brands }, updatedAt: new Date().toISOString(), updatedBy: actor.name };
   // A default slug of a brand not in this save may clash with a slug just saved: resolveSettings re-picks it.
   const next = resolveSettings(stored, catalog);

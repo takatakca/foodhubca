@@ -1,12 +1,7 @@
-// The one place that sends email. Two ways out, chosen from the environment:
-//   1. SMTP (any mailbox, e.g. the owner's own domain mailboxes): SMTP_HOST + SMTP_USER + SMTP_PASS,
-//      optional SMTP_PORT (default 465 = TLS from the start; 587 = STARTTLS) and SMTP_SECURE.
-//   2. Resend (HTTP API): RESEND_API_KEY.
-// SMTP wins when it is fully set. Either way a From address is needed (AUTH_EMAIL_FROM / REPORT_EMAIL_FROM).
+// SMTP is the only outbound email transport. Missing configuration fails closed.
 // Nothing here logs or returns the password, and nothing throws: callers get a result they can show.
 // Keep this file free of repo / database imports: both notify/index.ts and reports.ts depend on it.
 import { createTransport } from 'nodemailer';
-import { timedFetch } from '../env-utils';
 
 export type EmailProvider = 'smtp' | 'resend';
 /** 'auth' = sign-in codes, invitations, alerts (AUTH_EMAIL_FROM first); 'report' = scheduled / manual reports (REPORT_EMAIL_FROM first). */
@@ -45,7 +40,6 @@ export function smtpSettings(): SmtpSettings | null {
 
 export function emailProvider(): EmailProvider | null {
   if (smtpSettings()) return 'smtp';
-  if (process.env.RESEND_API_KEY) return 'resend';
   return null;
 }
 
@@ -59,12 +53,12 @@ export function emailConfigured(purpose: EmailPurpose = 'auth'): boolean {
   return Boolean(emailProvider() && emailFrom(purpose));
 }
 
-/** What is missing, in words the owner can act on. Mentions both ways to send. */
+/** What is missing, in words the owner can act on. SMTP only. */
 export function emailSetupMessage(purpose: EmailPurpose = 'auth'): string {
   const from = purpose === 'report' ? 'REPORT_EMAIL_FROM (or AUTH_EMAIL_FROM)' : 'AUTH_EMAIL_FROM';
   if (!emailProvider()) {
     const partial = process.env.SMTP_HOST?.trim() ? ` SMTP_HOST is set, but SMTP_USER and SMTP_PASS must be set too.` : '';
-    return `Email is not set up: add SMTP_HOST + SMTP_USER + SMTP_PASS (a mailbox on your own domain) or RESEND_API_KEY, plus ${from} (npm run setup).${partial}`;
+    return `Email is not set up: add SMTP_HOST + SMTP_USER + SMTP_PASS (a mailbox on your own domain), plus ${from} (npm run setup).${partial}`;
   }
   return `Email is not set up: add ${from} (the From address; npm run setup).`;
 }
@@ -104,34 +98,11 @@ async function sendSmtp(smtp: SmtpSettings, from: string, m: MailMessage): Promi
   }
 }
 
-async function sendResend(from: string, m: MailMessage): Promise<MailResult> {
-  try {
-    const res = await timedFetch(`${(process.env.RESEND_BASE_URL || 'https://api.resend.com').replace(/\/+$/, '')}/emails`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from, to: m.to, subject: m.subject, text: m.text, ...(m.html ? { html: m.html } : {}),
-        ...(m.attachments?.length ? { attachments: m.attachments.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString('base64') })) } : {}),
-      }),
-    });
-    const raw = await res.text().catch(() => '');
-    let json: { id?: unknown; message?: unknown } | null = null;
-    try { json = JSON.parse(raw); } catch { /* not JSON */ }
-    if (!res.ok) {
-      // Resend answers { name, message } ("The gmail.com domain is not verified", "Invalid `to` field"): that is what the operator needs to see.
-      return { ok: false, provider: 'resend', failure: { kind: 'http', status: res.status, detail: oneLine(typeof json?.message === 'string' ? json.message : raw) } };
-    }
-    return { ok: true, provider: 'resend', ref: typeof json?.id === 'string' ? json.id : undefined };
-  } catch (e) {
-    return { ok: false, provider: 'resend', failure: { kind: 'network', detail: e instanceof Error ? e.message : String(e) } };
-  }
-}
-
-/** Sends one message through SMTP when it is set, else Resend. Never throws. */
+/** Sends one message through SMTP only. Missing configuration fails closed. */
 export async function sendMail(m: MailMessage, purpose: EmailPurpose = 'auth'): Promise<MailResult> {
   const from = emailFrom(purpose);
   const smtp = smtpSettings();
-  const provider = smtp ? 'smtp' : process.env.RESEND_API_KEY ? 'resend' : null;
-  if (!provider || !from) return { ok: false, provider, failure: { kind: 'config', detail: emailSetupMessage(purpose) } };
-  return smtp ? sendSmtp(smtp, from, m) : sendResend(from, m);
+  const provider = smtp ? 'smtp' : null;
+  if (!smtp || !provider || !from) return { ok: false, provider, failure: { kind: 'config', detail: emailSetupMessage(purpose) } };
+  return sendSmtp(smtp, from, m);
 }

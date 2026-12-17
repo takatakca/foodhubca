@@ -5,7 +5,7 @@ import path from 'node:path';
 import { NextRequest } from 'next/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  allowedOrigin, buildPublicDirectory, cloverFromEnv, DIRECTORY_SEED, FORBIDDEN_STORE_IDS, isOpenLate, itemsByCloverId,
+  allowedOrigin, buildPublicDirectory, buildPublicDirectoryFromLiveReads, cloverFromEnv, DIRECTORY_SEED, FORBIDDEN_STORE_IDS, isOpenLate, itemsByCloverId,
   rankTrending, readPublicDirectoryWithin, resetPublicDirectoryCache, storefrontUrl, storeUrl, uuidToBase64Url,
 } from '../lib/foodhub/public-directory';
 import { anyPageLive, liveOrderingPages, livePublicPages } from '../lib/foodhub/storefront/settings';
@@ -25,6 +25,16 @@ afterEach(() => {
 });
 
 describe('seed', () => {
+  it('keeps Pizza Inntime listed without advertising the cake shop as a live pizza website', () => {
+    // Recheck the destination before re-enabling it. Website status does not disable the order channels.
+    const directory = buildPublicDirectory(DIRECTORY_SEED);
+    const pizza = directory.brands.find((brand) => brand.id === 'pizza-inntime');
+    expect(pizza?.website).toEqual({ url: 'https://inntime.ca/', live: false });
+    expect(pizza?.locations.length).toBeGreaterThan(0);
+    expect(pizza?.dishes.length).toBeGreaterThan(0);
+    expect(directory.brands.find((brand) => brand.id === 'ppp-pizzeria')?.website.live).toBe(true);
+  });
+
   it('17 real brands in the two kitchens, 10–12 highlight dishes each, every dish known', () => {
     expect(DIRECTORY_SEED.brands).toHaveLength(17);
     expect(DIRECTORY_SEED.kitchens.map((k) => k.id)).toEqual(['ndg', 'saint-leonard']);
@@ -57,6 +67,11 @@ describe('seed', () => {
 });
 
 describe('buildPublicDirectory', () => {
+  it('defaults pure/snapshot builds to seed provenance', () => {
+    const seed = buildPublicDirectory(DIRECTORY_SEED);
+    expect(seed.source).toBe('seed');
+    expect(seed.dataCoverage).toEqual({ hours: 'seed', menu: 'seed' });
+  });
   it('kitchen hours, open now and open late (NDG 16:30–03:15 is late, Saint-Léonard 9–23 is not)', () => {
     const at10pm = buildPublicDirectory(DIRECTORY_SEED, { now: THU_10PM });
     const ndg = at10pm.kitchens.find((k) => k.id === 'ndg')!;
@@ -179,6 +194,50 @@ describe('buildPublicDirectory', () => {
   });
 });
 
+describe('live read assembly', () => {
+  const hours: HoursConfig = { locations: {}, brands: {}, holidays: [] };
+  const menu: MasterMenu = { brandName: 'PPP Pizzeria', categories: [], modifierGroups: [], updatedAt: '', items: [] };
+  const build = (reads: { hours: HoursConfig | null; menus: MasterMenu[] | null; orders: never[] | null; pages: never[] | null }) =>
+    buildPublicDirectoryFromLiveReads(reads, { now: THU_10PM, clover: null, phone: null }, 'https://foodhub.on2go.ca');
+
+  it('maps seed-only, hours-only, menu-only and both-live reads to independent coverage', () => {
+    const seedOnly = build({ hours: null, menus: null, orders: [], pages: [] });
+    expect(seedOnly.source).toBe('seed');
+    expect(seedOnly.dataCoverage).toEqual({ hours: 'seed', menu: 'seed' });
+
+    const hoursOnly = build({ hours, menus: null, orders: [], pages: [] });
+    expect(hoursOnly.source).toBe('live');
+    expect(hoursOnly.dataCoverage).toEqual({ hours: 'live', menu: 'seed' });
+
+    const menuOnly = build({ hours: null, menus: [menu], orders: [], pages: [] });
+    expect(menuOnly.source).toBe('live');
+    expect(menuOnly.dataCoverage).toEqual({ hours: 'seed', menu: 'live' });
+
+    const both = build({ hours, menus: [menu], orders: [], pages: [] });
+    expect(both.source).toBe('live');
+    expect(both.dataCoverage).toEqual({ hours: 'live', menu: 'live' });
+  });
+
+  it('distinguishes an empty successful menu read from an unavailable menu read', () => {
+    const unavailable = build({ hours: null, menus: null, orders: [], pages: [] });
+    const empty = build({ hours: null, menus: [], orders: [], pages: [] });
+    expect(unavailable.dataCoverage.menu).toBe('seed');
+    expect(empty.dataCoverage.menu).toBe('live');
+    // Legacy aggregate source remains seed when a successful menu query returns no rows.
+    expect(empty.source).toBe('seed');
+  });
+
+  it('preserves partial live coverage when one optional read fails', async () => {
+    const [failedHours, successfulMenus] = await Promise.all([
+      readPublicDirectoryWithin(Promise.reject(new Error('hours unavailable')), 10),
+      readPublicDirectoryWithin(Promise.resolve([menu]), 10),
+    ]);
+    const result = build({ hours: failedHours, menus: successfulMenus, orders: [], pages: [] });
+    expect(result.source).toBe('live');
+    expect(result.dataCoverage).toEqual({ hours: 'seed', menu: 'live' });
+  });
+});
+
 describe('trending', () => {
   it('ranks brands by order count (rank only), skips cancelled orders and brands under the minimum', () => {
     const o = (brandName: string, status = 'completed') => ({ brandName, status }) as never;
@@ -258,5 +317,51 @@ describe.runIf(Boolean(process.env.PUBLIC_DIRECTORY_SNAPSHOT))('snapshot export'
     const feed = buildPublicDirectory(DIRECTORY_SEED, { clover: cloverFromEnv(), phone: process.env.FOODHUB_PUBLIC_PHONE || null });
     fs.writeFileSync(out, JSON.stringify(feed, null, 2) + '\n');
     expect(fs.existsSync(out)).toBe(true);
+  });
+});
+
+describe('Pita Libanais public locations', () => {
+  const pita = (now: number, hours?: HoursConfig) =>
+    buildPublicDirectory(DIRECTORY_SEED, { now, hours }).brands.find((b) => b.id === 'pita-libanais')!.locations;
+
+  it('publishes 11–23 at both counters with the correct Montréal boundaries', () => {
+    const locations = pita(THU_NOON);
+    expect(locations.map((l) => l.kitchen).sort()).toEqual(['ndg', 'saint-leonard']);
+    for (const l of locations) {
+      expect(l.hours).toEqual(week('11:00', '23:00'));
+      expect(l.openLate).toBe(false);
+    }
+    // Food Hub keeps the closing minute inclusive for every public schedule.
+    const hour = 3600000;
+    for (const [now, open] of [[THU_NOON - hour - 1, false], [THU_NOON - hour, true], [THU_10PM + hour - 1, true], [THU_10PM + hour + 60_000, false]] as const) {
+      expect(pita(now).map((l) => l.openNow)).toEqual([open, open]);
+    }
+  });
+
+  it('respects branch holidays and explicit brand settings without changing Pi Pita or the kitchen', () => {
+    const hours: HoursConfig = {
+      locations: { SAINT_LEONARD: week('09:00', '21:00') }, brands: {},
+      holidays: [{ id: 'stl', date: '2026-10-08', name: 'Fermé', locationCodes: ['SAINT_LEONARD'], closed: true }],
+    };
+    const locs = pita(THU_10PM, hours);
+    expect(locs.find((l) => l.kitchen === 'ndg')!.openNow).toBe(true);
+    expect(locs.find((l) => l.kitchen === 'saint-leonard')!).toMatchObject({ openNow: false, hours: week('11:00', '23:00') });
+    const d = buildPublicDirectory(DIRECTORY_SEED, { now: THU_NOON, hours });
+    expect(d.kitchens.find((l) => l.id === 'saint-leonard')!.hours).toEqual(hours.locations.SAINT_LEONARD);
+    expect(d.brands.find((b) => b.id === 'pi-pita')!.locations.find((l) => l.kitchen === 'saint-leonard')!.hours).toEqual(hours.locations.SAINT_LEONARD);
+    const special = week('15:00', '20:00');
+    expect(pita(THU_NOON, { ...hours, brands: { 'Pita Libanais': special } }).map((l) => l.hours)).toEqual([special, special]);
+  });
+
+  it('ignores the shared Clover destination but keeps a specifically enabled ordering page', () => {
+    const d = buildPublicDirectory(DIRECTORY_SEED, {
+      now: THU_NOON,
+      clover: { url: 'https://www.clover.com/online-ordering/shared', kitchens: ['ndg', 'saint-leonard'] },
+      storefront: { base: 'https://foodhub.on2go.ca', pages: [{ brandId: 'pita-libanais', kitchen: 'ndg', slug: 'pita-libanais' }] },
+    });
+    const locs = d.brands.find((b) => b.id === 'pita-libanais')!.locations;
+    expect(locs.flatMap((l) => l.order).some((o) => o.platform === 'clover')).toBe(false);
+    expect(locs.find((l) => l.kitchen === 'ndg')!.order[0].platform).toBe('on2go');
+    expect(d.brands.find((b) => b.id === 'pi-pita')!.locations[0].order[0].platform).toBe('clover');
   });
 });

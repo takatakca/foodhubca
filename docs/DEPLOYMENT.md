@@ -35,7 +35,20 @@ Le Docker HEALTHCHECK vérifie SHA, santé avec base `ok`, annuaire/CORS, login 
 
 Sauvegarde préalable sur le serveur, répertoire privé `/home/takatak/foodhub-deployment-backups/20261015-before-auto` : inspection de configuration privée et archive média validée. Image de rollback conservée sous `foodhub-rollback:20261015-before-auto`. Volume conservé : `1ijktzayh4dbcnn37igo8ktv-foodhub-media` → `/app/data/media`. Supabase et secrets de session restent existants ; aucune migration SQL ni nouvelle sauvegarde complète Supabase n'a été réalisée par cette reprise. Ne jamais afficher l'inspection privée ni la placer dans Git.
 
-## 4. Vérification en lecture seule
+## 4. Vérifier une publication
+
+Pour un contrôle sans écriture de diagnostic, préciser `--read-only`. Le script compare le SHA complet avant et après
+la lecture de l’annuaire, de la page de connexion et du refus des commandes anonymes. Il ne consulte pas `/api/health`.
+Une réponse de l’annuaire peut contenir les données de référence. Vérifier séparément les données du commerce.
+
+```bash
+git fetch origin main
+npm run verify:live -- --read-only --url https://foodhub.on2go.ca/ --sha "$(git rev-parse origin/main)"
+```
+
+Pour le contrôle complet ci-dessous, `GET /api/health` peut écrire puis relire une sonde `health:ping:…` dans `fh_kv`.
+Un résultat `degraded` mérite une enquête même si le serveur répond 200. La vérification du conteneur conserve cette
+sonde obligatoire. Le contrôle sans écriture ne peut pas servir de validation du conteneur.
 
 Sur un checkout contenant le script :
 
@@ -60,13 +73,13 @@ La branche de travail `fix/console-kitchen-a11y` et la [PR #52](https://github.c
 
 ## Vérification périodique de la version publiée (opt-in)
 
-Le workflow `.github/workflows/verify-production.yml` vérifie **en lecture seule** la version publique et la sécurité des endpoints. Dans **Actions → Verify Food Hub production release → Run workflow**, sélectionner `main` pour lancer immédiatement une vérification sans déployer. Les exécutions automatiques (toutes les 6 heures) sont désactivées par défaut : renseigner la variable de dépôt `FOODHUB_PRODUCTION_VERIFY_ENABLED=true` uniquement quand l'exploitation souhaite la surveillance. Aucun secret ni token Coolify n'est utilisé. Les runners GitHub peuvent rester bloqués par la facturation ; dans ce cas utiliser la commande locale.
+Le workflow `.github/workflows/verify-production.yml` vérifie la version publique, la sonde de base et le refus des commandes anonymes. Dans **Actions → Verify Food Hub production release → Run workflow**, sélectionner `main` pour lancer immédiatement une vérification sans déployer. Les exécutions automatiques (toutes les 6 heures) sont désactivées par défaut : renseigner la variable de dépôt `FOODHUB_PRODUCTION_VERIFY_ENABLED=true` uniquement quand l'exploitation souhaite la surveillance. Aucun secret ni token Coolify n'est utilisé. Les runners GitHub peuvent rester bloqués par la facturation ; dans ce cas utiliser la commande locale.
 
 ```bash
 npm run verify:live -- --url https://foodhub.on2go.ca/ --sha FULL_40_CHARACTER_EXPECTED_MAIN_SHA
 ```
 
-**Le SHA attendu est obligatoire.** Une réponse `/api/release` valide mais provenant d'une ancienne version doit échouer. Une exécution planifiée compare à la tête de `main` et peut échouer pendant un déploiement en cours : vérifier l'historique Coolify, puis relancer après publication. Le workflow ne modifie ni serveur, ni commandes, ni DNS.
+**Le SHA attendu est obligatoire.** Une réponse `/api/release` valide mais provenant d'une ancienne version doit échouer. Une exécution planifiée compare à la tête de `main` et peut échouer pendant un déploiement en cours : vérifier l'historique Coolify, puis relancer après publication. La sonde peut écrire son horodatage. Le workflow ne déploie rien et ne crée aucune commande.
 
 ## Preuve de déploiement retrouvée — 2026-10-15 12:49 UTC
 

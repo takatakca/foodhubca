@@ -5,7 +5,7 @@
 //  - importMenu: builds a Food Hub master menu from Clover inventory, so menus are
 //    managed once and pushed to every channel.
 import { fromCents, missingEnv, stripSlash, toCents, MARKETPLACE_LABELS } from '../config';
-import { cloverFetch } from './clover-http';
+import { cloverFetch, cloverFetchJson } from './clover-http';
 import { ScreenCaptureBindingHold } from './clover-dispatch';
 import { isCloverOperatorTestPaymentRef } from './clover-test-markers';
 import type { ChannelStore, Marketplace, MasterMenu, StoredOrder } from '../types';
@@ -255,14 +255,16 @@ async function cloverPaged(merchantId: string, token: string, resource: 'payment
   for (let page = 0; page < 20; page++) {
     // Refunds carry a bare orderRef { id }; the payment is expanded for the fallback order/tender lookup.
     const qs = new URLSearchParams({ filter: `createdTime>=${sinceMs}`, limit: String(limit), offset: String(page * limit), expand: resource === 'payments' ? 'tender' : 'payment' });
-    const res = await cloverFetch(`${cloverBaseUrl()}/v3/merchants/${encodeURIComponent(merchantId)}/${resource}?${qs}`, { headers: { Authorization: `Bearer ${token}` } });
-    if (!res.ok) throw new Error(`Clover ${resource} HTTP ${res.status}`);
-    const json = await res.json();
-    const rows: any[] = Array.isArray(json?.elements) ? json.elements : [];
+    // An unreadable response or truncated page sequence is not evidence of zero activity.
+    const { status, json } = await cloverFetchJson(`${cloverBaseUrl()}/v3/merchants/${encodeURIComponent(merchantId)}/${resource}?${qs}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (status < 200 || status >= 300) throw new Error(`Clover ${resource} HTTP ${status}`);
+    if (!Array.isArray(json?.elements)) throw new Error(`Clover ${resource} response incomplete`);
+    const rows: any[] = json.elements;
     out.push(...rows);
-    if (rows.length < limit) break;
+    if (rows.length < limit) return out;
   }
-  return out;
+  // The existing request budget is preserved; a full final page cannot prove completeness.
+  throw new Error(`Clover ${resource} pagination incomplete`);
 }
 
 /**
@@ -286,7 +288,8 @@ export async function cloverSalesSince(merchantId: string, sinceMs: number, excl
       return (p.result ?? 'SUCCESS') === 'SUCCESS' && !p.voided && !(p.order?.id && excludeOrderIds.has(String(p.order.id))) && !platformTender(p.tender);
     });
     // Clover v3 Refund references the order as orderRef { id } (payment.order.id only when the payment is expanded).
-    const refunds = (await cloverPaged(merchantId, token, 'refunds', sinceMs).catch(() => []))
+    // A failed refund read invalidates the net total. The existing failure path marks this merchant unavailable.
+    const refunds = (await cloverPaged(merchantId, token, 'refunds', sinceMs))
       .filter((r) => {
         const oid = r.orderRef?.id ?? r.payment?.order?.id;
         return !isCloverOperatorTestPaymentRef(r.payment?.externalPaymentId) && !testPaymentIds.has(r.payment?.id) &&
@@ -311,9 +314,10 @@ export async function cloverSalesSince(merchantId: string, sinceMs: number, excl
 }
 
 /** Same as knownCloverMerchants, plus every merchant connected through the Clover app. */
-export async function allCloverMerchants(storeMerchantIds: Array<string | null | undefined> = []): Promise<string[]> {
+export async function allCloverMerchants(storeMerchantIds: Array<string | null | undefined> = [], opts: { strict?: boolean } = {}): Promise<string[]> {
   const set = new Set(knownCloverMerchants(storeMerchantIds));
-  for (const m of await connectedCloverMerchantIds().catch(() => [] as string[])) set.add(m);
+  const connected = opts.strict ? await connectedCloverMerchantIds() : await connectedCloverMerchantIds().catch(() => [] as string[]);
+  for (const m of connected) set.add(m);
   return [...set];
 }
 

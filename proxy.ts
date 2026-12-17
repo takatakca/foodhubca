@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { basicOwner, clientIp, DEVICE_COOKIE, ownerSessionVersion, readCookie, sessionSecretSource, verifyDevice, verifySession } from './lib/foodhub/session';
 import { FOOD_HUB_SIGNUP_ENDPOINT } from './lib/foodhub/public-merchant-signup';
+import { STOREFRONT_LANG_COOKIE, supportedStorefrontLang } from './lib/foodhub/storefront/language';
 import { framePolicyFor } from './lib/foodhub/frame-policy';
 import { HUB_HOME, isIndexablePath, isPublicSitePath, PUBLIC_LANG_HEADER, PUBLIC_PAGE_CACHE, publicHomeEnabled, publicSiteLang, storefrontPageLang } from './lib/foodhub/public-site';
 
@@ -46,6 +47,7 @@ const PUBLIC_PATHS = new Set([
   // tokens only, per-IP windows on top of the per-phone limits (lib/foodhub/customers/on2go-public.ts)
   '/api/public/on2go/verify/start', '/api/public/on2go/verify/check', '/api/public/on2go/me', '/api/public/on2go/logout',
   '/api/public/on2go/session', // on2go.ca sign-in through TAKATAK: a one-time launch code (90 s) is the credential, exchanged server to server; per-IP limit, CORS for the ON2GO sites only (lib/foodhub/customers/takatak-bridge.ts)
+  '/api/public/marketing/unsubscribe', // one-click marketing opt-out: the signed token in the link is the credential (lib/foodhub/marketing/unsubscribe.ts)
   '/api/public/directory', // ON2GO/QMAPS read-only directory (public facts only, lib/foodhub/public-directory.ts); other /api/public/* stay protected
   FOOD_HUB_SIGNUP_ENDPOINT, // Same-origin merchant form with a required idempotency key.
   '/legal', // the legal pages' index: redirects to /legal/support (app/legal/page.tsx); /legal/* is in PUBLIC_PREFIXES
@@ -75,12 +77,16 @@ async function gate(req: NextRequest) {
     res.headers.set('Cache-Control', PUBLIC_PAGE_CACHE); // same HTML for everyone: no cookie, no session is read
     return res;
   }
-  // The ordering pages pick their language from the address (?lang=en), not from the console's language cookie.
-  const storefrontLang = storefrontPageLang(pathname, req.nextUrl.searchParams);
+  // Keep the ordering preference separate from the merchant console.
+  const storefrontLang = storefrontPageLang(pathname, req.nextUrl.searchParams, req.cookies.get(STOREFRONT_LANG_COOKIE)?.value, req.headers.get('accept-language'));
   if (storefrontLang) {
     const headers = new Headers(req.headers);
     headers.set(PUBLIC_LANG_HEADER, storefrontLang);
-    return NextResponse.next({ request: { headers } });
+    const res = NextResponse.next({ request: { headers } });
+    if (supportedStorefrontLang(req.nextUrl.searchParams.get('lang'))) {
+      res.cookies.set(STOREFRONT_LANG_COOKIE, storefrontLang, { path: '/commander', maxAge: 365 * 86400, sameSite: 'lax', httpOnly: true });
+    }
+    return res;
   }
   if (PUBLIC_PATHS.has(pathname) || PUBLIC_PREFIXES.some((p) => pathname.startsWith(p))) return NextResponse.next();
 

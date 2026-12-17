@@ -16,8 +16,9 @@
 // brand's own page; it shows the order number, status, brand and ready time — never the customer.
 import crypto from 'node:crypto';
 import type { Actor } from '../activity';
+import { storefrontMerchantFor } from '../delivery/clover-direct';
 import { withOrderLock } from '../delivery/lock';
-import { createDirectOrder } from '../delivery/orders';
+import { createDirectOrder, StorefrontQuoteChanged } from '../delivery/orders';
 import { cancelHeldOrder, paylinkReadiness, startPayLink } from '../delivery/paylink';
 import { findDirectOrderBySource, getDirectOrder, listDirectOrders } from '../delivery/store';
 import type { DirectOrder } from '../delivery/types';
@@ -42,7 +43,7 @@ type TrackRecord = { orderId: string; at: number };
 
 export type CheckoutResult =
   | { ok: true; status: 200; number: string; track: string; trackUrl: string; payUrl?: string; total: number }
-  | { ok: false; status: number; error: string; reason?: 'closed' | 'paused' | 'rate_limited' | 'pay' | 'pickup_limit' | 'processing'; fallback?: 'pay_at_pickup'; retryAfterSec?: number; line?: number };
+  | { ok: false; status: number; error: string; reason?: 'price_changed' | 'closed' | 'paused' | 'rate_limited' | 'pay' | 'pickup_limit' | 'merchant' | 'processing'; fallback?: 'pay_at_pickup'; retryAfterSec?: number; line?: number };
 
 /** The ?src= tag kept in the order note by placeStorefrontOrder ("… · instagram"), else 'direct'. */
 function srcOf(notes: string | undefined): string {
@@ -56,9 +57,9 @@ function srcOf(notes: string | undefined): string {
  * ordering-page order counts once it is real — paid at the counter, or paid online (released). Held, unpaid or
  * cancelled orders never count.
  */
-export async function ordersBySource(days = 7, now = Date.now()): Promise<Array<{ brand: string; src: string; orders: number }>> {
+export async function ordersBySource(days = 7, now = Date.now(), locationCodes?: string[]): Promise<Array<{ brand: string; src: string; orders: number }>> {
   const since = new Date(now - days * 86400_000).toISOString();
-  const orders = await listDirectOrders({ since, limit: 5000 }).catch(() => [] as DirectOrder[]);
+  const orders = await listDirectOrders({ since, limit: 5000, ...(locationCodes?.length ? { locationCodes } : {}) }).catch(() => [] as DirectOrder[]);
   const totals = new Map<string, number>();
   for (const o of orders) {
     if (o.source !== 'website' || !o.sourceRef?.startsWith('sf_')) continue;
@@ -126,7 +127,7 @@ export async function placeStorefrontOrder(body: unknown, ip: string, now = Date
       const prior = await repo.getKv<CheckoutClaim>(key).catch(() => null);
       if (prior && prior.fingerprint !== fingerprint) return { ok: false, status: 409, error: t.errors.invalid };
       const existing = await findDirectOrderBySource('website', sourceRef);
-      if (existing) return existingCheckoutResult(existing, cart);
+      if (existing) return prior ? existingCheckoutResult(existing, cart) : processing(cart.lang);
 
       // Never recycle a claim by age alone. A paused process or a long/overridden connector timeout can outlive any
       // local TTL; releasing its claim could let a second checkout create a duplicate order/ticket. Recovery requires
@@ -136,7 +137,8 @@ export async function placeStorefrontOrder(body: unknown, ip: string, now = Date
       const claim: CheckoutClaim = { fingerprint, at: new Date().toISOString() };
       if (!await repo.claimKv(key, claim)) {
         const raced = await repo.getKv<CheckoutClaim>(key).catch(() => null);
-        if (raced?.fingerprint && raced.fingerprint !== fingerprint) return { ok: false, status: 409, error: t.errors.invalid };
+        if (!raced) return processing(cart.lang);
+        if (raced.fingerprint !== fingerprint) return { ok: false, status: 409, error: t.errors.invalid };
         const racedOrder = await findDirectOrderBySource('website', sourceRef);
         return racedOrder ? existingCheckoutResult(racedOrder, cart) : processing(cart.lang);
       }
@@ -174,16 +176,23 @@ async function placeStorefrontOrderOnce(cart: Cart, ip: string, now: number, sou
     if (Date.parse(menu.menu.state.closesAt) + 60_000 - now < prep.minutes * 60_000) return { ok: false, status: 409, reason: 'closed', error: t.errors.lastOrder };
   }
   const online = cart.pay === 'online';
-  if (online && !menu.cfg.payOnline) return { ok: false, status: 409, reason: 'pay', error: t.errors.payOnlineOff, ...(menu.cfg.payAtPickup ? { fallback: 'pay_at_pickup' as const } : {}) };
+  if (online && !menu.menu.pay.online) return { ok: false, status: 409, reason: 'pay', error: t.errors.payOnlineOff, ...(menu.cfg.payAtPickup ? { fallback: 'pay_at_pickup' as const } : {}) };
   if (!online && !menu.cfg.payAtPickup) return { ok: false, status: 409, reason: 'pay', error: t.errors.payAtPickupOff };
+  // Public orders are fail-closed before any DirectOrder exists: no exact brand+kitchen Clover mapping means no order,
+  // no confirmation text and no chance of borrowing another brand's register.
+  const merchant = await storefrontMerchantFor(menu.brandName, menu.locationCode).catch(() => null);
+  if (!merchant) return { ok: false, status: 503, reason: 'merchant', error: t.errors.generic };
   const who = cleanCustomer(cart.customer, cart.lang);
   if (!who.ok) return { ok: false, status: 400, error: who.error };
   const priced = priceCart(menu, cart);
   if (!priced.ok) return { ok: false, status: 422, error: priced.error, ...(priced.line !== undefined ? { line: priced.line } : {}) };
+  if (cart.expectedTotalCents !== undefined && cart.expectedTotalCents !== Math.round(priced.total * 100)) {
+    return { ok: false, status: 409, reason: 'price_changed', error: t.errors.priceChanged };
+  }
   if (!online) {
     const items = priced.lines.reduce((s, l) => s + l.quantity, 0);
-    if (items > PICKUP_MAX_ITEMS) return { ok: false, status: 422, reason: 'pickup_limit', error: t.errors.pickupTooMany(PICKUP_MAX_ITEMS, menu.cfg.payOnline) };
-    if (priced.total > menu.cfg.pickupMaxTotal) return { ok: false, status: 422, reason: 'pickup_limit', error: t.errors.pickupTooBig(priceLabel(menu.cfg.pickupMaxTotal, cart.lang), menu.cfg.payOnline) };
+    if (items > PICKUP_MAX_ITEMS) return { ok: false, status: 422, reason: 'pickup_limit', error: t.errors.pickupTooMany(PICKUP_MAX_ITEMS, menu.menu.pay.online) };
+    if (priced.total > menu.cfg.pickupMaxTotal) return { ok: false, status: 422, reason: 'pickup_limit', error: t.errors.pickupTooBig(priceLabel(menu.cfg.pickupMaxTotal, cart.lang), menu.menu.pay.online) };
   }
   // Check and take the slots in one step (parallel requests cannot all pass); given back if no order is placed.
   const slot = await reserveCheckout(ip, who.customer.phone, { slug: cart.slug, payAtPickup: !online }, now);
@@ -196,16 +205,18 @@ async function placeStorefrontOrderOnce(cart: Cart, ip: string, now: number, sou
   let payUrl: string | undefined;
   try {
     if (online) {
-      const ready = await paylinkReadiness(menu.brandName, menu.locationCode, { needSms: false }).catch(() => ({ ok: false }));
+      const ready = await paylinkReadiness(menu.brandName, menu.locationCode, { needSms: false, strictMerchant: true }).catch(() => ({ ok: false }));
       if (!ready.ok) { await slot.release(); return payFailed(); }
     }
     order = await createDirectOrder({
       source: 'website', sourceRef, brandName: menu.brandName, locationCode: menu.locationCode,
+      storefrontQuote: { province: menu.menu.taxes.province, totalCents: Math.round(priced.total * 100) },
       customer: who.customer, fulfillment: 'pickup', lines: priced.lines, payment: online ? 'paid' : 'pay_at_pickup',
       notes: `${ORDER_NOTE}${cart.src ? ` · ${cart.src}` : ''}`, holdForPayment: online, confirmBySms: !online,
     }, STOREFRONT_ACTOR);
   } catch (e) {
     await slot.release();
+    if (e instanceof StorefrontQuoteChanged) return { ok: false, status: 409, reason: 'price_changed', error: t.errors.priceChanged };
     throw e;
   }
 

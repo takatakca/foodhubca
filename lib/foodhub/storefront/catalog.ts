@@ -2,7 +2,7 @@
 //
 //   getBrandMenu (shared menus and per-brand dishes) → menuForLocation (86s at that kitchen)
 //   → hidden: unavailable items and options, alcohol, items whose required choice has nothing left, items with no price
-//     (base price 0 or missing, unless a required choice where every option has a price sets it)
+//     (base price 0, unless a required choice where every option has a price sets it)
 //   → categories outside their own schedule are shown greyed ("dès 7 h") and cannot be ordered
 //   → price = the in-store base price (item.price) + option price — the same price as at the counter.
 // Never returned: Clover ids (posItemRef / posModifierRef), operator notes, merchant or platform store ids.
@@ -20,9 +20,11 @@ import { getBrandMenu } from '../menu/shared';
 import { menuForLocation } from '../ops';
 import { FORBIDDEN_STORE_IDS } from '../public-directory';
 import { getRepo } from '../repo';
-import { foodTaxLabel, foodTaxRate, locationProvince, parseProvince, type Province } from '../taxes';
+import { foodTaxLabel, foodTaxRate, locationProvince, type Province } from '../taxes';
 import { foodhubTimeZone } from '../time';
 import type { ChannelStore, HoursConfig, MasterMenu, MenuItem, MenuModifier, MenuModifierGroup, WeeklyHours } from '../types';
+import { storefrontBrandCopyEs } from './brand-copy-es';
+import type { SfLang } from './i18n';
 import { brandForSlug, brandLive, seedBrandOf, seedKitchenOf, type StorefrontBrand } from './settings';
 
 export interface PublicOption { ref: string; name: string; nameFr?: string; price: number }
@@ -47,12 +49,14 @@ export interface PublicState {
   closesAt?: string;
   nextOpenAt?: string;
 }
+type BrandCopy<T> = { fr: T; en: T; es?: T };
+
 export interface PublicMenu {
   slug: string;
-  brand: { name: string; color: string; cuisine: { fr: string[]; en: string[] }; description: { fr: string; en: string } | null };
+  brand: { name: string; color: string; cuisine: BrandCopy<string[]>; description: BrandCopy<string> | null };
   location: { name: { fr: string; en: string }; street: string; city: string; region: string; postalCode: string; geo: { lat: number; lng: number } | null };
   /** Sales taxes of the kitchen's province on prepared food: the rate the cart shows before the server prices it, and the receipt line's label. */
-  taxes: { province: Province; rate: number; label: { fr: string; en: string } };
+  taxes: { province: Province; rate: number; label: Record<SfLang, string> };
   state: PublicState;
   pay: { online: boolean; atPickup: boolean };
   note: { fr?: string; en?: string };
@@ -82,12 +86,26 @@ function publicOption(m: MenuModifier): PublicOption {
   return { ref: m.ref, name: m.name, ...(m.nameFr ? { nameFr: m.nameFr } : {}), price: round2(Number(m.price) || 0) };
 }
 
+// A map normally keeps only the last row for an id. Do not sell an ambiguous item
+// or resolve a modifier against a different row from the one shown to the customer.
+function duplicateRefs(rows: { ref: string }[]): Set<string> {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const { ref } of rows) {
+    if (seen.has(ref)) duplicates.add(ref);
+    seen.add(ref);
+  }
+  return duplicates;
+}
+
 /** Groups of an item with only what can be ordered; null when a required choice has too few options left. */
 function itemGroups(item: MenuItem, groups: Map<string, MenuModifierGroup>): PublicGroup[] | null {
   const out: PublicGroup[] = [];
-  for (const ref of item.modifierGroupRefs ?? []) {
+  const refs = item.modifierGroupRefs ?? [];
+  if (new Set(refs).size !== refs.length) return null;
+  for (const ref of refs) {
     const g = groups.get(ref);
-    if (!g) continue;
+    if (!g || duplicateRefs(g.modifiers).size || g.modifiers.some((m) => m.available !== false && !Number.isFinite(m.price))) return null;
     const options = g.modifiers.filter((m) => m.available !== false).map(publicOption);
     const min = Math.max(0, Math.floor(g.min || 0));
     if (options.length < min) return null;
@@ -175,8 +193,12 @@ export function buildPublicMenu(input: {
   const empty: MasterMenu = { brandName, categories: [], items: [], modifierGroups: [], updatedAt: '' };
   const source = input.menu ? menuForLocation(input.menu, loc, now) : empty;
   const groups = new Map(source.modifierGroups.map((g) => [g.ref, g]));
-  const categories: PublicCategory[] = [...source.categories].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)).map((c) => {
+  for (const ref of duplicateRefs(source.modifierGroups)) groups.delete(ref);
+  const ambiguousItems = duplicateRefs(source.items);
+  const ambiguousCategories = duplicateRefs(source.categories);
+  const categories: PublicCategory[] = source.categories.filter((c) => !ambiguousCategories.has(c.ref)).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)).map((c) => {
     const items = source.items.filter((i) => i.categoryRef === c.ref && i.available !== false && !isAlcoholItem(i)).flatMap((i) => {
+      if (ambiguousItems.has(i.ref) || !Number.isFinite(i.price) || i.price < 0) return [];
       const g = itemGroups(i, groups);
       if (!g) return [];
       const pub = publicItem(i, g);
@@ -186,23 +208,30 @@ export function buildPublicMenu(input: {
     return { ref: c.ref, name: c.name, ...(c.nameFr ? { nameFr: c.nameFr } : {}), ...st, items };
   }).filter((c) => c.items.length > 0);
   const seed = seedBrandOf(brandName);
+  const spanish = seed && storefrontBrandCopyEs[seed.id];
   const kitchen = seedKitchenOf(loc);
-  const province = parseProvince(kitchen?.address.region) ?? locationProvince(input.location);
+  // Use the very same location as createDirectOrder. Seed data must not override a kitchen edit.
+  const province = locationProvince(input.location);
   const state = openState(input.hours, brandName, loc, now);
   const paused = !input.brandActive || !cfg.enabled || pausedByStores(input.stores, brandName, loc, now);
   return {
     source,
     menu: {
       slug,
-      brand: { name: seed?.name ?? brandName, color: /^#[0-9a-f]{6}$/i.test(seed?.color ?? '') ? seed!.color : '#1565d8', cuisine: { fr: seed?.cuisine.fr ?? [], en: seed?.cuisine.en ?? [] }, description: seed ? { fr: seed.description.fr, en: seed.description.en } : null },
+      brand: {
+        name: seed?.name ?? brandName,
+        color: /^#[0-9a-f]{6}$/i.test(seed?.color ?? '') ? seed!.color : '#1565d8',
+        cuisine: { fr: seed?.cuisine.fr ?? [], en: seed?.cuisine.en ?? [], ...(spanish ? { es: spanish.cuisine } : {}) },
+        description: seed ? { ...seed.description, ...(spanish ? { es: spanish.description } : {}) } : null,
+      },
       location: {
         name: kitchen?.name ?? { fr: input.location?.name ?? loc, en: input.location?.name ?? loc },
         street: kitchen?.address.street ?? input.location?.address ?? '', city: kitchen?.address.city ?? input.location?.city ?? '',
         region: province, postalCode: kitchen?.address.postalCode ?? input.location?.postalCode ?? '', geo: kitchen?.geo ?? null,
       },
-      taxes: { province, rate: foodTaxRate(province), label: { fr: foodTaxLabel(province, 'fr'), en: foodTaxLabel(province, 'en') } },
+      taxes: { province, rate: foodTaxRate(province), label: { fr: foodTaxLabel(province, 'fr'), en: foodTaxLabel(province, 'en'), es: foodTaxLabel(province, 'es') } },
       state: { ...state, paused },
-      pay: { online: cfg.payOnline && input.payOnlineReady !== false, atPickup: cfg.payAtPickup },
+      pay: { online: province === 'QC' && cfg.payOnline && input.payOnlineReady !== false, atPickup: cfg.payAtPickup },
       note: { ...(cfg.noteFr ? { fr: cfg.noteFr } : {}), ...(cfg.noteEn ? { en: cfg.noteEn } : {}) },
       categories,
       generatedAt: new Date(now).toISOString(),
@@ -215,11 +244,11 @@ export async function loadSellableMenu(slug: string, now = Date.now(), opts: { p
   const hit = await brandForSlug(slug);
   if (!hit) return null;
   const { brandName, cfg, settings } = hit;
-  const [catalog, menu, hours, stores] = await Promise.all([getCatalog(), getBrandMenu(brandName), getHours(), getRepo().listStores()]);
+  const [catalog, menu, hours, stores] = await Promise.all([getCatalog({ strict: true }), getBrandMenu(brandName), getHours({ strict: true }), getRepo().listStores()]);
   const brandActive = catalog.brands.some((b) => b.name === brandName && b.active);
   const location = catalog.locations.find((l) => l.code === cfg.locationCode) ?? null;
   const live = brandLive(settings, cfg);
-  const payOnlineReady = opts.payOnlineReady ?? (opts.checkPay && live && cfg.payOnline ? await payReady(brandName, cfg.locationCode) : undefined);
+  const payOnlineReady = opts.payOnlineReady ?? (opts.checkPay && live && cfg.payOnline && locationProvince(location) === 'QC' ? await payReady(brandName, cfg.locationCode) : undefined);
   const built = buildPublicMenu({ slug, brandName, cfg, brandActive, menu, hours, stores, location, now, payOnlineReady });
   return { ...built, brandName, locationCode: cfg.locationCode, cfg, live };
 }
@@ -236,7 +265,7 @@ export function clearStorefrontCache(): void { cache().clear(); }
 /** Online payment ready for a kitchen (Clover Hosted Checkout, no texts needed). */
 export async function payReady(brandName: string, locationCode: string): Promise<boolean> {
   const { paylinkReadiness } = await import('../delivery/paylink');
-  return (await paylinkReadiness(brandName, locationCode, { needSms: false }).catch(() => ({ ok: false }))).ok;
+  return (await paylinkReadiness(brandName, locationCode, { needSms: false, strictMerchant: true }).catch(() => ({ ok: false }))).ok;
 }
 
 /** The public menu of a slug (cached 60 s). Null when unknown or not live. */

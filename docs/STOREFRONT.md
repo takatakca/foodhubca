@@ -1,8 +1,8 @@
 # Commander direct (ON2GO storefront)
 
 Une page de commande **sans commission** par marque, à `https://<FOODHUB_PUBLIC_URL>/commander/<adresse>`.
-Français d’abord, anglais avec `?lang=en`. **Pour emporter seulement** dans cette version.
-A commission-free ordering page per brand at `/commander/<slug>`. French first, English with `?lang=en`. Pickup only in v1.
+Le client peut choisir le français, l’anglais ou l’espagnol (`?lang=fr|en|es`). Le site retient son choix sur les pages de commande. À la première visite, il utilise la langue du navigateur, puis le français par défaut. **Pour emporter seulement** dans cette version.
+A commission-free ordering page per brand at `/commander/<slug>`. The directory, menu, cart and tracking pages use the customer’s saved choice of French, English or Spanish. A first visit uses the supported browser language, with French as the fallback. Pickup only in v1.
 
 ## Ce que fait la page · What it does
 
@@ -21,7 +21,7 @@ A commission-free ordering page per brand at `/commander/<slug>`. French first, 
   « payer au comptoir » (jamais de changement silencieux).
 - Page de suivi `/commander/<adresse>/suivi/<jeton>` : numéro, état, marque, heure prévue. Aucune donnée personnelle.
   Valide 7 jours, seulement sous la page de la marque de la commande. Non indexée, mise à jour toutes les 15 s.
-- SEO : titre, description, adresse canonique, alternatives fr / en, OpenGraph, JSON-LD (Restaurant + Menu +
+- SEO : titre, description, adresse canonique, alternatives fr / en / es, OpenGraph, JSON-LD (Restaurant + Menu +
   OrderAction), `/commander/sitemap.xml` (pages en ligne seulement).
 - Garde-fous · Safeguards :
   - 5 commandes / 10 min par adresse IP, 3 / 30 min par téléphone (vérifié et réservé en une seule étape : des requêtes
@@ -99,3 +99,26 @@ postal), le taux combiné sur la nourriture préparée et le libellé de la lign
 Le panier l'affiche avant que le serveur ne chiffre ; `priceCart` et `totalsFor` chiffrent avec la même table
 (`docs/TAXES.md`). The public menu carries the kitchen's province taxes; the cart shows that rate and label, and the
 server prices with the same table.
+
+## Confirmation du total · Confirming the total
+
+Le panier arrondit chaque taxe séparément, au cent. Au Québec, 10,06 $ donnent 0,50 $ de TPS et 1,00 $ de TVQ,
+soit 11,56 $. Le taux combiné sert à l’affichage. La cuisine du catalogue détermine la province. Le paiement
+hébergé proposé sur la vitrine exige les taux québécois. Vérifier les taux du marchand avant activation.
+
+- `POST /api/storefront/checkout` accepts an optional positive integer `expectedTotalCents` for older clients.
+  New clients should send the final tax-inclusive amount the customer reviewed. The server always prices the
+  lines itself. An old client that omits the field cannot detect a change from its displayed total.
+- A changed total returns HTTP 409 with `reason: "price_changed"`. Refresh the menu and obtain a new confirmation.
+  Do not resubmit automatically. A new kitchen province or a different total at order creation also stops the order.
+- The public page drops invalid saved lines with a warning. It keeps valid lines and never substitutes a modifier.
+  At the 30-line limit remove one before adding another. Duplicate menu identifiers or a missing modifier group
+  hide affected items. Correct the source menu and review the result before publishing.
+- A non-Québec kitchen can offer pickup payment if enabled. Hosted checkout is limited to Québec until the provider
+  adapter supports the kitchen’s tax rates. A hosted total mismatch stops session creation, including renewal.
+  An unsuccessful initial link follows the existing held-order cancellation flow. Investigate any unresolved hold.
+- Exercise locally with `npm test -- tests/storefront-*.test.ts tests/taxes.test.ts tests/paylink-notify.test.ts`.
+  After a build, `FOODHUB_A11Y_PAGES="Ordering page" npm run verify:a11y` runs both languages against local fixtures.
+  No restaurant should be activated solely on this evidence.
+
+— signé : Codex (Écran 10) @ Cloud · 2026-12-15 05:23 UTC

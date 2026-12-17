@@ -6,10 +6,15 @@
 import crypto from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ sms: [] as Array<{ to: string; body: string; preview?: string; purpose: string }>, chat: [] as string[], clover: 0, cloverFail: false, cloverThrow: false }));
+const h = vi.hoisted(() => ({
+  sms: [] as Array<{ to: string; body: string; preview?: string; purpose: string }>,
+  chat: [] as string[], clover: 0, cloverFail: false, cloverThrow: false,
+  findClover: vi.fn(async () => null as { posOrderId: string; merchantId: string; matchedBy: 'marker' | 'legacy_title' } | null),
+}));
 
 vi.mock('../lib/foodhub/delivery/clover-direct', async (orig) => ({
   ...(await orig<typeof import('../lib/foodhub/delivery/clover-direct')>()),
+  findExistingDirectOrderInClover: h.findClover,
   createDirectOrderInClover: vi.fn(async () => {
     h.clover++;
     await new Promise((r) => setTimeout(r, 5));
@@ -33,6 +38,7 @@ import {
   INTERAC_SMS, brandInitials, cancelHeldInterac, interacFeeAllIn, interacInstructions, interacLatePending, interacReadiness, interacReleaseStarted, interacSummary, markInteracReceived,
   markLateInteracRefunded, releaseLateInterac, tickInterac,
 } from '../lib/foodhub/delivery/interac';
+import { acquireInteracRelease, advanceInteracRelease, interacReleaseClaimKey } from '../lib/foodhub/delivery/interac-release-claim';
 import { runDirectAction, totalsFor } from '../lib/foodhub/delivery/orders';
 import { cleanInterac, getDeliverySettings, getDirectOrder, maskDeliverySettings, publicDirectOrder, saveDeliverySettings, saveDirectOrder } from '../lib/foodhub/delivery/store';
 import { INTERAC_ANSWER_MASK, type DirectOrder } from '../lib/foodhub/delivery/types';
@@ -89,7 +95,7 @@ beforeEach(async () => {
   process.env.SESSION_SECRET = 'interac-test-session-secret-0123456789';
   for (const k of ['FOODHUB_INTERAC_EMAIL', 'FOODHUB_INTERAC_FEE', 'FOODHUB_CUSTOMER_TENANTS', 'DOORDASH_DRIVE_ENV', 'LIVE_CONNECTORS_GLOBAL_ENABLED']) delete process.env[k];
   Object.assign(process.env, { DOORDASH_DRIVE_DEVELOPER_ID: 'dev-1', DOORDASH_DRIVE_KEY_ID: 'key-1', DOORDASH_DRIVE_SIGNING_SECRET: Buffer.from('drive-secret').toString('base64'), TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 'tw', TWILIO_FROM: '+15145550000' });
-  h.sms = []; h.chat = []; h.clover = 0; h.cloverFail = false; h.cloverThrow = false; drive = [];
+  h.sms = []; h.chat = []; h.clover = 0; h.cloverFail = false; h.cloverThrow = false; h.findClover.mockReset().mockResolvedValue(null); drive = [];
   vi.mocked(createDirectOrderInClover).mockClear();
   globalThis.fetch = vi.fn(async (url: any, init: RequestInit = {}) => {
     const u = String(url);
@@ -558,7 +564,7 @@ describe('review: a release that stops after "paid" is never cancelled, and resu
     expect(h.clover).toBe(0);
   });
 
-  it('the Clover call died half-way: the resumed release does not call Clover again — a person checks Clover, then "Send to Clover"', async () => {
+  it('a Clover POST interrupted after send is reconciled fail-closed; an explicit staff retry searches first and then releases once', async () => {
     const o = await placed();
     h.cloverThrow = true;
     await expect(markInteracReceived(o.id, actor)).rejects.toThrow(/socket hang up/);
@@ -567,16 +573,53 @@ describe('review: a release that stops after "paid" is never cancelled, and resu
     expect(half).toMatchObject({ status: 'awaiting_payment', payment: 'paid' });
     expect(half.interac!.cloverSentAt).toBeTruthy();
     expect(h.clover).toBe(1);
-    // Within the claim's 2 minutes the press waits; after it, the release resumes without a second Clover call.
+
+    // While the durable lease is fresh, a second worker waits.
     expect((await markInteracReceived(o.id, other)).state).toBe('pending');
-    const r = await markInteracReceived(o.id, other, Date.now() + 3 * 60_000);
-    expect(r.state).toBe('released');
-    expect(r.order).toMatchObject({ status: 'new', payment: 'paid', posError: expect.stringMatching(/interrupted: check Clover for W-\d+ first/) });
+    // After lease expiry, automatic recovery searches Clover. The fixture has no authorized Clover register,
+    // so it remains held and does not issue a second POST.
+    const pending = await markInteracReceived(o.id, other, Date.now() + 11 * 60_000);
+    expect(pending.state).toBe('pending');
+    expect(pending.order).toMatchObject({ status: 'awaiting_payment', payment: 'paid' });
     expect(h.clover).toBe(1);
-    expect(r.order.events.filter((e) => e.type === 'paid')).toHaveLength(1);
+    expect(pending.order.events.filter((e) => e.type === 'paid')).toHaveLength(1);
+
+    // Simulate that the operator checked the original Clover register and approved a deliberate retry.
+    const key = interacReleaseClaimKey(o.id);
+    const lease = await getRepo().getKv<any>(key);
+    expect(lease).toMatchObject({ phase: 'sending' });
+    await getRepo().setKv(key, { ...lease, leaseUntil: new Date(Date.now() - 1).toISOString() });
     const sent = await runDirectAction(o.id, 'retry_clover', other);
-    expect(sent).toMatchObject({ status: 'in_kitchen', posOrderId: 'CLV-2', posError: undefined });
+    expect(sent).toMatchObject({ status: 'in_kitchen', payment: 'paid', posOrderId: 'CLV-2' });
+    expect(sent.posError).toBeUndefined();
     expect(h.clover).toBe(2);
+  });
+
+  it('recovers an order created by Clover before the worker crashed, without another Clover POST', async () => {
+    const o = await placed();
+    const crashedAt = Date.now() - 11 * 60_000;
+    const at = new Date(crashedAt).toISOString();
+    const acquired = await acquireInteracRelease(o.id, crashedAt);
+    expect(acquired.state).toBe('acquired');
+    if (acquired.state !== 'acquired') throw new Error('expected initial release lease');
+    const sending = await advanceInteracRelease(acquired.claim, 'sending', { sendingAt: at }, crashedAt);
+    expect(sending?.phase).toBe('sending');
+
+    const cur = (await getDirectOrder(o.id))!;
+    await saveDirectOrder({
+      ...cur,
+      payment: 'paid',
+      events: [...cur.events, { at, type: 'paid', message: 'Interac e-Transfer received', by: 'Marc' }],
+      interac: { ...cur.interac!, receivedAt: at, receivedBy: 'Marc', cloverSentAt: at },
+    });
+    h.findClover.mockResolvedValue({ posOrderId: 'CLV-RECOVERED', merchantId: 'MID-TEST', matchedBy: 'marker' });
+
+    const recovered = await markInteracReceived(o.id, other);
+    expect(recovered).toMatchObject({ state: 'released', order: { status: 'in_kitchen', payment: 'paid', posOrderId: 'CLV-RECOVERED' } });
+    expect(h.findClover).toHaveBeenCalledTimes(1);
+    expect(h.clover).toBe(0);
+    expect(recovered.order.events.filter((event) => event.type === 'paid')).toHaveLength(1);
+    expect(recovered.order.events.some((event) => event.type === 'pos_recovered')).toBe(true);
   });
 
   it('a person cancels it anyway: the paid transfer is flagged (never "already sent"), then sent to the kitchen once or returned by hand', async () => {

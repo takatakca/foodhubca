@@ -35,7 +35,11 @@ export function lineTotal(unitPrice: number, quantity: number, modifiers: Direct
   return round2((unitPrice + modifiers.reduce((s, m) => s + m.unitPrice * (m.quantity || 1), 0)) * quantity);
 }
 
+export class StorefrontQuoteChanged extends Error {}
+
 export interface NewDirectOrder {
+  /** Rechecked after the last catalog read, before taking a number or saving a ticket. */
+  storefrontQuote?: { province: Province; totalCents: number };
   source: DirectSource;
   sourceRef?: string;
   brandName: string;
@@ -73,13 +77,17 @@ export interface NewDirectOrder {
 
 export async function createDirectOrder(input: NewDirectOrder, actor: Actor): Promise<DirectOrder> {
   if (!input.lines.length) throw new Error('An order needs at least one item.');
-  const catalog = await getCatalog();
+  const catalog = await getCatalog({ strict: !!input.storefrontQuote });
   const location = catalog.locations.find((l) => l.code === input.locationCode);
   if (!location) throw new Error(`Unknown location ${input.locationCode}.`);
   const deliveryFee = input.fulfillment === 'delivery' ? round2(input.deliveryFee ?? 0) : 0;
   const tip = round2(Math.max(0, input.tip ?? 0));
   const fees = (input.fees ?? []).filter((f) => f.code === 'interac' && Number(f.amount) > 0).map((f) => ({ code: f.code, name: String(f.name || 'Frais Interac e-Transfer').slice(0, 80), amount: round2(Number(f.amount)) }));
   const totals = input.totals ? { subtotal: round2(input.totals.subtotal), tax: round2(input.totals.tax), total: round2(input.totals.total) } : totalsFor(input.lines, deliveryFee, tip, true, locationProvince(location), fees);
+  if (input.storefrontQuote && (locationProvince(location) !== input.storefrontQuote.province ||
+      Math.round(totals.total * 100) !== input.storefrontQuote.totalCents)) {
+    throw new StorefrontQuoteChanged('Storefront quote changed');
+  }
   const hold = Boolean(input.holdForPayment || input.interac);
   const prep = await prepFor(input.locationCode);
   const now = Date.now();
@@ -190,11 +198,16 @@ export async function runDirectAction(orderId: string, action: DirectAction, act
   const interac = Boolean(order.interac);
   // A held order is paid through its link (or its Interac transfer): "Payment taken" or a Clover send now would make a
   // second Clover order (and a second ticket) when it is released. "Pay at the counter" converts it properly.
-  if (held && (action === 'mark_paid' || action === 'retry_clover')) throw new Error(interac ? `Order ${order.number} waits for its Interac e-Transfer: press "Transfer received", "Pay at the counter" (pickup) or cancel it.` : `Order ${order.number} waits for its payment link: use "Pay at the counter" (pickup) or cancel it.`);
+  const interruptedInteracRetry = action === 'retry_clover' && Boolean(interac && order.interac?.receivedAt && order.interac?.cloverSentAt && !order.interac?.releasedAt);
+  if (held && (action === 'mark_paid' || (action === 'retry_clover' && !interruptedInteracRetry))) throw new Error(interac ? `Order ${order.number} waits for its Interac e-Transfer: press "Transfer received", "Pay at the counter" (pickup) or cancel it.` : `Order ${order.number} waits for its payment link: use "Pay at the counter" (pickup) or cancel it.`);
   if (held && (action === 'ready' || action === 'picked_up' || action === 'complete')) throw new Error(`Order ${order.number} is not paid yet: it has not gone to the kitchen.`);
   if (!held && (action === 'resend_paylink' || action === 'pay_at_counter' || action === 'interac_resend')) throw new Error(`Order ${order.number} is not waiting for a payment.`);
   if (INTERAC_ACTIONS.includes(action) && !interac) throw new Error(`Order ${order.number} is not paid by Interac e-Transfer.`);
   let next: DirectOrder;
+  // Revalidate the state in the repository revision that is actually being replaced. A stale request must never
+  // resurrect a cancelled/completed order after it passed the checks above.
+  const sameOpenState = (current: DirectOrder) =>
+    current.status === order.status && current.status !== 'cancelled' && current.status !== 'completed';
   switch (action) {
     case 'resend_paylink': {
       const { resendPayLink } = await import('./paylink');
@@ -228,16 +241,16 @@ export async function runDirectAction(orderId: string, action: DirectAction, act
       break;
     }
     case 'ready':
-      next = await addDirectEvent(order, 'ready', 'Ready', actor.name, { status: order.status === 'out_for_delivery' ? order.status : 'ready' });
+      next = await addDirectEvent(order, 'ready', 'Ready', actor.name, { status: order.status === 'out_for_delivery' ? order.status : 'ready' }, sameOpenState);
       // DoorDash Drive: order_ready_time on the booked delivery, so the Dasher is sent / hurried. Never blocks the kitchen.
       if (order.fulfillment === 'delivery') await tellDriveOrderReady(order.id).catch(() => undefined);
       break;
     case 'picked_up':
       if (order.fulfillment !== 'pickup') throw new Error('A delivery order is picked up by the courier.');
-      next = await addDirectEvent(order, 'picked_up', 'Picked up by the customer', actor.name, { status: 'completed' });
+      next = await addDirectEvent(order, 'picked_up', 'Picked up by the customer', actor.name, { status: 'completed' }, sameOpenState);
       break;
     case 'complete':
-      next = await addDirectEvent(order, 'completed', 'Completed', actor.name, { status: 'completed', attention: undefined });
+      next = await addDirectEvent(order, 'completed', 'Completed', actor.name, { status: 'completed', attention: undefined }, sameOpenState);
       break;
     case 'cancel':
       if (held && interac) {
@@ -252,14 +265,19 @@ export async function runDirectAction(orderId: string, action: DirectAction, act
         next = await cancelHeldOrder(order.id, `Cancelled${opts.reason ? ` — ${opts.reason}` : ''}`, actor.name);
         break;
       }
-      next = await addDirectEvent(order, 'cancelled', `Cancelled${opts.reason ? ` — ${opts.reason}` : ''}${order.payment === 'paid' ? ' (already paid: refund it in Clover if needed)' : ''}`, actor.name, { status: 'cancelled', attention: undefined });
+      next = await addDirectEvent(order, 'cancelled', `Cancelled${opts.reason ? ` — ${opts.reason}` : ''}${order.payment === 'paid' ? ' (already paid: refund it in Clover if needed)' : ''}`, actor.name, { status: 'cancelled', attention: undefined }, sameOpenState);
       break;
     case 'mark_paid':
-      next = await addDirectEvent(order, 'paid', 'Payment taken', actor.name, { payment: 'paid', attention: order.attention && /pay|paie/i.test(order.attention) ? undefined : order.attention });
+      next = await addDirectEvent(order, 'paid', 'Payment taken', actor.name, { payment: 'paid', attention: order.attention && /pay|paie/i.test(order.attention) ? undefined : order.attention }, sameOpenState);
       break;
     case 'retry_clover': {
       if (order.posOrderId) throw new Error('This order is already in Clover.');
-      const pos = await createDirectOrderInClover(order);
+      if (interruptedInteracRetry) {
+        const { retryInteracCloverAfterReview } = await import('./interac');
+        next = await retryInteracCloverAfterReview(order.id, actor);
+        break;
+      }
+      const pos = await createDirectOrderInClover(order, { allowCreateAfterReview: true });
       next = pos.ok
         ? await addDirectEvent(order, 'pos_injected', `Created in Clover (${pos.posOrderId})`, actor.name, { posOrderId: pos.posOrderId, posError: undefined, status: order.status === 'new' ? 'in_kitchen' : order.status })
         : await addDirectEvent(order, 'pos_failed', pos.error, actor.name, { posError: pos.error });

@@ -1,0 +1,11 @@
+<resources>
+    <item type="id" name="username" />
+    <item type="id" name="password" />
+    <item type="id" name="submit" />
+    <item type="id" name="logout" />
+    <item type="id" name="refresh" />
+    <item type="id" name="board" />
+    <item type="id" name="message" />
+    <item type="id" name="feed" />
+    <item type="id" name="alert" />
+</resources>

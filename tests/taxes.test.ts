@@ -75,11 +75,21 @@ describe('the public menu carries its kitchen taxes', () => {
     const { fixtureMenu, everyDay, at, BRAND, SLUG, LOC } = await import('./helpers/storefront-fixture');
     const base = { slug: SLUG, brandName: BRAND, brandActive: true, menu: fixtureMenu(), stores: [], now: at(13) };
     const qc = buildPublicMenu({ ...base, cfg: { enabled: true, slug: SLUG, locationCode: LOC, payOnline: false, payAtPickup: true, pickupMaxTotal: 150 }, hours: { locations: { [LOC]: everyDay('11:00', '23:00') }, brands: {}, holidays: [] }, location: null });
-    expect(qc.menu.taxes).toEqual({ province: 'QC', rate: 0.14975, label: { fr: 'Taxes (TPS + TVQ)', en: 'Taxes (GST + QST)' } });
+    expect(qc.menu.taxes).toEqual({ province: 'QC', rate: 0.14975, label: { fr: 'Taxes (TPS + TVQ)', en: 'Taxes (GST + QST)', es: 'Impuestos (GST + QST)' } });
     const on = buildPublicMenu({ ...base, cfg: { enabled: true, slug: SLUG, locationCode: 'TORONTO', payOnline: false, payAtPickup: true, pickupMaxTotal: 150 }, hours: { locations: { TORONTO: everyDay('11:00', '23:00') }, brands: {}, holidays: [] }, location: { name: 'Toronto', address: '1 Front St W', city: 'Toronto', postalCode: 'M5V 3L9' } });
     expect(on.menu.location.region).toBe('ON');
-    expect(on.menu.taxes).toEqual({ province: 'ON', rate: 0.13, label: { fr: 'Taxes (TVH)', en: 'Taxes (HST)' } });
+    expect(on.menu.taxes).toEqual({ province: 'ON', rate: 0.13, label: { fr: 'Taxes (TVH)', en: 'Taxes (HST)', es: 'Impuestos (HST)' } });
     const bc = buildPublicMenu({ ...base, cfg: { enabled: true, slug: SLUG, locationCode: 'VAN', payOnline: false, payAtPickup: true, pickupMaxTotal: 150 }, hours: { locations: { VAN: everyDay('11:00', '23:00') }, brands: {}, holidays: [] }, location: { name: 'Vancouver', address: '1 Main', city: 'Vancouver', province: 'BC', postalCode: '' } });
     expect(bc.menu.taxes.rate).toBe(0.05);
   });
+});
+
+it('rounds each component in cents, including exact half cents', () => {
+  expect(foodTaxes('QC', 10.06).tax).toBe(1.50);
+  expect(foodTaxes('QC', 20.70).tax).toBe(3.10);
+  // Same integer arithmetic as the hosted checkout across $0.01 to $150.00.
+  for (let cents = 1; cents <= 15000; cents++) {
+    const expected = Math.round(cents * 5 / 100) + Math.round(cents * 9975 / 100000);
+    if (Math.round(foodTaxes('QC', cents / 100).tax * 100) !== expected) throw new Error('QC mismatch at ' + cents);
+  }
 });

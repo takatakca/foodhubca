@@ -52,24 +52,26 @@ describe('gateway rules', () => {
 });
 
 describe('gateway end to end (a fake screen with a websocket)', () => {
-  let screen: http.Server; let gw: ChildProcess; let gwPort = 0; let seen: { path?: string; auth?: string } = {};
+  let screen: http.Server; let gw: ChildProcess; let gwPort = 0; let seen: { path?: string; auth?: string; cookie?: string } = {};
+  const testKey = crypto.randomBytes(32).toString('hex');
   const free = () => new Promise<number>((r) => { const s = net.createServer().listen(0, () => { const p = (s.address() as net.AddressInfo).port; s.close(() => r(p)); }); });
   const auth = `Basic ${Buffer.from('view:secret-pass').toString('base64')}`;
 
   beforeAll(async () => {
     screen = http.createServer((req, res) => {
-      seen = { path: req.url, auth: req.headers.authorization };
+      seen = { path: req.url, auth: req.headers.authorization, cookie: req.headers.cookie };
       res.writeHead(200, { 'content-type': 'text/html', 'x-frame-options': 'DENY' });
       res.end('<html>screen view</html>');
     });
     screen.on('upgrade', (req, socket) => {
+      seen = { path: req.url, auth: req.headers.authorization, cookie: req.headers.cookie };
       socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
       socket.on('data', (d) => socket.write(Buffer.concat([Buffer.from('echo:'), d])));
     });
     await new Promise<void>((r) => screen.listen(0, r));
     gwPort = await free();
     gw = spawn(process.execPath, [path.join(__dirname, '../deploy/screens/gateway/gateway.mjs')], {
-      env: { ...process.env, PORT: String(gwPort), SCREENS: 's01,s02', FOODHUB_ORIGIN: 'https://foodhub.on2go.ca', SCREENS_VIEW_USER: 'view', SCREENS_VIEW_PASSWORD: 'secret-pass', GATEWAY_UPSTREAM: `127.0.0.1:${(screen.address() as net.AddressInfo).port}` },
+      env: { ...process.env, PORT: String(gwPort), FOODHUB_SCREENS_AGENT_TOKEN: testKey, SCREENS: 's01,s02', FOODHUB_ORIGIN: 'https://foodhub.on2go.ca', SCREENS_VIEW_USER: 'view', SCREENS_VIEW_PASSWORD: 'secret-pass', GATEWAY_UPSTREAM: `127.0.0.1:${(screen.address() as net.AddressInfo).port}` },
       stdio: 'ignore',
     });
     for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${gwPort}/healthz`)).ok) break; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 100)); }
@@ -87,6 +89,26 @@ describe('gateway end to end (a fake screen with a websocket)', () => {
     expect(slash.headers.get('location')).toBe('/s01/?x=1');
   });
 
+  it('consumes signed links and gateway cookies without forwarding them to a screen', async () => {
+    const exp = Math.floor(Date.now() / 1000) + 90;
+    const sig = crypto.createHmac('sha256', testKey).update(`screens-view:${exp}`).digest('hex');
+    const base = `http://127.0.0.1:${gwPort}/s01/`;
+    const link = await fetch(base + `?fh_sig=${sig}&mode=fit&fh_exp=${exp}`);
+    expect(link.status).toBe(200);
+    expect(seen).toEqual({ path: '/s01/?mode=fit', auth, cookie: undefined });
+    const ticket = link.headers.get('set-cookie')?.split(';')[0];
+    expect(ticket).toMatch(/^fh_view=/);
+    expect(link.headers.get('cache-control')).toContain('no-store');
+    const redirect = await fetch(base.slice(0, -1) + `?fh_sig=${sig}&fh_exp=${exp}&mode=fit`, { redirect: 'manual' });
+    expect(redirect.status).toBe(302);
+    expect(redirect.headers.get('location')).toBe('/s01/?mode=fit');
+    expect(redirect.headers.get('set-cookie')).toContain('HttpOnly');
+    const asset = await fetch(base + 'asset', { headers: { cookie: `theme=dark; ${ticket}; scale=1` } });
+    expect(asset.status).toBe(200);
+    expect(seen).toEqual({ path: '/s01/asset', auth, cookie: 'theme=dark; scale=1' });
+    expect((await fetch(base + '?fh_exp=1&fh_sig=expired')).status).toBe(401);
+  });
+
   it('passes the screen through with its path kept, framed only by Food Hub', async () => {
     const r = await fetch(`http://127.0.0.1:${gwPort}/s01/vnc.html?a=1`, { headers: { authorization: auth } });
     expect(r.status).toBe(200);
@@ -100,7 +122,7 @@ describe('gateway end to end (a fake screen with a websocket)', () => {
   it('passes the live view\'s websocket both ways, and refuses it without the password', async () => {
     const talk = (withAuth: boolean) => new Promise<string>((resolve) => {
       const s = net.connect(gwPort, '127.0.0.1', () => {
-        s.write(`GET /s02/websockify HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n${withAuth ? `Authorization: ${auth}\r\n` : ''}\r\n`);
+        s.write(`GET /s02/websockify?fh_exp=1&mode=fit&fh_sig=unused HTTP/1.1\r\nCookie: theme=dark; fh_view=expired\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n${withAuth ? `Authorization: ${auth}\r\n` : ''}\r\n`);
       });
       let got = '';
       s.on('data', (d) => { got += d.toString(); if (got.includes('101') && !got.includes('echo:')) s.write('ping'); if (got.includes('echo:ping') || got.includes('401')) { s.end(); resolve(got); } });
@@ -110,6 +132,7 @@ describe('gateway end to end (a fake screen with a websocket)', () => {
     const ok = await talk(true);
     expect(ok).toContain('101 Switching Protocols');
     expect(ok).toContain('echo:ping');
+    expect(seen).toEqual({ path: '/s02/websockify?mode=fit', auth, cookie: 'theme=dark' });
     expect(await talk(false)).toContain('401');
   });
 });

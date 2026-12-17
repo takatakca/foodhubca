@@ -30,7 +30,8 @@ const CASE: Record<string, [string, string]> = {
  * Hidden without "analytics:view". Never submits or approves anything — disputes are filed by the owner in each portal.
  */
 export function OrderMoney({ orderId }: { orderId: string }) {
-  const { t, lang, loc } = useI18n();
+  const { t, lang: selectedLang, loc } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const { can } = useViewer();
   const [m, setM] = useState<Money | null>(null);
   const [busy, setBusy] = useState(false);

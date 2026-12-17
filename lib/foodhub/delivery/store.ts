@@ -17,10 +17,25 @@ const PREFIX: Record<DirectSource, string> = { phone: 'T', phone_ai: 'IA', clove
 /** Short number said on the phone and printed on the ticket: T-1042, IA-1043, C-1044… */
 export async function nextOrderNumber(source: DirectSource): Promise<string> {
   const repo = getRepo();
-  const cur = (await repo.getKv<number>(SEQ_KEY).catch(() => null)) ?? 1000;
-  const next = cur + 1;
-  await repo.setKv(SEQ_KEY, next).catch(() => undefined);
-  return `${PREFIX[source]}-${next}`;
+  // Cross-process sequence: never return a visible order number until its increment is durably committed.
+  // claimKv() is an atomic INSERT for the first value; replaceKvIf() is compare-and-swap for every later value.
+  for (let attempt = 0; attempt < 256; attempt += 1) {
+    const cur = await repo.getKv<number>(SEQ_KEY);
+    if (cur === null) {
+      const first = 1001;
+      if (await repo.claimKv(SEQ_KEY, first)) return `${PREFIX[source]}-${first}`;
+      await new Promise((resolve) => setTimeout(resolve, 1 + (attempt % 8)));
+      continue; // another worker initialized the sequence; read it back
+    }
+    if (!Number.isSafeInteger(cur) || cur < 1000) throw new Error('Direct-order sequence is invalid; no order number was issued.');
+    const next = cur + 1;
+    if (!Number.isSafeInteger(next)) throw new Error('Direct-order sequence is exhausted; no order number was issued.');
+    if (await repo.replaceKvIf(SEQ_KEY, cur, next)) return `${PREFIX[source]}-${next}`;
+    // A burst of parallel orders can make many workers read the same value. Yield briefly instead of hammering
+    // PostgreSQL with an immediate retry; 256 attempts comfortably covers the public checkout burst ceilings.
+    await new Promise((resolve) => setTimeout(resolve, 1 + (attempt % 8)));
+  }
+  throw new Error('Could not reserve a unique direct-order number after sustained concurrent updates.');
 }
 
 export function newId(prefix: string): string {
@@ -49,11 +64,24 @@ export async function listDirectOrders(opts: { since?: string; limit?: number; l
   return opts.locationCodes?.length ? list.filter((o) => opts.locationCodes!.includes(o.locationCode)) : list;
 }
 
-export async function addDirectEvent(order: DirectOrder, type: string, message: string, by?: string, patch: Partial<DirectOrder> = {}): Promise<DirectOrder> {
-  // Re-read so two writers (courier webhook + a person's click) keep each other's events.
-  const cur = (await getDirectOrder(order.id)) ?? order;
+export async function addDirectEvent(order: DirectOrder, type: string, message: string, by?: string, patch: Partial<DirectOrder> = {}, guard?: (current: DirectOrder) => boolean): Promise<DirectOrder> {
+  const repo = getRepo();
   const ev: DirectEvent = { at: nowIso(), type, message, ...(by ? { by } : {}) };
-  const saved = await saveDirectOrder({ ...cur, ...patch, events: [...(cur.events ?? []), ev].slice(-200) });
+  let saved: DirectOrder | null = null;
+  // Whole-document direct-order writes used to race: two workers could both read an open order, then a late "ready"
+  // overwrite a concurrent "cancelled". Persist the event + status patch against one document revision instead.
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const snap = await repo.getDocSnapshot<DirectOrder>(DIRECT_ORDERS, order.id);
+    if (!snap) throw new Error(`Direct order ${order.id} no longer exists.`);
+    const cur = snap.doc.data;
+    if (guard && !guard(cur)) throw new Error(`Direct order ${order.id} changed state; reload before applying ${type}.`);
+    const next: DirectOrder = { ...cur, ...patch, events: [...(cur.events ?? []), ev].slice(-200), updatedAt: nowIso() };
+    if (await repo.replaceDocIfVersion(DIRECT_ORDERS, { ...snap.doc, data: next }, snap.version)) {
+      saved = next;
+      break;
+    }
+  }
+  if (!saved) throw new Error(`Direct order ${order.id} changed concurrently; retry the action.`);
   // Every step of an own order passes here: paid, picked up, cancelled → the Revenu Québec invoice follows (Takatak MEV).
   // Nothing at all when MEV is off; never throws.
   const { mevMode } = await import('../mev/config');

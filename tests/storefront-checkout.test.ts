@@ -10,10 +10,12 @@ const h = vi.hoisted(() => ({
   sms: [] as Array<{ to: string; body: string }>,
   linkFails: false,
   ready: true,
+  merchant: true,
 }));
 
 vi.mock('../lib/foodhub/delivery/clover-direct', async (orig) => ({
   ...(await orig<typeof import('../lib/foodhub/delivery/clover-direct')>()),
+  storefrontMerchantFor: vi.fn(async () => (h.merchant ? 'MID-TEST' : null)),
   createDirectOrderInClover: vi.fn(async (o: any) => { h.clover.push(o); return { ok: true, posOrderId: `CLV-TEST-${h.clover.length}`, merchantId: 'MID-TEST' }; }),
 }));
 vi.mock('../lib/foodhub/notify', async (orig) => ({
@@ -35,7 +37,7 @@ import { saveHours } from '../lib/foodhub/hours';
 import { getDirectOrder, listDirectOrders } from '../lib/foodhub/delivery/store';
 import { cancelHeldOrder, startPayLink } from '../lib/foodhub/delivery/paylink';
 import { getRepo } from '../lib/foodhub/repo';
-import { clearStorefrontCache } from '../lib/foodhub/storefront/catalog';
+import { clearStorefrontCache, publicMenu } from '../lib/foodhub/storefront/catalog';
 import { cartSchema } from '../lib/foodhub/storefront/cart';
 import { checkoutResponseIsAmbiguous } from '../lib/foodhub/storefront/retry';
 import { TRACK_TTL_MS, ordersBySource, placeStorefrontOrder, trackOrder } from '../lib/foodhub/storefront/checkout';
@@ -65,7 +67,7 @@ beforeEach(async () => {
   process.env.FOODHUB_FORCE_MEMORY = 'true';
   (globalThis as any).__foodhubMem = undefined;
   delete process.env.FOODHUB_FEATURE_STOREFRONT;
-  h.clover = []; h.sms = []; h.linkFails = false; h.ready = true;
+  h.clover = []; h.sms = []; h.linkFails = false; h.ready = true; h.merchant = true;
   vi.mocked(startPayLink).mockClear();
   vi.mocked(cancelHeldOrder).mockClear();
   resetStorefrontRateLimits();
@@ -88,6 +90,35 @@ describe('refusals', () => {
     clearStorefrontCache();
     expect(await placeStorefrontOrder(cart(), 'ip-1', NOW)).toMatchObject({ ok: false, status: 409, reason: 'paused' });
     expect(await listDirectOrders({ limit: 10 })).toHaveLength(0);
+  });
+
+  it('a stale displayed menu cannot create an order after the item or selected modifier becomes unavailable', async () => {
+    await setup();
+
+    const shown = await publicMenu(SLUG, NOW);
+    expect(shown?.categories.flatMap((category) => category.items).some((item) => item.ref === 'i-pita')).toBe(true);
+
+    const itemOff = fixtureMenu();
+    itemOff.items = itemOff.items.map((item) => item.ref === 'i-pita' ? { ...item, available: false } : item);
+    await getRepo().saveMenu(itemOff);
+    // Keep the public-menu cache intact: this simulates a customer submitting a cart from a page rendered just before the 86.
+    expect((await publicMenu(SLUG, NOW))?.categories.flatMap((category) => category.items).some((item) => item.ref === 'i-pita')).toBe(true);
+    const unavailableItem = await placeStorefrontOrder(cart(), 'ip-stale-item', NOW);
+    expect(unavailableItem).toMatchObject({ ok: false, status: 422, line: 0 });
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(0);
+    expect(h.clover).toHaveLength(0);
+    expect(h.sms).toHaveLength(0);
+
+    const modifierOff = fixtureMenu();
+    modifierOff.modifierGroups = modifierOff.modifierGroups.map((group) => group.ref === 'g-duo'
+      ? { ...group, modifiers: group.modifiers.map((option) => option.ref === 'd-pepsi' ? { ...option, available: false } : option) }
+      : group);
+    await getRepo().saveMenu(modifierOff);
+    const unavailableModifier = await placeStorefrontOrder(cart(), 'ip-stale-modifier', NOW);
+    expect(unavailableModifier).toMatchObject({ ok: false, status: 422, line: 0 });
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(0);
+    expect(h.clover).toHaveLength(0);
+    expect(h.sms).toHaveLength(0);
   });
 
   it('honeypot filled, bad cart, unknown item, bad phone: refused, nothing created', async () => {
@@ -127,6 +158,17 @@ describe('refusals', () => {
     const samePhone = await Promise.all(Array.from({ length: 10 }, (_, i) => placeStorefrontOrder(cart({ customer: { name: 'Client', phone: '5145550300' } }), `ip-p${i}`, NOW)));
     expect(samePhone.filter((r) => r.ok)).toHaveLength(3);
     expect(await listDirectOrders({ limit: 50 })).toHaveLength(8);
+  });
+
+  it('no exact brand+kitchen Clover merchant → no public order, no Clover call and no confirmation text', async () => {
+    await setup();
+    h.merchant = false;
+    expect(await placeStorefrontOrder(cart(), 'ip-merchant-1', NOW)).toMatchObject({ ok: false, status: 503, reason: 'merchant' });
+    expect(await placeStorefrontOrder(cart({ pay: 'online' }), 'ip-merchant-2', NOW)).toMatchObject({ ok: false, status: 503, reason: 'merchant' });
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(0);
+    expect(h.clover).toHaveLength(0);
+    expect(h.sms).toHaveLength(0);
+    expect(startPayLink).not.toHaveBeenCalled();
   });
 
   it('a failed online attempt gives its slot back (payment not ready → no order, not counted)', async () => {
@@ -231,6 +273,26 @@ describe('checkout idempotency', () => {
     expect(second.ok).toBe(true);
     if (!first.ok || !second.ok) throw new Error('expected success');
     expect(second.number).toBe(first.number);
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(1);
+    expect(h.clover).toHaveLength(1);
+    expect(h.sms).toHaveLength(1);
+  });
+
+  it('binds a replay to the reviewed total and requires the stored fingerprint before issuing a new tracking link', async () => {
+    await setup();
+    const requestId = 'checkout_reviewed_total_1234';
+    const body = cart({ requestId, expectedTotalCents: 1725 });
+    expect(await placeStorefrontOrder(body, 'ip-reviewed', NOW)).toMatchObject({ ok: true, total: 17.25 });
+    const changed = cart({ requestId, expectedTotalCents: 1724 });
+    expect(await placeStorefrontOrder(changed, 'ip-reviewed', NOW)).toMatchObject({ ok: false, status: 409 });
+    const repo = getRepo();
+    const read = vi.spyOn(repo, 'getKv').mockRejectedValueOnce(new Error('claim read unavailable'));
+    try {
+      const ambiguous = await placeStorefrontOrder(body, 'ip-reviewed', NOW);
+      expect(ambiguous).toMatchObject({ ok: false, status: 409, reason: 'processing' });
+      expect(ambiguous).not.toHaveProperty('track');
+    } finally { read.mockRestore(); }
+    expect(await placeStorefrontOrder(body, 'ip-reviewed', NOW)).toMatchObject({ ok: true, total: 17.25 });
     expect(await listDirectOrders({ limit: 10 })).toHaveLength(1);
     expect(h.clover).toHaveLength(1);
     expect(h.sms).toHaveLength(1);
@@ -378,5 +440,52 @@ describe('tracking', () => {
     expect(await trackOrder(r.track, { now: Date.now() + TRACK_TTL_MS + 60_000 })).toBeNull();
     const o = (await listDirectOrders({ limit: 1 }))[0];
     expect((await getDirectOrder(o.id))?.customer.name).toBe('Client Test'); // kept on the order, never on the tracking page
+  });
+});
+
+describe('confirmation of the displayed quote', () => {
+  it.each(['online', 'pickup'])('stops a stale %s total before any side effect, then accepts a reviewed total', async (pay) => {
+    await setup();
+    const options = { pay, lang: 'en', expectedTotalCents: 1724 };
+    expect(await placeStorefrontOrder(cart(options), 'quoted', NOW)).toMatchObject({
+      ok: false, status: 409, reason: 'price_changed', error: expect.stringMatching(/total/i),
+    });
+    expect(await listDirectOrders()).toHaveLength(0);
+    expect(h.clover).toHaveLength(0);
+    expect(h.sms).toHaveLength(0);
+    expect(startPayLink).not.toHaveBeenCalled();
+    expect(await placeStorefrontOrder(cart({ ...options, expectedTotalCents: 1725 }), 'quoted', NOW))
+      .toMatchObject({ ok: true, total: 17.25 });
+  });
+
+  it('aborts on a late kitchen province change before saving, texting or charging', async () => {
+    await setup();
+    const repo = getRepo();
+    const read = repo.getKv.bind(repo);
+    let catalogReads = 0;
+    const spy = vi.spyOn(repo, 'getKv').mockImplementation(async (key) => {
+      if (key === 'catalog' && ++catalogReads >= 3) return { locations: [{ code: LOC, province: 'ON' }] };
+      return read(key);
+    });
+    try {
+      expect(await placeStorefrontOrder(cart(), 'moved', NOW)).toMatchObject({ status: 409, reason: 'price_changed' });
+      expect(await listDirectOrders()).toHaveLength(0);
+      expect(h.clover).toHaveLength(0);
+      expect(h.sms).toHaveLength(0);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('rejects malformed totals and nonpositive lines even when combined with a payable item', async () => {
+    await setup();
+    for (const amount of [-5, 15.5, '1725', null]) {
+      expect((await placeStorefrontOrder(cart({ expectedTotalCents: amount }), 'invalid', NOW)).status).toBe(400);
+    }
+    const menu = fixtureMenu();
+    menu.modifierGroups[0].modifiers[0].price = -13;
+    await getRepo().saveMenu(menu);
+    const lines = [{ ref: 'i-pita', qty: 1, options: [{ group: 'g-size', ref: 'm-reg' }] }, { ref: 'i-juice', qty: 1 }];
+    expect((await placeStorefrontOrder(cart({ lines }), 'bad-line', NOW)).status).toBe(422);
+    expect(await listDirectOrders()).toHaveLength(0);
+    expect(h.clover).toHaveLength(0);
   });
 });

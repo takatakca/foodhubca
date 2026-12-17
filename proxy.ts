@@ -47,6 +47,7 @@ const PUBLIC_PATHS = new Set([
   // tokens only, per-IP windows on top of the per-phone limits (lib/foodhub/customers/on2go-public.ts)
   '/api/public/on2go/verify/start', '/api/public/on2go/verify/check', '/api/public/on2go/me', '/api/public/on2go/logout',
   '/api/public/on2go/session', // on2go.ca sign-in through TAKATAK: a one-time launch code (90 s) is the credential, exchanged server to server; per-IP limit, CORS for the ON2GO sites only (lib/foodhub/customers/takatak-bridge.ts)
+  '/api/public/marketing/unsubscribe', // one-click marketing opt-out: the signed token in the link is the credential (lib/foodhub/marketing/unsubscribe.ts)
   '/api/public/directory', // ON2GO/QMAPS read-only directory (public facts only, lib/foodhub/public-directory.ts); other /api/public/* stay protected
   FOOD_HUB_SIGNUP_ENDPOINT, // Same-origin merchant form with a required idempotency key.
   '/legal', // the legal pages' index: redirects to /legal/support (app/legal/page.tsx); /legal/* is in PUBLIC_PREFIXES

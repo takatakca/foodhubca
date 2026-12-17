@@ -112,6 +112,12 @@ export const PLAYBOOK: Record<IncidentKind, { fr: string; en: string; doFr: stri
     doFr: ['Garder un écran TAKATAK ouvert ou programmer /api/foodhub/cron/sync'],
     doEn: ['Keep a TAKATAK screen open or schedule /api/foodhub/cron/sync'],
   },
+  platform_auth_failed: {
+    fr: 'Le fournisseur a refusé une autorisation OAuth du canal. Les commandes ou statuts peuvent ne plus se synchroniser. Food Hub ne modifie jamais les identifiants ni les droits.',
+    en: 'The provider refused an OAuth permission for this channel. Orders or statuses may stop syncing. Food Hub never changes credentials or permissions.',
+    doFr: ['Ouvrir Réglages → Canaux et identifier le canal concerné', 'Vérifier auprès du fournisseur que l’application possède les portées requises', 'Après correction par le propriétaire, relancer la synchronisation et confirmer que l’alerte se ferme'],
+    doEn: ['Open Settings → Channels and identify the affected channel', 'Verify with the provider that the app has the required OAuth scopes', 'After the owner fixes access, run sync again and confirm the alert clears'],
+  },
   webhook_unreadable: {
     fr: 'Une plateforme a envoyé un message que TAKATAK n’a pas su lire. Il est conservé — rien n’est perdu.',
     en: 'A platform sent a message TAKATAK could not read. It is kept — nothing is lost.',

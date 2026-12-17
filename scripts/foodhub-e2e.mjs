@@ -924,6 +924,14 @@ try {
   check('message log keeps masked numbers and never the sign-in codes', ob.status === 200 && ob.json?.messages?.some((m) => m.purpose === 'sign_in') && !ob.text.includes(code1) && !ob.text.includes(code2) && !ob.text.includes('5145550177'));
 
   // --- kitchen tablet
+  const nativePairCode = (locationCode) => call('POST', '/api/foodhub/devices/pair-code', {
+    cookie: ncookie, body: { name: 'Android Hochelaga', locationCode },
+  });
+  check('the manager can only create an Android pairing code in their kitchen', (await nativePairCode('NDG_MAIN')).status === 403);
+  const nativePair = await nativePairCode('HOCHELAGA');
+  check('creating an Android code leaves the manager browser unenrolled', nativePair.status === 200
+    && nativePair.json?.locationCode === 'HOCHELAGA' && /^[A-Z2-9]{8}$/.test(nativePair.json?.code)
+    && Date.parse(nativePair.json?.expiresAt) > Date.now() && !nativePair.cookie?.includes('takatak_device='));
   const en = await call('POST', '/api/foodhub/devices', { cookie: ncookie, body: { name: 'Passe Hochelaga', locationCode: 'HOCHELAGA' } });
   const dcookie = (en.cookie || '').split(';')[0];
   check('manager enrols the HOCHELAGA tablet (1-year signed device cookie)', en.json?.ok === true && /^takatak_device=/.test(dcookie) && /Max-Age=31536000/.test(en.cookie || ''), en.cookie);

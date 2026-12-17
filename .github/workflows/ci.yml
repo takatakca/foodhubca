@@ -44,6 +44,9 @@ jobs:
       - name: Build
         id: build
         run: npm run build
+      - name: Native tablet API contracts on the isolated local server
+        timeout-minutes: 2
+        run: bash apps/foodhub-play/fixtures/run.sh --api-only
       - name: Public Hub deterministic performance baseline
         run: npm run verify:public-perf
       # Accessibility (MASTER PLAN Phase 3, docs/ACCESSIBILITY.md): axe-core, WCAG 2.2 A/AA, phone + desktop, reduced

@@ -35,7 +35,7 @@ export const cartSchema = z.object({
     phone: z.string().trim().min(7).max(30),
     email: z.string().trim().max(120).optional(),
   }),
-  lang: z.enum(['fr', 'en']).default('fr'),
+  lang: z.enum(['fr', 'en', 'es']).default('fr'),
   /** How the customer chose to pay: online now (Clover) or at the counter. */
   pay: z.enum(['online', 'pickup']).default('pickup'),
   src: z.unknown().optional().transform(cleanSrc),

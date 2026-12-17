@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { basicOwner, clientIp, DEVICE_COOKIE, ownerSessionVersion, readCookie, sessionSecretSource, verifyDevice, verifySession } from './lib/foodhub/session';
 import { FOOD_HUB_SIGNUP_ENDPOINT } from './lib/foodhub/public-merchant-signup';
+import { STOREFRONT_LANG_COOKIE, supportedStorefrontLang } from './lib/foodhub/storefront/language';
 import { framePolicyFor } from './lib/foodhub/frame-policy';
-import { HUB_HOME, isIndexablePath, isPublicSitePath, PUBLIC_LANG_HEADER, PUBLIC_PAGE_CACHE, publicHomeEnabled, publicSiteLang } from './lib/foodhub/public-site';
+import { HUB_HOME, isIndexablePath, isPublicSitePath, PUBLIC_LANG_HEADER, PUBLIC_PAGE_CACHE, publicHomeEnabled, publicSiteLang, storefrontPageLang } from './lib/foodhub/public-site';
 
 // Sign-in gate for the whole console and its APIs.
 //  - Platform webhooks stay public (each verifies its own signature / token); cron uses CRON_SECRET;
@@ -23,7 +24,10 @@ const PUBLIC_PREFIXES = [
   '/api/foodhub/mev/clover-device/', // TAKATAK MEV device app: the merchant's own Clover token is the credential, checked with Clover (mev/clover-device.ts)
   '/api/foodhub/mev/clover-merchant', // TAKATAK MEV welcome page "check my set-up": the signed TAKATAK MEV welcome ticket is the credential (mev/clover-merchants.ts)
   '/api/foodhub/auth/', '/api/foodhub/devices/heartbeat',
+  '/api/foodhub/devices/pair', // native tablet app pairing: the one-time code is the credential, throttled (identity/pairing.ts); pair-code next to it enforces its own staff permission in the route
   '/api/foodhub/kitchen/print-queue', // tablet app print queue: the route itself needs a staff session or an enrolled tablet's signed device cookie, 401 otherwise (lib/foodhub/kitchen/print-queue.ts)
+  '/api/foodhub/kitchen/channels', // native tablet app live channels: same staff-session-or-enrolled-tablet rule as print-queue, no secrets
+  '/api/foodhub/screens/orders', // orders captured by a screen's relay agent: same Bearer credential, off until FOODHUB_SCREEN_CAPTURE_CHANNELS is set (lib/foodhub/screen-capture.ts)
   '/api/foodhub/screens/heartbeat', // screen relay agent: Bearer FOODHUB_SCREENS_AGENT_TOKEN is the credential (lib/foodhub/screens.ts)
   '/api/suite/', // TAKATAK Suite apps: each call is signed with that app's own secret (lib/foodhub/suite/auth.ts)
   '/api/auth/google/', // "Continue with Google": the state + PKCE cookie and Google's verified id_token are the credential (lib/foodhub/identity/google.ts)
@@ -31,6 +35,7 @@ const PUBLIC_PREFIXES = [
   '/p/', // payment links texted to customers: the secret token is the credential (app/p/[token]/route.ts, delivery/paylink.ts)
   '/r/', // electronic copy of a Takatak MEV invoice: the secret token is the credential (app/r/[token]/route.ts, mev/receipt.ts)
   '/login', '/kitchen/lock', '/manifest.webmanifest', '/sw.js', '/icons/', '/legal/', '/welcome/', '/media/',
+  '/brand-logos/', // the brands' own logos shipped with Food Hub (public/brand-logos, lib/foodhub/brand-logos.ts): public marks, static files only
   '/commander/', '/api/storefront/', // ON2GO storefront: public menu + checkout; prices recomputed server side, rate-limited (lib/foodhub/storefront/*)
 ];
 /** Matched exactly, never as a prefix ("/api/healthz" or "/api/health/x" still need a sign-in). */
@@ -42,6 +47,7 @@ const PUBLIC_PATHS = new Set([
   // tokens only, per-IP windows on top of the per-phone limits (lib/foodhub/customers/on2go-public.ts)
   '/api/public/on2go/verify/start', '/api/public/on2go/verify/check', '/api/public/on2go/me', '/api/public/on2go/logout',
   '/api/public/on2go/session', // on2go.ca sign-in through TAKATAK: a one-time launch code (90 s) is the credential, exchanged server to server; per-IP limit, CORS for the ON2GO sites only (lib/foodhub/customers/takatak-bridge.ts)
+  '/api/public/marketing/unsubscribe', // one-click marketing opt-out: the signed token in the link is the credential (lib/foodhub/marketing/unsubscribe.ts)
   '/api/public/directory', // ON2GO/QMAPS read-only directory (public facts only, lib/foodhub/public-directory.ts); other /api/public/* stay protected
   FOOD_HUB_SIGNUP_ENDPOINT, // Same-origin merchant form with a required idempotency key.
   '/legal', // the legal pages' index: redirects to /legal/support (app/legal/page.tsx); /legal/* is in PUBLIC_PREFIXES
@@ -69,6 +75,17 @@ async function gate(req: NextRequest) {
     headers.set(PUBLIC_LANG_HEADER, lang); // the page's language comes from its path, never from the cookie
     const res = NextResponse.next({ request: { headers } });
     res.headers.set('Cache-Control', PUBLIC_PAGE_CACHE); // same HTML for everyone: no cookie, no session is read
+    return res;
+  }
+  // Keep the ordering preference separate from the merchant console.
+  const storefrontLang = storefrontPageLang(pathname, req.nextUrl.searchParams, req.cookies.get(STOREFRONT_LANG_COOKIE)?.value, req.headers.get('accept-language'));
+  if (storefrontLang) {
+    const headers = new Headers(req.headers);
+    headers.set(PUBLIC_LANG_HEADER, storefrontLang);
+    const res = NextResponse.next({ request: { headers } });
+    if (supportedStorefrontLang(req.nextUrl.searchParams.get('lang'))) {
+      res.cookies.set(STOREFRONT_LANG_COOKIE, storefrontLang, { path: '/commander', maxAge: 365 * 86400, sameSite: 'lax', httpOnly: true });
+    }
     return res;
   }
   if (PUBLIC_PATHS.has(pathname) || PUBLIC_PREFIXES.some((p) => pathname.startsWith(p))) return NextResponse.next();

@@ -1,4 +1,194 @@
+## 14 décembre 2026, 02 h 34 HNE — reprise FoodHub LIVE — NO-GO / NON CERTIFIÉ
+
+### Dépôt, CI, image et contrôleur de production
+- `main` actuel : `1e6c820bc150ada751f30e55f7ade855304d575e` (fusion #361). Le CI main [#49045720334](https://github.com/takatakca/foodhubca/actions/runs/49045720334) est **FAIL** au seul job `verify` sur `Accessibility check (axe-core, WCAG 2.1 AA)` ; le journal exact montre `locator.waitFor: Timeout 30000ms` en attendant `section:has(iframe[src$="/s16/"])` dans `scripts/e2e/screens-wall-a11y.mjs:53`. `Food Hub verification` termine **660/660 PASS**, `Crash replay (real Postgres)` **SUCCESS**, et audit dépendances/typecheck/lint/unit/build sont **SUCCESS**. C'est une panne du sélecteur de test devenu obsolète, pas une violation WCAG constatée par ce job.
+- Image main [#49045720290](https://github.com/takatakca/foodhubca/actions/runs/49045720290) **SUCCESS** : build, smoke local, publication GHCR et accès anonyme vérifiés. Digest exact `sha256:95b46c709f5a97adffd74bb5177473bb64604362f364ce5e6aa30252cf242183`, tag `sha-1e6c820`. Le smoke test interne a démarré l'image avec SHA `1e6c820b…`; cette preuve d'artefact ne prouve pas que Coolify sert ce digest.
+- Le dernier workflow main `Deploy Food Hub to Coolify` [#49235295254](https://github.com/takatakca/foodhubca/actions/runs/49235295254) est **SKIPPED** par le garde historique `if: false`. `docs/DEPLOYMENT.md` et `docs/RELEASE_GHCR_COOLIFY.md` indiquent que l'application native GitHub App Coolify est l'unique contrôleur de production. Ne pas réactiver Actions ni créer un deuxième writer.
+
+### Candidate #362 : lien précis avec l'échec CI main
+- PR #362, HEAD `3d11ef5cb8669334e95024666dda9f9bb3df4a30`, est OPEN/DRAFT/non fusionnée, base exacte `1e6c820b…`.
+- Vérification du fichier exact `scripts/e2e/screens-wall-a11y.mjs` : main conserve `tileAt = section:has(iframe[src$="/${slot}/"])`; #362 remplace ceci par `section[data-screen-id="${slot}"]:has(iframe)` et ajoute `data-screen-id` au bloc de tuile. Cela adresse directement le sélecteur `s16` qui a expiré sur main.
+- CI exacte #362 [#49047419252](https://github.com/takatakca/foodhubca/actions/runs/49047419252) **SUCCESS**, y compris l'étape axe-core/accessibility, verify et crash replay PostgreSQL. Image PR [#49047419158](https://github.com/takatakca/foodhubca/actions/runs/49047419158) build/smoke **SUCCESS** ; publication GHCR ignorée sur la PR. C'est un candidat qui corrige le défaut CI, pas une modification publiée sur main ou LIVE. Conserver le propriétaire/relecteur et la décision de merge.
+
+### Autres branches ouvertes — checks exacts et limites de portée
+- #371 `dda0bee4…`: CI #49219761275 et image #49219761365 **SUCCESS**; la revue du contrat d'autorisation reste ouverte (un actor `stores:toggle` scoped ne doit pas déclencher d'effet `runSync` global). Validation-only DRAFT; ne pas fusionner/dupliquer.
+- #372 `df4dbde5…`: CI #49231208393 et image #49231208396 **SUCCESS**. La revue adversariale indépendante #155/#46 signale le scanner HTML à 3/10 cas synthétiques contre DOMParser Chromium à 10/10; les fausses acceptations/rejets doivent être corrigés avant de considérer ce préflight fiable. La suite intégrée/public-live n'est pas certifiée.
+- #373 `69fc9a9a…`: CI #49231114077 et image #49231114071 **SUCCESS**; les tests de `dataCoverage` ne prouvent pas encore les chemins réels du loader/fallback hérités.
+- #374 `1ff76811…`: CI #49233487932 et image #49233488011 **SUCCESS**, tests synthétiques de panier périmé seulement, pas de preuve marchand.
+- #376 `4a8576c0…`: CI #49234075431 et image #49234075304 **SUCCESS**; exactement-once ne s'étend pas au client externe legacy tant qu'il n'envoie pas de `requestId` stable.
+- #377 `e5b1d7fc…`: CI #49233503905 et image #49233503908 **SUCCESS**; correctif fail-closed cuisine inactive reste DRAFT, pas de changement de mapping réel.
+- La présente PR documentaire #375 (`8ec8ba45…`) est DRAFT/base main actuelle; son image #49231566466 a réussi, mais CI #49231566502 a échoué au même contrôle axe/s16 hérité de main. La présente mise à jour est documentation-only.
+
+### Preuve publique LIVE / réseau
+- Le dernier run du vérificateur public officiel disponible [#48727127033, attempt 12 / job #150339862380](https://github.com/takatakca/foodhubca/actions/runs/48727127033) date du 11 décembre, compare encore l'ancien SHA attendu `ca6b6ac1a5a7c84677ff91e37de3cc96781ce12e` et voit `7aaee93`. Il ne constitue pas un test de la tête main actuelle `1e6c820b…`; ne pas le rerun avec une cible périmée.
+- Le workflow manuel `verify-production.yml` supporte `workflow_dispatch` et utilise le SHA du ref sélectionné; le cron requiert `FOODHUB_PRODUCTION_VERIFY_ENABLED=true`. Aucun outil de dispatch workflow n'est exposé dans la connexion GitHub de cette session.
+- GET directs vers `/api/release`, `/api/health`, `/api/public/directory`, `/login` et `ecrans.on2go.ca/healthz` : lecteur Web inaccessible. Tentative réseau locale fraîche `curl` : les trois hôtes `foodhub.on2go.ca`/`ecrans.on2go.ca` échouent à la résolution DNS (`curl exit 6`, HTTP `000`). Cela décrit le réseau de cette exécution; ne conclut pas que le service public est en panne, et ne fournit aucun SHA/TLS/HTTP du serveur.
+
+### Données opérationnelles et critères restants (snapshot daté, non rééchantillonné ici)
+La relève superviseur #46 [commentaire #7690623767](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7690623767) rapporte vers 05:30–05:42 UTC : 6/18 écrans enregistrés, 6 crashed, aucun heartbeat récent; 8 incidents ouverts / 7 critiques; Uber 0/7 scopes valides (`invalid_scope`); Clover incomplet (lecture unique; deux marchands, remboursements/KDS non certifiés); DoorDash/Skip non vérifiés; aucune preuve de commandes abouties vers le bon KDS, ticket/imprimante et retry. Les 5/20 critères (25 %) sont explicitement **historiques**, pas un nouveau pourcentage de cette reprise. Aucun nouveau critère LIVE n'est fermé.
+
+### Blocage exact et prochaine étape opérateur
+Le contexte navigateur d'origine et la session Coolify/VPS1 authentifiée ne sont pas disponibles à cette session. L'opérateur propriétaire doit ouvrir son contexte existant et inspecter en lecture seule : historique des déploiements du GitHub App natif; image/digest et `SOURCE_COMMIT` du conteneur actif; logs du conteneur, du proxy/origin; base attachée; existence et preuve des sauvegardes DB/médias/configuration, restauration isolée et rollback. Il doit distinguer panne proxy/origin, mauvais runtime/ancien conteneur, santé DB/worker et absence de reçu de déploiement. Ne pas redémarrer, redéployer, restaurer, muter DB/config/secret/DNS, ni fusionner un candidat de validation sans cette lecture et autorisation propriétaire. Après identification et action autorisée, déclencher `verify-production.yml` manuellement sur `main` courant `1e6c820b…` depuis un runner/réseau valable; vérifier SHA exact, health, directory, login, anonymous orders 401 et CORS. Puis fermer séparément les portes d'écran/provider/Clover/KDS/backup.
+
+### Google Drive
+Recherche Plugin Management refaite le 14 décembre : `google-drive` reste `DISABLED_BY_ADMIN`, `installed=false`, `installation_policy=NOT_AVAILABLE`. Aucune synchronisation ni écriture Drive n'est possible depuis cette session; aucune synchro n'est revendiquée.
+
+Aucune mutation runtime/DB/fournisseur, fusion, déploiement, redémarrage, changement DNS/secret/credential, reset, achat, paiement, commande, email, SMS, appel ou partage de données personnelles n'a été effectué. **NO-GO — 100 % LIVE non certifié.**
+
+— signé GPT-6 @ Chat Think Longer · 2026-12-14 02:34 HNE
+
+
+
 # Food Hub: progress log and task board
+
+## 2026-12-05 — Directive « parité puis dépassement » : lot 2a, cycle de vie du canal direct (`claude/sharp-turing-mj1t4u`)
+
+- Directive du propriétaire (2026-12-05) : 5 axes dans l'ordre (preuve réelle par plateforme, suite marketing, fidélité /
+  cartes-cadeaux réelles, livraison directe prouvée, promotions / score magasin / marque virtuelle / matériel), puis nos forces.
+- **Fait (code + tests simulés, AUCUNE preuve live)** : `lib/foodhub/marketing/lifecycle.ts` (segments comportementaux
+  new / active / vip / at_risk / lapsed / lost ; plan de campagnes bienvenue, reconquête, VIP, saisonnier ; consentement
+  explicite exigé ; plafond 7 jours ; délai de reprise par campagne ; SMS retenu hors 9 h–21 h locales ; revenus par campagne
+  en dernier contact sur 7 jours) et `lib/foodhub/marketing/data.ts` (audience = clients du canal direct seulement ; les
+  clients Uber / DoorDash / Skip / TGTG ne sont jamais lus ; une commande invitée n'a pas de consentement donc n'est pas
+  marketable). `tests/marketing-lifecycle.test.ts` : 14 tests. typecheck, lint, `npm test` (2966) verts.
+- **Calcul pur : rien n'est envoyé.** Aucun SMS, aucun courriel, aucune action plateforme. Aucune fonction ci-dessus n'est
+  « faite » au sens de la directive tant qu'un envoi réel n'a pas été relevé (capture, journal du fournisseur).
+- **Prochaine étape exacte** : (1) stocker les envois (`marketing_sends`, collection fh_docs) et brancher un exécuteur qui
+  appelle `lib/foodhub/notify` en journalisant chaque envoi réel ; (2) route console `/api/foodhub/marketing` + page ;
+  (3) liste clients unifiée + import CSV avec consentement ; (4) vitrine SEO locale. Preuve live : un envoi réel à un numéro
+  du propriétaire, relevé daté, puis rapport de revenus sur des commandes réelles.
+- **2026-12-10, lot 2b** : `lib/foodhub/marketing/send.ts` : exécuteur du plan. Par défaut plan seulement (rien envoyé, rien
+  enregistré). Envoi réel seulement si `live` ET `FOODHUB_MARKETING_LIVE=true` ET `FOODHUB_MARKETING_UNSUBSCRIBE_URL` (lien de
+  désabonnement dans chaque message). Passe par `lib/foodhub/notify` (journal des messages), consentement revérifié à l'envoi,
+  garde `claimKv` contre le double envoi, plafond par exécution, envoi enregistré dans `marketing_sends` seulement si accepté
+  ou incertain (jamais renvoyé). 7 tests (`tests/marketing-send.test.ts`), suite complète 2973 verts. **Toujours aucune preuve
+  live** : aucun envoi réel n'a eu lieu. Reste : la page de désabonnement elle-même (le lien doit mener à un vrai
+  gestionnaire qui met `marketingConsent` à faux), route console + planificateur, liste clients unifiée / import CSV, vitrine
+  SEO, puis un envoi réel relevé.
+- **Hors de portée d'une session cloud, à faire par le propriétaire ou sur le matériel** : les commandes réelles de bout
+  en bout par plateforme (axe 1), l'épreuve des tablettes et de l'impression (axe 5), Drive en production (axe 4). Le
+  chapitre « plan-developpement-profondeur » cité dans la directive n'est pas dans le dépôt ni dans Drive (recherche vide) :
+  le propriétaire doit le fournir ou le déposer dans `docs/`.
+## 2026-12-13 — Google visibility kit brought in line with Matt's canonical data (`docs/visibility-canonical-2026-12-13`)
+
+- Docs only. Read first: `docs/visibility/CANONICAL_2026-12.md` (what wins where the October kit and Matt's December notes
+  differ, the 18 franchises with canonical names and domains, the 23 October questions answered or still open, and the nine
+  things only Matt can settle). `docs/visibility/LIVE_CHECK_2026-12-13.md`: read-only check of the 11 live brand sites and the
+  canonical domains (DNS) on 2026-12-13; no Google Maps, Yelp or 411 page was opened.
+- Kit corrected: price promises removed (online pickup is base +15 %, so "the counter price" was false), "boisson" →
+  "breuvage", Poulet Poulet → Poulet Express, six brand domains → canonical (none registered yet), hours, phone and
+  addresses in `NAP.md`, Hochelaga and 6241 Léger no longer called closed kitchens, length counts recomputed and limits
+  re-checked by script, banners on every file. Nothing applied to any live profile: Google Business is parked by Matt.
+- Checks: typecheck, lint 0 errors, 3272 tests passed (52 skipped); validator for the kit (no price promise, no "boisson", no
+  positive "24/7", no old hostnames, no emails or secrets, 350 length counts, 17 JSON-LD blocks parse) 0 failures.
+- Still blocked, exactly: `takatak-v1` is "GARÉ — LECTURE SEULE ABSOLUE" in the Drive master, so the brand-workspace script
+  stays a patch (`docs/patches/takatak-v1-provision-brand-workspaces.patch`); nothing was written there. The patch was
+  re-tried on `takatak-v1` main `d807861` in a throwaway copy: `docs/patches/takatak-v1-provision-brand-workspaces.REFRESH-2026-12-13.md`.
+
+## 2026-12-12 — Small defects of the customer journey and two more brand logos (`fix/small-defects-and-logos-20261211`)
+
+- Production, read only (2026-12-11 15:15 UTC): `/api/release` served `7aaee93`, which contains #335 to #338; `/api/health`
+  7/7 ok; `/commander/<unknown>` answers the new translated 404; `/brand-logos/pi-pita.png` is served; the screen-capture
+  route answers 401 without the relay token (capture is off). Nothing deployed by hand.
+- `/commander` (no restaurant in the address) now lists the live ordering pages in the customer's language, or says none is
+  open, instead of sending the customer to the console's sign-in. `lib/foodhub/storefront/settings.ts` `liveOrderingPages`.
+- Kitchen screen: « Prêtes — attendent le livreur » became « Prêtes — à remettre » (the column also holds pickup orders).
+- Payment badge of an ordering-page order held for online payment: « Paiement en ligne attendu » (no link was texted).
+- Online-payment readiness reasons in Settings → Ordering pages are shown in French in the French console
+  (`reasonFr` next to the English `reason`).
+- « 1 items » on the kitchen screen was already fixed on main (`bb87a8c4`); the 375 px console header was left alone (shared shell).
+- Logos (Drive folder « TAKATAK — Logos et images officiels / Logos »): Crèmerie Bin Molle Bin Dure (same file as the
+  official logo of bmbd.ca, SHA-256 checked) and Poulet Poulet added; both looked at. Still not shipped, and why, in `docs/BRAND_KIT.md`.
+- Checks: typecheck, lint 0, 3263 tests, `next build --webpack`, `verify:foodhub` 660/660.
+
+## 2026-12-10 — Public pages no longer present Uber Eats as live by default (`fix/live-platforms-default-none`)
+
+- Go-live checklist step N.4. `FOODHUB_PUBLIC_LIVE_PLATFORMS` unset used to mean "uber", so the public Uber Eats page
+  was indexed with no « en certification » note while Uber still refuses the production scopes (sync of 2026-12-10
+  15:20 UTC: 7/7 stores `invalid_scope`, `eats.store` not granted). Production check before the change, read only:
+  `/hub/integrations/uber-eats-clover` served `index, follow` without the note.
+- Change: unset or empty now means **no** platform is live (fail closed). A platform is presented as live only once it
+  is listed, e.g. `FOODHUB_PUBLIC_LIVE_PLATFORMS=uber` in Coolify the day Uber grants production access. Code:
+  `lib/foodhub/pricing.ts` (`livePlatforms()`); comments in `lib/foodhub/public-hub.ts`; `docs/FOODHUB.md`.
+- Effect once deployed: the Uber Eats page shows « Intégration en cours de certification avec Uber Eats. », is
+  `noindex`, and leaves the sitemap and `llms.txt`; the console's integration catalog shows Uber as in certification.
+  No order, webhook, menu or Clover path reads this switch.
+- Tests: `tests/public-hub.test.ts` (default = none, the "nothing listed" page and landing text, sitemap and llms.txt
+  with and without `uber`); `tests/integrations-catalog.test.ts` and `tests/public-hub-tour.test.ts` unchanged, green.
+
+— signé : Claude (checklist ON2GO) @ Claude cloud · 2026-12-10
+
+## 2026-12-08 — Customer journey walked end to end; three defects fixed (`fix/customer-journey-proof`)
+
+- Method: demo build in memory mode with every outside service replaced by a local stand-in, walked in a real browser
+  (Playwright), French and English, phone (375 px) and desktop: ordering page → options → cart → pay at pickup →
+  tracking; online payment up to the Clover payment page (stand-in); operator sign-in → order board → kitchen screen →
+  seen → ready → handed over, with the customer's tracking page following; platform order accept → Clover; public pages.
+- Result on `main` before the fixes: the customer and kitchen paths pass in all four combinations, with no console
+  error, failed request or phone overflow. Three defects:
+  1. **Website orders invisible in the console** when an ordering page is live but own delivery and the phone line are
+     off: no "Direct orders" link, and `/direct` said "own delivery is off". Such orders showed on the kitchen screen
+     only, and an order waiting for online payment could not be seen or cancelled. Fixed: a live ordering page opens
+     the direct-orders board (without the courier tools).
+  2. **`<html lang>` of the ordering and tracking pages** followed the console's language cookie instead of the page
+     (`?lang=en` rendered `fr-CA`). Fixed in `proxy.ts` (same header the public site uses).
+  3. **Unknown or switched-off ordering address** showed the framework's bare English 404. Fixed:
+     `app/commander/not-found.tsx`, in the page's language, inside the storefront shell.
+- Tests: `tests/console-nav.test.ts`, `tests/public-directory.test.ts`, `tests/public-hub.test.ts`, and a new section
+  at the end of `scripts/foodhub-e2e.mjs` (4 of its checks fail on the previous build, all pass now).
+- Checks: typecheck, lint 0 errors, 3 105 unit tests, `next build --webpack`, `verify:foodhub` 658 passed, 0 failed.
+- Production, read only: release `ee67a13`, health all `ok`, `/login`, `/hub`, `/legal/privacy` render; no ordering
+  page is live there (`/commander/sitemap.xml` is empty), so nothing was ordered and nothing could be.
+
+— signé : Claude (epic-tesla/journey) @ Claude Code cloud · 2026-12-08 06:25 UTC
+## 2026-12-08 — Tools around screen capture (`feature/screen-capture-tools`)
+
+- **Calibration** (`SCREEN_CALIBRATE=1` on the relay host, off by default, needs the owner's switch): the agent prints
+  the address and the SHAPE of each JSON answer of the signed-in merchant window, never a value. A capture rule can be
+  written from that log without copying customer data.
+- **End-to-end test with the real agent** (`tests/screens-relay-capture-e2e.test.ts`): fake platform page → agent →
+  Food Hub's own routes (memory mode, Clover mocked) → one Clover order; a reload and an agent restart add none.
+- **Stores → Platform screens** shows per screen whether capture is on and the last order it entered (real data only).
+- **Relay kit:** the generated compose passes `SCREEN_ORDER_RULES` / `SCREEN_CALIBRATE` to every web agent and mounts
+  `capture/` read-only; `setup.sh` creates the folder. One-command start and the switches: `docs/PLATFORM_SCREENS_RELAY.md`.
+- **Defects fixed:** the agent image did not copy `order-capture.mjs` (a rebuilt web agent would stop at start, for
+  every screen); the agent read the owner's switch only once at start (turning capture off in Coolify did not stop the
+  reading, and a Food Hub that was unreachable at start left capture off until a restart); capture kept the platform
+  the host was installed with after Food Hub reassigned the screen; two answers of one page carrying the same order
+  were both sent.
+- Not done, needs a signed-in screen: no rule is shipped, and no real platform page was read.
+
+## 2026-12-08 — Platform connections told from facts; built-in brand logos (`feature/connections-and-logos`)
+
+- **Settings → Platforms & Clover.** Each platform card now reads from facts (`lib/foodhub/channel-connection.ts`): API
+  keys, webhook secret, live switch, stores linked to a kitchen, last order. A checklist shows each one, and one
+  **next step** names the setting or the screen. Defects fixed:
+  - "Live" was shown as soon as the keys and the live switch were set, with no store linked and no order ever received.
+    Now: "Keys ready · no store linked", "Ready · no order received yet", "Live · no order in 7 days", "Live".
+  - A platform listed in `FOODHUB_VIA_CLOVER` read "Linked through Clover" even with Clover not connected. Now a red
+    "Through Clover · Clover not connected" with "Connect Clover first".
+  - Keys set but no webhook secret: was "Live"; now "Cannot receive orders" (every webhook would be refused).
+  - A missing value to give the platform said "Not generated — run npm run setup", also for
+    `SKIP_ONBOARDING_HMAC_SECRET`, which setup never creates, and on a hosted server where setup does not exist. Now the
+    card names the setting and says whether Food Hub creates it at start-up or the host must set it.
+  - Order Relay with no `FOODHUB_RELAY_SECRET`: the page showed `?token=••••••••` as if a token existed (the relay
+    refuses every order). Now a red banner and the address without a token.
+  - The store list failing to load no longer reads as "no store": the card says the status could not be read.
+- **Brand logos.** Eight of the owner's logo files ship in `public/brand-logos/` and show wherever a brand mark shows,
+  for a brand with no logo saved in Look (`docs/BRAND_KIT.md` "Built-in logos"). A saved logo still wins. Business →
+  Brands lists the active brands with no logo, one click to upload.
+- Tests: `tests/channel-connection.test.ts`, `tests/brand-logos.test.ts`.
+
+— signé : Claude (epic-tesla/connections) @ Claude Code cloud · 2026-12-08
+## 2026-12-08 — Automatic order capture from a platform screen (`feat/screen-order-bypass`)
+
+- Owner's directive 2026-12-07: an order that lands on a platform screen goes to Food Hub, then Clover.
+- New `POST /api/foodhub/screens/orders` (relay agent's token): each captured order follows the hand-entry path
+  (Clover order, paid with the platform tender, ticket requested), once; what cannot be placed is kept as unparsed.
+- Agent 1.4.0 reads the JSON a signed-in web screen loads, by rules written from a real screen (none shipped).
+- **Off by default**: `FOODHUB_SCREEN_CAPTURE_CHANNELS` (Coolify) and `SCREEN_ORDER_RULES` (relay host). Platform-terms
+  risk stated in `docs/PLATFORM_SCREENS.md`. Not live-tested on a platform: no relay host runs and no screen is signed in.
+- Checks: typecheck, lint, 3113 tests, webpack build, `verify:foodhub` 650/650.
 
 ## 2026-11-18 — Full diagnostic, batch 1: security, English Reports, kitchen lock, privacy (`claude/busy-cannon-5spy86`)
 

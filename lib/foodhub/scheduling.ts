@@ -7,6 +7,7 @@ import { cloverAutoPrintEnabled } from './pos/clover';
 import { CLOVER_REPRINT_KITCHEN_CHANGED, cloverKitchenChanged, printKitchenTicket } from './pos/clover-order';
 import { DOORDASH_PRINT_ROUTE_HOLD, storedDoorDashRouteMatches } from './doordash/order-receipt';
 import { getRepo } from './repo';
+import { captureBindingHold, holdCapturedOrder, ScreenCaptureBindingHold, withCaptureBinding } from './screen-capture-binding';
 import { localTimeLabel } from './time';
 import type { NormalizedOrder, StoredOrder } from './types';
 
@@ -40,6 +41,7 @@ export async function fireDueScheduled(now = Date.now()): Promise<number> {
   const due = open.filter((o) => o.timeline?.fireAt && !o.timeline.firedAt && Date.parse(o.timeline.fireAt) <= now);
   let fired = 0;
   for (const o of due) {
+    if (await captureBindingHold(o)) continue;
     const store = await repo.findStore(o.channel, o.channelStoreId);
     const tag = `${CHANNEL_LABELS[o.channel]} #${o.displayId || o.externalOrderId.slice(0, 8)}`;
     const dueLabel = localTimeLabel(o.timeline!.scheduledFor ?? o.timeline!.fireAt!);
@@ -52,7 +54,13 @@ export async function fireDueScheduled(now = Date.now()): Promise<number> {
       printError = o.doorDashOrderRoute ? DOORDASH_PRINT_ROUTE_HOLD : CLOVER_REPRINT_KITCHEN_CHANGED;
       await repo.addEvent(o.id, 'print_failed', { message: printError });
     } else if (o.posOrderId && autoPrint) {
-      const p = await printKitchenTicket(o.posOrderId, o.timeline?.posMerchantId ?? store?.cloverMerchantId, o.locationCode);
+      const p = await withCaptureBinding(o, () => printKitchenTicket(o.posOrderId!, o.timeline?.posMerchantId ?? store?.cloverMerchantId, o.locationCode))
+        .catch(async (error) => {
+          if (!(error instanceof ScreenCaptureBindingHold)) throw error;
+          await holdCapturedOrder(o, error.message);
+          return { ok: false, message: error.message, bindingHeld: true };
+        });
+      if ('bindingHeld' in p) continue;
       await repo.addEvent(o.id, p.ok ? 'printed' : 'print_failed', { message: `${p.message} (scheduled order — fire time, attempt ${attempts})` });
       if (p.ok) printedAt = nowIso(); else printError = p.message;
     } else if (!o.posOrderId) {

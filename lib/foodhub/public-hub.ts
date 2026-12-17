@@ -8,7 +8,7 @@
 //                            "under review by Clover" (both apps submitted on 2026-10-17), no Offer.
 //   FOODHUB_APP_MARKET_STATUS "soon" brings back "coming soon to the Clover App Market" (only if a listing is
 //                            withdrawn); anything else = "under review". Ignored once FOODHUB_APP_MARKET_URL is set.
-//   FOODHUB_PUBLIC_LIVE_PLATFORMS  the platforms that approved the integration (uber,doordash,skip; unset = uber). The
+//   FOODHUB_PUBLIC_LIVE_PLATFORMS  the platforms that approved the integration (uber,doordash,skip; unset = none). The
 //                            others show "in certification" and their pages stay out of the index, sitemap and llms.txt.
 //   FOODHUB_PUBLIC_SAME_AS   comma-separated public profile links (LinkedIn, YouTube…) for the Organization's sameAs.
 //   FOODHUB_PUBLIC_URL       the canonical base (https://foodhub.on2go.ca), shared with the rest of the app. In
@@ -25,6 +25,7 @@ import {
 import { CLOVER_APPS, cloverAppMarketUrl, liveCloverApps, type CloverAppListing } from './clover-apps';
 import { CLOVER_APP_NAME } from './product';
 import { HUB_CONTENT, HUB_PAGE_KEYS, HUB_PATHS, HUB_TAGLINE, HUB_UI, PLATFORM_NAME, type Card, type Faq, type HubPageKey } from './public-hub-content';
+import { PUBLIC_MERCHANT_SIGNUP_PATHS, signupLanguageUrls } from './public-merchant-signup';
 import { publicBaseUrl } from './config';
 import { HUB_SHOTS, shotSrc, TOUR, type ShotKey } from './public-hub-tour';
 
@@ -46,14 +47,23 @@ export const LOCALE: Record<Lang, string> = { fr: 'fr-CA', en: 'en-CA' };
 export const HUB_PRODUCTION_BASE = 'https://foodhub.on2go.ca';
 
 let warnedBase = false;
-/** The canonical base of the public pages. In production, a base that is not https (FOODHUB_PUBLIC_URL unset → the
- * localhost default, or a typo) would make every canonical, hreflang, sitemap entry and JSON-LD @id point elsewhere and
- * get the pages dropped: it falls back to HUB_PRODUCTION_BASE and logs a warning once. */
+/** Only advertise an HTTPS origin. Query strings, fragments or userinfo must never
+ * leak into public links or logs. Parse first to recognise alternate loopback forms. */
 export function hubBase(base = publicBaseUrl(), nodeEnv: string | undefined = process.env.NODE_ENV): string {
-  if (nodeEnv !== 'production' || /^https:\/\/[^/\s]+$/i.test(base)) return base;
+  if (nodeEnv !== 'production') return base;
+  if (/^https:\/\/[^/\\?#@\s]+\/?$/i.test(base)) {
+    try {
+      const url = new URL(base);
+      const host = url.hostname.replace(/\.$/, '');
+      const local = /(^|\.)localhost$|^127(?:\.\d{1,3}){3}$|^0\.0\.0\.0$|^\[::(?:1|ffff:7f[0-9a-f]{2}:[0-9a-f]+)?\]$/i.test(host);
+      if (host && !local && !url.username && !url.password && url.pathname === '/') return url.origin;
+    } catch {
+      // Invalid hostname or port. Use the same safe fallback as an unset base.
+    }
+  }
   if (!warnedBase) {
     warnedBase = true;
-    console.warn(`[public-hub] FOODHUB_PUBLIC_URL is "${base}" in production: the public pages use ${HUB_PRODUCTION_BASE} instead.`);
+    console.warn('[public-hub] Invalid FOODHUB_PUBLIC_URL in production. Using ' + HUB_PRODUCTION_BASE);
   }
   return HUB_PRODUCTION_BASE;
 }
@@ -324,6 +334,10 @@ export function hubSitemap(base = hubBase(), legalApproved = legalInfo().approve
     const languages = { 'fr-CA': hubUrl(base, key, 'fr'), 'en-CA': hubUrl(base, key, 'en'), 'x-default': hubUrl(base, key, 'fr') };
     for (const lang of ['fr', 'en'] as const) out.push({ url: hubUrl(base, key, lang), alternates: { languages } });
   }
+  const signupLanguages = signupLanguageUrls(base);
+  for (const path of Object.values(PUBLIC_MERCHANT_SIGNUP_PATHS)) {
+    out.push({ url: base + path, alternates: { languages: signupLanguages } });
+  }
   if (legalApproved) for (const p of [LEGAL_PATHS.support, LEGAL_PATHS.privacy, LEGAL_PATHS.terms]) out.push({ url: `${base}${p}` });
   return out;
 }
@@ -358,8 +372,8 @@ export function hubLlmsTxt(ctx: HubContext = hubContext(), legalApproved = legal
       `> ${hubTagline(lang)}`,
       '',
       fr
-        ? `${HUB_NAME} (même nom sur le Clover App Market) est une application pour restaurants qui utilisent Clover, au Canada. Elle reçoit les commandes des plateformes de livraison par l’API de chaque plateforme, sans agrégateur, et les met dans la caisse Clover. Conçue à Montréal par ${ctx.company}, utilisée chaque jour dans ses propres cuisines. Elle se connecte à On2GO (https://on2go.ca/), l’annuaire local de restaurants : un projet distinct.`
-        : `${HUB_NAME} (same name on the Clover App Market) is an app for restaurants that use Clover, in Canada. It receives delivery platform orders through each platform’s own API, with no aggregator, and puts them in the Clover register. Built in Montréal by ${ctx.company}, used every day in its own kitchens. It connects to On2GO (https://on2go.ca/), the local restaurant directory: a separate project.`,
+        ? `${HUB_NAME} (même nom sur le Clover App Market) est une application pour restaurants qui utilisent Clover, au Canada. Elle reçoit les commandes des plateformes de livraison par l’API de chaque plateforme, sans agrégateur, et les met dans la caisse Clover. Conçue à Montréal par ${ctx.company}. Elle se connecte à On2GO (https://on2go.ca/), l’annuaire local de restaurants : un projet distinct.`
+        : `${HUB_NAME} (same name on the Clover App Market) is an app for restaurants that use Clover, in Canada. It receives delivery platform orders through each platform’s own API, with no aggregator, and puts them in the Clover register. Built in Montréal by ${ctx.company}. It connects to On2GO (https://on2go.ca/), the local restaurant directory: a separate project.`,
       '',
       fr ? '### Fonctions' : '### Features',
       ...hubFeatures(lang).map((f) => `- ${f.title}${colon(lang)}${f.text}`),

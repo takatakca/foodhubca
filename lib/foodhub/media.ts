@@ -82,3 +82,15 @@ export async function readImage(name: string): Promise<Buffer | null> {
   if (!MEDIA_NAME_RE.test(name)) return null;
   try { return await fs.readFile(path.join(mediaDir(), name)); } catch { return null; }
 }
+
+export interface MediaFile { name: string; url: string; bytes: number; at: string }
+
+/** The photo library: every photo already stored on this server, newest first (so a photo is uploaded once, reused everywhere). */
+export async function listImages(limit = 500): Promise<MediaFile[]> {
+  let names: string[] = [];
+  try { names = (await fs.readdir(mediaDir())).filter((n) => MEDIA_NAME_RE.test(n)); } catch { return []; }
+  const rows = await Promise.all(names.map(async (name) => {
+    try { const st = await fs.stat(path.join(mediaDir(), name)); return { name, url: `${publicBaseUrl()}/media/${name}`, bytes: st.size, at: st.mtime.toISOString() }; } catch { return null; }
+  }));
+  return rows.filter((r): r is MediaFile => r !== null).sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
+}

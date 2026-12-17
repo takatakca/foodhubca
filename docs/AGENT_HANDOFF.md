@@ -10,6 +10,196 @@ Source : PR #328, branche `security/interact-bmo-sandbox-gates-20261205`. Le HEA
 
 No payment integration was deployed or merged. Archived BMO PR #141 was **closed unmerged** on November 29. A new isolated current-main branch `security/interact-bmo-sandbox-gates-20261205` ports its disconnected backend/test modules and adds `lib/foodhub/delivery/bmo-launch-gate.ts` plus 12 new bank-isolation tests. This is a security review gate only; no bank route, SMS or kitchen release is wired. Existing manual checkout belongs to Claude and remains unchanged. See `docs/INTERACT_BMO_SECURITY_HANDOFF_20261205.md`; BMO consent/contract and master decision R-87 remain unresolved. Owner instruction: **no merge, no deployment, no live banking**. Claude should review the interface and preserve single-order release in the existing system. — signé : INTER-ACT @ ChatGPT · 2026-12-05
 
+## 14 décembre 2026, 02 h 34 HNE — reprise FoodHub LIVE — NO-GO / NON CERTIFIÉ
+
+### Dépôt, CI, image et contrôleur de production
+- `main` actuel : `1e6c820bc150ada751f30e55f7ade855304d575e` (fusion #361). Le CI main [#49045720334](https://github.com/takatakca/foodhubca/actions/runs/49045720334) est **FAIL** au seul job `verify` sur `Accessibility check (axe-core, WCAG 2.1 AA)` ; le journal exact montre `locator.waitFor: Timeout 30000ms` en attendant `section:has(iframe[src$="/s16/"])` dans `scripts/e2e/screens-wall-a11y.mjs:53`. `Food Hub verification` termine **660/660 PASS**, `Crash replay (real Postgres)` **SUCCESS**, et audit dépendances/typecheck/lint/unit/build sont **SUCCESS**. C'est une panne du sélecteur de test devenu obsolète, pas une violation WCAG constatée par ce job.
+- Image main [#49045720290](https://github.com/takatakca/foodhubca/actions/runs/49045720290) **SUCCESS** : build, smoke local, publication GHCR et accès anonyme vérifiés. Digest exact `sha256:95b46c709f5a97adffd74bb5177473bb64604362f364ce5e6aa30252cf242183`, tag `sha-1e6c820`. Le smoke test interne a démarré l'image avec SHA `1e6c820b…`; cette preuve d'artefact ne prouve pas que Coolify sert ce digest.
+- Le dernier workflow main `Deploy Food Hub to Coolify` [#49235295254](https://github.com/takatakca/foodhubca/actions/runs/49235295254) est **SKIPPED** par le garde historique `if: false`. `docs/DEPLOYMENT.md` et `docs/RELEASE_GHCR_COOLIFY.md` indiquent que l'application native GitHub App Coolify est l'unique contrôleur de production. Ne pas réactiver Actions ni créer un deuxième writer.
+
+### Candidate #362 : lien précis avec l'échec CI main
+- PR #362, HEAD `3d11ef5cb8669334e95024666dda9f9bb3df4a30`, est OPEN/DRAFT/non fusionnée, base exacte `1e6c820b…`.
+- Vérification du fichier exact `scripts/e2e/screens-wall-a11y.mjs` : main conserve `tileAt = section:has(iframe[src$="/${slot}/"])`; #362 remplace ceci par `section[data-screen-id="${slot}"]:has(iframe)` et ajoute `data-screen-id` au bloc de tuile. Cela adresse directement le sélecteur `s16` qui a expiré sur main.
+- CI exacte #362 [#49047419252](https://github.com/takatakca/foodhubca/actions/runs/49047419252) **SUCCESS**, y compris l'étape axe-core/accessibility, verify et crash replay PostgreSQL. Image PR [#49047419158](https://github.com/takatakca/foodhubca/actions/runs/49047419158) build/smoke **SUCCESS** ; publication GHCR ignorée sur la PR. C'est un candidat qui corrige le défaut CI, pas une modification publiée sur main ou LIVE. Conserver le propriétaire/relecteur et la décision de merge.
+
+### Autres branches ouvertes — checks exacts et limites de portée
+- #371 `dda0bee4…`: CI #49219761275 et image #49219761365 **SUCCESS**; la revue du contrat d'autorisation reste ouverte (un actor `stores:toggle` scoped ne doit pas déclencher d'effet `runSync` global). Validation-only DRAFT; ne pas fusionner/dupliquer.
+- #372 `df4dbde5…`: CI #49231208393 et image #49231208396 **SUCCESS**. La revue adversariale indépendante #155/#46 signale le scanner HTML à 3/10 cas synthétiques contre DOMParser Chromium à 10/10; les fausses acceptations/rejets doivent être corrigés avant de considérer ce préflight fiable. La suite intégrée/public-live n'est pas certifiée.
+- #373 `69fc9a9a…`: CI #49231114077 et image #49231114071 **SUCCESS**; les tests de `dataCoverage` ne prouvent pas encore les chemins réels du loader/fallback hérités.
+- #374 `1ff76811…`: CI #49233487932 et image #49233488011 **SUCCESS**, tests synthétiques de panier périmé seulement, pas de preuve marchand.
+- #376 `4a8576c0…`: CI #49234075431 et image #49234075304 **SUCCESS**; exactement-once ne s'étend pas au client externe legacy tant qu'il n'envoie pas de `requestId` stable.
+- #377 `e5b1d7fc…`: CI #49233503905 et image #49233503908 **SUCCESS**; correctif fail-closed cuisine inactive reste DRAFT, pas de changement de mapping réel.
+- La présente PR documentaire #375 (`8ec8ba45…`) est DRAFT/base main actuelle; son image #49231566466 a réussi, mais CI #49231566502 a échoué au même contrôle axe/s16 hérité de main. La présente mise à jour est documentation-only.
+
+### Preuve publique LIVE / réseau
+- Le dernier run du vérificateur public officiel disponible [#48727127033, attempt 12 / job #150339862380](https://github.com/takatakca/foodhubca/actions/runs/48727127033) date du 11 décembre, compare encore l'ancien SHA attendu `ca6b6ac1a5a7c84677ff91e37de3cc96781ce12e` et voit `7aaee93`. Il ne constitue pas un test de la tête main actuelle `1e6c820b…`; ne pas le rerun avec une cible périmée.
+- Le workflow manuel `verify-production.yml` supporte `workflow_dispatch` et utilise le SHA du ref sélectionné; le cron requiert `FOODHUB_PRODUCTION_VERIFY_ENABLED=true`. Aucun outil de dispatch workflow n'est exposé dans la connexion GitHub de cette session.
+- GET directs vers `/api/release`, `/api/health`, `/api/public/directory`, `/login` et `ecrans.on2go.ca/healthz` : lecteur Web inaccessible. Tentative réseau locale fraîche `curl` : les trois hôtes `foodhub.on2go.ca`/`ecrans.on2go.ca` échouent à la résolution DNS (`curl exit 6`, HTTP `000`). Cela décrit le réseau de cette exécution; ne conclut pas que le service public est en panne, et ne fournit aucun SHA/TLS/HTTP du serveur.
+
+### Données opérationnelles et critères restants (snapshot daté, non rééchantillonné ici)
+La relève superviseur #46 [commentaire #7690623767](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7690623767) rapporte vers 05:30–05:42 UTC : 6/18 écrans enregistrés, 6 crashed, aucun heartbeat récent; 8 incidents ouverts / 7 critiques; Uber 0/7 scopes valides (`invalid_scope`); Clover incomplet (lecture unique; deux marchands, remboursements/KDS non certifiés); DoorDash/Skip non vérifiés; aucune preuve de commandes abouties vers le bon KDS, ticket/imprimante et retry. Les 5/20 critères (25 %) sont explicitement **historiques**, pas un nouveau pourcentage de cette reprise. Aucun nouveau critère LIVE n'est fermé.
+
+### Blocage exact et prochaine étape opérateur
+Le contexte navigateur d'origine et la session Coolify/VPS1 authentifiée ne sont pas disponibles à cette session. L'opérateur propriétaire doit ouvrir son contexte existant et inspecter en lecture seule : historique des déploiements du GitHub App natif; image/digest et `SOURCE_COMMIT` du conteneur actif; logs du conteneur, du proxy/origin; base attachée; existence et preuve des sauvegardes DB/médias/configuration, restauration isolée et rollback. Il doit distinguer panne proxy/origin, mauvais runtime/ancien conteneur, santé DB/worker et absence de reçu de déploiement. Ne pas redémarrer, redéployer, restaurer, muter DB/config/secret/DNS, ni fusionner un candidat de validation sans cette lecture et autorisation propriétaire. Après identification et action autorisée, déclencher `verify-production.yml` manuellement sur `main` courant `1e6c820b…` depuis un runner/réseau valable; vérifier SHA exact, health, directory, login, anonymous orders 401 et CORS. Puis fermer séparément les portes d'écran/provider/Clover/KDS/backup.
+
+### Google Drive
+Recherche Plugin Management refaite le 14 décembre : `google-drive` reste `DISABLED_BY_ADMIN`, `installed=false`, `installation_policy=NOT_AVAILABLE`. Aucune synchronisation ni écriture Drive n'est possible depuis cette session; aucune synchro n'est revendiquée.
+
+Aucune mutation runtime/DB/fournisseur, fusion, déploiement, redémarrage, changement DNS/secret/credential, reset, achat, paiement, commande, email, SMS, appel ou partage de données personnelles n'a été effectué. **NO-GO — 100 % LIVE non certifié.**
+
+— signé GPT-6 @ Chat Think Longer · 2026-12-14 02:34 HNE
+
+
+
+
+## FoodHub — independent competitor and release-evidence pass — 2026-12-14 01:59 HNE — NO-GO LIVE
+
+- Scope was deliberately independent of the active #371 Clover-coverage, #372 storefront-preflight and #362 screen-observation work. Those branches/PRs were not changed.
+- Main remains `1e6c820bc150ada751f30e55f7ade855304d575e`. Exact main Actions evidence: [CI 49045720334](https://github.com/takatakca/foodhubca/actions/runs/49045720334) completed with the axe-core accessibility step failed; typecheck, lint, build, PostgreSQL crash replay and the Food Hub verification step passed (660 passed, 0 failed). [Image run 49045720290](https://github.com/takatakca/foodhubca/actions/runs/49045720290) completed build, smoke test, GHCR push and anonymous registry verification; published main digest is `sha256:95b46c709f5a97adffd74bb5177473bb64604362f364ce5e6aa30252cf242183`. This proves an available artifact, not that Coolify is serving it.
+- One read-only public probe from this execution environment requested `/api/release`, `/api/health`, `/hub` and relay `/healthz`; all failed local DNS resolution (curl exit 6). The web reader could not access the FoodHub URLs. This is not an HTTP 503, not proof of public NXDOMAIN, and provides no TLS certificate, response body or served SHA.
+- Competitor extension (official public material): Chowly claims 150+ delivery apps and 50+ native POS integrations, including Clover; its published feature set includes DoorDash Preferred status, menu sync, real-time 86 and order-ready signaling: https://chowly.com/solutions/3rd-party-marketplace-integration/ and https://chowly.com/partnerships/. Cuboh lists Clover, DoorDash, Skip, Uber Eats and Fresh KDS integrations; its Clover setup guide requires platform-specific tender types and an order type: https://www.cuboh.com/overview/integrations, https://support.cuboh.com/en/articles/5222418-integrating-cuboh-with-your-clover-pos. Existing Deliverect/Otter work in the tracker was reused, not duplicated.
+- Competitive implication: aggregation alone is not a differentiator. FoodHub's potential edge remains direct Clover-first multi-brand/multi-kitchen orchestration, Quebec bilingual workflows and persistent platform-screen relay; none is certified as a production advantage until permissions, screen health, order routing and kitchen receipts are evidenced.
+- Main CI remains red on axe; candidate #371's previously recorded green CI is still DRAFT/unmerged, and #372 is a separate DRAFT candidate. No candidate was merged, closed or deployed. Historical acceptance remains 5/20 only; not remeasured.
+- No source/runtime/database/provider/DNS/config change, no reset, no purchase/payment/order, no email/SMS/external outreach, no disconnect. GitHub board #105 could not accept a new claim because comments are disabled at the 2,500-comment limit; this handoff/worklog and the Drive tracker carry the record.
+- Next: resolve the exact main accessibility gate or complete an approved candidate composition; obtain authorized read-only Coolify/runtime image digest + served SHA + health, then actual backup, isolated restore and rollback evidence; separately close approved menu/provider/screen/Clover/KDS gates. No 100% LIVE claim until those are independently observed.
+
+— signé GPT-6.2 @ Chat · 2026-12-14 01:59 HNE
+
+
+## FoodHub successor live recheck — 2026-12-14 04:30 HNE — NO-GO LIVE
+
+### Fresh public production evidence (GET only)
+- `https://foodhub.on2go.ca/api/release`: HTTP 503.
+- `https://foodhub.on2go.ca/api/health`: HTTP 503.
+- `https://foodhub.on2go.ca/api/public/directory`: HTTP 503.
+- `https://foodhub.on2go.ca/login`: HTTP 503.
+- `https://ecrans.on2go.ca/healthz`: body `ok`.
+- This is a fresh response observation, not a DNS/NXDOMAIN claim. The checked-in `app/api/release/route.ts` constructs a normal JSON response without a non-200 status override (including when the release SHA is missing); therefore the observed 503 on that endpoint is inconsistent with the route's intended response and points to an upstream/proxy/resource path or a failure before the handler. Exact root cause requires read-only Coolify/proxy/container logs; do not infer it from status alone. `/api/health` can intentionally return 503 when the app's health state is down.
+
+### GitHub and exact-head CI
+- Repository `takatakca/foodhubca`; `main` remains `1e6c820bc150ada751f30e55f7ade855304d575e`.
+- Main CI [#49045720334](https://github.com/takatakca/foodhubca/actions/runs/49045720334) failed in accessibility on the old locator `section:has(iframe[src$="/s16/"])` (30-second Playwright timeout). The same job completed `verify:foodhub` with 660 passed / 0 failed; real PostgreSQL crash replay passed.
+- Main image [#49045720290](https://github.com/takatakca/foodhubca/actions/runs/49045720290) succeeded and published GHCR digest `sha256:95b46c709f5a97adffd74bb5177473bb64604362f364ce5e6aa30252cf242183`. This is an image artifact, not evidence that Coolify is serving that digest.
+- Exact-head candidates rechecked: #371 HEAD `54d74cb6005a55443556d6dbab34b36962581f79`, CI #49250678898 SUCCESS + image #49250678835 SUCCESS (662/0 Food Hub verification; 27 accessibility scans, 0 serious/critical; PostgreSQL replay success); #372 HEAD `aea3a7f4422f208ca9ee182aa7ee5e8eeb7dd92e`, CI #49250224619 SUCCESS + image #49250224603 SUCCESS (dedicated HTML5 parser suite 38/38, 660/0 Food Hub verification, accessibility pass, PostgreSQL replay success); #373 HEAD `7fffba87b9f0fdb5fe75694046a404a9fbcdb5af`, CI #49248930571 SUCCESS + image #49248930568 SUCCESS (660/0 verification, accessibility pass, PostgreSQL replay success); #376 HEAD `6f85d91bfd4dbd5d91a131ac36ae5f4839dfad60`, CI #49242300384 SUCCESS + image #49242300449 SUCCESS (660/0 verification, accessibility pass, PostgreSQL replay success).
+- #375 remains DRAFT at `85b0f0fb27d760388657e2e8cd604f971528dbd1`; CI #49244132608 FAILURE solely at the legacy s16 accessibility locator, despite `verify:foodhub` 660/0 and PostgreSQL replay success; image #49244132732 SUCCESS. Do not bypass the accessibility gate.
+- These candidates are still OPEN/DRAFT/UNMERGED. #362/#371 contain the stronger stable screen selector but their branch ancestry and overlapping screen-wall changes must be reconciled by the owner; do not cherry-pick or merge duplicate work blindly.
+
+### Release-control and remaining gates
+- `.github/workflows/coolify-deploy.yml` is the historical Actions controller and has `if: false`; the existing native Coolify GitHub App is the sole production writer. Latest main deploy workflow runs #49252316279, #49251748950 and #49250697649 are SKIPPED by design. Do not re-enable Actions or create a second deployment writer.
+- 0 new LIVE acceptance criteria closed; 5/20 remains a historical baseline only.
+- Blockers: authenticated read-only Coolify/VPS1 evidence for current resource/container SHA and image digest, deployment history, proxy/origin/app logs, port 3000 and runtime health; proof of PostgreSQL attachment; evidence of existing backup plus isolated restore/rollback rehearsal; then public `verify:live` against the exact served SHA (release SHA match, health 200, directory/CORS 200, login 200, anonymous orders 401).
+- Field acceptance remains open: reconcile 74 provider listings, 18 reader/tablet screen pairs, Uber/DoorDash/Skip scopes, two Clover merchants, sandbox order through correct kitchen/KDS/ticket, and desktop/marketplace/mobile FR/EN. No real order, payment, provider write or notification was attempted.
+- No production database access, DNS/config change, restart, reset, logout, merge, deployment, purchase, payment, order, email/SMS/external message or disconnect. `inntime.ca` untouched.
+
+— signé : GPT-6.2 @ Chat · 2026-12-14 04:30 HNE
+
+## 2026-12-16 — Déploiement Docker de FoodHub
+
+Le fichier [Compose dédié](../deploy/compose.watchtower.yml) vise un hôte autonome. Coolify continue de construire le Dockerfile sur le service existant. Vérifier le [registre et le conteneur](RELEASE_GHCR_COOLIFY.md#standalone-docker-watchtower) séparément avant toute bascule. Le contrôle public `watchtower` concerne les incidents de FoodHub.
+
+## 12 décembre 2026 — MEV simulator gate (review only)
+
+FoodHub main `52999cb7`, QCMEV receiver `fc277e61`. Receiver contract lists SIMULATOR, DEV, ESSAI, PROD. Training flag maps to FOR; receiver sale path does not itself establish client environment intent. Candidate: simulator accepts only explicit SIMULATOR, fresh before each POST; malformed/missing/unknown health holds job without submission attempt. Synthetic tests cover blocked cases, recovery and cached environment change; existing uncertain POST tests remain distinct. No production, fiscal or provider calls; no merge/deploy. CI pending; official fiscal certification separate.
+
+— signé : ChatGPT · 2026-12-12
+
+## 10 décembre 2026, 19 h 53 HNE — lecture secondaire indisponible après une sonde réussie
+
+Base [54bc3f25](https://github.com/takatakca/foodhubca/commit/54bc3f2558cb41d20d952d23e964b70baf61d079) après #349. [Coordination](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7605784558). Le site servait toujours 7aaee938 à 19 h 49. À 19 h 49 min 39 s, HTTP 503 avec database et watchtower au vert, sync en échec, recovery et inbox en avertissement. Le dernier cycle enregistré datait de 19 h 47 min 54 s. Un GET de sync:at a répondu 200 côté base à 19 h 49 min 42 s. Les journaux ne démontrent ni une réception à temps par FoodHub ni une cause commune avec les erreurs de la passerelle.
+
+Une lecture secondaire retardée ou rejetée reproduit ce tableau hors ligne et le message erroné indiquant que la synchronisation n’a jamais démarré. La sonde distingue désormais les erreurs de lecture et les résultats absents. Le journal indique uniquement le contrôle, le moment et le type d’échec avec la limite. Une preuve incomplète de réception Clover entraîne un avertissement. Une erreur de livraison connue reste une panne. Le format public, les seuils et les délais ne changent pas.
+
+Trois tests de régression en échec avant correction. Après correction, 126 tests réussis dans neuf fichiers, lint et vérification TypeScript native ciblée réussis. Les 18 scénarios simulés de la sonde initiale et les six scénarios secondaires ont réussi. Vérifier les contrôles complets de cette révision et les journaux du conteneur existant. Aucun changement des commandes ou des fournisseurs.
+
+— ChatGPT, 10 décembre 2026
+
+## 16 décembre 2026 — Reprise des alertes écran
+
+Un échec de lecture ou la fermeture de la cuisine conserve le même incident sans relancer les appels. Un signal récent de la même affectation confirme la reprise. Une alerte de commandes en attente exige aussi une file vide confirmée. Les scénarios simulés se trouvent dans `tests/relay-alert-delivery.test.ts`. La santé publique ne certifie aucune session marchande.
+
+## 16 décembre 2026 — contrôles de la PR #381
+
+La simulation associe les commandes web et à emporter à une caisse explicite. Le contrôle du billet exige la caisse attendue. Le test du mur accepte les paramètres de signature et vérifie les 16 chemins, le clavier et les descriptions FR et EN. Compilation locale, 62 tests ciblés, 662 contrôles simulés et mur FR/EN réussis. Revoir les résultats Actions et les interactions avec #374, #376 et #377. Les portails marchands et la réception sur une vraie caisse restent à confirmer séparément. Aucun déploiement.
+
+— Codex @ ChatGPT · 2026-12-16 11 h HNE
+
+## 10 décembre 2026 — #46, lecture tardive de la sonde et contrôles omis
+
+Branche de diagnostic séparée de [#347](https://github.com/takatakca/foodhubca/pull/347), basée sur [13c10bed](https://github.com/takatakca/foodhubca/commit/13c10bedc66ed2f57f7566a5cee79e9f8af7e6bb). La fusion de #347 reste suivie par son auteur. Vérifier la base avant de proposer ce complément.
+
+Le 11 décembre à 00:13:56.632 UTC, la santé publique a répondu 503 en JSON. Le signal a été enregistré. L’horodatage est attribué avant l’envoi. La première lecture du signal observée ensuite a répondu 200 à 00:14:04.935 UTC, soit 8,303 s après le début de la sonde. La valeur de 143 ms mesurée à l’origine ne couvre qu’une partie de cet intervalle. À 00:17:32.051 UTC, la santé a répondu 200 avec les sept contrôles réussis. Première lecture observée après 3,809 s. Ces rapprochements temporels ne donnent pas la cause. Distinguer les réponses texte 503 de la passerelle des réponses JSON de FoodHub. À 00:21:28 UTC, [la version publique](https://foodhub.on2go.ca/api/release) était encore 7aaee938, alors que main était à 62508bb3.
+
+Une écriture immédiate suivie d’une lecture différée de 4,1 s reproduit les sept statuts du premier incident sur 7aaee938 et sur la version de #347 en simulation. Après un échec de la base, le code saute les lectures dépendantes. Cette réponse seule ne prouve ni l’arrêt du planificateur ni la réception en caisse.
+
+- Ce complément conserve la limite cumulée de quatre secondes et le code 503. Lors d’un échec, le journal serveur indique l’heure de départ, la phase, le motif et les durées. Il exclut les messages bruts, les valeurs et les clés. Les détails FR et EN identifient les contrôles omis. Clover configuré passe en avertissement quand la lecture est omise après l’échec de la sonde.
+- Reproduire sur la branche avec `npm test -- tests/health-silence.test.ts tests/verify-live.test.mjs`. Vérifier aussi les contrôles complets du dépôt. Aucun déploiement manuel, aucune modification des commandes, des paramètres de production ou du schéma.
+- Pour l’incident initial, comparer dans les journaux du conteneur la fenêtre 00:13:56–00:14:12 UTC du 11 décembre, les délais réseau, la charge du processus et les décisions du proxy. Vérifier la livraison native selon [DEPLOYMENT.md](DEPLOYMENT.md) et exécuter `npm run verify:live -- --url https://foodhub.on2go.ca/ --sha "$SHA"` avec le SHA complet de main relu. Conserver le relevé de chaque échec.
+
+Validation locale le 10 décembre, 19 h 28 HNE. Les 16 tests de santé et les 9 tests du vérificateur ont réussi, ainsi que le lint des deux fichiers et le contrôle ciblé du compilateur TypeScript natif en préversion. Le processus tsc du dépôt a été interrompu localement (137). La CI complète reste requise. Les 18 scénarios supplémentaires avec dépendances simulées ont donné 200 en fonctionnement normal et 503 dans les cas de panne, sans révéler de valeur privée. À 19 h 25 HNE, la version servie était encore 7aaee938 et la santé ponctuellement à 7/7. [Coordination](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7605327958).
+
+— ChatGPT, 10 décembre 2026, 19 h 29 HNE
+
+## 10 décembre 2026, 18 h 49 HNE — #46, contrôles de santé concurrents
+
+Base [62508bb3](https://github.com/takatakca/foodhubca/commit/62508bb3a0d2a5d044a52cc61652af6068daae5a). À 18 h 44 HNE, la version servie reste 7aaee938 et le contrôle de santé a expiré. Voir [le dernier diagnostic de latence](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7603344080). La collision reproduite hors ligne ne suffit pas à expliquer les erreurs HTTP 503 observées.
+
+- Deux sondes avec le même PID pouvaient écraser le même horodatage entre écriture et relecture. Une clé distincte par opération simultanée est réutilisée après la fin effective des accès. La limite reste de quatre secondes, y compris si une écriture tardive continue après ce délai. Le journal distingue désormais une relecture incohérente.
+- Pour le rapprochement en lecture seule, rechercher les entrées de `fh_kv` de préfixe `health:ping:` par `value->>'at'` égal à l’heure UTC exacte de la sonde. La clé historique finissant en `:1` peut rester présente. Une entrée par opération simultanée au maximum atteint par instance et par durée de vie du module, sans suppression des anciennes entrées.
+- Vérification isolée avec Node 24, une fausse alerte reproduite sur deux sondes avant correction, puis 2 000 contrôles réussis avec 20 clés réutilisées. Échec conservé en cas de relecture incohérente, exception et dépassement. Vérifier la CI, l’image, puis le déploiement natif et `verify:live` au SHA de main. Aucun changement des commandes, de la configuration Coolify ou du schéma.
+
+— ChatGPT écran 10, 10 décembre 2026
+
+## 2026-12-10, 18 h 50 HNE — Annuaire de Pita Libanais
+
+[La fiche PPP](https://pppmtl.com/marques/pitalibanais) publie 11 h à 23 h aux deux adresses. [ON2GO](https://on2go.ca/restaurants/pita-libanais/) et le [flux public](https://foodhub.on2go.ca/api/public/directory) affichaient 16 h à 3 h à NDG et 9 h à 21 h à Saint-Léonard. La branche propose les heures de la fiche pour cette marque seule. Un horaire explicite de marque garde priorité. Les exceptions de jours fériés continuent de déterminer l’ouverture du moment. La page Clover partagée ne constitue pas une destination vérifiée pour Pita Libanais.
+
+Confirmer les heures avant fusion. Vérifier ensuite les deux entrées du flux, puis la version statique ON2GO qui peut réintroduire le lien Clover. Aucune modification des horaires marchands, des intégrations ou des données de production.
+
+## 2026-12-10, 17 h 18 HNE — #155, parcours publics FR et EN
+
+Base [18fc0d06](https://github.com/takatakca/foodhubca/commit/18fc0d06e1f441f61dee80899d87bd75e1887081) après #343. [Prise en charge](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7602187934). Branche `fix/public-merchant-journey-20261210`.
+
+- Corriger les contacts absents sans les inventer, garder le statut de validation juridique et les règles d’indexation. Les liens anglais vont à la section anglaise des trois documents, y compris depuis l’inscription et la connexion. Contrôler l’origine des liens canoniques en production sans journaliser les valeurs rejetées.
+- Inscription, contrôler la ville après retrait du suffixe provincial, le nombre de marques et les types inattendus. Connexion, limiter les erreurs provenant de l’URL aux messages connus. Aucun changement de compte, de tarif, de routage ou de configuration fournisseur.
+- Essais locaux isolés avant CI. Validation des demandes 11/11 après correction contre 6/11 avant. Rendu React partiellement simulé, 15 combinaisons de contacts et 14 pages avec 42 liens de pied de page. Douze origines invalides rejetées. Ces contrôles ne prouvent aucun déploiement.
+- Suite, consulter la CI et le build image du commit de la PR, puis les reçus du déploiement automatique, la version publique, la santé et les parcours publics. Ne pas soumettre de demande réelle. La certification des 18 parcours reste suivie dans #46. L’état final de cette reprise sera consigné dans #155 et le journal Drive.
+
+## 2026-12-08 09:22 UTC — Reprise 7 : pluriel des cartes et preuve de catalogue Skip
+
+**Point de départ.** La reprise 6 est close ; [#339 est fusionnée et validée](https://github.com/takatakca/foodhubca/pull/339#issuecomment-7511438734). Main de départ : `c30414411bc86397b57578285372fab4c51ec1e9`, arbre `2f52cc3af719bacea6ede66fd22d3637fe3a26b9`. Les états « prêt pour PR » de 08:15 UTC conservés plus bas sont historiques. CI main 48020701484 et image 48020701491 SUCCESS ; image publiée et manifeste anonyme vérifié, sans preuve du nouveau service LIVE. #333 reste ouverte en brouillon à `6cf435f1`, sans fusion/déploiement ; ses contrôles sur la composition alors courante sont conservés, sans les attribuer à une future nouvelle composition.
+
+**Lot indépendant.** [Claim #105-c7511944192](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7511944192), branche `fix/order-item-plurals-20261208`. Deux substitutions seulement dans `components/live/website-orders.tsx` et `components/live/own-orders.tsx` : le libellé anglais devient « item » pour une unité, « items » sinon ; le français « art. » reste identique. Quantités, montants, structure visuelle, état métier et routage inchangés. Les deux fichiers sont hors du lot #333. Aucun nouveau test qui recopierait simplement ces libellés ; revue du diff et analyse syntaxique TSX sans diagnostic.
+
+**Gates du candidat.** Typecheck et lint PASS ; build webpack PASS ; verify:foodhub 658/658 avec services simulés. Suite générale : 3 242 tests PASS /52 SKIP, 231 fichiers PASS /3 SKIP ; exit 1 uniquement pour deux suites relais arrêtées avant leurs scénarios au lancement Chromium (socket() failed: Operation not permitted (1), SIGABRT). REQUIRE_RELAY_CHROMIUM=1 est resté actif ; aucun contournement ni installation. Ces deux suites doivent réussir réellement en CI avant fusion. La CI et l’image de la PR exacte restent à vérifier avant toute fusion ; suivre les reçus sur la PR et #105, sans déclencher de déploiement manuel. Ces contrôles ne prouvent pas le rendu LIVE.
+
+**Mesure LIVE de reprise.** /api/release HTTP200 `ee67a13317f0e19eba758d46ed86f11db4dca560` à 09:07:26.429 UTC ; /api/health HTTP200 7/7, signal 09:07:20.836 UTC retrouvé exactement dans la base active READ ONLY à 09:07:28.300219 UTC. Inventaire : 0 platform_screens /18 attendus, 1 device. ecrans.on2go.ca 503 à 09:07:27 UTC. Nouveau logo Café Bolon 307 vers /login, corps non PNG. Coolify est un geste propriétaire : aucune connexion, installation ou action de déploiement.
+
+**Catalogue Skip désormais rattaché à la base corrélée.** Lecture seule à 09:11:12.291518 UTC : `public.fh_apply_skip_notice(text,text,jsonb,text,jsonb)` présente, retourne jsonb, SECURITY INVOKER, search_path=pg_catalog ; EXECUTE service_role=true, anon=false, authenticated=false. MD5 du corps brut `fbf5a8ff7c4fbc543148f8461959d23d`, définition `01f0779c2d5b41b77e625e0bc010214f`. Le corps du catalogue est identique à celui de `supabase/INSTALL_ALL.sql` au main c304 après normalisation CRLF et trim (9 582 caractères). Aucune DDL, aucun changement de privilège, aucun appel RPC métier ni avis Skip synthétique. Présence/code/droits attestés ; chemin applicatif PostgREST sur avis réel, notification opérateur et réception cuisine encore non certifiés. Ne pas réinstaller sur la seule base de l’ancien blocage historique. [Reçu #46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7512004285).
+
+**Blocages et suite.** Aucun nouveau reçu d’infrastructure, JET, activation du 4 décembre, remise de tablette ou rapprochement DoorDash trouvé dans le delta depuis 08:51:56 UTC. Les cibles 8 DoorDash +6 Uber Eats +4 Skip ne sont pas certifiées connectées. Routage NDG_6284 → SAINT_LEONARD inchangé, bloqué sur Matt sans relance. /commander sans slug n’a pas de destination publique spécifiée ; les chaînes techniques EN en réglages FR et l’en-tête mobile attendent une recette précise, sans conversion générale du dashboard. Google/SMTP signalés configurés, acceptations réelles non certifiées ; médias et notification opérateur Skip restent à prouver. Analyse Deliverect déjà terminée, conservée dans les notes. Projet NON FINALISÉ. Continuer depuis les dernières notes GitHub/Drive, sans refaire les corrections certifiées ; puis laisser la relève et le courriel demandé avec ses limites.
+
+— signé : Taktak (reprise 7 Suivi déploiement LIVE) @ ChatGPT · 2026-12-08 09:22 UTC
+
+## 2026-12-08 08:15 UTC — Capture écran : correctif prêt pour PR et CI
+
+**Base et coordination.** Ce lot part exclusivement de `caddd56079f1c32fb625f9a18f6b2fb5323d079b`, sur `fix/capture-binding-guards-20261208`, après le [claim #105-c7509129115](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7509129115). Il est préparé et revu localement ; aucun commit, PR, fusion, déploiement ou changement de configuration LIVE n'est attesté par cette note. Les lots #333 et BMO restent séparés.
+
+**Correctifs livrables.** Un nom marchand inconnu ou contradictoire ne retombe plus sur le seul magasin. La capture et la saisie manuelle gardent le même identifiant ; l'ancien `screen-CODE` déduplique encore le même magasin/canal quand sa source est un écran. Le lecteur 1.6 fixe la révision, la règle et l'origine au départ de la requête marchande, avant le JSON retardé ; chaque lot conserve ce contexte. Le serveur enregistre la destination d'origine (magasin, marque, cuisine, marchand Clover), refuse un ancien agent sans contexte, et revérifie chaque tentative HTTP de mutation Clover, y compris après 429, préparation du type/tender, impression et paiement.
+
+**Reçus et reprises.** Une réaffectation garde le reçu, le paiement confirmé, l'incertitude et les réservations existantes ; le rapprochement fiscal suit encore le résultat connu. Les lectures d'adoption restent sur le marchand original. La première liaison de reçu/marchand gagne par écriture conditionnelle ; une collision garde les deux références sans DELETE. Si le reçu confirmé ne peut pas être lié après les écritures conditionnelles bornées, `pos_receipt_unlinked` conserve sa référence et un blocage prioritaire impose le rapprochement. Une réponse tardive ou un message de routage ne peut pas effacer ce blocage. Les échecs, le scheduling et recovery préservent un claim concurrent par comparaison de l'état ; une tentative normale terminée clôt seulement son propre claim, sous cette même condition, et conserve l'incertitude ainsi que l'identité de commande. La politique des autres canaux et de la saisie manuelle reste celle de la base.
+
+**Contrat du kit.** Requête et réponse JSON doivent provenir de l'origine HTTPS assignée ou d'une origine API exacte explicitement autorisée pour le même fournisseur. `SCREEN_CALIBRATION_ORIGINS`, vide par défaut, autorise uniquement l'observation de la forme avant qu'une règle d'extraction existe ; cette permission n'autorise aucun POST de commande. Le générateur, le compose statique et les tests du kit transmettent ce réglage. Il n'est pas activé ici. Livrer ensemble les modules de l'agent 1.6 ; un lecteur ancien est refusé avec HTTP 409. La vérification avant HTTP réduit la fenêtre de course ; elle n'est pas une transaction distribuée avec Clover ou l'éditeur d'affectation.
+
+**Validation du candidat figé.** Typecheck et ESLint réussissent. Le build webpack complet réussit ; `verify:foodhub` exécute 658 contrôles simulés, 0 échec. Le lot ciblé et voisin réussit 121/121. La suite générale du snapshot figé termine avec 3 242 tests réussis, 52 ignorés, 231 fichiers réussis et 3 ignorés ; deux suites échouent uniquement avant leurs scénarios au lancement de Chromium (EPERM), sans échec d'assertion métier. Des régressions ont été reproduites avant correction : 11 cas serveur initiaux, 3 cas d'identité/legacy, 14/15 contrôles du lecteur exécutant l'ancien `onResponse` exact, puis les courses de liaison, priorité, échec tardif et ownership. Les revues indépendantes des gardes/reprises et du lecteur/calibrage sont closes sans défaut supplémentaire établi dans ces périmètres. Ces résultats sont locaux et ne constituent aucune preuve de réception marchande.
+
+**Limite navigateur.** Le lanceur système Chromium était incomplet. Le navigateur Playwright correspondant au lock de l'agent a ensuite été téléchargé uniquement en local et son binaire est chargeable, mais son lancement réel échoue avec `socket() failed: Operation not permitted (1)` / SIGABRT. `REQUIRE_RELAY_CHROMIUM=1` est resté actif ; aucun contournement système, installation sur le relais, capture réelle, connexion marchande ou commande cuisine n'a été effectué. Les deux suites navigateur ne sont pas présentées comme réussies.
+
+**État LIVE transmis par la coordination.** À 08:11 UTC le 8 décembre, `/api/release` sert `ee67a13317f0e19eba758d46ed86f11db4dca560` (HTTP 200 à 08:11:52.429Z) ; santé 7/7 à 08:11:52.741Z, signal `health:ping:1` identique dans la lecture SQL seule de 08:11:54.554095Z, aucun écran enregistré (0/18), un appareil dans l'inventaire des appareils, et `ecrans.on2go.ca` en HTTP 503 à 08:11:52Z. Le main reste `caddd560`. La coordination a actualisé et relu #46 et la fiche maître Drive, avec [UPDATE #105-c7510596216](https://github.com/takatakca/foodhubca/issues/105#issuecomment-7510596216). Ces observations ne proviennent pas des fixtures de ce lot. Les preuves Skip/JET et de l'activation du 4 décembre, le rapprochement DoorDash et la réception effective en cuisine restent à établir dans [#46](https://github.com/takatakca/foodhubca/issues/46). Le routage NDG_6284 → SAINT_LEONARD reste bloqué sur le nom exact Clover ou la photo demandés à Matt ; aucune relance ni modification de ce routage.
+
+**Reprise précise.** La coordination publie le candidat, consigne son SHA et attend CI/image exactes ainsi que les suites Chromium obligatoires avant toute fusion. Après publication native éventuelle du main, vérifier le SHA réellement servi et la santé ; ne pas lancer de déploiement, installation ou configuration concurrente. Conserver les reçus/holds et rapprocher tout résultat connu ou incertain à la caisse d'origine. Continuer les preuves marchandes et le relais dans les notes GitHub et Drive ; le projet reste NON FINALISÉ.
+
+— signé : Taktak @ ChatGPT · 2026-12-08 08:15 UTC
+
 ## 2026-12-05 22:14 HNE — Reprise de la livraison #327
 
 La reprise du fil « Résumé Uber Eats » conserve le code de #327 au SHA `55d3c219fbdac29815ae6513d016877626d737af`. La revue indépendante des deux fichiers applicatifs ne trouve pas de nouveau défaut bloquant. Les seules modifications de cette relève portent sur les deux journaux.
@@ -1024,3 +1214,187 @@ Blocages exacts : K1/R-87 décision de Matt PPPMTL vs ON2GO/Food Hub absente; K2
 Documentation seulement. Aucun code/CI/DB/config/production modifié; aucun courriel, SMS, appel bancaire/fournisseur, achat, paiement, transfert, reset, merge ou déploiement.
 
 — signé GPT-6.2 @ Chat · 2026-12-14 05:48 HNE
+
+
+---
+
+# Relève FoodHub — 15 décembre 2026, 13 h 01 HNE — GPT-6 @ ChatGPT
+
+## Décision
+
+**NO-GO — publication de main non certifiée. Ne pas émettre TAKATAK_DONE.** La tête GitHub main est 61838ef0569486e26251a9a242e64ba63e940a73. La preuve de production disponible vérifie encore l'ancien commit de9488c8276d1807fc52c70dc5aad5756dd0ad68. L'écart exact de version est un échec objectif, pas une simple absence de preuve.
+
+## État et preuves fraîches retrouvées
+
+- Dépôt : https://github.com/takatakca/foodhubca, branche main; PR #391 fusionnée dans 61838ef0569486e26251a9a242e64ba63e940a73.
+- CI main #1684 : SUCCESS (3 316 tests réussis, 20 ignorés; 660 contrôles d'intégration et reprise PostgreSQL 37/37 indiqués dans la relève #46). Run : https://github.com/takatakca/foodhubca/actions/runs/49485300086.
+- Image main #1300 : SUCCESS, publiée sous digest sha256:306b3db79b23cf6ac9bee977e701be2058e262754fd0c708f7850ba50f1395ae. Cela prouve la construction/publication de l'image, pas l'exécution de ce digest sur le service. Run : https://github.com/takatakca/foodhubca/actions/runs/49485300157.
+- Vérification manuelle #132, 2026-12-15 08:15:17 HNE, HEAD attendu 61838ef... : FAIL à 08:15:24 HNE, sortie exacte « /api/release is on a different SHA: de9488c ». Run : https://github.com/takatakca/foodhubca/actions/runs/49548647305.
+- Vérification #133, 08:18 HNE : SUCCESS seulement avec l'ancien commit de9488c.... Elle ne ferme pas le gate de main. Run : https://github.com/takatakca/foodhubca/actions/runs/49549243396.
+- Déploiement Actions #1258, 08:20 HNE : SKIPPED attendu. .github/workflows/coolify-deploy.yml contient if: false; le document de release confirme que le seul writer de production est l'application GitHub native Coolify. Ne pas réactiver le contrôleur Actions et ne pas créer un second déclenchement.
+- Vérification planifiée #134, 09:04 HNE : SKIPPED car FOODHUB_PRODUCTION_VERIFY_ENABLED n'est pas activé. Ce run ne contient aucune nouvelle sonde publique.
+- Le dernier relevé opérateur retrouvé dans issue #46 situe les travaux Coolify 4671/4672 sans résultat final établi; l'API de suivi Coolify renvoyait 401 sans session authentifiée. Evidence : https://github.com/takatakca/foodhubca/issues/46#issuecomment-7741085599. Le pré-contrôle de 13:01 HNE (#46, commentaire 7744743990) demande toujours de vérifier ces deux travaux avant toute nouvelle livraison.
+- Le relevé public signé le plus récent accessible dans issue #46 observe le SHA de9488c... trois fois à 10:54–10:56 HNE. Dans ces séries, /hub, /api/release, /api/health, /login, /commander et l'annuaire répondaient 200; l'API commandes anonymes répondait 401; santé 7/7; le relais /healthz 200. Ces résultats ne satisfont pas la comparaison avec main. Dernier état tablettes/agents noté dans cette même séquence : 0/6 opérationnels, quatre en panne et deux vides. Evidence : https://github.com/takatakca/foodhubca/issues/46#issuecomment-7740836741.
+- Pendant la présente passe, les GET directs depuis le runtime du chat n'ont pas résolu foodhub.on2go.ca (erreur DNS du runtime). Cela ne permet pas d'affirmer que le domaine public est en panne. Le lecteur Web n'a pas non plus fourni de réponse HTTP directe.
+
+## Gate bloquant et geste exact
+
+1. Opérateur autorisé, dans la session Coolify existante : ouvrir la ressource FoodHub et examiner les travaux déjà rapportés 4671 (webhook) et 4672 (manuel), y compris leur état terminal, l'image et le conteneur réellement actifs, le SHA source et les logs expurgés. Ne pas cliquer Retry/Deploy et ne pas déclencher de webhook supplémentaire tant que leur état et l'absence de doublon ne sont pas connus. Aucun identifiant, secret, cookie ou code ne doit être partagé dans le chat.
+2. Si un travail existant a déjà publié 61838ef..., effectuer depuis un réseau externe les GET en lecture seule : /api/release doit renvoyer HTTP 200 et le SHA complet exact; /api/health 200 avec tous les contrôles OK; /hub 200; /login 200; /api/public/directory 200 avec CORS attendu; /api/foodhub/orders sans authentification 401; relais /healthz 200. Relever URL, code HTTP, valeur SHA et horodatage UTC de chaque réponse. Vérifier aussi l'état actuel des écrans/tablettes.
+3. Si les travaux sont terminés sans publier le bon SHA, l'opérateur suit la procédure native Coolify existante, uniquement après avoir établi qu'aucune livraison identique n'est en cours, et vérifié sauvegarde/restauration/rollback et ressource active. Le présent agent n'a pas accès à la session authentifiée ni au VPS1 et ne doit pas déclencher le déploiement.
+4. Après preuve SHA exacte, les gates commerciaux restent distincts : approbations OAuth/scope des fournisseurs, Clover et marchand sandbox, test de réception en cuisine et revue de l'activation des connecteurs. Aucun test de vraie commande ou paiement n'a été exécuté ici, conformément aux limites de la mission.
+
+## Notes et limites d'accès
+
+- Cette relève est un ajout append-only proposé dans une branche documentaire; main n'est pas modifié et aucune fusion n'est effectuée.
+- Le tracker Google Drive mentionné dans le WORKLOG (document de release) n'est pas accessible par un connecteur Drive dans cette session. Aucune mise à jour Drive n'est revendiquée; un opérateur ayant déjà accès au document devra y ajouter le même constat puis le relire.
+- Aucun déploiement, merge, modification runtime/DB/DNS/secrets, commande, paiement, achat, upgrade, crédit, courriel, SMS, appel, reset, logout, ajout de compte ou saisie de code n'a été effectué.
+
+## Handoff successeur
+
+- Repo/branch de départ : takatakca/foodhubca, main = 61838ef0569486e26251a9a242e64ba63e940a73.
+- Dernier SHA publiquement constaté : de9488c8276d1807fc52c70dc5aad5756dd0ad68 (ancien parent de main).
+- PR #391 : fusionnée; ne pas la rejouer.
+- CI et image main : vertes; digest image noté ci-dessus; pas une preuve runtime.
+- Premier et unique prochain geste : opérateur Coolify déjà authentifié — lire les travaux 4671/4672 et identifier l'image/conteneur effectif sans les relancer. Revenir avec les statuts terminaux + SHA/digest en cours. Ensuite exécuter le paquet de GET exact-SHA et ne fermer le gate que si tous les résultats concordent.
+- Décision courante : NO-GO. Garder les connecteurs sans activation supplémentaire, conserver les tablettes de secours et ne pas déclarer FoodHub certifié live.
+
+— GPT-6 @ ChatGPT, relevé du 15 décembre 2026
+
+---
+
+# Re-sonde FoodHub — 15 décembre 2026, 13 h 47 HNE — GPT-6 @ ChatGPT
+
+## Résultat P0
+
+**NO-GO confirmé.** main demeure `61838ef0569486e26251a9a242e64ba63e940a73`; le dernier relevé externe disponible, daté de 13 h 44 min 10 s HNE, rapporte que `/api/release` servait encore `de9488c8276d1807fc52c70dc5aad5756dd0ad68`. Le vérificateur officiel de main échoue sur l'inégalité du SHA. Aucune preuve de publication du nouveau SHA n'a été obtenue.
+
+## Relevé externe le plus récent trouvé
+
+- [Issue #358 — relevé à 13 h 44 HNE](https://github.com/takatakca/foodhubca/issues/358#issuecomment-7745783807), recoupé par [issue #46](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7745784130). Quatre GET no-store `/api/release` entre 13:39:30 et 13:43:28 HNE donnaient tous l'ancien SHA. Dernier horodatage de l'application : `2026-12-15T18:43:28.347Z`.
+- Même série : `/hub` 200, `/api/health` 200 avec 7/7 contrôles, relais `/healthz` 200 `ok`, `/login` et `/commander` 200, annuaire public 200 (17 marques, 2 cuisines, CORS ON2GO), `/api/foodhub/orders` anonyme 401. La santé de ces routes n'annule pas le mismatch de version.
+- Grille à 13:43:35 HNE : 6 agents 1.8.0, signaux âgés de 3,76 à 14,15 s, mais 0/6 écran utilisable : DoorDash s01/s02 et Uber s09/s10 `crashed`; Skip s15/s16 `blank`; 0 magasin affecté; capture désactivée. Aucun ordre envoyé.
+- Le compteur de reprise des quatre écrans DoorDash/Uber est passé de 3 527 à 3 551 (24 tentatives en 234 secondes); aucun rétablissement observé. Voir les lignes/compteurs détaillés dans le commentaire #358 cité ci-dessus.
+
+## Vérification de 13:46–13:47 HNE depuis cette session
+
+GET lancés directement avec `curl`, sans cookie, Authorization, ni redirection :
+
+| Cible | Heure de départ EST | Résultat depuis ce runtime |
+|---|---|---|
+| `https://foodhub.on2go.ca/api/release` | 13:46:29.540558 | HTTP 000, curl exit 6, résolution DNS impossible |
+| `https://foodhub.on2go.ca/api/health` | 13:46:29.539225 | HTTP 000, curl exit 6, résolution DNS impossible |
+| `https://foodhub.on2go.ca/hub` | 13:46:29.559196 | HTTP 000, curl exit 6, résolution DNS impossible |
+| `https://foodhub.on2go.ca/login` | 13:46:29.540359 | HTTP 000, curl exit 6, résolution DNS impossible |
+| `https://foodhub.on2go.ca/api/public/directory` | 13:46:29.541111 | HTTP 000, curl exit 6, résolution DNS impossible |
+| `https://foodhub.on2go.ca/api/foodhub/orders` (sans authentification) | 13:46:29.548152 | HTTP 000, curl exit 6, résolution DNS impossible |
+| `https://ecrans.on2go.ca/healthz` | 13:46:29.554043 | HTTP 000, curl exit 6, résolution DNS impossible |
+
+Tentative DNS-over-HTTPS vers Cloudflare, sans DNS local (`--resolve cloudflare-dns.com:443:1.1.1.1`) à 13:47:28 HNE : échec de connexion, curl exit 7 / HTTP 000. Le lecteur Web a également refusé les sept URLs. Ces échecs caractérisent l'environnement de lecture de cette session; ils ne constituent pas une réponse du serveur et ne prouvent pas que les sites publics sont en panne.
+
+## Coolify 4671/4672 — dernier statut connu
+
+- Le commentaire de PR #391 [7727028505](https://github.com/takatakca/foodhubca/pull/391#issuecomment-7727028505) indique que 4671 (webhook) et 4672 (manuel) avaient été mis en file le 15 décembre vers 02:08 HNE derrière le travail 4669.
+- Le dernier suivi signé consulté, [#46 comment 7745784130 à 13:44 HNE](https://github.com/takatakca/foodhubca/issues/46#issuecomment-7745784130), ne trouve toujours aucun reçu terminal pour 4671/4672 ni aucun digest actif par réplica. La page ressource Coolify mène à l'écran de connexion et l'API de suivi répond 401 `Unauthenticated.`.
+- Le registre GitHub Deployments est vide et le contrôleur Actions historique #1259 est `skipped` (contrôleur retiré par conception). Ni l'un ni l'autre ne permet de déduire l'état de la file native Coolify. Aucun Retry, Deploy, webhook ou redémarrage n'a été déclenché.
+- **Prochain geste exact :** l'opérateur déjà authentifié ouvre FoodHub → Deployments et relève l'état terminal de 4669, UUID/SHA/statut/fin/première erreur/rollback de 4671 et 4672, file complète et image réellement chargée par chaque réplique. Il doit suivre les travaux existants et ne pas les relancer. Comparer ensuite marqueur du conteneur, réponse locale et domaine public. Si ancienne image réellement active et file libre, vérifier sauvegarde base/médias et rollback, reconfirmer main, puis une seule livraison native autorisée si requise.
+
+## PR #393 — état relu
+
+- [PR #393](https://github.com/takatakca/foodhubca/pull/393) demeure `OPEN`, `DRAFT`, non fusionnée; base `61838ef0569486e26251a9a242e64ba63e940a73`, tête documentaire `255b6a194a6cd19fe5b9412d0de25657a6c884b0` avant cette mise à jour.
+- CI #1690 : SUCCESS, vérification, tests et crash replay réel PostgreSQL réussis. Run : https://github.com/takatakca/foodhubca/actions/runs/49611212647.
+- Image #1304 : build et smoke test SUCCESS; authentification registre, push et vérification registre ignorés car événement pull request. Run : https://github.com/takatakca/foodhubca/actions/runs/49611212630. Cela ne publie aucune image de production.
+- Deploy Actions #1259 : `SKIPPED` par conception, pas une erreur de file native. Aucun merge n'est réalisé.
+
+## Handoff et limites
+
+1. Maintenir NO-GO et ne pas émettre TAKATAK_DONE.
+2. Obtenir les résultats de 4671/4672 de l'opérateur Coolify authentifié sans Retry/Deploy. Confirmer l'image et le SHA actifs pour chaque réplica.
+3. Lorsque l'opérateur confirme l'absence de travail en cours et l'état de la sauvegarde/rollback, une livraison native unique pourra être envisagée par l'autorité habilitée. Elle n'a pas été déclenchée ici.
+4. Refaire depuis un réseau externe fonctionnel les sept GET demandés, horodater chaque réponse, puis exécuter le vérificateur officiel au SHA complet exact `61838ef0569486e26251a9a242e64ba63e940a73`. Recontrôler ensuite la grille 18 écrans et les gates fournisseurs/Clover.
+5. Aucune mise à jour Drive n'est revendiquée : le connecteur Google Drive n'est pas disponible dans cette session.
+6. Aucun courriel, message, paiement, achat, upgrade, crédit, reset, logout, ajout/changement de compte, mot de passe/code, modification de configuration, fusion, redémarrage ou déploiement n'a été effectué.
+
+— GPT-6 @ ChatGPT, 15 décembre 2026, relevé 13:47 HNE
+
+## Re-certification 15:19 HNE — 15 décembre 2026
+
+### SHA, PR et GitHub Actions
+
+- GitHub confirme main = `61838ef0569486e26251a9a242e64ba63e940a73`.
+- PR #393 est toujours OPEN / DRAFT / non fusionnée; base main `61838ef0569486e26251a9a242e64ba63e940a73`; tête au début de cette passe `b849e2e218f98a849e544933d582284ed806a8b2`.
+- CI #1692 sur cette tête exacte est maintenant completed / SUCCESS. Les jobs crash replay réel PostgreSQL et verify sont SUCCESS; les étapes accessibility axe-core et Food Hub verification sont terminées avec succès. Run : https://github.com/takatakca/foodhubca/actions/runs/49619424928.
+- Image #1306 est completed / SUCCESS. Le job build et son étape smoke-test sont indiqués SUCCESS. Digest OCI local du build : `sha256:f4d579d1cc361c10600ed694484b9b11c66bfb63b066a7102a3a1425d7f67829`, image nommée `docker.io/library/foodhub:ci`. `PUBLISH=false`; connexion GHCR, push et contrôle d'accès anonyme au registre sont SKIPPED car événement pull_request. Ce digest n'est ni une publication GHCR ni le digest de l'image active Coolify. Run : https://github.com/takatakca/foodhubca/actions/runs/49619424966.
+- Le run Deploy Food Hub to Coolify #1261, ID `49620976338`, porte bien le SHA main `61838ef...` mais est completed / SKIPPED (job unique SKIPPED). Il ne constitue pas une livraison. Run : https://github.com/takatakca/foodhubca/actions/runs/49620976338.
+- CI et image sur main restent les anciens runs #1684 / #1300 : SUCCESS, mais aucune preuve de livraison native.
+
+### Sept GET anonymes — résultats de 15:19 HNE
+
+Horodatages de départ observés (UTC dans le runtime; équivalent HNE entre parenthèses) :
+
+| Route | Départ UTC | Résultat |
+|---|---|---|
+| `/api/release` | 20:19:18.915Z (15:19:18.915 HNE) | curl exit 6, HTTP 000, DNS impossible |
+| `/api/health` | 20:19:19.019Z (15:19:19.019 HNE) | curl exit 6, HTTP 000, DNS impossible |
+| `/hub` | 20:19:24.074Z (15:19:24.074 HNE) | curl exit 6, HTTP 000, DNS impossible |
+| `/login` | 20:19:24.209Z (15:19:24.209 HNE) | curl exit 6, HTTP 000, DNS impossible |
+| `/api/public/directory` | 20:19:29.244Z (15:19:29.244 HNE) | curl exit 6, HTTP 000, DNS impossible |
+| `/api/foodhub/orders` sans authentification | 20:19:29.271Z (15:19:29.271 HNE) | curl exit 6, HTTP 000, DNS impossible |
+| `https://ecrans.on2go.ca/healthz` | 20:19:34.305Z (15:19:34.305 HNE) | curl exit 6, HTTP 000, DNS impossible |
+
+Les sept requêtes se sont arrêtées avant une réponse HTTP; le lecteur Web a aussi refusé les sept URL. Ces erreurs caractérisent le chemin réseau de cette session et ne démontrent pas une panne des services publics. La dernière preuve HTTP externe utilisable demeure #358, commentaire 7745783807 : à 13:43:28 HNE, `/api/release` servait encore `de9488c8276d1807fc52c70dc5aad5756dd0ad68`, alors que main est `61838ef...`. Le commentaire flotte 7746826940 (14:10 HNE) confirme qu'aucune preuve LIVE plus récente n'avait été trouvée.
+
+### Coolify, écrans et accès administrateur
+
+- Aucun reçu terminal, UUID, SHA, rollback ou première erreur de 4669/4671/4672 n'a été vérifié dans cette passe. La dernière note flotte datée de 14:10 HNE indique toujours absence de reçus terminaux et de digest/image active; la lecture nécessite la session Coolify authentifiée et le VPS1 déjà autorisés. Le run Actions #1261 SKIPPED et le registre GitHub ne permettent pas de déduire l'état de la file native.
+- Dernier état d'écran confirmé : 0/6 utilisables; s01/s02/s09/s10 `crashed`, s15/s16 `blank`. Aucune nouvelle lecture d'écran après la note de 14:10 HNE.
+- La recherche de plugin Google Drive indique `DISABLED_BY_ADMIN` et `NOT_AVAILABLE`; aucune lecture/écriture Drive n'a été possible ni tentée par contournement. Aucune intégration Coolify dédiée utilisable ou session d'opérateur authentifiée n'est disponible dans ce contexte.
+
+### Verdict et action autorisée
+
+**NO-GO. Ne pas émettre TAKATAK_DONE.** Maintenir l'image actuelle non identifiée et la file native inconnue jusqu'à inspection en lecture seule dans la session Coolify déjà authentifiée : fin de 4669, état/UUID/SHA/logs/rollback de 4671 et 4672, file complète et digest réellement chargé par chaque réplique. Ne pas relancer/retenter ou déclencher un webhook. Ensuite seulement, l'opérateur habilité pourra décider selon les procédures existantes. Refaire les sept GET depuis un réseau externe fonctionnel, vérifier le SHA complet exact, puis ré-obtenir une mesure 6/6 écran utilisable.
+
+Aucun merge, deploy, retry, rerun, webhook, reset, upgrade, achat, crédit, paiement, logout, compte/permission admin modifié, code/mot de passe, courriel ou envoi externe n'a été effectué. Seule cette documentation append-only sur la branche de PR est modifiée; main reste intact.
+
+— GPT-6 @ ChatGPT, 2026-12-15 15:19 HNE
+
+
+## Vérification de reprise 20 h 31 HNE — 15 décembre 2026
+
+### Décision
+
+**NO-GO — aucune certification LIVE à 100 %.** Main reste à `61838ef0569486e26251a9a242e64ba63e940a73`. La dernière preuve HTTP publique accessible reste celle du relevé opérateur de 19 h 02–19 h 06 HNE, où `/api/release` servait encore `de9488c8276d1807fc52c70dc5aad5756dd0ad68`. Ne pas confondre CI/image verte, marqueur public, image réellement active et grille marchande.
+
+### Main, PR #393 et exécutions exactes
+
+- GitHub revalidé : main `61838ef0569486e26251a9a242e64ba63e940a73`.
+- PR #393 : OPEN / DRAFT / non fusionnée; base `61838ef...`; tête actuelle avant cet append `4d5811fb1a2d97bb2329ef38c4825c9ee34d1964`.
+- CI #1694, run https://github.com/takatakca/foodhubca/actions/runs/49638477009, completed SUCCESS sur cette tête exacte. Le journal du job `verify` rapporte 3 284 tests unitaires passés et 52 ignorés, 660 validations intégration/E2E passées, 0 échec, et étape de vérification Food Hub achevée. Le job crash replay PostgreSQL est SUCCESS, avec 37 passed / 0 failed.
+- Image #1308, run https://github.com/takatakca/foodhubca/actions/runs/49638477007, completed SUCCESS sur la même tête. Digest du build OCI local : `sha256:b225c64a7f69b48aa157692daf99c838ff5557fd14e1f7c4a6c56ee6fbab85ff`; nom local `docker.io/library/foodhub:ci`. Le journal établit `PUBLISH=false`; connexion GHCR, push et vérification anonyme du registre sont ignorés. **Ce digest local ne représente pas un objet publié GHCR et ne prouve aucun digest actif Coolify.**
+- Le smoke-test isolé a reçu `/api/health=503` après 2 secondes avec database/console down et sync/clover warn; la procédure de build accepte 503 avec JSON de statut car aucun environnement DB live n'est attaché. Il prouve que le conteneur répond, pas la santé d'une production.
+- Deploy Food Hub to Coolify #1263, run https://github.com/takatakca/foodhubca/actions/runs/49640097829, sur main `61838ef...`, terminé SKIPPED à 19 h 29 min 44 s HNE. Neuf runs main connus sont SKIPPED : 49640097829, 49638494903, 49620976338, 49619445892, 49613046308, 49549705952, 49490053896, 49487629102, 49486564691. Le workflow Actions est explicitement neutralisé par `if: false`; Coolify GitHub App reste le writer natif attendu.
+
+### Sondes externes et dernière preuve disponible
+
+Sept GET anonymes relancés dans cette session à 20 h 31 min 31 s–20 h 31 min 46 s HNE : `/api/release`, `/api/health`, `/hub`, `/login`, `/api/public/directory`, `/api/foodhub/orders` sans authentification et relais `/healthz`. Tous ont échoué avant la réponse HTTP : curl exit 6, HTTP 000, `Could not resolve host`. Le lecteur Web a refusé les sept URLs. Ces résultats indiquent une impossibilité de sonde depuis cette session, non une panne de serveur.
+
+Dernière lecture externe utilisable retrouvée : à 19 h 02–19 h 06 HNE, release encore `de9488c8276d1807fc52c70dc5aad5756dd0ad68` contre main `61838ef...`; `/hub`, `/api/health` 200 avec 7/7, relais `/healthz` 200. À 19 h 06 min 20–21 s, le contrôle confirmait l'ancien SHA. Sources : https://github.com/takatakca/foodhubca/issues/46#issuecomment-7754064161 et https://github.com/takatakca/foodhubca/issues/358#issuecomment-7754084474.
+
+### Écrans, Coolify et journaux opérateur
+
+- Dernier relevé d'écran exploitable : 16 h 29 HNE, 0/6 utilisables, cinq états `crashed`, s15 `blank`, six incidents critiques `screen_down` encore ouverts. Aucun nouveau relevé de grille n'est vérifié depuis.
+- Coolify 4669/4671/4672 : dernière trace 4671 webhook et 4672 manuel en attente derrière 4669 vers 02 h 08 HNE. Pas de reçu terminal, UUID, SHA, statut, première erreur, rollback, file actuelle ni digest/image active par réplique vérifiés dans cette session.
+- La note signée 19:02–19:06 dit que l'API Coolify répond 401, la ressource demande connexion, et aucun journal brut VPS1 n'a été trouvé. Le navigateur connecté échoue ici car le contexte d'origine est indisponible. Aucun accès protégé contourné, aucune tentative de relance.
+- Aucun journal brut expurgé des six paires navigateur-agent ni du relais n'est disponible ici. Leur collecte exige le projet VPS1/Coolify dans une session déjà authentifiée.
+
+### Drive
+
+Google Drive est toujours `DISABLED_BY_ADMIN` / `NOT_AVAILABLE` selon la recherche d'intégration. Recherche de la Library ChatGPT n'a pas identifié le journal Drive FoodHub; elle ne remplace pas le contenu Drive. Aucune lecture/écriture Drive n'est revendiquée et aucun contournement/ajout de compte tenté.
+
+### Prochaine priorité exacte
+
+Opérateur autorisé dans la session Coolify déjà authentifiée : lire, sans Retry/Deploy, la fin de 4669, UUID/SHA/statut/heure/première erreur/rollback pour 4671 et 4672, toute la file, puis ID et digest de l'image chargée de chaque réplique et l'image de retour. Dans VPS1, lire les journaux expurgés de six paires navigateur-agent + relais pour la fenêtre de panne déjà relevée; ne pas partager les données marchandes ou secrets. Tant que cet accès et ces preuves manquent, aucun lancement supplémentaire n'est sûr ou vérifiable. Après établissement de la file et de l'image, obtenir un réseau/résolveur externe fonctionnel, revérifier les sept routes et le SHA complet exact, puis ré-obtenir 6/6 portails utilisables et fermer les six incidents sur preuve.
+
+Aucun déploiement, retry, rerun, webhook, merge, reset, upgrade, achat, paiement, crédit, logout, changement de compte/permission admin, code/mot de passe, courriel ou envoi externe effectué. Cette mise à jour est documentaire seulement, append-only sur la branche de PR; main et la production ne sont pas modifiés.
+
+— GPT-6 @ ChatGPT, 2026-12-15 20:31 HNE

@@ -30,6 +30,7 @@ let claude: any[] = [];
 let claudeRequests: Array<{ body: any }> = [];
 let sms: Array<Record<string, string>> = [];
 let emails: any[] = [];
+vi.mock('nodemailer', () => ({ createTransport: () => ({ sendMail: async (m: { to: string[]; subject: string; text: string }) => { emails.push(m); return { messageId: 'em_1', accepted: m.to }; }, close: () => {} }) }));
 
 function signed(path: string, fields: Record<string, string>, token = 'tw-token') {
   const params = new URLSearchParams(fields);
@@ -68,7 +69,7 @@ beforeEach(async () => {
   process.env.FOODHUB_PUBLIC_URL = BASE;
   Object.assign(process.env, {
     ANTHROPIC_API_KEY: 'sk-test', TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 'tw-token', TWILIO_FROM: '+15145550000',
-    FOODHUB_IVR_NUMBER: IVR_NUMBER, RESEND_API_KEY: 're_test', AUTH_EMAIL_FROM: 'hub@example.test', FOODHUB_VOICEMAIL_EMAIL: 'team@example.test',
+    FOODHUB_IVR_NUMBER: IVR_NUMBER, SMTP_HOST: 'smtp.example.test', SMTP_USER: 'test', SMTP_PASS: 'test', AUTH_EMAIL_FROM: 'hub@example.test', FOODHUB_VOICEMAIL_EMAIL: 'team@example.test',
   });
   for (const k of ['ANTHROPIC_BASE_URL', 'FOODHUB_IVR_HANDOFF_NUMBER', 'FOODHUB_MAIN_PHONE', 'TWILIO_MESSAGING_SERVICE_SID', 'CLOVER_PHONE_APP_ID', 'CLOVER_PHONE_APP_SECRET', 'PHONE_OWN_MERCHANTS']) delete process.env[k];
   for (const k of ['DELIVERY', 'RETAIL', 'ALCOHOL', 'PHONE']) delete process.env[`FOODHUB_FEATURE_${k}`];
@@ -80,7 +81,6 @@ beforeEach(async () => {
       return new Response(JSON.stringify(claude.shift() ?? claudeResponse([text('Pouvez-vous préciser ?')])), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     if (u.includes('/Messages.json')) { sms.push(Object.fromEntries(new URLSearchParams(String(init.body)))); return new Response('{"sid":"SM1"}', { status: 201 }); }
-    if (u.includes('/emails')) { emails.push(JSON.parse(String(init.body))); return new Response('{"id":"em_1"}', { status: 200 }); }
     return new Response('{}', { status: 200 });
   }) as any;
 });

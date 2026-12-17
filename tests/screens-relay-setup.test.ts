@@ -48,6 +48,23 @@ function run(k: { dir: string; bin: string }, args: string[], env: Record<string
 const envOf = (dir: string) => Object.fromEntries(readFileSync(path.join(dir, '.env'), 'utf8').split('\n').filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
 
 describe.skipIf(!hasBash)('relay setup.sh (dry run)', () => {
+  it('18 screens by default: the capture folder exists, every agent reads it, and capture stays off until .env says otherwise', () => {
+    const k = kit();
+    const r = run(k, []);
+    expect(r.code, r.out).toBe(0);
+    expect(statSync(path.join(k.dir, 'capture')).isDirectory()).toBe(true);
+    expect(statSync(path.join(k.dir, 'capture')).mode & 0o005).toBe(0o005); // the agents' own user can read it
+    const doc = yaml.load(readFileSync(path.join(k.dir, 'docker-compose.yml'), 'utf8'));
+    const agents = Object.keys(doc.services).filter((s) => s.endsWith('-agent'));
+    expect(agents).toHaveLength(18);
+    for (const a of agents) {
+      expect(doc.services[a].environment.SCREEN_ORDER_RULES).toBe('${SCREEN_ORDER_RULES:-}');
+      expect(doc.services[a].volumes).toEqual(['./capture:/capture:ro']);
+    }
+    expect(envOf(k.dir)).toMatchObject({ SCREEN_ORDER_RULES: '', SCREEN_CALIBRATE: '' });
+    expect(r.out).toContain('8 DoorDash, 6 Uber Eats, 4 Skip');
+  });
+
   it('54 screens split over hosts: this host s19–s36, https for its domain, what to type in Food Hub', () => {
     const k = kit();
     const r = run(k, ['--screens', '54', '--only', 's19-s36', '--domain', 'Ecrans2.on2go.ca']);

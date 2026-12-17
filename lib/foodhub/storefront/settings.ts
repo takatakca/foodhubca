@@ -101,9 +101,13 @@ export function resolveSettings(stored: Stored | null, catalog: Catalog): Storef
       slug = candidates.find((c) => SLUG_RE.test(c) && !taken.has(c)) ?? `${base.slice(0, 30)}-${b.name.length}`;
       taken.add(slug);
     }
-    const loc = s.locationCode && catalog.locations.some((l) => l.code === s.locationCode) ? s.locationCode : defaultLocationFor(b.name, catalog);
+    // A previously configured kitchen is an identity, not a hint: keep it even if it later becomes inactive or
+    // disappears. Never silently move a live ordering page to another kitchen. It fails closed until that kitchen is
+    // active again or the owner explicitly chooses another active location.
+    const loc = s.locationCode || defaultLocationFor(b.name, catalog);
+    const locationActive = Boolean(loc && catalog.locations.some((l) => l.code === loc && l.active));
     brands[b.name] = {
-      enabled: s.enabled === true, slug, locationCode: loc,
+      enabled: s.enabled === true && locationActive, slug, locationCode: loc,
       payOnline: s.payOnline !== false, payAtPickup: s.payAtPickup !== false,
       pickupMaxTotal: Number.isFinite(s.pickupMaxTotal) && s.pickupMaxTotal! >= PICKUP_MAX_RANGE.min && s.pickupMaxTotal! <= PICKUP_MAX_RANGE.max ? Math.round(s.pickupMaxTotal!) : PICKUP_MAX_TOTAL,
       ...(clean(s.noteFr, 280) ? { noteFr: clean(s.noteFr, 280) } : {}),
@@ -129,6 +133,23 @@ export async function brandForSlug(slug: string): Promise<{ brandName: string; c
 /** Is the page of this brand live (master switch on and brand on)? */
 export function brandLive(settings: StorefrontSettings, cfg: StorefrontBrand | undefined): boolean {
   return storefrontSwitch(settings).on && Boolean(cfg?.enabled);
+}
+
+/**
+ * Console feature key set while at least one ordering page is live. Orders placed on a page are direct orders
+ * (source 'website'): the console must show its "Direct orders" board for them, whatever the Expansion switches say.
+ */
+export const STOREFRONT_FEATURE = 'storefront';
+
+/** Is at least one ordering page live (master switch on and a brand on)? */
+export function anyPageLive(settings: StorefrontSettings): boolean {
+  return Object.values(settings.brands).some((cfg) => brandLive(settings, cfg));
+}
+
+/** The live ordering pages as the public index (/commander) lists them: brand name and public slug, sorted by name. */
+export function liveOrderingPages(settings: StorefrontSettings): Array<{ brandName: string; slug: string }> {
+  return Object.entries(settings.brands).filter(([, cfg]) => brandLive(settings, cfg))
+    .map(([brandName, cfg]) => ({ brandName, slug: cfg.slug })).sort((a, b) => a.brandName.localeCompare(b.brandName, 'fr'));
 }
 
 /**
@@ -170,7 +191,9 @@ export async function saveStorefrontSettings(input: unknown, actor: Actor): Prom
   const slugs = new Map<string, string>();
   for (const [name, b] of Object.entries(parsed.data.brands)) {
     if (!known.has(name)) throw new Error(`Unknown brand: ${name}`);
-    if (!catalog.locations.some((l) => l.code === b.locationCode)) throw new Error(`${name}: unknown kitchen ${b.locationCode}`);
+    const location = catalog.locations.find((l) => l.code === b.locationCode);
+    if (!location) throw new Error(`${name}: unknown kitchen ${b.locationCode}`);
+    if (b.enabled && !location.active) throw new Error(`${name}: kitchen ${b.locationCode} is inactive`);
     if (slugs.has(b.slug)) throw new Error(`The address /commander/${b.slug} is used by ${slugs.get(b.slug)} and ${name}.`);
     if (b.enabled && !b.payOnline && !b.payAtPickup) throw new Error(`${name}: choose at least one way to pay.`);
     slugs.set(b.slug, name);

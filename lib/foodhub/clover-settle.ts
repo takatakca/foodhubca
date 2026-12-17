@@ -12,6 +12,7 @@ import { mevOnOrderChange } from './mev/hooks';
 import { CHANNEL_LABELS, nowIso } from './config';
 import { closeCancelledCloverOrder, cloverRecordPaymentEnabled, recordCloverPayment } from './pos/clover-books';
 import { getRepo } from './repo';
+import { captureBindingHold, holdCapturedOrder, ScreenCaptureBindingHold, withCaptureBinding } from './screen-capture-binding';
 import { isTgtgEmailOrder } from './tgtg-email/ids';
 import type { OrderTimeline, StoredOrder } from './types';
 
@@ -105,9 +106,16 @@ async function closeDirectSkipTicket(order: StoredOrder): Promise<StoredOrder> {
  * MEV) follows the order: sale once accepted, credit note when cancelled after it (mev/hooks.ts). Off = no cost.
  */
 export async function settleInClover(order: StoredOrder | null): Promise<StoredOrder | null> {
-  const settled = await settleCloverOnly(order);
-  await mevOnOrderChange(settled ?? order);
-  return settled;
+  if (!order) return null;
+  return withCaptureBinding(order, async () => {
+    const hold = await captureBindingHold(order);
+    const settled = hold ?? await settleCloverOnly(order);
+    const after = await captureBindingHold(settled ?? order);
+    // A confirmed receipt/payment belongs to the original order even if its association changed during the reply.
+    // Keep the existing fiscal reconciliation of that recorded lifecycle; a hold only suspends new Clover effects.
+    await mevOnOrderChange(after ?? settled ?? order);
+    return after ?? settled;
+  });
 }
 
 async function settleCloverOnly(order: StoredOrder | null): Promise<StoredOrder | null> {
@@ -159,6 +167,7 @@ async function settleCloverOnly(order: StoredOrder | null): Promise<StoredOrder 
       return r.ok ? patch(order, { posClosedAt: nowIso() }) : order;
     }
   } catch (error) {
+    if (error instanceof ScreenCaptureBindingHold) return holdCapturedOrder(order, error.message);
     await repo.addEvent(order.id, 'pos_settle_failed', { error: error instanceof Error ? error.message : String(error) }).catch(() => undefined);
   }
   return order;

@@ -13,6 +13,7 @@
 // Status: "down" (HTTP 503) when an order could be missed or nobody would be alerted; "degraded" (200) for a warning.
 // The public answer (anyone can call it) is computed at most once per HEALTH_CACHE_MS on Supabase, callers in flight
 // share it, and every database read is time-bounded — a burst of requests never becomes a burst of reads.
+import { randomUUID } from 'node:crypto';
 import { CHANNEL_KEYS, getAdapter } from './adapters';
 import { CHANNEL_LABELS } from './config';
 import { screensRelayWanted, serviceHealth, tgtgMailWanted, type ServiceHealth } from './connections';
@@ -21,7 +22,7 @@ import { inboxSummary } from './inbox';
 import { lastOrderTimes } from './order-retry';
 import { cloverReadiness } from './pos/clover';
 import { lastRecoveryRun } from './recovery';
-import { getRepo } from './repo';
+import { getRepo, type FoodHubRepo } from './repo';
 import { listScreens } from './screens';
 import { sessionSecretSource } from './session';
 import { lastSyncAt } from './sync';
@@ -67,11 +68,32 @@ export function syncMaxAgeMin(): number {
   return process.env.NODE_ENV === 'production' ? DEFAULT_SYNC_MAX_MIN : 0;
 }
 
+class HealthTimeout extends Error {}
+
 /** Rejects when the database does not answer in time (a hung connection must not hang the monitor too). */
 function within<T>(p: Promise<T>, ms = HEALTH_DB_TIMEOUT_MS): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer after ${ms} ms`)), ms); });
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new HealthTimeout(`no answer after ${ms} ms`)), ms); });
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
+// Containers can have the same PID. Public and detailed checks can also overlap in one
+// process. Keep a separate key per concurrent round trip, reusing it only after the
+// underlying I/O settles. A timeout in within() does not cancel an outstanding write.
+const idlePingKeys: string[] = [];
+
+interface PingProgress { phase: 'write' | 'read-back' }
+
+async function databasePing(repo: Pick<FoodHubRepo, 'setKv' | 'getKv'>, at: string, progress: PingProgress) {
+  const key = idlePingKeys.pop() ?? `health:ping:${randomUUID()}`;
+  try {
+    await repo.setKv(key, { at });
+    progress.phase = 'read-back';
+    const back = await repo.getKv<{ at: string }>(key);
+    return back?.at === at;
+  } finally {
+    idlePingKeys.push(key);
+  }
 }
 
 let shared: { at: number; p: Promise<HealthReport> } | null = null;
@@ -96,13 +118,20 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number; incl
   const checks = {} as HealthReport['checks'];
 
   // Database: a real write and read-back, within HEALTH_DB_TIMEOUT_MS.
+  const stamp = new Date(now).toISOString();
+  const started = performance.now();
+  const progress: PingProgress = { phase: 'write' };
+  // Log only the stage and timing. Never log raw provider errors, keys or database values.
+  const reportFailure = (reason: 'timeout' | 'error' | 'mismatch') => {
+    console.error('[foodhub] health: database check failed', {
+      at: stamp, phase: progress.phase, reason, elapsedMs: Math.round(performance.now() - started),
+      limitMs: HEALTH_DB_TIMEOUT_MS,
+    });
+  };
   try {
-    const stamp = new Date(now).toISOString();
-    // One key per process. A rolling update runs two containers, and they used to overwrite the same health:ping
-    // between the write and the read-back, so the new container saw a mismatch and reported the database down.
-    const pingKey = `health:ping:${process.pid}`;
-    const back = await within((async () => { await repo.setKv(pingKey, { at: stamp }); return repo.getKv<{ at: string }>(pingKey); })());
-    checks.database = back?.at !== stamp
+    const matched = await within(databasePing(repo, stamp, progress));
+    if (!matched) reportFailure('mismatch');
+    checks.database = !matched
       ? { status: 'down', detail: 'Database write could not be read back.', detailFr: 'Écriture dans la base de données non relue.' }
       : repo.mode !== 'memory'
         ? { status: 'ok', detail: 'Database reads and writes.', detailFr: 'La base de données lit et écrit.' }
@@ -110,18 +139,33 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number; incl
           ? { status: 'down', detail: 'No database (memory mode) on a production server: orders, users and secrets vanish at the next restart — connect Supabase.', detailFr: 'Pas de base de données (mode mémoire) en production : commandes, utilisateurs et secrets disparaissent au prochain redémarrage — branchez Supabase.' }
           : { status: 'warn', detail: 'Demo memory mode: nothing is kept across a restart — connect Supabase.', detailFr: 'Mode démo (mémoire) : rien n’est gardé au redémarrage — branchez Supabase.' };
   } catch (error) {
-    // The reason stays in the server log (it could name the database host); the answer only says the database failed.
-    console.error('[foodhub] health: database check failed —', error instanceof Error ? error.message : error);
+    reportFailure(error instanceof HealthTimeout ? 'timeout' : 'error');
     checks.database = { status: 'down', detail: 'The database did not answer (details in the server log).', detailFr: 'La base de données n’a pas répondu (détails dans le journal du serveur).' };
   }
   const dbDown = checks.database.status === 'down' && repo.mode !== 'memory';
 
   // A database that did not answer is not asked again for each check below.
-  const read = <T,>(p: () => Promise<T>, fallback: T): Promise<T> => (dbDown ? Promise.resolve(fallback) : within(p()).catch(() => fallback));
+  // A failed read is not evidence that a scheduled task has never run. Track each
+  // error for this report only, independently of other public or authenticated probes.
+  type ReadCheck = 'sync' | 'watchtower' | 'recovery' | 'inbox' | 'clover';
+  const unavailable = new Map<ReadCheck, 'timeout' | 'error'>();
+  const read = async <T,>(p: () => Promise<T>, fallback: T, check?: ReadCheck): Promise<T> => {
+    if (dbDown) return fallback;
+    try {
+      return await within(p());
+    } catch (error) {
+      if (check) {
+        const reason = error instanceof HealthTimeout ? 'timeout' : 'error';
+        unavailable.set(check, reason);
+        console.error('[foodhub] health: read failed', { at: stamp, check, reason, limitMs: HEALTH_DB_TIMEOUT_MS });
+      }
+      return fallback;
+    }
+  };
   const [sync, watch, recovery, stores, last, watchBackground] = await Promise.all([
-    read(() => lastSyncAt(), null),
-    read(() => repo.getKv<{ at: string }>('watch:last'), null),
-    read(() => lastRecoveryRun(), null),
+    read(() => lastSyncAt(), null, 'sync'),
+    read(() => repo.getKv<{ at: string }>('watch:last'), null, 'watchtower'),
+    read(() => lastRecoveryRun(), null, 'recovery'),
     read(() => repo.listStores(), []),
     read(() => lastOrderTimes(), {} as Partial<Record<ChannelKey, string>>),
     opts.includeWatchBackgroundCompletion ? read(() => repo.getKv<WatchBackgroundCompletion>(WATCH_BACKGROUND_COMPLETION_KEY), null) : undefined,
@@ -162,7 +206,7 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number; incl
     ? { status: 'warn', detail: 'Order recovery (Clover retries, webhook inbox) has not run yet.', detailFr: 'La reprise des commandes (essais Clover, boîte de réception) n’a pas encore roulé.', at: null, ageS: null }
     : { status: recAge <= 5 * 60 ? 'ok' : recAge <= 15 * 60 ? 'warn' : 'down', detail: `Order recovery ran ${mins(recAge)} ago.`, detailFr: `Reprise des commandes il y a ${mins(recAge)}.`, at: recovery!.at, ageS: recAge };
 
-  const inbox = await read(() => inboxSummary({ now }), null);
+  const inbox = await read(() => inboxSummary({ now }), null, 'inbox');
   checks.inbox = !inbox
     ? { status: 'warn', detail: 'Webhook inbox unreadable.', detailFr: 'Boîte de réception illisible.' }
     : inbox.stuck || inbox.failed
@@ -170,7 +214,7 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number; incl
       : { status: 'ok', detail: `Every webhook processed${inbox.waiting ? ` (${inbox.waiting} retry scheduled)` : ''}.`, detailFr: `Tous les messages traités${inbox.waiting ? ` (${inbox.waiting} nouvel essai prévu)` : ''}.`, at: inbox.lastAt };
 
   const clover = cloverReadiness();
-  const open = await read(() => repo.listOrders({ statuses: ['new', 'accepted'], limit: 500 }), []);
+  const open = await read(() => repo.listOrders({ statuses: ['new', 'accepted'], limit: 500 }), [], 'clover');
   const notInClover = open.filter((o) => o.posError && !o.posOrderId && !o.viaPos);
   const gaveUp = notInClover.filter((o) => !o.timeline?.posRetry?.nextAt);
   const merchantsDown = sync?.cloverDown ?? 0;
@@ -181,6 +225,31 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number; incl
       : notInClover.length || merchantsDown
         ? { status: 'warn', detail: `${notInClover.length} order(s) being retried in Clover; ${merchantsDown} merchant(s) did not answer the last sync.`, detailFr: `${notInClover.length} commande(s) en nouvel essai Clover ; ${merchantsDown} marchand(s) sans réponse à la dernière synchro.` }
         : { status: 'ok', detail: 'Clover receives the orders.', detailFr: 'Clover reçoit les commandes.' };
+
+  // When the database probe fails, these reads were skipped. Preserve all failure
+  // thresholds, but never claim that Clover received the orders from an empty fallback.
+  if (dbDown) {
+    for (const name of ['sync', 'watchtower', 'recovery', 'inbox', 'clover'] as const) {
+      const check = checks[name];
+      if (name === 'clover' && !clover.configured) continue;
+      if (check.status === 'ok') check.status = 'warn';
+      check.detail = 'Not checked because the database check failed.';
+      check.detailFr = 'Contrôle omis après l’échec du test de la base de données.';
+    }
+  }
+
+  for (const [name, reason] of unavailable) {
+    if (name === 'clover' && !clover.configured) continue;
+    const check = checks[name];
+    if (check.status === 'ok') check.status = 'warn';
+    check.detail = reason === 'timeout' ? 'The status read timed out.' : 'The status could not be read.';
+    check.detailFr = reason === 'timeout' ? 'Le délai de lecture de l’état a expiré.' : 'Lecture impossible de l’état.';
+  }
+  // A sync report also supplies merchant failures. Keep any known delivery failure.
+  if (unavailable.has('sync') && checks.clover.status === 'ok') {
+    checks.clover = { status: 'warn', detail: 'Clover status is incomplete because the sync report is unavailable.',
+      detailFr: 'État de Clover incomplet, rapport de synchronisation indisponible.' };
+  }
 
   // The same two conditions proxy.ts answers "Locked" for: then no screen opens, nobody can accept or pause anything.
   const noPassword = liveConnectorsGloballyEnabled() && !process.env.DASHBOARD_PASSWORD;

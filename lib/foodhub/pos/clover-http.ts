@@ -3,6 +3,7 @@
 // A 429 means the request was NOT processed, so it is safe to send it again: wait for Retry-After when Clover gives
 // one (capped at 5 s), otherwise 1 s then 2 s, at most twice. Any other status goes straight back to the caller.
 import { readTimedResponse } from '../env-utils';
+import { assertCloverDispatch } from './clover-dispatch';
 
 const MAX_RETRIES = 2;
 const MAX_WAIT_MS = 5_000;
@@ -36,6 +37,7 @@ async function requestClover<T>(
 ): Promise<T> {
   const retries = typeof opts.retries === 'number' && opts.retries >= 0 ? opts.retries : MAX_RETRIES;
   for (let attempt = 0; ; attempt++) {
+    await assertCloverDispatch(url, init);
     const result = await readTimedResponse<CloverAttempt<T>>(url, init, opts, async (response, signal) => {
       if (response.status !== 429 || attempt >= retries) return { kind: 'response', value: await read(response, signal) };
       const wait = cloverRetryDelayMs(response.headers.get('retry-after'), attempt);

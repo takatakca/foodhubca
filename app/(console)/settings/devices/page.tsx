@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BatteryCharging, BatteryLow, BatteryMedium, Eye, EyeOff, Lock, MonitorSmartphone, Pencil, Plus, Trash2, Volume2, VolumeX } from 'lucide-react';
 import { Badge, StatusDot } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Banner, Card, EmptyState, SkeletonList } from '@/components/ui/card';
+import { Banner, Card, SkeletonList } from '@/components/ui/card';
 import { Field, Input, Select } from '@/components/ui/form';
 import { Modal } from '@/components/ui/overlay';
 import { FormDraftNote } from '@/components/ui/save-chip';
@@ -29,7 +29,8 @@ const POLL_MS = 15_000;
 type TabletForm = { name: string; locationCode: string };
 
 export default function DevicesPage() {
-  const { t, lang, loc } = useI18n();
+  const { t, lang: selectedLang, loc } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const { can, locations, locName } = useViewer();
   const toast = useToast();
   const router = useRouter();
@@ -39,6 +40,7 @@ export default function DevicesPage() {
   const here = read.snapshot?.thisDevice;
   const fresh = Boolean(read.snapshot) && !read.failed;
   const [enrol, setEnrol] = useState(false);
+  const [enrolCode, setEnrolCode] = useState<string | undefined>(undefined);
   const [rename, setRename] = useState<Device | null>(null);
   const [remove, setRemove] = useState<Device | null>(null);
 
@@ -66,9 +68,13 @@ export default function DevicesPage() {
   }, []);
   useEffect(() => { void load(); const id = setInterval(load, POLL_MS); return () => clearInterval(id); }, [load]);
 
-  const byLoc = useMemo(() => locations.map((l) => ({ ...l, devices: (devices ?? []).filter((d) => d.locationCode === l.code) })).filter((l) => l.devices.length || can('stores:map')), [locations, devices, can]);
+  const byLoc = useMemo(() => locations.map((l) => ({ ...l, devices: (devices ?? []).filter((d) => d.locationCode === l.code) })), [locations, devices]);
   const offline = devices?.filter((d) => d.status !== 'online').length ?? 0;
   const manage = can('stores:map');
+  const pairTitle = t('Jumeler l’application Android', 'Pair the Android app');
+  const [pairLocation, setPairLocation] = useState<string | null>(null);
+  const pairKitchen = manage && devices && locations.find((l) => l.code === pairLocation);
+  if (pairLocation !== null && !pairKitchen) setPairLocation(null);
 
   // "Lock" is a sign-out on this tablet: the same one as the avatar menu, so the person's drafts are cleared too.
   const lockNow = useSignOut('/kitchen/lock');
@@ -95,28 +101,49 @@ export default function DevicesPage() {
       {fresh && offline > 0 && <Banner tone="warn" className="mb-4">{offline === 1 ? t('1 tablette hors ligne ou jamais vue.', '1 tablet offline or never seen.') : t(`${offline} tablettes hors ligne ou jamais vues.`, `${offline} tablets offline or never seen.`)}</Banner>}
 
       {!devices && !read.failed && <SkeletonList count={3} />}
-      {fresh && devices?.length === 0 && (
-        <Card><EmptyState icon={<MonitorSmartphone className="size-6" />} title={t('Aucune tablette enregistrée', 'No tablet enrolled')}
-          body={t('Ouvrez Food Hub sur la tablette de la cuisine, connectez-vous, puis enregistrez-la ici.', 'Open Food Hub on the kitchen tablet, sign in, then enrol it here.')}
-          action={manage && !here ? <Button onClick={() => setEnrol(true)} icon={<Plus className="size-4" />}>{t('Enregistrer cet écran', 'Enrol this screen')}</Button> : undefined} /></Card>
+      {fresh && devices && (
+        <div className="space-y-6" data-testid="tablets-by-kitchen">
+          {byLoc.map((l) => (
+            <section key={l.code}>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-heading flex items-center gap-2 text-ink">{shortLoc(l.name)}<span className="text-small font-normal text-ink-3">· {l.devices.length === 0 ? t('aucune tablette', 'no tablet') : l.devices.length === 1 ? t('1 écran', '1 screen') : t(`${l.devices.length} écrans`, `${l.devices.length} screens`)}</span></h2>
+                {manage && <Button variant="outline" onClick={() => setPairLocation(l.code)} aria-label={`${pairTitle} · ${l.name}`}>{pairTitle}</Button>}
+              </div>
+              {l.devices.length === 0 ? (
+                <Card className="p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="font-semibold text-ink">{t('Aucune tablette enregistrée', 'No tablet enrolled')}</div>
+                      <div className="text-small mt-0.5 flex items-center gap-1.5 text-ink-3"><StatusDot tone="neutral" />{t('Jamais connectée · ouvrez cette page sur la tablette de cette cuisine', 'Never connected · open this page on this kitchen’s tablet')}</div>
+                    </div>
+                    {manage && !here && <Button onClick={() => { setEnrolCode(l.code); setEnrol(true); }} icon={<Plus className="size-4" />}>{t('Enregistrer cet écran ici', 'Enrol this screen here')}</Button>}
+                  </div>
+                </Card>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                  {l.devices.map((d) => <DeviceCard key={d.id} d={d} stale={read.failed} here={fresh && d.id === here} manage={manage} lang={lang} onRename={() => setRename(d)} onRemove={() => setRemove(d)} />)}
+                </div>
+              )}
+            </section>
+          ))}
+        </div>
       )}
-      {devices && devices.length > 0 && (
+      {!fresh && devices && devices.length > 0 && (
         <div className="space-y-6">
           {byLoc.filter((l) => l.devices.length > 0).map((l) => (
             <section key={l.code}>
-              <h2 className="text-heading mb-3 flex items-center gap-2 text-ink">{shortLoc(l.name)}<span className="text-small font-normal text-ink-3">· {l.devices.length === 1 ? t('1 écran', '1 screen') : t(`${l.devices.length} écrans`, `${l.devices.length} screens`)}</span></h2>
+              <h2 className="text-heading mb-3 text-ink">{shortLoc(l.name)}</h2>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {l.devices.map((d) => <DeviceCard key={d.id} d={d} stale={read.failed} here={fresh && d.id === here} manage={manage} lang={lang} onRename={() => setRename(d)} onRemove={() => setRemove(d)} />)}
+                {l.devices.map((d) => <DeviceCard key={d.id} d={d} stale={read.failed} here={false} manage={manage} lang={lang} onRename={() => setRename(d)} onRemove={() => setRemove(d)} />)}
               </div>
             </section>
           ))}
-          {fresh && byLoc.some((l) => l.devices.length === 0) && (
-            <p className="text-small text-ink-3">{t('Sans tablette :', 'No tablet yet:')} {byLoc.filter((l) => l.devices.length === 0).map((l) => shortLoc(l.name)).join(', ')}</p>
-          )}
         </div>
       )}
 
-      {enrol && <EnrolDialog locations={locations} onClose={() => setEnrol(false)} onDone={async (name) => { setEnrol(false); toast.success(t('Tablette enregistrée', 'Tablet enrolled'), name); await load(); router.refresh(); }} />}
+      {/* A failed poll hides the actions, but keep an issued code until expiry. Access loss clears the snapshot and the dialog. */}
+      {pairKitchen && <PairDialog key={pairKitchen.code} title={pairTitle} kitchen={pairKitchen} fresh={fresh} onClose={() => setPairLocation(null)} />}
+      {enrol && <EnrolDialog locations={locations} initialCode={enrolCode} onClose={() => { setEnrol(false); setEnrolCode(undefined); }} onDone={async (name) => { setEnrol(false); setEnrolCode(undefined); toast.success(t('Tablette enregistrée', 'Tablet enrolled'), name); await load(); router.refresh(); }} />}
       {rename && <EditDialog d={rename} locations={locations} onClose={() => setRename(null)} onDone={async (name) => { setRename(null); toast.success(t('Tablette modifiée', 'Tablet updated'), name); await load(); }} />}
       {remove && (
         <Modal size="sm" title={t('Retirer cette tablette ?', 'Remove this tablet?')} onClose={() => setRemove(null)}
@@ -125,6 +152,59 @@ export default function DevicesPage() {
         </Modal>
       )}
     </div>
+  );
+}
+
+/** The manager's browser is never enrolled by this action. Keep the one-time code only in the open dialog. */
+function PairDialog({ title, kitchen, fresh, onClose }: { title: string; kitchen: { name: string; code: string; address?: string }; fresh: boolean; onClose: () => void }) {
+  const { t, loc } = useI18n();
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [pair, setPair] = useState<{ code: string; expiresAt: string } | null>(null);
+  useEffect(() => {
+    if (!pair) return;
+    const timer = window.setTimeout(onClose, Math.max(0, Date.parse(pair.expiresAt) - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [pair, onClose]);
+
+  async function generate() {
+    if (!fresh || busy || !name.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api<{ code: string; expiresAt: string; locationCode: string }>('/api/foodhub/devices/pair-code', {
+        method: 'POST', json: { locationCode: kitchen.code, name: name.trim() },
+      });
+      if (result.locationCode !== kitchen.code || !/^[A-Z2-9]{8}$/.test(result.code) || !(Date.parse(result.expiresAt) > Date.now())) {
+        throw new Error(t('Code indisponible. Vérifiez la cuisine et réessayez.', 'Code unavailable. Check the kitchen and try again.'));
+      }
+      setPair({ code: result.code, expiresAt: result.expiresAt });
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 499)) setError(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  }
+  return (
+    <Modal size="sm" title={title} onClose={onClose}
+      footer={<>
+        <Button variant="ghost" size="lg" onClick={onClose}>{pair ? t('Fermer', 'Close') : t('Annuler', 'Cancel')}</Button>
+        {!pair && <Button size="lg" loading={busy} disabled={!fresh || !name.trim()} onClick={generate}>{t('Créer le code', 'Create code')}</Button>}
+      </>}>
+      <div className="grid gap-3">
+        <p><strong>{kitchen.name}</strong> · {kitchen.code}{kitchen.address && <span className="block text-small text-ink-2">{kitchen.address}</span>}</p>
+        {pair ? <div role="status" className="grid gap-3">
+          <p>{t('Sur la tablette', 'On the tablet')} <strong>{name.trim()}</strong>, {t('ouvrez FoodHub → Réglages → Code tablette et saisissez ce code.', 'open FoodHub → Settings → Tablet code and enter this code.')}</p>
+          <code className="rounded-md bg-sunken p-3 text-center text-2xl font-bold tracking-widest text-ink">{pair.code}</code>
+          <p>{t('Usage unique. Expire à', 'Single use. Expires at')} <time dateTime={pair.expiresAt}>{timeOf(pair.expiresAt, loc, true)}</time>.</p>
+          <p>{t('Vérifiez ensuite que la tablette apparaît en ligne dans cette cuisine.', 'Then check that the tablet appears online in this kitchen.')}</p>
+        </div> : <>
+          <Field label={t('Nom de la tablette', 'Tablet name')} required><Input maxLength={60} value={name} disabled={busy} onChange={(e) => setName(e.target.value)} /></Field>
+          <p className="text-small text-ink-2">{t('Vérifiez la cuisine et ouvrez Réglages → Code tablette dans l’application. Le code de 8 caractères est valable 15 minutes pour une seule tablette. Pour l’écran NIP, utilisez « Enregistrer cet écran ».', 'Check the kitchen and open Settings → Tablet code in the app. The 8-character code is valid for 15 minutes for one tablet. For the PIN screen, use “Enrol this screen”.')}</p>
+          {!fresh && <Banner tone="warn">{t('Vérification des tablettes en cours. Patientez avant de créer le code.', 'Checking tablet status. Wait before creating a code.')}</Banner>}
+          {error && <Banner tone="stop">{error}</Banner>}
+        </>}
+      </div>
+    </Modal>
   );
 }
 
@@ -171,14 +251,14 @@ function DeviceCard({ d, stale, here, manage, lang, onRename, onRemove }: { d: D
   );
 }
 
-function EnrolDialog({ locations, onClose, onDone }: { locations: Array<{ code: string; name: string }>; onClose: () => void; onDone: (name: string) => void }) {
+function EnrolDialog({ locations, initialCode, onClose, onDone }: { locations: Array<{ code: string; name: string }>; initialCode?: string; onClose: () => void; onDone: (name: string) => void }) {
   const { t } = useI18n();
   const { viewer } = useViewer();
   const toast = useToast();
   // The name and location typed are kept on this device until "Enrol" succeeds (there is no code or secret in this form).
-  const f = useFormDraft<TabletForm>(formDraftId('device-enrol'), viewer.username, { name: '', locationCode: locations[0]?.code ?? '' });
+  const f = useFormDraft<TabletForm>(formDraftId('device-enrol'), viewer.username, { name: '', locationCode: initialCode && locations.some((l) => l.code === initialCode) ? initialCode : (locations[0]?.code ?? '') });
   // A kept location that is no longer one of yours falls back to the first one (what the list shows).
-  const code = locations.some((l) => l.code === f.value.locationCode) ? f.value.locationCode : (locations[0]?.code ?? '');
+  const code = initialCode && locations.some((l) => l.code === initialCode) ? initialCode : locations.some((l) => l.code === f.value.locationCode) ? f.value.locationCode : (locations[0]?.code ?? '');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   /** X, backdrop, Esc or Cancel: nothing is sent; what was typed waits for the next opening. */

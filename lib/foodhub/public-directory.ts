@@ -109,11 +109,15 @@ export interface PublicKitchen {
   openLate: boolean;
   brands: string[];
 }
+export type DirectoryValueSource = 'live' | 'seed';
+
 export interface PublicDirectory {
   version: 1;
   generatedAt: string;
-  /** live = hours / dishes read from the Food Hub database; seed = the checked-in seed only. */
+  /** Legacy aggregate marker: live when at least one hours/menu read returned data. */
   source: 'live' | 'seed';
+  /** Independent source coverage for the optional public-directory database reads. This is read provenance, not per-item reconciliation. */
+  dataCoverage: { hours: DirectoryValueSource; menu: DirectoryValueSource };
   timezone: string;
   /** Main order button first: Clover online ordering, then the delivery apps. */
   orderPriority: OrderPlatform[];
@@ -139,6 +143,8 @@ export interface BuildOptions {
   phone?: string | null;
   trending?: string[];
   source?: 'live' | 'seed';
+  /** Successful optional reads; omitted means seed-only for pure/snapshot builds. */
+  dataCoverage?: { hours: DirectoryValueSource; menu: DirectoryValueSource };
 }
 
 export const PLATFORM_LABEL: Record<OrderPlatform, string> = { on2go: 'ON2GO', clover: 'Clover', ubereats: 'Uber Eats', doordash: 'DoorDash', skip: 'SkipTheDishes' };
@@ -199,6 +205,13 @@ export function isOpenLate(week: WeeklyHours): boolean {
 }
 
 function hoursFor(kitchen: SeedKitchen, brand: SeedBrand | null, cfg: HoursConfig | null | undefined): WeeklyHours {
+  // The Pita counters have their own schedule. Keep an explicit brand override (even a
+  // closed week) and leave per-kitchen holiday exceptions to openNow. Directory only.
+  if (brand?.id === 'pita-libanais' && (kitchen.id === 'ndg' || kitchen.id === 'saint-leonard')) {
+    const override = cfg?.brands[brand.name];
+    if (override) return normalizeWeek(override);
+    return normalizeWeek(Object.fromEntries(DAYS.map((day) => [day, [{ open: '11:00', close: '23:00' }]])));
+  }
   if (cfg) {
     for (const code of kitchen.foodhubLocationCodes) {
       for (const name of brand?.foodhubBrandNames ?? []) {
@@ -244,7 +257,8 @@ export function buildPublicDirectory(seed: DirectorySeed = DIRECTORY_SEED, opts:
         const url = { fr: storefrontUrl(opts.storefront!.base, p.slug, 'fr'), en: storefrontUrl(opts.storefront!.base, p.slug, 'en') };
         if (isPlatformUrl('on2go', url.fr) && isPlatformUrl('on2go', url.en)) order.push({ platform: 'on2go', label: PLATFORM_LABEL.on2go, url, live: true });
       }
-      if (clover && clover.kitchens.includes(kitchen.id)) order.push({ platform: 'clover', label: PLATFORM_LABEL.clover, url: { fr: clover.url, en: clover.url }, live: true });
+      // A shared kitchen link is not a verified merchant destination for Pita Libanais.
+      if (b.id !== 'pita-libanais' && clover && clover.kitchens.includes(kitchen.id)) order.push({ platform: 'clover', label: PLATFORM_LABEL.clover, url: { fr: clover.url, en: clover.url }, live: true });
       for (const link of k.orderLinks) {
         if (link.storeId && FORBIDDEN_STORE_IDS.has(link.storeId)) continue;
         const url = { fr: storeUrl(link, 'fr'), en: storeUrl(link, 'en') };
@@ -289,6 +303,7 @@ export function buildPublicDirectory(seed: DirectorySeed = DIRECTORY_SEED, opts:
     version: 1,
     generatedAt: new Date(now).toISOString(),
     source: opts.source ?? 'seed',
+    dataCoverage: opts.dataCoverage ?? { hours: 'seed', menu: 'seed' },
     timezone: tz,
     orderPriority: ORDER_PRIORITY,
     categories: CATEGORIES.map((c) => ({ ...c, brands: brands.filter((b) => b.categories.includes(c.id)).map((b) => b.id) })).filter((c) => c.brands.length > 0),
@@ -349,6 +364,35 @@ export async function readPublicDirectoryWithin<T>(operation: Promise<T>, deadli
 let cache: { at: number; value: PublicDirectory } | null = null;
 let pending: Promise<PublicDirectory> | null = null;
 
+/**
+ * Assemble the public directory from independently completed optional reads.
+ * Exported so the fallback/provenance contract is tested without a live provider or database.
+ */
+export function buildPublicDirectoryFromLiveReads(
+  reads: {
+    hours: HoursConfig | null;
+    menus: MasterMenu[] | null;
+    orders: StoredOrder[] | null;
+    pages: StorefrontPage[] | null;
+  },
+  base: Pick<BuildOptions, 'now' | 'clover' | 'phone'>,
+  mediaBase: string | null,
+): PublicDirectory {
+  const { hours, menus, orders, pages } = reads;
+  // Preserve the legacy aggregate marker: an empty successful menu read is not live menu data.
+  const live = Boolean(hours || (menus && menus.length));
+  return buildPublicDirectory(DIRECTORY_SEED, {
+    ...base,
+    hours: hours ? { locations: hours.locations ?? {}, brands: hours.brands ?? {}, holidays: hours.holidays ?? [] } : null,
+    menuItems: menus ? itemsByCloverId(menus) : null,
+    mediaBase,
+    storefront: mediaBase && pages && pages.length ? { base: mediaBase, pages } : null,
+    trending: orders ? rankTrending(orders) : [],
+    source: live ? 'live' : 'seed',
+    dataCoverage: { hours: hours !== null ? 'live' : 'seed', menu: menus !== null ? 'live' : 'seed' },
+  });
+}
+
 async function loadLive(now: number): Promise<PublicDirectory> {
   const repo = getRepo();
   const env = process.env;
@@ -362,17 +406,8 @@ async function loadLive(now: number): Promise<PublicDirectory> {
     readPublicDirectoryWithin(repo.listOrders({ since: new Date(now - 7 * 86400_000).toISOString(), limit: 5000, excludeCloverOperatorTests: true })),
     readPublicDirectoryWithin(import('./storefront/settings').then(async (m) => m.livePublicPages(await m.getStorefrontSettings()))),
   ]);
-  const live = Boolean(hours || (menus && menus.length));
-  return buildPublicDirectory(DIRECTORY_SEED, {
-    ...base,
-    hours: hours ? { locations: hours.locations ?? {}, brands: hours.brands ?? {}, holidays: hours.holidays ?? [] } : null,
-    menuItems: menus ? itemsByCloverId(menus) : null,
-    mediaBase,
-    // Our ordering pages need the public https address of this Food Hub (the same one the pages themselves use).
-    storefront: mediaBase && pages && pages.length ? { base: mediaBase, pages } : null,
-    trending: orders ? rankTrending(orders) : [],
-    source: live ? 'live' : 'seed',
-  });
+  // Our ordering pages use the public https address of this Food Hub (the same one the pages themselves use).
+  return buildPublicDirectoryFromLiveReads({ hours, menus, orders, pages }, base, mediaBase);
 }
 
 /** Cached 5 minutes; concurrent requests share one load. */

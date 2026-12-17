@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { startSmtpSink } from './e2e/smtp-sink.mjs';
 // TAKATAK Food Hub — end-to-end verification against simulated platforms (no aggregator).
 // Run:  npm run build && npm run verify:foodhub        (add --demo to keep it running and click around)
 // Starts mock Uber Eats / DoorDash / SkipTheDishes (JET Connect) / Clover servers, boots the real
@@ -11,7 +12,7 @@
 // orders removed), Clover → platforms 86/price sync, couriers, Skip missing items + backup flow, scheduled
 // orders, payouts & reconciliation (Uber Reporting API, DoorDash/Skip statements, disputes, deposits,
 // internal ledger), Too Good To Go bag log, French menus and the installable kitchen app — and RC10: sign-in by
-// code or one-tap link (email via Resend, SMS via Twilio), kitchen tablets with staff PINs, manager approvals,
+// code or one-tap link (email via SMTP, SMS via Twilio), kitchen tablets with staff PINs, manager approvals,
 // the cancellation alarm and the Watchtower (incidents, kitchen-phone call, SMS / call / chat tests, copilot).
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -38,7 +39,8 @@ function check(name, cond, detail = '') {
 
 // ---------------- run ----------------
 await new Promise((r) => mock.listen(MOCK_PORT, '127.0.0.1', r));
-const env = appEnv();
+const smtp = await startSmtpSink(body => log.push({method:'POST',path:'/smtp/emails',body}));
+const env = {...appEnv(), ...smtp.env};
 const app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', String(APP_PORT), '-H', '127.0.0.1'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 let appLog = '';
 app.stdout.on('data', (d) => { appLog += d; });
@@ -69,7 +71,8 @@ try {
       check('"/" with tracking parameters lands on /hub (query kept), not on /login', [302, 307].includes(q.status) && to.pathname === '/hub' && to.search === '?utm_source=x&fbclid=y', `${q.status} ${q.location}`); }
     { const dd = await call('GET', '/hub/integrations/doordash-clover', { auth: false });
       const uber = await call('GET', '/hub/integrations/uber-eats-clover', { auth: false });
-      check('integration in certification (DoorDash) is noindex, a live one (Uber Eats) is indexable', dd.status === 200 && /<meta name="robots" content="noindex, follow"/.test(dd.text) && dd.text.includes('en cours de certification') && uber.status === 200 && !/noindex/.test(uber.text), `${dd.status} ${uber.status}`); }
+      // FOODHUB_PUBLIC_LIVE_PLATFORMS is unset here: no platform is live, so Uber Eats waits « en certification » too.
+      check('integrations in certification (DoorDash, and Uber Eats while none is listed) are noindex', dd.status === 200 && /<meta name="robots" content="noindex, follow"/.test(dd.text) && dd.text.includes('en cours de certification') && uber.status === 200 && /<meta name="robots" content="noindex, follow"/.test(uber.text) && uber.text.includes('en cours de certification avec Uber Eats'), `${dd.status} ${uber.status}`); }
     { const legal = await call('GET', '/legal/terms', { auth: false });
       check('draft legal pages are noindex (follow) until approved', legal.status === 200 && /<meta name="robots" content="noindex, follow"/.test(legal.text), String(legal.status)); }
     const robots = await call('GET', '/robots.txt', { auth: false });
@@ -596,14 +599,14 @@ try {
   const actCsv = await call('GET', `/api/foodhub/reports/store_actions?format=csv&from=${today}&to=${today}`);
   check('Store Action Report has the 86 and the pause with who did it', actCsv.text.includes("86'd: Frites") && /Owner,dashboard,store_status,pause/.test(actCsv.text));
   const em = await call('POST', '/api/foodhub/reports/email', { body: { report: 'order_transactions', emails: 'owner@takatak.example', format: 'xlsx', query: { from: today, to: today } } });
-  const mail = sent('POST', /^\/resend\/emails$/).pop();
-  check('"Email now" → Resend with the Excel attached', em.json?.ok === true && mail?.body?.to?.[0] === 'owner@takatak.example' && mail.body.attachments?.[0]?.filename?.endsWith('.xlsx') && Buffer.from(mail.body.attachments[0].content, 'base64').subarray(0, 2).toString() === 'PK', JSON.stringify(em.json));
+  const mail = sent('POST', /^\/smtp\/emails$/).pop();
+  check('"Email now" → SMTP with the Excel attached', em.json?.ok === true && mail?.body?.to?.[0] === 'owner@takatak.example' && mail.body.attachments?.[0]?.filename?.endsWith('.xlsx') && Buffer.from(mail.body.attachments[0].content, 'base64').subarray(0, 2).toString() === 'PK', JSON.stringify(em.json));
   const sc = await call('POST', '/api/foodhub/reports/schedules', { body: { report: 'items_summary', frequency: 'daily', emails: 'owner@takatak.example', format: 'csv' } });
   check('daily report schedule saved', !!sc.json?.schedule?.id);
-  const mailsBefore = sent('POST', /^\/resend\/emails$/).length;
+  const mailsBefore = sent('POST', /^\/smtp\/emails$/).length;
   const cr1 = await call('GET', '/api/foodhub/cron/reports', { auth: false, headers: { authorization: 'Bearer cron-e2e' } });
   const due = localHour() >= 8 ? 1 : 0;
-  check(`report cron sends due schedules (${due ? 'after 8:00 → sent' : 'before 8:00 → waits'})`, cr1.json?.ok === true && cr1.json.reportsSent === due && sent('POST', /^\/resend\/emails$/).length === mailsBefore + due, JSON.stringify(cr1.json));
+  check(`report cron sends due schedules (${due ? 'after 8:00 → sent' : 'before 8:00 → waits'})`, cr1.json?.ok === true && cr1.json.reportsSent === due && sent('POST', /^\/smtp\/emails$/).length === mailsBefore + due, JSON.stringify(cr1.json));
   const cr2 = await call('GET', '/api/foodhub/cron/reports', { auth: false, headers: { authorization: 'Bearer cron-e2e' } });
   check('report cron never sends the same period twice', cr2.json?.reportsSent === 0);
   check('report cron rejects a missing CRON_SECRET', (await call('GET', '/api/foodhub/cron/reports', { auth: false })).status === 401);
@@ -876,7 +879,7 @@ try {
   console.log('\n36. RC10 — sign-in by code, kitchen tablets, staff PINs, manager approvals, cancellation alarm, Watchtower');
   const twilioMsgs = () => log.filter((e) => e.method === 'POST' && e.path.endsWith('/Messages.json')).map((e) => Object.fromEntries(new URLSearchParams(String(e.body || ''))));
   const twilioCalls = () => log.filter((e) => e.method === 'POST' && e.path.endsWith('/Calls.json')).map((e) => Object.fromEntries(new URLSearchParams(String(e.body || ''))));
-  const mails = () => log.filter((e) => e.path === '/resend/emails').map((e) => e.body);
+  const mails = () => log.filter((e) => e.path === '/smtp/emails').map((e) => e.body);
   check('first-run owner setup is closed once accounts exist', (await call('GET', '/api/foodhub/auth/setup', { auth: false })).json?.needed === false);
 
   // --- people
@@ -921,6 +924,14 @@ try {
   check('message log keeps masked numbers and never the sign-in codes', ob.status === 200 && ob.json?.messages?.some((m) => m.purpose === 'sign_in') && !ob.text.includes(code1) && !ob.text.includes(code2) && !ob.text.includes('5145550177'));
 
   // --- kitchen tablet
+  const nativePairCode = (locationCode) => call('POST', '/api/foodhub/devices/pair-code', {
+    cookie: ncookie, body: { name: 'Android Hochelaga', locationCode },
+  });
+  check('the manager can only create an Android pairing code in their kitchen', (await nativePairCode('NDG_MAIN')).status === 403);
+  const nativePair = await nativePairCode('HOCHELAGA');
+  check('creating an Android code leaves the manager browser unenrolled', nativePair.status === 200
+    && nativePair.json?.locationCode === 'HOCHELAGA' && /^[A-Z2-9]{8}$/.test(nativePair.json?.code)
+    && Date.parse(nativePair.json?.expiresAt) > Date.now() && !nativePair.cookie?.includes('takatak_device='));
   const en = await call('POST', '/api/foodhub/devices', { cookie: ncookie, body: { name: 'Passe Hochelaga', locationCode: 'HOCHELAGA' } });
   const dcookie = (en.cookie || '').split(';')[0];
   check('manager enrols the HOCHELAGA tablet (1-year signed device cookie)', en.json?.ok === true && /^takatak_device=/.test(dcookie) && /Max-Age=31536000/.test(en.cookie || ''), en.cookie);
@@ -1310,13 +1321,16 @@ try {
   await call('POST', '/api/foodhub/catalog', { body: { location: { ...ndgLoc, phone: '514 555-0100' } } });
   const rules = await call('PUT', '/api/foodhub/delivery/settings', { body: { settings: { compareQuotes: false, smsTracking: true, locations: { NDG_MAIN: { enabled: true, autoDispatch: false, leadMinutes: 10, maxDistanceKm: 8, postalPrefixes: [], maxAutoFee: 15 } } } } });
   check('delivery rule saved for NDG', rules.json?.settings?.locations?.NDG_MAIN?.enabled === true, JSON.stringify(rules.json).slice(0, 200));
+  // Website tickets require an explicit brand/kitchen mapping, even with a global mock register.
+  const webStore = await mk({ channel: 'tgtg', channelStoreId: 'web-ndg-e2e', brandName: 'Po Poulet', locationCode: 'NDG_MAIN', cloverMerchantId: 'MAINMERCHANT' });
+  check('website fixture maps Po Poulet NDG to its own Clover register', webStore?.cloverMerchantId === 'MAINMERCHANT');
   const webOrder = { id: 'WEB-1001', brand: 'Po Poulet', location: 'NDG_MAIN', customer: { name: 'Ana Bel', phone: '514-555-1234' }, fulfillment: 'delivery', address: { street: '5555 Av Monkland', unit: '3', city: 'Montréal', postalCode: 'H4A 1E1', instructions: 'Code 1234' }, items: [{ name: 'Poulet Grillé', quantity: 2, price: 14.99 }], tip: 3, paid: true };
   check('website order refused with a wrong token', (await call('POST', '/api/foodhub/webhooks/website-order', { auth: false, headers: { authorization: 'Bearer nope' }, body: webOrder })).status === 401);
   const w1 = await call('POST', '/api/foodhub/webhooks/website-order', { auth: false, headers: { authorization: 'Bearer web-order-e2e' }, body: webOrder });
   check('website order received', w1.status === 200 && /^W-\d+$/.test(w1.json?.number || ''), JSON.stringify(w1.json));
   check('same website order again → no duplicate', (await call('POST', '/api/foodhub/webhooks/website-order', { auth: false, headers: { authorization: 'Bearer web-order-e2e' }, body: webOrder })).json?.duplicate === true);
-  const webTicket = sent('POST', /\/atomic_order\/orders$/).find((e) => String(e.body?.orderCart?.title || '').includes(w1.json?.number));
-  check('kitchen ticket in Clover with our number and the delivery address', Boolean(webTicket) && /LIVRAISON: 5555 Av Monkland/.test(webTicket.body.orderCart.note) && webTicket.body.orderCart.lineItems.length === 2, JSON.stringify(webTicket?.body?.orderCart).slice(0, 300));
+  const webTicket = sent('POST', /\/merchants\/MAINMERCHANT\/atomic_order\/orders$/).find((e) => String(e.body?.orderCart?.title || '').includes(w1.json?.number));
+  check('kitchen ticket in Clover with our number and the delivery address', Boolean(webTicket) && /LIVRAISON: 5555 Av Monkland/.test(webTicket.body.orderCart.note) && webTicket.body.orderCart.lineItems.length === 2, JSON.stringify(webTicket?.body?.orderCart ?? null).slice(0, 300));
   check('customer texted the confirmation', sent('POST', /\/Messages\.json$/).some((e) => /W-\d+ reçue/.test(((e) => new URLSearchParams(String(e.body)).get('Body') || '')(e))));
   // Interac e-Transfer (docs/CLOVER_WEBSITE_ORDERS.md § Interac): the fee is declared before checkout and checked, the order is
   // HELD (nothing in Clover) until a person presses "Transfer received", then ONE Clover order; Food Hub never reads a bank.
@@ -1613,6 +1627,64 @@ try {
 
   await runMevScenarios({ call, check, waitFor, sleep, findOrder, uberWebhook, skipWebhook, skipOrder, mevMock, secret: MEV_SECRET, localDay, appLog: () => appLog });
 
+  // ---------------- a live ordering page with own delivery and the phone line off ----------------
+  // Website orders are direct orders: their board must be reachable from the console even when no expansion feature is on.
+  console.log('\nOrdering page: website orders are reachable in the console without own delivery');
+  {
+    for (const k of ['delivery', 'phone']) await call('PUT', '/api/foodhub/expansion', { body: { key: k, on: false } });
+    const html = async (path, headers = {}) => (await call('GET', path, { headers })).text;
+    const before = await html('/orders');
+    check('no ordering page live and no own delivery: no "Direct orders" link on the order board', !before.includes('href="/direct"'));
+    const SF_BRAND = 'Pi Pita';
+    await call('PUT', '/api/foodhub/menu', { body: { menu: { brandName: SF_BRAND,
+      categories: [{ ref: 'sf-mains', name: 'Mains', nameFr: 'Plats', sortOrder: 1 }],
+      items: [{ ref: 'sf-pita', name: 'Chicken pita', nameFr: 'Pita au poulet', price: 12.5, categoryRef: 'sf-mains', available: true, modifierGroupRefs: [] }],
+      modifierGroups: [] } } });
+    const allDay = Object.fromEntries(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map((d) => [d, [{ open: '00:00', close: '23:59' }]]));
+    const sf = (await call('GET', '/api/foodhub/storefront/settings')).json;
+    const brand = sf?.brands?.find((b) => b.name === SF_BRAND);
+    const pickupStore = await mk({ channel: 'tgtg', channelStoreId: 'pickup-e2e', brandName: SF_BRAND, locationCode: brand?.locationCode, cloverMerchantId: 'MAINMERCHANT' });
+    check('pickup fixture maps the menu to its kitchen register', pickupStore?.cloverMerchantId === 'MAINMERCHANT' && pickupStore.locationCode === brand?.locationCode);
+    const hours0 = (await call('GET', '/api/foodhub/hours')).json?.hours ?? {};
+    await call('PUT', '/api/foodhub/hours', { body: { hours: { ...hours0, locations: { ...(hours0.locations ?? {}), [brand?.locationCode]: allDay }, brands: hours0.brands ?? {}, holidays: hours0.holidays ?? [] } } });
+    const save = await call('PUT', '/api/foodhub/storefront/settings', { body: { enabled: true, brands: { [SF_BRAND]: { enabled: true, slug: brand?.slug, locationCode: brand?.locationCode, payOnline: false, payAtPickup: true, pickupMaxTotal: brand?.pickupMaxTotal } } } });
+    check('the owner opens one ordering page', save.status === 200, `${save.status} ${save.text.slice(0, 160)}`);
+    const slug = brand?.slug;
+    const placed = await call('POST', '/api/storefront/checkout', { auth: false, headers: { origin: APP }, body: { slug, lang: 'fr', pay: 'pickup', customer: { name: 'Client Essai', phone: '+15145550177' }, lines: [{ ref: 'sf-pita', qty: 1, options: [] }] } });
+    check('a customer places a pay-at-pickup order on the page', placed.json?.ok === true && /^W-/.test(String(placed.json?.number)), `${placed.status} ${placed.text.slice(0, 200)}`);
+    const board = (await call('GET', '/api/foodhub/delivery')).json;
+    check('the website order is on the direct-orders board', (board?.orders ?? []).some((o) => o.number === placed.json?.number && o.source === 'website'), JSON.stringify((board?.orders ?? []).map((o) => [o.number, o.source]).slice(0, 5)));
+    const after = await html('/orders');
+    check('the order board now links to "Direct orders"', after.includes('href="/direct"'));
+    const direct = await html('/direct');
+    check('"Direct orders" opens (not "own delivery is off"), without the courier tools', !direct.includes('est désactivée') && direct.includes('Commandes directes') && !direct.includes('Nouvelle commande'), direct.match(/<h1[^>]*>([^<]*)/)?.[1]);
+    // The page language comes from the address, not from the console's language cookie; an unknown address stays in the storefront shell.
+    const lang = (text) => text.match(/<html[^>]*\blang="([^"]+)"/)?.[1];
+    const fr = await call('GET', `/commander/${slug}`, { auth: false, headers: { cookie: 'fh_lang=en' } });
+    const en = await call('GET', `/commander/${slug}?lang=en`, { auth: false, headers: { cookie: 'fh_lang=fr' } });
+    check('the ordering page declares its own language (fr-CA; en-CA with ?lang=en)', lang(fr.text) === 'fr-CA' && lang(en.text) === 'en-CA', `${lang(fr.text)} / ${lang(en.text)}`);
+    const nope = await call('GET', '/commander/cette-page-nexiste-pas', { auth: false });
+    const nopeEn = await call('GET', '/commander/cette-page-nexiste-pas?lang=en', { auth: false });
+    check('an unknown ordering address answers 404 in the customer\'s language', nope.status === 404 && nope.text.includes('Cette page de commande n’existe pas.') && nopeEn.status === 404 && nopeEn.text.includes('This ordering page does not exist.'), `${nope.status} ${nopeEn.status}`);
+    // /commander with no restaurant: a public list of the live pages, never the console's sign-in screen.
+    const index = await call('GET', '/commander', { auth: false, redirect: 'manual' });
+    const indexEn = await call('GET', '/commander?lang=en', { auth: false, redirect: 'manual' });
+    check('/commander lists the live ordering pages to a customer who is not signed in', index.status === 200 && index.text.includes(`href="/commander/${slug}?lang=fr"`) && lang(index.text) === 'fr-CA' && indexEn.status === 200 && indexEn.text.includes(`href="/commander/${slug}?lang=en"`) && lang(indexEn.text) === 'en-CA', `${index.status} ${indexEn.status}`);
+    const indexEs = await call('GET', '/commander?src=qr&table=12', { auth: false, headers: { 'accept-language': 'es-MX, en;q=0.5' } });
+    check('the browser can select a restaurant in Spanish and keep table attribution', indexEs.status === 200 && lang(indexEs.text) === 'es' && indexEs.text.includes('Elija un restaurante.') && indexEs.text.includes(`href="/commander/${slug}?lang=es&amp;src=qr&amp;table=12"`));
+    const menuEs = await call('GET', `/commander/${slug}`, { auth: false, headers: { cookie: 'sf_lang=es; fh_lang=fr' } });
+    check('the menu reads the saved Spanish choice with no query', lang(menuEs.text) === 'es' && menuEs.text.includes('Solo para recoger'));
+    const missingEs = await call('GET', '/commander/cette-page-nexiste-pas?lang=es', { auth: false });
+    check('the Spanish menu 404 is localized', missingEs.status === 404 && missingEs.text.includes('Esta página de pedidos no existe.'));
+    const trackingEs = await call('GET', `${placed.json?.trackUrl}?lang=es&src=google`, { auth: false });
+    check('the existing fixture order can be tracked in Spanish', trackingEs.status === 200 && lang(trackingEs.text) === 'es' && trackingEs.text.includes('Seguimiento de su pedido') && trackingEs.text.includes(`href="/commander/${slug}?lang=es&amp;src=google"`));
+    const otherLanguage = trackingEs.text.match(/<a[^>]*href="([^"]*lang=en[^"]*)"[^>]*>/g) ?? [];
+    check('changing language keeps the tracking token and source', otherLanguage.some((a) => a.includes(`${placed.json?.trackUrl}?lang=en&amp;src=google`)));
+    await call('PUT', '/api/foodhub/storefront/settings', { body: { enabled: false, brands: { [SF_BRAND]: { enabled: false, slug, locationCode: brand?.locationCode, payOnline: false, payAtPickup: true, pickupMaxTotal: brand?.pickupMaxTotal } } } });
+    const none = await call('GET', '/commander', { auth: false, redirect: 'manual' });
+    check('/commander says so when no ordering page is open', none.status === 200 && none.text.includes('Aucune page de commande en ligne'), String(none.status));
+  }
+
   await sleep(300);
   // A webhook "kept in the inbox" (section 41: Uber refusing the order fetch on purpose) is handled, not a crash.
   const crashes = appLog.split('\n').filter((l) => /\[foodhub\] .* failed|Unhandled|TypeError|ReferenceError/.test(l) && !/kept in the inbox/.test(l));
@@ -1620,7 +1692,7 @@ try {
 } finally {
   if (!DEMO || failed) {
     app.kill('SIGTERM');
-    mock.close();
+    smtp.close(); mock.close();
   }
 }
 
@@ -1638,7 +1710,7 @@ if (DEMO && !failed) {
     } catch { /* demo only */ }
   };
   const timer = setInterval(tick, 40_000);
-  const stop = () => { clearInterval(timer); app.kill('SIGTERM'); mock.close(); process.exit(0); };
+  const stop = () => { clearInterval(timer); app.kill('SIGTERM'); smtp.close(); mock.close(); process.exit(0); };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   await new Promise(() => {});

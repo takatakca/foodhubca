@@ -1,9 +1,12 @@
 import { withPerm } from '@/lib/foodhub/auth';
 import { fail, ok } from '@/lib/foodhub/http';
 import { logActivity } from '@/lib/foodhub/activity';
-import { MEDIA_MAX_BYTES, saveImage } from '@/lib/foodhub/media';
+import { MEDIA_MAX_BYTES, listImages, saveImage } from '@/lib/foodhub/media';
 
 export const dynamic = 'force-dynamic';
+
+// The photo library (what is already stored on this server), for the item photo picker.
+export const GET = withPerm('menu:edit', async () => ok({ files: await listImages() }));
 
 // Upload a menu photo (multipart field "file"). Returns the public URL the delivery apps download it from.
 export const POST = withPerm('menu:edit', async (req, _ctx, actor) => {

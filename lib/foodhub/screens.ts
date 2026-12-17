@@ -23,6 +23,7 @@ import type { ChannelKey } from './types';
 import { parseWall, type WallState } from '../ui/screens-layout';
 import { getRepo } from './repo';
 import { safeEqual } from './session';
+import { captureBindingSnapshot } from './screen-capture-binding';
 
 export const SCREENS = 'platform_screens';
 /** A screen whose agent has not reported for this long is offline. The agent reports every 20 s. */
@@ -43,7 +44,7 @@ export const SCREEN_MODES = ['web', 'android'] as const;
 export type ScreenMode = (typeof SCREEN_MODES)[number];
 
 /** reload = reload the page (Android: bring the order app back); open = go to the platform's start page (`url`). */
-export interface ScreenCommand { kind: 'reload' | 'open'; url?: string; at: string; by: string }
+export interface ScreenCommand { kind: 'reload' | 'open' | 'login-fill'; url?: string; at: string; by: string }
 
 /** Each platform's merchant page a screen opens on (its sign-in page while signed out). Override per environment. */
 const DEFAULT_START: Record<ScreenPlatform, string | null> = {
@@ -123,6 +124,8 @@ export interface PlatformScreen {
   waitingReadInterrupted?: boolean;
   /** The platform's own store ids this screen shows: one account often shows several stores. */
   storeIds?: string[];
+  /** Web agent 1.5+: whether its order reader runs (Food Hub allows the platform AND the relay host has a rule). */
+  captureReader?: 'on' | 'off' | null;
 }
 
 // Merchant packages shipped by the Android relay kit. Missing or unknown identities remain compatible with older agents.
@@ -131,7 +134,7 @@ const PLATFORM_BY_ORDER_APP = new Map<string, ScreenPlatform>([
 ]);
 const EMPTY_MERCHANT_SIGNAL = { pageTitle: null, pageHost: null, titleCount: null, waitingSince: null, waitingReadInterrupted: false, foregroundUncertain: false, orderCountUncertain: false, app: null } as const;
 
-const EMPTY_RELAY_OBSERVATION = { ...EMPTY_MERCHANT_SIGNAL, lastSeenAt: null, state: null, mode: null, agentVersion: null, autoReloads: null } as const;
+const EMPTY_RELAY_OBSERVATION = { ...EMPTY_MERCHANT_SIGNAL, lastSeenAt: null, state: null, mode: null, agentVersion: null, autoReloads: null, captureReader: null } as const;
 
 function verifiedScreenSignal(screen: PlatformScreen): PlatformScreen {
   // Mixed-version servers may have saved a heartbeat while the manager was checking the new restaurant.
@@ -412,6 +415,19 @@ export async function requestReload(id: string, actor: Actor, inScope?: ScreenCo
   return screen;
 }
 
+/** Owner-authorized sign-in inside the assigned screen. Credentials live only in secret relay-host env vars. */
+export async function requestLoginFill(id: string, actor: Actor, inScope?: ScreenCommandScope): Promise<PlatformScreen | { error: string } | null> {
+  const result = await changeScreen(id, (s) => {
+    if (inScope && !inScope(s.locationCode, s.bindingConfirmationId)) return null;
+    if (s.platform === 'other') return { error: 'Connexion automatique seulement pour DoorDash, Uber Eats ou Skip. / Automatic sign-in is only for DoorDash, Uber Eats or Skip.' };
+    return { ...s, command: { kind: 'login-fill', at: new Date().toISOString(), by: actor.name } };
+  });
+  if (!result || 'error' in result) return result;
+  const { screen } = result;
+  await logActivity({ actor: actor.name, source: actor.source, kind: 'device', action: 'screen_login_fill', status: 'queued', locationCode: screen.locationCode, summary: `Sign-in asked for platform screen "${screen.name}"` });
+  return screen;
+}
+
 // ---- Relay agent (deploy/screens/agent.mjs) ----
 
 export function agentToken(): string | null {
@@ -439,6 +455,8 @@ const reportSchema = z.object({
   mode: z.enum(SCREEN_MODES).optional().nullable(),
   app: z.string().max(150).regex(/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/).optional().nullable(),
   waiting: z.number().int().min(0).max(999).optional().nullable(),
+  // Web agent 1.5+: its order reader is running ("on") or not. Older agents say nothing (unknown).
+  capture: z.enum(['on', 'off']).optional().nullable(),
 });
 export const heartbeatSchema = z.object({
   assignmentFor: screenIdSchema.optional(),
@@ -469,14 +487,16 @@ export function nextWaitingSince(prev: Pick<PlatformScreen, 'titleCount' | 'wait
 /** Save each screen's report and hand back the commands waiting for it (each command is given once). */
 export type AgentCommand = { id: string; kind: ScreenCommand['kind']; url?: string };
 
-type AgentAssignment = { id: string; platform: ScreenPlatform; origin: string | null };
+type AgentAssignment = { id: string; platform: ScreenPlatform; origin: string | null; bindingRevision: string | null };
 
-function screenAssignment(screen: PlatformScreen | null): AgentAssignment | null {
+async function screenAssignment(screen: PlatformScreen | null): Promise<AgentAssignment | null> {
   if (!screen) return null;
   const start = screenStartUrl(screen.platform);
   const url = start ? new URL(start) : null;
   const matches = url && (screen.platform === 'other' || platformFromHost(url.hostname) === screen.platform);
-  return { id: screen.id, platform: screen.platform, origin: matches ? url.origin : null };
+  // No readable snapshot means no capture, but heartbeat/portal supervision remains available.
+  const snapshot = screen.bindingConfirmationId ? null : await captureBindingSnapshot(screen).catch(() => null);
+  return { id: screen.id, platform: screen.platform, origin: matches ? url.origin : null, bindingRevision: snapshot?.bindingRevision ?? null };
 }
 
 export function sameScreenBinding(a: PlatformScreen, b: PlatformScreen): boolean {
@@ -530,6 +550,7 @@ export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<
         foregroundUncertain, orderCountUncertain, pageTitle: title, pageHost: hostOf(r.url), titleCount: count,
         waitingSince: nextWaitingSince(previous, count, now), waitingReadInterrupted, mode, app: mode === 'android' ? r.app ?? null : null,
         autoReloads: r.autoReloads ?? s.autoReloads ?? null, agentVersion: hb.version ?? s.agentVersion ?? null, command: null,
+        captureReader: mode === 'web' ? r.capture ?? null : null,
       });
     }).catch((error: unknown) => {
       if (error instanceof ScreenWriteConflict) return undefined;
@@ -545,11 +566,12 @@ export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<
       continue;
     }
     const { previous, screen } = saved;
-    if (requested) assignment = screenAssignment(screen);
+    if (requested) assignment = await screenAssignment(screen);
     if (!saved.changed) continue;
     const command = previous.command;
     if (command?.kind === 'open' && allowedScreenUrl(command.url)) commands.push({ id: screen.id, kind: 'open', url: currentPortalEntry(screen.platform, command.url!) });
     else if (command?.kind === 'reload') commands.push({ id: screen.id, kind: 'reload' });
+    else if (command?.kind === 'login-fill') commands.push({ id: screen.id, kind: 'login-fill' });
     if (!webSignalUnknown && screen.state === 'login' && previous.state !== 'login') {
       await logActivity({ actor: 'Screen relay', source: 'automation', kind: 'device', action: 'screen_signed_out', status: 'failed', locationCode: screen.locationCode, summary: `Platform screen "${screen.name}" asks to sign in again` });
     }
@@ -557,7 +579,7 @@ export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<
   // An empty lookup neither consumes a command nor invents a fresh observation.
   if (hb.assignmentFor !== undefined && !assignmentReported) {
     try {
-      assignment = screenAssignment(await getScreen(hb.assignmentFor));
+      assignment = await screenAssignment(await getScreen(hb.assignmentFor));
     } catch (error) {
       if (!commands.length) throw error;
       return { ...result(), partial: true };

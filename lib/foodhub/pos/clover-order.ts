@@ -18,6 +18,7 @@
 import { MARKETPLACE_LABELS, toCents } from '../config';
 import { screenEntryStoreRef } from '../screen-entry-id';
 import { cloverFetch } from './clover-http';
+import { ScreenCaptureBindingHold } from './clover-dispatch';
 import type { ChannelKey, ChannelStore, MasterMenu, MenuItem, MenuModifier, OrderLine, OrderMappingWarning, OrderModifier, StoredOrder } from '../types';
 import { orderSourceLabel } from '../types';
 import { customerContact } from '../watch/customer';
@@ -313,6 +314,7 @@ export async function printCloverOrderOn(posOrderId: string, merchantId: string,
     if (!res.ok) return { ok: false, message: `Clover print HTTP ${res.status}` };
     return { ok: json?.state !== 'FAILED', message: json?.state === 'FAILED' ? 'Clover reported the print failed' : `Sent to the kitchen printer (${deviceId})`, printEventId: json?.id };
   } catch (error) {
+    if (error instanceof ScreenCaptureBindingHold) throw error;
     return { ok: false, message: `Clover print error: ${error instanceof Error ? error.message : String(error)}` };
   }
 }

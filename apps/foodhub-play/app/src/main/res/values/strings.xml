@@ -1,0 +1,39 @@
+<resources>
+    <string name="app_name" translatable="false">FoodHub</string>
+    <string name="subtitle">Restaurant order hub</string>
+    <string name="signin">Sign in</string>
+    <string name="user">Username</string>
+    <string name="username_only">Enter your staff username without an email address.</string>
+    <string name="password">Emergency password</string>
+    <string name="show">Show password</string>
+    <string name="hide">Hide password</string>
+    <string name="signing_in">Signing in…</string>
+    <string name="missing">Enter your username and emergency password.</string>
+    <string name="invalid">Check your username and emergency password.</string>
+    <string name="busy">Too many attempts. Wait a minute before trying again.</string>
+    <string name="down">FoodHub is unavailable. Check your connection and try again.</string>
+    <string name="expired">Your session has ended. Sign in again.</string>
+    <string name="logout">Sign out</string>
+    <string name="refresh">Refresh</string>
+    <string name="orders">Open orders</string>
+    <string name="loading">Checking for orders…</string>
+    <string name="time">Last checked at %1$s</string>
+    <string name="partial">Unable to check %1$s. Keep the original tablets on.</string>
+    <string name="check_failed">Order status unavailable</string>
+    <string name="none">No open orders</string>
+    <string name="hint">New orders will appear here. Checking every 15 seconds.</string>
+    <string name="platform">Marketplaces</string>
+    <string name="website">Website</string>
+    <string name="direct">Direct</string>
+    <string name="status_new">New</string>
+    <string name="status_kitchen">In preparation</string>
+    <string name="status_ready">Ready</string>
+    <string name="status_dispatched">Dispatched</string>
+    <string name="later">Scheduled for %1$s</string>
+    <string name="no_details">Open the original ticket for details</string>
+    <string name="alerts_on">Sound on</string>
+    <string name="alerts_off">Sound off</string>
+    <string name="kitchen">Kitchen %1$d</string>
+    <string name="relay_unknown">Relay status unavailable. Check the original tablets.</string>
+    <string name="relay_down">Merchant screens to check: %1$d. Keep the original tablets on.</string>
+</resources>

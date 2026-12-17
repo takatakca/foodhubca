@@ -28,7 +28,8 @@ const editableOf = (h: Hours & { updatedAt?: string }): Hours => ({ locations: h
 const QC = (y: number): Array<[string, string]> => [[`${y}-01-01`, 'Jour de l’An'], [`${y}-06-24`, 'Fête nationale du Québec'], [`${y}-07-01`, 'Fête du Canada'], [`${y}-12-25`, 'Noël']];
 
 export default function HoursPage() {
-  const { t, lang } = useI18n();
+  const { t, lang: selectedLang } = useI18n();
+  const lang = selectedLang === 'es' ? 'fr' : selectedLang;
   const product = useProduct();
   const { viewer, locations, brands, can } = useViewer();
   const toast = useToast();

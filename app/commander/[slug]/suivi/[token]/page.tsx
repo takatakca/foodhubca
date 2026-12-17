@@ -1,6 +1,9 @@
 import type { Metadata } from 'next';
 import { trackOrder } from '@/lib/foodhub/storefront/checkout';
-import { clockLabel, sfLang, sfText } from '@/lib/foodhub/storefront/i18n';
+import { cleanSrc } from '@/lib/foodhub/storefront/cart';
+import { storefrontHref } from '@/lib/foodhub/storefront/language';
+import { storefrontRequestLang } from '@/lib/foodhub/storefront/request-language';
+import { clockLabel, priceLabel, sfLocale, sfText } from '@/lib/foodhub/storefront/i18n';
 import { brandForSlug, seedBrandOf } from '@/lib/foodhub/storefront/settings';
 import AutoRefresh from './refresh';
 
@@ -9,7 +12,9 @@ export const dynamic = 'force-dynamic';
 // Tracking page of an order placed on the ordering page: /commander/<slug>/suivi/<token>. The random token is the only
 // key; the page shows the order number, its status, the brand and the ready time — never the customer's details.
 // The link works 7 days, and only under the order's own brand page. Not indexed; refreshes every 15 seconds.
-export const metadata: Metadata = { title: 'Suivi de commande · Order tracking', robots: { index: false, follow: false } };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: sfText(await storefrontRequestLang()).track, robots: { index: false, follow: false } };
+}
 
 type Props = { params: Promise<{ slug: string; token: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
 
@@ -17,14 +22,16 @@ const STEPS = ['new', 'in_kitchen', 'ready', 'completed'] as const;
 
 export default async function TrackPage({ params, searchParams }: Props) {
   const { slug, token } = await params;
-  const lang = sfLang((await searchParams).lang);
+  const lang = await storefrontRequestLang();
+  const sp = await searchParams;
+  const one = (v: string | string[] | undefined) => Array.isArray(v) ? v[0] : v;
   const t = sfText(lang);
   const [view, hit] = await Promise.all([trackOrder(token, { slug }), brandForSlug(slug)]);
   const color = hit ? seedBrandOf(hit.brandName)?.color ?? '#1565d8' : '#1565d8';
-  const back = `/commander/${slug}${lang === 'en' ? '?lang=en' : ''}`;
+  const back = storefrontHref(`/commander/${slug}`, lang, cleanSrc(one(sp.src)), one(sp.table)?.match(/^\d{1,3}$/)?.[0]);
   if (!view) {
     return (
-      <main className="mx-auto max-w-lg px-4 py-10">
+      <main className="mx-auto max-w-lg px-4 py-10" lang={sfLocale(lang)}>
         <div className="sf-card p-6"><p className="font-bold">{t.unknownTrack}</p></div>
         <a href={back} className="sf-btn mt-4 w-full border border-[var(--sf-line)]">{t.backToMenu}</a>
       </main>
@@ -33,7 +40,7 @@ export default async function TrackPage({ params, searchParams }: Props) {
   const reached = STEPS.indexOf(view.status as (typeof STEPS)[number]);
   const done = view.status === 'completed' || view.status === 'cancelled';
   return (
-    <main className="mx-auto max-w-lg px-4 py-8" lang={lang === 'fr' ? 'fr-CA' : 'en-CA'} style={{ ['--sf-accent' as string]: color }}>
+    <main className="mx-auto max-w-lg px-4 py-8" lang={sfLocale(lang)} style={{ ['--sf-accent' as string]: color }}>
       {!done && <AutoRefresh seconds={15} />}
       <div className="sf-card overflow-hidden">
         <div className="sf-accent-bg px-5 py-4">
@@ -50,7 +57,7 @@ export default async function TrackPage({ params, searchParams }: Props) {
               <h2 className="font-extrabold">{t.interac.title}</h2>
               <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
                 <dt className="sf-muted">{t.interac.recipient}</dt><dd className="font-semibold break-all">{view.interac.recipient}</dd>
-                <dt className="sf-muted">{t.interac.amount}</dt><dd className="font-semibold">{lang === 'fr' ? `${view.interac.amount.toFixed(2).replace('.', ',')} $` : `$${view.interac.amount.toFixed(2)}`}</dd>
+                <dt className="sf-muted">{t.interac.amount}</dt><dd className="font-semibold">{priceLabel(view.interac.amount, lang)}</dd>
                 <dt className="sf-muted">{t.interac.message}</dt><dd className="font-semibold">{view.interac.reference}</dd>
                 {view.interac.question && <><dt className="sf-muted">{t.interac.question}</dt><dd className="font-semibold">{view.interac.question} <span className="sf-muted font-normal">— {t.interac.answerByText}</span></dd></>}
               </dl>

@@ -187,6 +187,16 @@ carries **no amount** (the SEV's invoice is the only paper with amounts — same
 
 ### Native app pairing + live orders (2026-12-12)
 
+If **Settings → Tablet code** is already available, keep that app. The WebView APK linked on
+`/tablette` uses **Enrol this screen** and a staff PIN. Each app has its own setup instructions.
+
+In **Settings → Kitchen tablets**, find the intended kitchen and choose **Pair the Android app**.
+Confirm the kitchen and address, name the tablet, then choose **Create code**. On the tablet,
+enter it in FoodHub under **Settings → Tablet code**. Keep the code off tickets and screenshots.
+Closing the dialog hides it without revoking it. The server accepts it only once, within 15 minutes.
+Check for a fresh heartbeat under that kitchen, then verify the audible alert and the physical ticket
+when an actual order arrives. Keep the platform tablets available until that check is complete.
+
 The store build of the native FoodHub app (Java, no WebView) cannot reuse the browser
 enrollment, so it pairs with a one-time code:
 

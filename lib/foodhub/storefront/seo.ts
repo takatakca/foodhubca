@@ -1,4 +1,4 @@
-// Search and sharing for the ordering pages: page metadata (title, description, canonical, fr/en alternates,
+// Search and sharing for the ordering pages: page metadata (title, description, canonical, language alternates,
 // OpenGraph, Twitter), JSON-LD (Restaurant + Menu + OrderAction) and the /commander/sitemap.xml entries.
 // Hours come from Food Hub's effective hours of the brand at its kitchen; unknown hours are left out (never a made-up
 // schedule), and a whole-day slot is never published as a round-the-clock claim.
@@ -7,13 +7,18 @@ import { publicBaseUrl } from '../config';
 import { DAYS, effectiveHours, normalizeWeek } from '../hours';
 import type { HoursConfig, WeeklyHours } from '../types';
 import type { PublicMenu } from './catalog';
-import { sfText, type SfLang } from './i18n';
+import { sfLocale, sfText, type SfLang } from './i18n';
 
 const SCHEMA_DAY: Record<string, string> = {
   monday: 'Monday', tuesday: 'Tuesday', wednesday: 'Wednesday', thursday: 'Thursday', friday: 'Friday', saturday: 'Saturday', sunday: 'Sunday',
 };
 
 export const pageUrl = (slug: string) => `${publicBaseUrl()}/commander/${slug}`;
+
+function languageUrls(slug: string) {
+  const url = pageUrl(slug);
+  return { fr: url, en: `${url}?lang=en`, es: `${url}?lang=es` };
+}
 
 /** "/media/x.jpg" → absolute (crawlers and link previews need a full address). */
 export function absoluteUrl(u: string | undefined): string | undefined {
@@ -58,21 +63,23 @@ export function openingHoursSpec(week: WeeklyHours | null): Array<{ '@type': 'Op
 }
 
 export function storefrontJsonLd(menu: PublicMenu, opts: { hours: HoursConfig; brandName: string; locationCode: string; lang?: SfLang }): Record<string, unknown> {
-  const url = pageUrl(menu.slug);
   const lang = opts.lang ?? 'fr';
+  const url = languageUrls(menu.slug)[lang];
   const phone = (process.env.FOODHUB_PUBLIC_PHONE || '').trim();
   const hours = openingHoursSpec(effectiveHours(opts.hours, opts.brandName, opts.locationCode));
   const image = firstPhoto(menu);
-  const cuisine = menu.brand.cuisine[lang].length ? menu.brand.cuisine[lang] : menu.brand.cuisine.fr;
+  const localCuisine = menu.brand.cuisine[lang];
+  const cuisine = localCuisine?.length ? localCuisine : menu.brand.cuisine.fr;
+  const description = menu.brand.description?.[lang] || menu.brand.description?.en || menu.brand.description?.fr;
   const L = <T extends { name: string; nameFr?: string }>(x: T) => (lang === 'fr' ? x.nameFr || x.name : x.name);
   return {
     '@context': 'https://schema.org',
     '@type': 'Restaurant',
-    '@id': `${url}#restaurant`,
+    '@id': `${pageUrl(menu.slug)}#restaurant`,
     name: menu.brand.name,
     url,
     ...(image ? { image } : {}),
-    ...(menu.brand.description ? { description: menu.brand.description[lang] } : {}),
+    ...(description ? { description } : {}),
     address: {
       '@type': 'PostalAddress', streetAddress: menu.location.street, addressLocality: menu.location.city, addressRegion: menu.location.region,
       postalCode: menu.location.postalCode, addressCountry: 'CA',
@@ -84,9 +91,9 @@ export function storefrontJsonLd(menu: PublicMenu, opts: { hours: HoursConfig; b
     acceptsReservations: false,
     hasMenu: {
       '@type': 'Menu',
-      name: `${menu.brand.name} — Menu`,
+      name: `${menu.brand.name} — ${lang === 'es' ? 'Menú' : 'Menu'}`,
       url,
-      inLanguage: lang === 'fr' ? 'fr-CA' : 'en-CA',
+      inLanguage: sfLocale(lang),
       hasMenuSection: menu.categories.map((c) => ({
         '@type': 'MenuSection',
         name: L(c),
@@ -102,7 +109,7 @@ export function storefrontJsonLd(menu: PublicMenu, opts: { hours: HoursConfig; b
     potentialAction: {
       '@type': 'OrderAction',
       target: {
-        '@type': 'EntryPoint', urlTemplate: `${url}?src=google`, inLanguage: 'fr-CA',
+        '@type': 'EntryPoint', urlTemplate: `${url}${lang === 'fr' ? '?' : '&'}src=google`, inLanguage: sfLocale(lang),
         actionPlatform: ['https://schema.org/DesktopWebPlatform', 'https://schema.org/MobileWebPlatform'],
       },
       deliveryMethod: 'http://purl.org/goodrelations/v1#DeliveryModePickUp',
@@ -117,17 +124,17 @@ export function jsonLdScript(data: unknown): string {
 
 export function storefrontMetadata(menu: PublicMenu, lang: SfLang): Metadata {
   const t = sfText(lang);
-  const url = pageUrl(menu.slug);
+  const urls = languageUrls(menu.slug);
   const title = `${menu.brand.name}: ${t.orderOnline}`;
   const description = t.metaDescription(menu.brand.name, menu.location.city);
   const image = firstPhoto(menu);
-  const canonical = lang === 'fr' ? url : `${url}?lang=en`;
+  const canonical = urls[lang];
   return {
     title,
     description,
-    alternates: { canonical, languages: { 'fr-CA': url, 'en-CA': `${url}?lang=en`, 'x-default': url } },
+    alternates: { canonical, languages: { 'fr-CA': `${urls.fr}?lang=fr`, 'en-CA': urls.en, es: urls.es, 'x-default': urls.fr } },
     openGraph: {
-      type: 'website', url: canonical, title, description, siteName: menu.brand.name, locale: lang === 'fr' ? 'fr_CA' : 'en_CA',
+      type: 'website', url: canonical, title, description, siteName: menu.brand.name, locale: `${lang}_CA`,
       ...(image ? { images: [{ url: image, alt: menu.brand.name }] } : {}),
     },
     twitter: { card: image ? 'summary_large_image' : 'summary', title, description, ...(image ? { images: [image] } : {}) },
@@ -135,13 +142,15 @@ export function storefrontMetadata(menu: PublicMenu, lang: SfLang): Metadata {
   };
 }
 
-/** /commander/sitemap.xml: the live pages only, with their English alternate. */
+/** /commander/sitemap.xml: the live pages with their language alternates. */
 export function sitemapXml(entries: Array<{ slug: string; lastmod?: string }>): string {
   const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const urls = entries.map((e) => {
-    const u = pageUrl(e.slug);
-    return `<url><loc>${esc(u)}</loc>${e.lastmod ? `<lastmod>${esc(e.lastmod)}</lastmod>` : ''}<changefreq>daily</changefreq>`
-      + `<xhtml:link rel="alternate" hreflang="fr-CA" href="${esc(u)}"/><xhtml:link rel="alternate" hreflang="en-CA" href="${esc(`${u}?lang=en`)}"/></url>`;
+    const localized = languageUrls(e.slug);
+    return `<url><loc>${esc(localized.fr)}</loc>${e.lastmod ? `<lastmod>${esc(e.lastmod)}</lastmod>` : ''}<changefreq>daily</changefreq>`
+      + `<xhtml:link rel="alternate" hreflang="fr-CA" href="${esc(`${localized.fr}?lang=fr`)}"/>`
+      + `<xhtml:link rel="alternate" hreflang="en-CA" href="${esc(localized.en)}"/>`
+      + `<xhtml:link rel="alternate" hreflang="es" href="${esc(localized.es)}"/></url>`;
   }).join('');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${urls}</urlset>\n`;
 }

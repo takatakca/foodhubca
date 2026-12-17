@@ -86,11 +86,11 @@ export function WelcomeView({ data }: { data: WelcomeData }) {
         <div className="relative mx-auto w-full max-w-2xl flex-1 space-y-5 py-8">
           <StatusHero data={data} t={t} confetti={connectedNow && !allDone} />
           {allDone && <Celebration t={t} confetti={allSetNow} />}
-          {data.merchant && data.state !== 'gone' && <RegisterCard data={data} t={t} lang={lang} />}
+          {data.merchant && data.state !== 'gone' && <RegisterCard data={data} t={t} lang={lang === 'es' ? 'fr' : lang} />}
           {(!data.app || data.app === 'foodhub') && (data.state === 'connected' || data.state === 'pending') && <Steps data={data} t={t} />}
           {(!data.app || data.app === 'foodhub') && data.state === 'connected' && data.ticket && <TestOrder ticket={data.ticket} t={t} />}
           {data.app === 'mev' && data.state === 'connected' && data.ticket && data.mevSetup?.open && !data.mevSetup.kitchen && <MevSetup ticket={data.ticket} initial={data.mevSetup} t={t} />}
-          <Help data={data} t={t} lang={lang} />
+          <Help data={data} t={t} lang={lang === 'es' ? 'fr' : lang} />
         </div>
       </main>
     </div>

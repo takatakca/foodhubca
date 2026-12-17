@@ -1,8 +1,8 @@
 # Commander direct (ON2GO storefront)
 
 Une page de commande **sans commission** par marque, à `https://<FOODHUB_PUBLIC_URL>/commander/<adresse>`.
-Français d’abord, anglais avec `?lang=en`. **Pour emporter seulement** dans cette version.
-A commission-free ordering page per brand at `/commander/<slug>`. French first, English with `?lang=en`. Pickup only in v1.
+Le client peut choisir le français, l’anglais ou l’espagnol (`?lang=fr|en|es`). Le site retient son choix sur les pages de commande. À la première visite, il utilise la langue du navigateur, puis le français par défaut. **Pour emporter seulement** dans cette version.
+A commission-free ordering page per brand at `/commander/<slug>`. The directory, menu, cart and tracking pages use the customer’s saved choice of French, English or Spanish. A first visit uses the supported browser language, with French as the fallback. Pickup only in v1.
 
 ## Ce que fait la page · What it does
 
@@ -21,7 +21,7 @@ A commission-free ordering page per brand at `/commander/<slug>`. French first, 
   « payer au comptoir » (jamais de changement silencieux).
 - Page de suivi `/commander/<adresse>/suivi/<jeton>` : numéro, état, marque, heure prévue. Aucune donnée personnelle.
   Valide 7 jours, seulement sous la page de la marque de la commande. Non indexée, mise à jour toutes les 15 s.
-- SEO : titre, description, adresse canonique, alternatives fr / en, OpenGraph, JSON-LD (Restaurant + Menu +
+- SEO : titre, description, adresse canonique, alternatives fr / en / es, OpenGraph, JSON-LD (Restaurant + Menu +
   OrderAction), `/commander/sitemap.xml` (pages en ligne seulement).
 - Garde-fous · Safeguards :
   - 5 commandes / 10 min par adresse IP, 3 / 30 min par téléphone (vérifié et réservé en une seule étape : des requêtes

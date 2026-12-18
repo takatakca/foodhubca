@@ -44,6 +44,8 @@ export const cartSchema = z.object({
   src: z.unknown().optional().transform(cleanSrc),
   /** Honeypot: a hidden field people never fill. */
   website: z.string().max(0).optional(),
+  /** Stable per-submit id: a retry after a lost HTTP response must not create a second order. */
+  requestId: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/).optional(),
 });
 export type CartInput = z.input<typeof cartSchema>;
 export type Cart = z.output<typeof cartSchema>;

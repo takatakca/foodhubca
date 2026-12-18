@@ -6,6 +6,7 @@
 // again from the menu (lib/foodhub/storefront/cart.ts). Mobile first, 48 px touch targets.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PublicCategory, PublicGroup, PublicItem, PublicMenu } from '@/lib/foodhub/storefront/catalog';
+import { checkoutResponseIsAmbiguous } from '@/lib/foodhub/storefront/retry';
 import { clockLabel, opensLabel, priceLabel, sfLocale, sfText, type SfLang } from '@/lib/foodhub/storefront/i18n';
 import { StorefrontPrivacyLink } from '../privacy-link';
 import { storefrontHref } from '@/lib/foodhub/storefront/language';
@@ -55,6 +56,8 @@ export default function OrderClient({ menu, lang, src, privacyPath }: { menu: Pu
   const [loadedSlug, setLoadedSlug] = useState<string | null>(null);
   const [cartChanged, setCartChanged] = useState(false);
   const [refreshRequired, setRefreshRequired] = useState(false);
+  // Kept only across a network-ambiguous retry of the same exact cart. A definitive HTTP response clears it.
+  const checkoutRequest = useRef<{ id: string; body: string } | null>(null);
 
   const canOrder = menu.state.open && !menu.state.paused;
 
@@ -112,20 +115,27 @@ export default function OrderClient({ menu, lang, src, privacyPath }: { menu: Pu
   const submit = useCallback(async (how: 'online' | 'pickup') => {
     setBusy(true); setError(''); setFallback(false);
     try {
-      const body = {
+      const baseBody = {
         slug, lang, pay: how, ...(src ? { src } : {}), website: form.website,
         expectedTotalCents: Math.round(total * 100),
         customer: { name: form.name, phone: form.phone, ...(form.email.trim() ? { email: form.email.trim() } : {}) },
         lines: cart.map((l) => ({ ref: l.ref, qty: l.qty, ...(l.notes ? { notes: l.notes } : {}), options: Object.entries(l.picks).flatMap(([group, opts]) => Object.entries(opts).map(([ref, qty]) => ({ group, ref, qty }))) })),
       };
+      const signature = JSON.stringify(baseBody);
+      const request = checkoutRequest.current?.body === signature ? checkoutRequest.current : { id: crypto.randomUUID(), body: signature };
+      checkoutRequest.current = request;
+      const body = { ...baseBody, requestId: request.id };
       const res = await fetch('/api/storefront/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept-Language': lang }, body: JSON.stringify(body), cache: 'no-store' });
-      const out = await res.json().catch(() => ({}));
+      let bodyParsed = true;
+      const out = await res.json().catch(() => { bodyParsed = false; return {}; });
+      if (!checkoutResponseIsAmbiguous(res.status, bodyParsed, out.reason)) checkoutRequest.current = null;
       if (!res.ok || !out.ok) {
         setError(out.error || t.errors.generic);
         if (out.reason === 'price_changed') setRefreshRequired(true);
         if (out.fallback === 'pay_at_pickup') setFallback(true);
         return;
       }
+      checkoutRequest.current = null;
       const l: Last = { track: out.track, number: out.number, at: Date.now() };
       keep(`sf_last:${slug}`, l);
       keep(`sf_cart:${slug}`, null);

@@ -1,6 +1,7 @@
 // Checkout of the ordering page ("Commander direct"): a pickup order placed by the customer on /commander/<slug>.
 //
-// It enters the existing direct-order pipeline as a WEBSITE order (source 'website', sourceRef 'sf_<random>'), so it
+// It enters the existing direct-order pipeline as a WEBSITE order (source 'website', sourceRef 'sf_<requestId>' when
+// the client supplies a stable requestId; legacy clients without one keep a random sf_ ref), so it
 // gets the Clover ticket and the kitchen screen exactly like the website orders already do — no new order source.
 //   pay at the counter → createDirectOrder(…, payment 'pay_at_pickup', confirmBySms) → Clover + kitchen now;
 //   pay online        → createDirectOrder(…, holdForPayment) → startPayLink(notify 'none') → the browser opens
@@ -16,13 +17,14 @@
 import crypto from 'node:crypto';
 import type { Actor } from '../activity';
 import { storefrontMerchantFor } from '../delivery/clover-direct';
+import { withOrderLock } from '../delivery/lock';
 import { createDirectOrder, StorefrontQuoteChanged } from '../delivery/orders';
 import { cancelHeldOrder, paylinkReadiness, startPayLink } from '../delivery/paylink';
-import { getDirectOrder, listDirectOrders } from '../delivery/store';
+import { findDirectOrderBySource, getDirectOrder, listDirectOrders } from '../delivery/store';
 import type { DirectOrder } from '../delivery/types';
 import { prepFor } from '../prep';
 import { getRepo } from '../repo';
-import { SRC_RE, cartSchema, cleanCustomer, priceCart } from './cart';
+import { SRC_RE, cartSchema, cleanCustomer, priceCart, type Cart } from './cart';
 import { loadSellableMenu } from './catalog';
 import { priceLabel, sfLang, sfText } from './i18n';
 import { reserveCheckout } from './rate-limit';
@@ -41,7 +43,7 @@ type TrackRecord = { orderId: string; at: number };
 
 export type CheckoutResult =
   | { ok: true; status: 200; number: string; track: string; trackUrl: string; payUrl?: string; total: number }
-  | { ok: false; status: number; error: string; reason?: 'price_changed' | 'closed' | 'paused' | 'rate_limited' | 'pay' | 'pickup_limit' | 'merchant'; fallback?: 'pay_at_pickup'; retryAfterSec?: number; line?: number };
+  | { ok: false; status: number; error: string; reason?: 'price_changed' | 'closed' | 'paused' | 'rate_limited' | 'pay' | 'pickup_limit' | 'merchant' | 'processing'; fallback?: 'pay_at_pickup'; retryAfterSec?: number; line?: number };
 
 /** The ?src= tag kept in the order note by placeStorefrontOrder ("… · instagram"), else 'direct'. */
 function srcOf(notes: string | undefined): string {
@@ -81,6 +83,32 @@ export async function trackPathFor(brandName: string, token: string): Promise<st
   return slug ? `/commander/${slug}/suivi/${token}` : null;
 }
 
+type CheckoutClaim = { fingerprint: string; at: string };
+const checkoutClaimKey = (id: string) => `storefront:checkout:${id}`;
+
+function cartFingerprint(cart: Cart): string {
+  const stable = { ...cart };
+  delete stable.requestId;
+  return crypto.createHash('sha256').update(JSON.stringify(stable)).digest('hex');
+}
+
+const processing = (lang: Cart['lang']): CheckoutResult => ({
+  ok: false, status: 409, reason: 'processing', retryAfterSec: 2, error: sfText(lang).errors.processing,
+});
+
+async function existingCheckoutResult(order: DirectOrder, cart: Cart): Promise<CheckoutResult> {
+  if (order.status === 'cancelled') return { ok: false, status: 409, error: sfText(cart.lang).errors.generic };
+  if (cart.pay === 'online' && !order.paylink?.token) return processing(cart.lang);
+  if (cart.pay === 'pickup' && order.status === 'new' && !order.posOrderId && !order.posError) return processing(cart.lang);
+  const track = await newTrack(order.id, Date.now());
+  return {
+    ok: true, status: 200, number: order.number, track,
+    trackUrl: `/commander/${cart.slug}/suivi/${track}`,
+    ...(cart.pay === 'online' && order.paylink?.token ? { payUrl: `/p/${order.paylink.token}` } : {}),
+    total: order.total,
+  };
+}
+
 /** Places a pickup order from the ordering page. `ip` = clientIp(headers). */
 export async function placeStorefrontOrder(body: unknown, ip: string, now = Date.now()): Promise<CheckoutResult> {
   const lang = sfLang((body as { lang?: unknown } | null)?.lang);
@@ -88,6 +116,56 @@ export async function placeStorefrontOrder(body: unknown, ip: string, now = Date
   const parsed = cartSchema.safeParse(body);
   if (!parsed.success) return { ok: false, status: 400, error: t.errors.invalid };
   const cart = parsed.data;
+
+  if (cart.requestId) {
+    const requestId = cart.requestId;
+    const sourceRef = `sf_${requestId}`;
+    const fingerprint = cartFingerprint(cart);
+    return withOrderLock<CheckoutResult>(`storefront-checkout:${requestId}`, async () => {
+      const repo = getRepo();
+      const key = checkoutClaimKey(requestId);
+      const prior = await repo.getKv<CheckoutClaim>(key).catch(() => null);
+      if (prior && prior.fingerprint !== fingerprint) return { ok: false, status: 409, error: t.errors.invalid };
+      const existing = await findDirectOrderBySource('website', sourceRef);
+      if (existing) return prior ? existingCheckoutResult(existing, cart) : processing(cart.lang);
+
+      // Never recycle a claim by age alone. A paused process or a long/overridden connector timeout can outlive any
+      // local TTL; releasing its claim could let a second checkout create a duplicate order/ticket. Recovery requires
+      // positive evidence (the order exists and is replayed above, or the failing caller proves no order exists below).
+      if (prior) return processing(cart.lang);
+
+      const claim: CheckoutClaim = { fingerprint, at: new Date().toISOString() };
+      if (!await repo.claimKv(key, claim)) {
+        const raced = await repo.getKv<CheckoutClaim>(key).catch(() => null);
+        if (!raced) return processing(cart.lang);
+        if (raced.fingerprint !== fingerprint) return { ok: false, status: 409, error: t.errors.invalid };
+        const racedOrder = await findDirectOrderBySource('website', sourceRef);
+        return racedOrder ? existingCheckoutResult(racedOrder, cart) : processing(cart.lang);
+      }
+      try {
+        const result = await placeStorefrontOrderOnce(cart, ip, now, sourceRef);
+        if (!result.ok) await repo.releaseKvIf(key, claim).catch(() => undefined);
+        return result;
+      } catch (error) {
+        // Release only after a successful lookup proves that no order exists. A lookup failure is ambiguous:
+        // keep the claim fail-closed so a retry cannot create a second order after a partial success.
+        let created: DirectOrder | null = null;
+        let lookupSucceeded = false;
+        try {
+          created = await findDirectOrderBySource('website', sourceRef);
+          lookupSucceeded = true;
+        } catch { /* ambiguous repository read: retain claim */ }
+        if (lookupSucceeded && !created) await repo.releaseKvIf(key, claim).catch(() => undefined);
+        throw error;
+      }
+    });
+  }
+
+  return placeStorefrontOrderOnce(cart, ip, now, `sf_${crypto.randomBytes(9).toString('base64url')}`);
+}
+
+async function placeStorefrontOrderOnce(cart: Cart, ip: string, now: number, sourceRef: string): Promise<CheckoutResult> {
+  const t = sfText(cart.lang);
   const menu = await loadSellableMenu(cart.slug, now);
   if (!menu?.live) return { ok: false, status: 404, error: t.errors.notFound };
   if (menu.menu.state.paused) return { ok: false, status: 409, reason: 'paused', error: t.errors.paused };
@@ -131,7 +209,7 @@ export async function placeStorefrontOrder(body: unknown, ip: string, now = Date
       if (!ready.ok) { await slot.release(); return payFailed(); }
     }
     order = await createDirectOrder({
-      source: 'website', sourceRef: `sf_${crypto.randomBytes(9).toString('base64url')}`, brandName: menu.brandName, locationCode: menu.locationCode,
+      source: 'website', sourceRef, brandName: menu.brandName, locationCode: menu.locationCode,
       storefrontQuote: { province: menu.menu.taxes.province, totalCents: Math.round(priced.total * 100) },
       customer: who.customer, fulfillment: 'pickup', lines: priced.lines, payment: online ? 'paid' : 'pay_at_pickup',
       notes: `${ORDER_NOTE}${cart.src ? ` · ${cart.src}` : ''}`, holdForPayment: online, confirmBySms: !online,

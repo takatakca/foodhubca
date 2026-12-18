@@ -2,6 +2,7 @@
 // the counter vs online (held + payment link opened in the browser, nothing texted), paylink failure → cancel + an
 // explicit fallback, rate limits, honeypot, 413, and a tracking endpoint without personal data.
 // Clover (clover-direct, the payment link) and texts (notify) are mocked: nothing leaves the test.
+import crypto from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -37,6 +38,8 @@ import { getDirectOrder, listDirectOrders } from '../lib/foodhub/delivery/store'
 import { cancelHeldOrder, startPayLink } from '../lib/foodhub/delivery/paylink';
 import { getRepo } from '../lib/foodhub/repo';
 import { clearStorefrontCache, publicMenu } from '../lib/foodhub/storefront/catalog';
+import { cartSchema } from '../lib/foodhub/storefront/cart';
+import { checkoutResponseIsAmbiguous } from '../lib/foodhub/storefront/retry';
 import { TRACK_TTL_MS, ordersBySource, placeStorefrontOrder, trackOrder } from '../lib/foodhub/storefront/checkout';
 import { PICKUP_PAGE_LIMIT, reserveCheckout, resetStorefrontRateLimits } from '../lib/foodhub/storefront/rate-limit';
 import { getStorefrontSettings, saveStorefrontSettings } from '../lib/foodhub/storefront/settings';
@@ -246,6 +249,112 @@ describe('refusals', () => {
     } finally {
       vi.mocked(Date.now).mockRestore();
     }
+  });
+});
+
+describe('checkout retry classification', () => {
+  it('keeps the same request id for transport/server ambiguity and processing, but clears it after definitive app responses', () => {
+    expect(checkoutResponseIsAmbiguous(200, false, undefined)).toBe(true);
+    expect(checkoutResponseIsAmbiguous(502, false, undefined)).toBe(true);
+    expect(checkoutResponseIsAmbiguous(500, true, undefined)).toBe(true);
+    expect(checkoutResponseIsAmbiguous(409, true, 'processing')).toBe(true);
+    expect(checkoutResponseIsAmbiguous(422, true, undefined)).toBe(false);
+    expect(checkoutResponseIsAmbiguous(200, true, undefined)).toBe(false);
+  });
+});
+
+describe('checkout idempotency', () => {
+  it('replays the same request id as one order, one Clover ticket and one confirmation text', async () => {
+    await setup();
+    const body = cart({ requestId: 'checkout_retry_1234567890' });
+    const first = await placeStorefrontOrder(body, 'ip-idem-1', NOW);
+    const second = await placeStorefrontOrder(body, 'ip-idem-2', NOW);
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    if (!first.ok || !second.ok) throw new Error('expected success');
+    expect(second.number).toBe(first.number);
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(1);
+    expect(h.clover).toHaveLength(1);
+    expect(h.sms).toHaveLength(1);
+  });
+
+  it('binds a replay to the reviewed total and requires the stored fingerprint before issuing a new tracking link', async () => {
+    await setup();
+    const requestId = 'checkout_reviewed_total_1234';
+    const body = cart({ requestId, expectedTotalCents: 1725 });
+    expect(await placeStorefrontOrder(body, 'ip-reviewed', NOW)).toMatchObject({ ok: true, total: 17.25 });
+    const changed = cart({ requestId, expectedTotalCents: 1724 });
+    expect(await placeStorefrontOrder(changed, 'ip-reviewed', NOW)).toMatchObject({ ok: false, status: 409 });
+    const repo = getRepo();
+    const read = vi.spyOn(repo, 'getKv').mockRejectedValueOnce(new Error('claim read unavailable'));
+    try {
+      const ambiguous = await placeStorefrontOrder(body, 'ip-reviewed', NOW);
+      expect(ambiguous).toMatchObject({ ok: false, status: 409, reason: 'processing' });
+      expect(ambiguous).not.toHaveProperty('track');
+    } finally { read.mockRestore(); }
+    expect(await placeStorefrontOrder(body, 'ip-reviewed', NOW)).toMatchObject({ ok: true, total: 17.25 });
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(1);
+    expect(h.clover).toHaveLength(1);
+    expect(h.sms).toHaveLength(1);
+  });
+
+  it('serializes concurrent repeats in one process and never creates a second ticket', async () => {
+    await setup();
+    const body = cart({ requestId: 'checkout_parallel_123456' });
+    const [a, b] = await Promise.all([
+      placeStorefrontOrder(body, 'ip-idem-a', NOW),
+      placeStorefrontOrder(body, 'ip-idem-b', NOW),
+    ]);
+    expect(a.ok && b.ok).toBe(true);
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(1);
+    expect(h.clover).toHaveLength(1);
+    expect(h.sms).toHaveLength(1);
+  });
+
+  it('fails closed with zero side effects when another process wins the atomic checkout claim', async () => {
+    await setup();
+    const repo = getRepo();
+    const realClaim = repo.claimKv.bind(repo);
+    const claim = vi.spyOn(repo, 'claimKv').mockImplementationOnce(async (key, value) => {
+      expect(String(key)).toContain('storefront:checkout:checkout_claim_123456789');
+      // Simulate a concurrent container winning the database INSERT before this one.
+      await realClaim(key, value);
+      return false;
+    });
+    const result = await placeStorefrontOrder(cart({ requestId: 'checkout_claim_123456789' }), 'ip-idem-claim', NOW);
+    expect(result).toMatchObject({ ok: false, status: 409, reason: 'processing', retryAfterSec: 2 });
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(0);
+    expect(h.clover).toHaveLength(0);
+    expect(h.sms).toHaveLength(0);
+    claim.mockRestore();
+  });
+
+  it('keeps even an old orphan claim fail-closed instead of risking a duplicate checkout', async () => {
+    await setup();
+    const requestId = 'checkout_old_claim_123456';
+    const body = cart({ requestId });
+    const parsed = cartSchema.parse(body);
+    const stable = { ...parsed };
+    delete stable.requestId;
+    const fingerprint = crypto.createHash('sha256').update(JSON.stringify(stable)).digest('hex');
+    await getRepo().setKv(`storefront:checkout:${requestId}`, { fingerprint, at: '2000-01-01T00:00:00.000Z' });
+
+    const result = await placeStorefrontOrder(body, 'ip-idem-old-claim', NOW);
+    expect(result).toMatchObject({ ok: false, status: 409, reason: 'processing', retryAfterSec: 2 });
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(0);
+    expect(h.clover).toHaveLength(0);
+    expect(h.sms).toHaveLength(0);
+  });
+
+  it('binds a request id to one cart and rejects reuse with different order details', async () => {
+    await setup();
+    const requestId = 'checkout_bound_123456789';
+    expect((await placeStorefrontOrder(cart({ requestId }), 'ip-idem-bind', NOW)).ok).toBe(true);
+    const changed = cart({ requestId, lines: [{ ref: 'i-juice', qty: 1, options: [] }] });
+    expect(await placeStorefrontOrder(changed, 'ip-idem-bind-2', NOW)).toMatchObject({ ok: false, status: 409 });
+    expect(await listDirectOrders({ limit: 10 })).toHaveLength(1);
+    expect(h.clover).toHaveLength(1);
+    expect(h.sms).toHaveLength(1);
   });
 });
 

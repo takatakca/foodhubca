@@ -103,6 +103,7 @@ export const SF_TEXT = {
     alcoholNote: 'Les boissons alcoolisées ne sont pas offertes en ligne.',
     errors: {
       generic: 'La commande n’a pas pu être envoyée. Réessayez dans un instant.',
+      processing: 'Votre commande est encore en cours d’enregistrement. Réessayez dans quelques secondes sans modifier le panier.',
       closed: 'Le restaurant est fermé en ce moment.',
       paused: 'Le restaurant ne prend pas de commandes en ligne pour le moment.',
       notFound: 'Cette page de commande n’existe pas.',
@@ -216,6 +217,7 @@ export const SF_TEXT = {
     alcoholNote: 'Alcoholic drinks are not offered online.',
     errors: {
       generic: 'The order could not be sent. Please try again in a moment.',
+      processing: 'Your order is still being recorded. Try again in a few seconds without changing the cart.',
       closed: 'The restaurant is closed right now.',
       paused: 'The restaurant is not taking online orders right now.',
       notFound: 'This ordering page does not exist.',
@@ -332,6 +334,7 @@ export const SF_TEXT = {
     unknownTrack: 'Este enlace de seguimiento no es válido.',
     alcoholNote: 'No se ofrecen bebidas alcohólicas en línea.',
     errors: {
+      processing: 'Su pedido se está registrando. Vuelva a intentarlo en unos segundos sin cambiar el carrito.',
       priceChanged: 'El total ha cambiado. Actualice el menú y revise su carrito antes de pedir.',
       generic: 'No se pudo enviar el pedido. Vuelva a intentarlo en un momento.',
       closed: 'El restaurante está cerrado en este momento.',

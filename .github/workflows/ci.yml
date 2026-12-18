@@ -66,6 +66,8 @@ jobs:
       - name: Chromium system libraries (browser restored from the cache)
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium
+      - name: Public storefront HTML5 parser differential tests
+        run: npx vitest run tests/verify-public-storefront.test.mjs
       - name: Public Hub accessibility check (axe-core, WCAG 2.2 AA)
         timeout-minutes: 5
         env:
@@ -80,6 +82,131 @@ jobs:
         run: npm run verify:foodhub
         env:
           LIVE_CONNECTORS_GLOBAL_ENABLED: "false"
+
+  public-hub-live:
+    name: Public Hub LIVE (GET only)
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'fix/public-storefront-readonly-preflight-20261214' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Verify exact main SHA and public Hub routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://foodhub.on2go.ca"
+          expected_sha="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
+          test "${#expected_sha}" -eq 40
+          echo "Expected production SHA: $expected_sha"
+
+          release_body="$(mktemp)"
+          release_code="$(curl --silent --show-error --connect-timeout 8 --max-time 20 --output "$release_body" --write-out '%{http_code}' "$base/api/release")"
+          test "$release_code" = "200"
+          served_sha="$(node -e 'const fs=require("node:fs");const x=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));if(!x.ok||x.app!=="foodhub"||typeof x.sha!=="string")process.exit(2);process.stdout.write(x.sha)' "$release_body")"
+          test "$served_sha" = "$expected_sha"
+          echo "PASS release exact main $served_sha"
+
+          root_headers="$(mktemp)"
+          root_body="$(mktemp)"
+          root_code="$(curl --silent --show-error --connect-timeout 8 --max-time 20 --dump-header "$root_headers" --output "$root_body" --write-out '%{http_code}' "$base/")"
+          test "$root_code" = "307"
+          grep -Eiq '^location: /hub' "$root_headers"
+          echo "PASS / -> 307 /hub"
+
+          check_200 () {
+            path="$1"
+            expected_type="$2"
+            body="$(mktemp)"
+            metrics="$(curl --silent --show-error --connect-timeout 8 --max-time 20 --output "$body" --write-out '%{http_code}|%{content_type}|%{remote_ip}|%{time_total}' "$base$path")"
+            IFS='|' read -r code ctype remote_ip total_s <<< "$metrics"
+            test "$code" = "200"
+            case "$ctype" in "$expected_type"*) ;; *) echo "Unexpected content type for $path: $ctype"; exit 1;; esac
+            test -s "$body"
+            echo "PASS $path code=$code type=$ctype remote_ip=$remote_ip total_s=$total_s bytes=$(wc -c < "$body")"
+          }
+
+          check_200 "/hub" "text/html"
+          check_200 "/hub/tarifs" "text/html"
+          check_200 "/hub/integrations/uber-eats-clover" "text/html"
+          check_200 "/hub/inscription" "text/html"
+          check_200 "/en/hub" "text/html"
+          check_200 "/en/hub/pricing" "text/html"
+          check_200 "/en/hub/signup" "text/html"
+          check_200 "/legal/support" "text/html"
+          check_200 "/robots.txt" "text/plain"
+          check_200 "/sitemap.xml" "application/xml"
+          check_200 "/llms.txt" "text/plain"
+
+          # Check public directory CORS, database health, login and anonymous denial before the final SHA check.
+          node scripts/verify-live.mjs --url "$base/" --sha "$expected_sha"
+
+          release_body_2="$(mktemp)"
+          release_code_2="$(curl --silent --show-error --connect-timeout 8 --max-time 20 --output "$release_body_2" --write-out '%{http_code}' "$base/api/release")"
+          test "$release_code_2" = "200"
+          served_sha_2="$(node -e 'const fs=require("node:fs");const x=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write(x.sha||"")' "$release_body_2")"
+          test "$served_sha_2" = "$expected_sha"
+          echo "PASS public Hub matrix pinned before/after to exact main $expected_sha"
+
+  storefront-live:
+    name: Public storefront LIVE (GET only)
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'fix/public-storefront-readonly-preflight-20261214' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install verifier dependencies
+        run: npm ci
+      - name: Verify every storefront actually published by production
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_sha="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
+          test "${#expected_sha}" -eq 40
+          echo "Expected production SHA: $expected_sha"
+          echo "Public IPv4 resolution:"
+          getent ahostsv4 foodhub.on2go.ca | awk '{print $1}' | sort -u || true
+          getent ahostsv4 ecrans.on2go.ca | awk '{print $1}' | sort -u || true
+
+          echo "=== GET-only route matrix at $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+          for item in             "foodhub-root|https://foodhub.on2go.ca/"             "foodhub-release|https://foodhub.on2go.ca/api/release"             "relay-health|https://ecrans.on2go.ca/healthz"
+          do
+            name="${item%%|*}"
+            url="${item#*|}"
+            hdr="/tmp/${name}.headers"
+            body="/tmp/${name}.body"
+            set +e
+            metrics=$(curl --silent --show-error --connect-timeout 8 --max-time 20               --dump-header "$hdr" --output "$body"               --write-out 'code=%{http_code} remote_ip=%{remote_ip} total_s=%{time_total} content_type=%{content_type}'               "$url")
+            rc=$?
+            set -e
+            echo "MATRIX $name curl_exit=$rc $metrics"
+            sed -n '1,20p' "$hdr" | sed -E 's/(set-cookie:).*/\1 [redacted]/I' || true
+            if [ -s "$body" ]; then
+              echo "body_sha256=$(sha256sum "$body" | awk '{print $1}') body_bytes=$(wc -c < "$body")"
+              head -c 240 "$body" | tr '\n' ' '; echo
+            fi
+          done
+
+          failed=0
+          for attempt in 1 2 3; do
+            echo "=== storefront LIVE sample $attempt/3 at $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+            set +e
+            node scripts/verify-public-storefront.mjs --sha "$expected_sha" --all-live true
+            rc=$?
+            set -e
+            if [ "$rc" -ne 0 ]; then failed=1; fi
+            if [ "$attempt" -lt 3 ]; then sleep 5; fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "Storefront stability gate failed: every sample must pass."
+            exit 1
+          fi
 
   # MASTER PLAN Phase 1 acceptance: kill the server between receiving an order and processing it → nothing is lost,
   # the order is replayed exactly once. Needs a real database (memory mode forgets everything on a restart): postgres:16

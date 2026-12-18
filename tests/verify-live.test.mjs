@@ -106,3 +106,37 @@ describe('Food Hub live release verification (no network)', () => {
     await expect(verifyLiveDeployment({ ...local, url: 'http://127.0.0.1:18092/', allowLoopback: false })).rejects.toThrow(/HTTPS origin/);
   });
 });
+
+describe('read-only release evidence', () => {
+  const params = parseOptions(['--url', 'https://foodhub.on2go.ca/', '--sha', SHA, '--read-only'], {});
+  it('pins the release around the route checks and never calls the database probe', async () => {
+    const calls = [];
+    const report = await verifyLiveDeployment({ ...params, fetchImpl: (u, opts) => {
+      calls.push(u.pathname);
+      return mockFetch()(u, opts);
+    } });
+    expect(calls).toEqual(['/api/release', '/api/public/directory', '/login', '/api/foodhub/orders', '/api/release']);
+    expect(report.checks).toHaveLength(4);
+    expect(report.checks.join(' ')).not.toContain('health');
+  });
+
+  it('rejects a revision change and cannot weaken the runtime gate', async () => {
+    let releases = 0;
+    await expect(verifyLiveDeployment({ ...params, fetchImpl: (u, opts) => {
+      if (u.pathname === '/api/release') releases++;
+      return mockFetch({ sha: releases > 1 ? 'b'.repeat(40) : SHA })(u, opts);
+    } })).rejects.toThrow(/different SHA/);
+    await expect(verifyLiveDeployment({ ...params, buildSmoke: true, fetchImpl: mockFetch() })).rejects.toThrow(/require the health probe/);
+    await expect(verifyLiveDeployment({ ...params, fetchImpl: mockFetch({ privateStatus: 200 }) })).rejects.toThrow(/expected 401/);
+  });
+
+  it('rejects unknown health states and does not print arbitrary diagnostic fields', async () => {
+    const verify = (body, status) => verifyLiveDeployment({ ...params, readOnly: false, fetchImpl: (u, opts) =>
+      u.pathname === '/api/health' ? Response.json(body, { status }) : mockFetch()(u, opts) });
+    await expect(verify({ ok: true, status: 'unknown', checks: { database: 'ok' } }, 200)).rejects.toThrow(/not healthy/);
+    await expect(verify({ checks: { database: 'down', console: 'private-data', unexpected: 'ok' } }, 503))
+      .rejects.toThrow(/^.*expected 200 \(database=down\)$/);
+    const report = await verify({ ok: true, status: 'degraded', checks: { database: 'ok' } }, 200);
+    expect(report.checks).toContain('/api/health: degraded');
+  });
+});

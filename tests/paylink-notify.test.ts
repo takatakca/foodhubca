@@ -171,3 +171,12 @@ describe("notify 'none' once paid", () => {
     expect(h.sms).toHaveLength(1);
   });
 });
+
+it('refuses a storefront total that differs from the hosted checkout before requesting a session', async () => {
+  const order = await held();
+  const result = await startPayLink({ ...order, total: order.total + 0.01 }, { lang: 'en', expiryMin: 20, reminderMin: 0, notify: 'none' });
+  expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/total/) });
+  expect(h.sessions).toBe(0);
+  expect(h.sms).toHaveLength(0);
+  expect((await getDirectOrder(order.id))?.paylink).toBeUndefined();
+});

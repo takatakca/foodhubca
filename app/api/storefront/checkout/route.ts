@@ -85,7 +85,8 @@ export async function POST(req: Request) {
     const { status, ...out } = r;
     return NextResponse.json(out, { status, headers: { ...headers, ...(!r.ok && r.retryAfterSec ? { 'Retry-After': String(r.retryAfterSec) } : {}) } });
   } catch (e) {
-    console.error('[foodhub] storefront checkout error:', e);
+    // Provider and storage errors may contain customer details or payment links.
+    console.error('[foodhub] storefront checkout failed', e instanceof Error ? e.name : 'unknown');
     return refuse(t.errors.generic, 500);
   }
 }

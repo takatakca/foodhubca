@@ -72,7 +72,8 @@ it.skipIf(!chrome && process.env.REQUIRE_RELAY_CHROMIUM !== '1')('keeps the Span
       if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: script });
       if (url.pathname === '/api/storefront/checkout' && request.method() === 'POST') {
         attempts.push({ body: request.postDataJSON(), language: request.headers()['accept-language'] });
-        if (attempts.length === 1) return route.fulfill({ status: 503, json: { ok: false, fallback: 'pay_at_pickup' } });
+        if (attempts.length === 1) return route.fulfill({ status: 503, json: { ok: false, error: 'Reintente' } });
+        if (attempts.length === 2) return route.fulfill({ status: 503, json: { ok: false, fallback: 'pay_at_pickup' } });
         return route.fulfill({ json: { ok: true, track: 'fixture-token', trackUrl: trackingPath, number: 'TEST-1' } });
       }
       if (url.pathname === trackingPath) return route.fulfill({ contentType: 'text/html', body: '<main>Seguimiento</main>' });
@@ -125,6 +126,8 @@ it.skipIf(!chrome && process.env.REQUIRE_RELAY_CHROMIUM !== '1')('keeps the Span
     for (const value of ['Cliente de prueba', '5145550100', 'cliente@example.test']) expect(persisted).not.toContain(value);
     expect(await cart.getByRole('radio', { name: /Pagar ahora en línea/ }).isChecked()).toBe(true);
     await cart.getByRole('button', { name: 'Continuar al pago' }).click();
+    await cart.getByRole('alert').filter({ hasText: 'Reintente' }).waitFor();
+    await cart.getByRole('button', { name: 'Continuar al pago' }).click();
     await cart.getByRole('alert').waitFor();
     await cart.getByRole('button', { name: 'Hacer el pedido y pagar en el mostrador' }).click();
     await page.waitForURL((url) => url.pathname === trackingPath);
@@ -133,10 +136,15 @@ it.skipIf(!chrome && process.env.REQUIRE_RELAY_CHROMIUM !== '1')('keeps the Span
     expect(trackingUrl.searchParams.get('src')).toBe('table-7');
     const expected = {
       slug: SLUG, src: 'table-7', lang: 'es', website: '',
+      expectedTotalCents: 345, // 300 cents plus 15 GST and 30 QST, on every attempt.
       customer: { name: 'Cliente de prueba', phone: '5145550100', email: 'cliente@example.test' },
       lines: [{ ref: 'i-juice', qty: 1, notes: 'Sin hielo', options: [] }],
     };
-    expect(attempts).toEqual(['online', 'pickup'].map((pay) => ({ body: { ...expected, pay }, language: 'es' })));
+    const requestId = expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    expect(attempts).toEqual(['online', 'online', 'pickup'].map((pay) => ({ body: { ...expected, pay, requestId }, language: 'es' })));
+    const ids = attempts.map(({ body }) => (body as { requestId: string }).requestId);
+    expect(ids[1]).toBe(ids[0]); // Ambiguous online attempt, same cart.
+    expect(ids[2]).not.toBe(ids[1]); // An explicit change of payment method is a new submission.
   } finally {
     await browser.close();
   }

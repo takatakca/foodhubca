@@ -33,7 +33,11 @@ A commission-free ordering page per brand at `/commander/<slug>`. The directory,
   - dernière commande : refusée quand la cuisine ferme avant la fin du temps de préparation ;
   - un plat sans prix (0 $ ou vide) n’est pas affiché ;
   - même origine seulement (JSON obligatoire, `Origin` / `Sec-Fetch-Site` vérifiés), 32 Ko max (lu en flux), champ
-    piège anti-robot.
+    piège anti-robot ;
+  - le client Food Hub ajoute un `requestId` aléatoire stable pour une soumission et le conserve tant que le résultat reste ambigu : erreur réseau, corps non parsable, HTTP 5xx ou réponse `processing`. Il ne le remplace qu'après une réponse applicative définitive. Le serveur lie cet identifiant au contenu du panier et à `sourceRef`, avec réservation atomique en base : une répétition ne doit pas créer une deuxième commande ou un deuxième billet Clover. Un claim sans commande, ou dont la lecture de contrôle échoue après une erreur, reste fail-closed sans recyclage automatique par âge : un TTL seul ne prouve pas que le premier checkout est mort. La reprise exige une preuve positive (commande existante rejouée, ou échec du premier appel avec relecture concluante qu'aucune commande n'existe).
+    Les clients ON2GO externes doivent eux aussi réutiliser le même `requestId` (16–64 caractères `[A-Za-z0-9_-]`) sur
+    les retries ambigus pour bénéficier de cette garantie ; les anciens clients sans `requestId` restent compatibles,
+    mais ne sont pas certifiés exactly-once par cette protection.
 
 ## Étapes du propriétaire · Owner steps
 
@@ -86,7 +90,7 @@ chemins relatifs (`/p/<token>`, `/commander/<slug>/suivi/<token>`) : ON2GO les p
 Le feed annuaire porte la page (`platform: on2go`) dès qu'une marque est allumée ici.
 
 ON2GO.ca (the consumer directory) orders without leaving its site through the same three routes; CORS for the ON2GO
-origins only, preflight answered, relative paths prefixed on the ON2GO side.
+origins only, preflight answered, relative paths prefixed on the ON2GO side. For any ambiguous checkout outcome (network error, unreadable response body, HTTP 5xx, or `processing`), ON2GO must resend the same `requestId` with the identical cart; a changed cart or a definitive application refusal uses a new id.
 
 ## Taxes par province · Taxes by province (2026-10-30)
 
@@ -95,3 +99,26 @@ postal), le taux combiné sur la nourriture préparée et le libellé de la lign
 Le panier l'affiche avant que le serveur ne chiffre ; `priceCart` et `totalsFor` chiffrent avec la même table
 (`docs/TAXES.md`). The public menu carries the kitchen's province taxes; the cart shows that rate and label, and the
 server prices with the same table.
+
+## Confirmation du total · Confirming the total
+
+Le panier arrondit chaque taxe séparément, au cent. Au Québec, 10,06 $ donnent 0,50 $ de TPS et 1,00 $ de TVQ,
+soit 11,56 $. Le taux combiné sert à l’affichage. La cuisine du catalogue détermine la province. Le paiement
+hébergé proposé sur la vitrine exige les taux québécois. Vérifier les taux du marchand avant activation.
+
+- `POST /api/storefront/checkout` accepts an optional positive integer `expectedTotalCents` for older clients.
+  New clients should send the final tax-inclusive amount the customer reviewed. The server always prices the
+  lines itself. An old client that omits the field cannot detect a change from its displayed total.
+- A changed total returns HTTP 409 with `reason: "price_changed"`. Refresh the menu and obtain a new confirmation.
+  Do not resubmit automatically. A new kitchen province or a different total at order creation also stops the order.
+- The public page drops invalid saved lines with a warning. It keeps valid lines and never substitutes a modifier.
+  At the 30-line limit remove one before adding another. Duplicate menu identifiers or a missing modifier group
+  hide affected items. Correct the source menu and review the result before publishing.
+- A non-Québec kitchen can offer pickup payment if enabled. Hosted checkout is limited to Québec until the provider
+  adapter supports the kitchen’s tax rates. A hosted total mismatch stops session creation, including renewal.
+  An unsuccessful initial link follows the existing held-order cancellation flow. Investigate any unresolved hold.
+- Exercise locally with `npm test -- tests/storefront-*.test.ts tests/taxes.test.ts tests/paylink-notify.test.ts`.
+  After a build, `FOODHUB_A11Y_PAGES="Ordering page" npm run verify:a11y` runs both languages against local fixtures.
+  No restaurant should be activated solely on this evidence.
+
+— signé : Codex (Écran 10) @ Cloud · 2026-12-15 05:23 UTC

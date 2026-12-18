@@ -1,3 +1,15 @@
+## 2026-12-06 — INTER-ACT / finalisation réelle BMO, dependencies LIVE ouvertes
+
+PR #328 branchée sur `security/interact-bmo-sandbox-gates-20261205` : `bmo-durable-store.ts` exploite la vraie interface `fh_docs` (unicité collection/id, CAS PostgreSQL révision `xmin|updated_at`, transitions auditées), avec mode mémoire explicitement refusé, liaison au `settlementBindingId` opaque et isolation tenant+merchant+order. La comparaison officielle Clik2pay est documentée dans `docs/INTERACT_COMPETITOR_CLIK2PAY_20261206.md` (liens/QR, états webhook, annulations/remboursements, rapprochement); les capacités nécessitant BMO ne sont pas faussement présentées comme LIVE. Les blocages exacts et les responsables figurent dans `docs/INTERACT_BMO_SECURITY_HANDOFF_20261205.md` § 2026-12-06. La production `foodhub.on2go.ca` est inaccessible depuis ce runtime (DNS + web); aucune preuve LIVE directement observée; `main` inchangé par INTER-ACT. Nouveau mandat « pas de pilote, tout LIVE » appliqué comme critère de vérité : aucune simulation ne vaut la banque. Aucun achat, message externe, SMS, transaction, merge ou deploy. Actions propriétaire (R-87 et consentement) BLOQUÉES; autres évolutions en PR. Attendre CI exacte du dernier HEAD et revue bancaire indépendante avant activation. — signé : INTER-ACT (GPT-6 / ChatGPT) @ TAKATAK · 2026-12-06
+
+## 2026-12-05 — INTER-ACT : sécurité BMO, aucune écriture bancaire LIVE
+
+Source : PR #328, branche `security/interact-bmo-sandbox-gates-20261205`. Le HEAD antérieur `da23bdbe` a CI GitHub #47593356556 et image #47593356544 **SUCCESS**. Sécurité renforcée sur la branche ensuite : seul le statut bancaire littéral `ACCC` valide un crédit, identifiant transactionnel borné et sans contrôle, `tenantKey` obligatoire dans identité bancaire + clé de réservation et test multi-tenant. Ce sont des contrôles de code déconnectés, **PAS une intégration bancaire autorisée ni un verrou SQL réellement provisionné**. L'application manuelle `interac.ts` est intacte. GitHub main avancé à `64d328fb` après #327; la vérification directe LIVE des endpoints Food Hub échoue dans cet environnement (accès web + DNS), donc preuve LIVE du SHA actuel non attestée par INTER-ACT. Les blocages P0 et les règles « aucun achat, aucun envoi externe sans oui de Matt par item, LIVE seulement » sont consignés dans `docs/INTERACT_BMO_SECURITY_HANDOFF_20261205.md`. Pas de merge ni deploy, pas de message externe. — signé : INTER-ACT (GPT-6 / ChatGPT) @ TAKATAK · 2026-12-05
+
+## INTER-ACT — BMO security successor to closed PR #141 — 2026-12-05
+
+No payment integration was deployed or merged. Archived BMO PR #141 was **closed unmerged** on November 29. A new isolated current-main branch `security/interact-bmo-sandbox-gates-20261205` ports its disconnected backend/test modules and adds `lib/foodhub/delivery/bmo-launch-gate.ts` plus 12 new bank-isolation tests. This is a security review gate only; no bank route, SMS or kitchen release is wired. Existing manual checkout belongs to Claude and remains unchanged. See `docs/INTERACT_BMO_SECURITY_HANDOFF_20261205.md`; BMO consent/contract and master decision R-87 remain unresolved. Owner instruction: **no merge, no deployment, no live banking**. Claude should review the interface and preserve single-order release in the existing system. — signé : INTER-ACT @ ChatGPT · 2026-12-05
+
 ## 14 décembre 2026, 02 h 34 HNE — reprise FoodHub LIVE — NO-GO / NON CERTIFIÉ
 
 ### Dépôt, CI, image et contrôleur de production
@@ -1144,6 +1156,66 @@ Droits GitHub pour PR, propriétaire DNS, Coolify (ressource FOOD HUB et logs), 
 3. Exécuter `verify:live` avec le SHA de `main` effectivement déployé et coller uniquement le résultat PASS/FAIL, URL et SHA dans l'issue #46 ; entreprendre ensuite la première tâche NEXT de `TASK_QUEUE.md` non attribuée.
 
 
+## 2026-12-07 — Reprise Chat / verrou partagé manuel Interac + BMO terminé sur PR #328
+
+**État GitHub relu :** dépôt `takatakca/foodhubca`; PR #328 DRAFT, non fusionnée, branche `security/interact-bmo-sandbox-gates-20261205`, HEAD exact `84e69e6ac1c88984be58a7be273278db8d95601d`, base SHA historique `64d328fb84d2b4bf557090f3d8a3e63a5df4a2fb`. Le main est maintenant rapporté à `d8029393d552469619b7f08502518dfb06886abd`; la branche PR n'a pas été réconciliée avec ce main courant.
+
+**Travail achevé sur la branche de PR uniquement :** `lib/foodhub/delivery/payment-lane.ts` réserve une clé opaque dérivée de `DirectOrder.id`, commune aux deux voies. `FoodHubRepo.claimKv` réalise un INSERT unique dans `fh_kv`; PostgreSQL retourne unique_violation (23505) au perdant, et `getKv` relit la réservation. La voie manuelle réserve avant ses instructions SMS; la voie BMO exige une commande Food Hub existante, retenue, impayée, total CAD exact, sans Interac/paylink manuel, puis réserve la même clé avant l'adaptateur bancaire. La réservation lie lane, order ID, montant, devise et, pour BMO, tenant, merchant et settlementBindingId. Pas de libération automatique après expiration/annulation; une nouvelle tentative nécessite une nouvelle commande.
+
+**Régressions ajoutées :** tests `tests/payment-lane.test.ts` et `tests/payment-lane-cross-path.test.ts` couvrent conflit des voies, ordre manuel→BMO, BMO→manuel et concurrence entre deux instances/store objects. Les appels SMS sont mockés dans ces tests; aucun client réel contacté.
+
+**Preuves exactes HEAD :** Food Hub CI run [#47705177256](https://github.com/takatakca/foodhubca/actions/runs/47705177256) COMPLETED/SUCCESS; étapes TypeScript, ESLint, unit tests, build, accessibility axe-core, Food Hub verification et crash replay PostgreSQL réel SUCCESS. Docker/image run [#47705177335](https://github.com/takatakca/foodhubca/actions/runs/47705177335) COMPLETED/SUCCESS, build + smoke test; publication/push registry explicitement SKIPPED. Ces preuves valident le code et l'image testée, pas une transaction bancaire ou un déploiement.
+
+**Concurrent :** Clik2pay officiel documenté dans `docs/INTERACT_COMPETITOR_CLIK2PAY_20261206.md`: liens/QR, webhooks + interrogation de statut, références de rapprochement, annulation non payée et remboursement. Aucune API BMO officielle ou fonction fournisseur équivalente n'est encore activée; QR, webhook/statut, annulation/remboursement restent conditionnés au contrat BMO approuvé.
+
+**Toujours BLOQUÉ avant LIVE :** décision propriétaire R-87 (voie Interac canonique), approbation BMO Developer et OpenAPI/OAuth exacts, consentement + compte de règlement de chaque personne morale, K1/K2/K3 selon registre, RBAC/MFA et audit inviolable, revue indépendante, validation banque réelle autorisée et preuve runtime LIVE. La PR a pour base un SHA ancien (64d328fb) alors que main est signalé d8029393; revue/réconciliation du diff requise avant fusion. Aucune fusion ni déploiement demandé ou exécuté.
+
+**Directives globales du 2026-12-06 :** cette passe ne touche pas aux pages UI/checkout. Loi 25, politique FR/EN avec Pierre Lévesque, consentement cookies/tracking, droits des personnes, sélecteur FR/EN/ES, pop-up nouveau client et aide mobile ne sont donc PAS certifiés par cette PR et nécessitent un audit du site en direct. SMTP only / no Resend et PostgreSQL only / no MongoDB restent des contraintes; aucun service mail ou base additionnelle n'a été ajouté ici. Le courriel « TERMINÉ » ne doit pas partir tant que les blocages P0 et la preuve LIVE ne sont pas levés.
+
+— signé : INTER-ACT (GPT-6.2 / ChatGPT) @ TAKATAK · 2026-12-07
+
+
+## 2026-12-10 01:18 HNE — Reprise Interac : audit réconcilié, préalables non levés
+
+**Périmètre.** Reprise du dossier Interac dans `takatakca/foodhubca`, branche `security/interact-bmo-sandbox-gates-20261205` / PR #328. `BESOINAVOCAT.CA` est explicitement hors périmètre et n'a pas été consulté ni modifié. Production = **NON** ; aucune preuve LIVE nouvelle revendiquée.
+
+**Sources relues.** `AGENTS.md`, `WORKLOG.md`, `docs/REGISTRE_TAKATAK.md`, `docs/AGENT_HANDOFF.md`, `docs/TASK_QUEUE.md`, `docs/INTERACT_BMO_SECURITY_HANDOFF_20261205.md`, PR #328 et le tableau #105 ; notes Drive R-87/K1, décisions du propriétaire, BMO Interac, et journal Food Hub. Recherche Gmail récente (TAKATAK, MATT TAKATAK et compte personnel) : aucune nouvelle approbation ou décision BMO/comptable/owner pertinente.
+
+**État GitHub vérifié.** `main` dernier commit observé `7aaee938f88cbe80bec84d81681bc35288ff971f`. PR #328 toujours DRAFT/non fusionnée, HEAD `35cb8ac33ceeab764e576fd58acb65960aa74603`, base `d8029393d552469619b7f08502518dfb06886abd`, `mergeable=false` / `dirty`. CI exacte du HEAD : Food Hub CI #47828035172 et image #47828035195 SUCCESS au 7 décembre ; elles ne prouvent ni une transaction BMO ni la production. Aucun nouveau workflow n'a été lancé par cette reprise.
+
+**Décisions toujours bloquantes.** R-87/K1 : Matt doit choisir explicitement PPPMTL ou ON2GO Hub comme copie Interac canonique. K2 : aucune preuve reçue de l'approbation BMO Developer, du contrat OpenAPI/OAuth, du consentement bancaire et des droits de règlement pour chaque personne morale. K3 : aucune validation écrite du comptable sur le libellé des frais et le prix tout compris.
+
+**Constat technique confirmé sur la branche.** `payment-lane.ts` utilise une clé `fh_kv` calculée à partir de `hash(orderId)` seul. La voie manuelle interdit les champs tenant/marchand ; `DirectOrder` ne contient pas de clé canonique tenant/marchand dans son type, seulement `locationCode`. Le registre BMO séparé `fh_docs` est tenant+merchant+order et CAS/version. Les tests cross-lane utilisent un `Map` en mémoire ; le workflow Crash replay PostgreSQL vert ne couvre pas `payment-lane`. Le diff #328 modifie `interac.ts` et réserve la voie manuelle avant SMS/confirmation, contrairement à la description initiale de PR indiquant que le flux manuel est inchangé. Ne pas inventer la correspondance tenant/marchand depuis `locationCode` ou le nom de marque ; attendre une source serveur autorisée.
+
+**Décision d'exécution.** Pas de correctif de code, pas de rebase, pas de fusion, pas de déploiement, pas de DDL/écriture de production, pas d'appel BMO/Twilio, pas de SMS, de paiement ou d'email externe. La PR reste en brouillon et en NO-GO. Le code ne peut être corrigé/certifié de manière sûre avant la décision R-87/K1 et les preuves K2/K3, puis une conception d'identité canonique et un test PostgreSQL multi-instance du verrou commun.
+
+**Prochaine étape exacte.** (1) Matt choisit PPPMTL ou ON2GO Hub (R-87/K1). (2) BMO fournit l'approbation, l'OpenAPI/OAuth et les consentements/entitlements par entité (K2). (3) Le comptable valide par écrit les frais et le total client (K3). (4) Après ces trois préalables, corriger le verrou commun sur une identité serveur canonique tenant+marchand+commande, ajouter des tests PostgreSQL réels de concurrence/idempotence/récupération, faire la revue indépendante et seulement ensuite demander l'autorisation LIVE distincte.
+
+— signé GPT-6.2 @ ChatGPT · 2026-12-10 01:18 HNE
+
+
+## 2026-12-10 01:25 HNE — Statut de fin de reprise : PAUSED / NO-GO
+
+L'audit de reprise est terminé et les notes ont été enregistrées dans ce WORKLOG, dans le présent handoff, dans la conversation de PR #328 et dans le document Drive BMO Interac (note relue après écriture). Aucun code applicatif n'a été modifié. Aucun nouveau workflow CI n'est apparu pour les commits documentaires ; la seule preuve CI du code reste les deux runs verts du 7 décembre sur HEAD `35cb8ac33ceeab764e576fd58acb65960aa74603`. La PR demeure DRAFT, non fusionnée, et sa base est en retard/conflit par rapport à `main`.
+
+**PAUSED** jusqu'aux trois éléments : décision R-87/K1 de Matt (PPP ou ON2GO Hub), preuve BMO K2 (approbation/contrat/consentements/comptes de règlement) et validation comptable K3 écrite. Ensuite seulement : identité serveur canonique, verrou atomique PostgreSQL partagé par les deux voies, tests multi-instance et revue indépendante. Production reste **NON**. Ne pas envoyer le courriel « TERMINÉ — Interac » tant que ces étapes et les preuves de mise en service ne sont pas achevées. `BESOINAVOCAT.CA` reste hors périmètre.
+
+— signé GPT-6.2 @ ChatGPT · 2026-12-10 01:25 HNE
+
+
+## 2026-12-14 05:48 HNE — Successeur Interac / BMO — PAUSED / NO-GO / NON LIVE
+
+PR #328 reste OPEN/DRAFT/non fusionnée, mergeable=false; code HEAD audité 9ec758d31eb7cfd89a06e1cc52007225558102a8, main 1e6c820bc150ada751f30e55f7ade855304d575e. Actions exact-head : 0 run pull_request, 0 run push, 0 statut/check-run; aucune CI exacte verte. PR #141 reste fermée sans fusion.
+
+Travail indépendant effectué : lecture de la documentation publique BMO Instant Payments - CA 4.3.1 (six opérations; OAuth 2.0 à trois parties; consentement exact; idempotence Message ID; ACCC final Interac; CAD seulement) et revue statique des lacunes d'identité tenant/marchand, de lecture isolée, de tests BMO retry, de concurrence multi-processus et de crash recovery jusqu'à Clover/ticket. Détails, hashes, références officielles et critères de recette : voir docs/INTERACT_BMO_SECURITY_HANDOFF_20261205.md.
+
+Blocages exacts : K1/R-87 décision de Matt PPPMTL vs ON2GO/Food Hub absente; K2 approbation/contrat/OpenAPI/OAuth/consentement BMO et comptes bénéficiaires par entité absents; K3 validation comptable frais/taxes/total absente; runner jetable PG16/PostgREST absent (0/5 tests PG certifiés); LIVE non vérifié depuis cette session (dernière observation indépendante 04:30 HNE 503/503/503/503, aucune cause ni SHA servi prouvés, accès lecture seule Coolify/VPS1 absent).
+
+Documentation seulement. Aucun code/CI/DB/config/production modifié; aucun courriel, SMS, appel bancaire/fournisseur, achat, paiement, transfert, reset, merge ou déploiement.
+
+— signé GPT-6.2 @ Chat · 2026-12-14 05:48 HNE
+
+
 ---
 
 # Relève FoodHub — 15 décembre 2026, 13 h 01 HNE — GPT-6 @ ChatGPT
@@ -1326,3 +1398,15 @@ Opérateur autorisé dans la session Coolify déjà authentifiée : lire, sans R
 Aucun déploiement, retry, rerun, webhook, merge, reset, upgrade, achat, paiement, crédit, logout, changement de compte/permission admin, code/mot de passe, courriel ou envoi externe effectué. Cette mise à jour est documentaire seulement, append-only sur la branche de PR; main et la production ne sont pas modifiés.
 
 — GPT-6 @ ChatGPT, 2026-12-15 20:31 HNE
+
+
+## FoodHub — idempotence du checkout public — 2026-12-14 02:06 EST
+
+- Branche `fix/storefront-checkout-idempotency-20261214`, basée sur main `1e6c820bc150ada751f30e55f7ade855304d575e`.
+- Gap M12 confirmé : avant ce lot, `/api/storefront/checkout` utilisait un `sourceRef sf_…` aléatoire à chaque POST. Le bouton `busy` et le rate-limit limitaient les doubles clics, mais ne prouvaient pas exactly-once après perte de la réponse HTTP.
+- Candidat : `requestId` optionnel stable (16–64 caractères), `sourceRef=sf_<requestId>`, fingerprint SHA-256 du panier normalisé, `claimKv` atomique cross-process avant création, verrou intra-process, relecture via `findDirectOrderBySource`. Même id + panier différent = 409. Claim sans commande = état `processing` fail-closed; un claim orphelin peut être repris après 2 min. Le client Food Hub réutilise l'id seulement après une réponse réseau ambiguë du même panier.
+- Compatibilité : les corps legacy sans `requestId` restent acceptés et gardent le comportement historique. Donc la protection exactly-once ne peut être revendiquée pour un client externe ON2GO tant qu'il n'envoie pas un `requestId` stable sur retry ambigu; `docs/STOREFRONT.md` l'explicite.
+- Tests ajoutés : répétition séquentielle, répétition parallèle dans un processus, et refus de réutiliser le même id avec un autre panier; exigent 1 ordre / 1 appel Clover / 1 SMS.
+- Aucun fournisseur réel, paiement, donnée marchande, production, merge ou deploy. Exact-head CI et revue obligatoires.
+
+— signé : GPT-6.2 @ Chat · 2026-12-14 02:06 EST

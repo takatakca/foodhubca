@@ -29,7 +29,8 @@ changement de budget provincial ; les taux sont dans `PROVINCE_TAXES`, rien d'au
   cuisine est passée par `createDirectOrder`. Chaque composante est arrondie au cent sur la base (la TVQ ne se calcule pas
   sur la TPS).
 - Vitrine `/commander/<slug>` et ON2GO.ca : le menu public porte `taxes { province, rate, label }` ; le panier affiche
-  le taux et le libellé de la province avant que le serveur ne chiffre.
+  le libellé et calcule chaque composante à partir du sous-total en cents avec `foodTaxes`. Le taux combiné seul
+  peut changer le total d’un cent. Voir [la confirmation du total](STOREFRONT.md#confirmation-du-total--confirming-the-total).
 - Livraison (DoorDash Drive, Uber Direct, Skip, nos coursiers) : l'adresse de ramassage porte la province de la cuisine.
 - Finance : `splitQuebecTax()` reste pour les relevés du Québec et délègue à `splitFoodTax('QC', …)`.
 - Téléphone IA : encore Québec par défaut (les lignes téléphoniques sont au Québec) ; à brancher sur la cuisine de la

@@ -139,11 +139,17 @@ async function newSession(o: DirectOrder, token: string, mid: string): Promise<{
   if (!rates) return { ok: false, error: `Clover merchant ${mid}: GST (5 %) and QST (9.975 %) tax rates not found — the payment page would charge the wrong total.` };
   const back = (r: string) => `${payUrl(token)}?r=${r}`;
   const req = buildCheckoutRequest(o, rates, { success: back('ok'), failure: back('fail'), cancel: back('cancel') });
+  const expectedCents = checkoutTotalCents(req);
+  // Check both the first session and renewals before any request to create a checkout.
+  if (o.source === 'website' && o.sourceRef?.startsWith('sf_') &&
+      (!Number.isSafeInteger(expectedCents) || expectedCents <= 0 || expectedCents !== Math.round(o.total * 100))) {
+    return { ok: false, error: 'Hosted checkout total differs from the confirmed storefront total.' };
+  }
   const s = await createHostedCheckout(mid, req);
   if (!s.ok) return { ok: false, error: s.error };
   const at = Date.now();
   await getRepo().setKv(sessionKey(s.sessionId), o.id).catch(() => undefined);
-  return { ok: true, expectedCents: checkoutTotalCents(req), session: { id: s.sessionId, href: s.href, createdAt: new Date(at).toISOString(), expiresAt: new Date(s.expiresAt ?? at + CLOVER_SESSION_MS).toISOString() } };
+  return { ok: true, expectedCents, session: { id: s.sessionId, href: s.href, createdAt: new Date(at).toISOString(), expiresAt: new Date(s.expiresAt ?? at + CLOVER_SESSION_MS).toISOString() } };
 }
 
 /**

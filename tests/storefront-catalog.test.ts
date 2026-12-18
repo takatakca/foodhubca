@@ -1,6 +1,6 @@
 // ON2GO storefront (task 44 package storefront): the public menu of an ordering page — 86s, alcohol, category hours,
 // open / closed / paused (after-midnight slots), protected and "Do not touch" stores ignored, no private fields.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveHours } from '../lib/foodhub/hours';
 import { DIRECTORY_SEED, FORBIDDEN_STORE_IDS } from '../lib/foodhub/public-directory';
 import { getRepo } from '../lib/foodhub/repo';
@@ -221,4 +221,41 @@ describe('settings and the live page', () => {
     expect((await brandForSlug('pita-ndg'))?.brandName).toBe(BRAND);
     expect(await brandForSlug('pi-pita')).toBeNull();
   });
+});
+
+describe('unambiguous kitchen menu', () => {
+  it.each(['missing group', 'duplicate group', 'duplicate option', 'duplicate item', 'repeated assignment', 'invalid option price'])('hides only affected items for %s', (fault) => {
+    const m = fixtureMenu();
+    const g = m.modifierGroups[0];
+    if (fault === 'missing group') m.modifierGroups.shift();
+    if (fault === 'duplicate group') m.modifierGroups.push({ ...g });
+    if (fault === 'duplicate option') g.modifiers.push({ ...g.modifiers[0], price: 4 });
+    if (fault === 'duplicate item') m.items.push({ ...m.items[0], price: 3 });
+    if (fault === 'repeated assignment') m.items[0].modifierGroupRefs!.push(g.ref);
+    if (fault === 'invalid option price') g.modifiers[0].price = Number.NaN;
+    const refs = build({ menu: m }).menu.categories.flatMap((c) => c.items.map((i) => i.ref));
+    expect(refs).not.toContain('i-pita');
+    expect(refs).toContain('i-juice');
+  });
+
+  it('uses the same kitchen province as the order and never advertises Québec-only checkout elsewhere', () => {
+    const { menu } = build({ location: { province: 'ON' }, cfg: { ...CFG, payOnline: true }, payOnlineReady: true });
+    expect(menu.taxes.province).toBe('ON');
+    expect(menu.pay).toEqual({ online: false, atPickup: true });
+  });
+});
+
+it('keeps existing settings intact on a failed pre-save read', async () => {
+  const repo = getRepo();
+  const read = repo.getKv.bind(repo);
+  const before = { enabled: true, brands: { [BRAND]: CFG } };
+  await repo.setKv('storefront_settings_v1', before);
+  const spy = vi.spyOn(repo, 'getKv').mockImplementation(async (key) => {
+    if (key === 'storefront_settings_v1') throw new Error('settings read failed');
+    return read(key);
+  });
+  try {
+    await expect(saveStorefrontSettings({ enabled: false, brands: {} }, owner)).rejects.toThrow('settings read failed');
+    expect(await read('storefront_settings_v1')).toEqual(before);
+  } finally { spy.mockRestore(); }
 });

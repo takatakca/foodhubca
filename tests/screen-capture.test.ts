@@ -33,7 +33,7 @@ function mockClover() {
     const p = url.pathname;
     if (url.hostname !== 'api.clover.test') return json({}, 404);
     if (p.endsWith('/order_types')) return json({ elements: [{ id: 'OT-DD', label: 'DoorDash' }] });
-    if (p.endsWith('/tenders')) return json({ elements: [{ id: 'T-DD', label: 'DoorDash' }] });
+    if (p.endsWith('/tenders')) return json({ elements: [{ id: 'T-DD', label: 'DoorDash' }, { id: 'T-UE', label: 'Uber Eats' }, { id: 'T-SK', label: 'SkipTheDishes' }] });
     if (p.endsWith('/atomic_order/orders')) return json({ id: `CLV${++seq}`, total: (body.orderCart.lineItems as any[]).reduce((s, l) => s + l.price, 0) });
     if (p.endsWith('/print_event')) return json({ id: 'PE', state: 'CREATED' });
     if (/\/orders\/[^/]+\/payments$/.test(p)) return json({ id: `PAY-${++seq}` });
@@ -252,11 +252,103 @@ describe('what Stores → Platform screens shows for a screen (real orders only)
     expect((await screenCaptureInfo([{ ...s, bindingRevision: '11111111-1111-4111-8111-111111111111' }]))?.[s.id].last).toBeNull();
   });
 
+  it('does not call a heartbeat from a broken, ambiguous or unrouted screen a working reader', async () => {
+    const s = await setup();
+    await beat(s, 'on');
+    const live = (await getScreen(s.id))!;
+    for (const state of ['crashed', 'blank', 'login'] as const) {
+      expect(captureState({ ...live, state })).toBe('waiting_reader');
+    }
+    expect(captureState({ ...live, foregroundUncertain: true })).toBe('waiting_reader');
+    expect(captureState({ ...live, orderCountUncertain: true })).toBe('waiting_reader');
+    expect(captureState({ ...live, mode: 'android' })).toBe('waiting_reader');
+    expect(captureState({ ...live, pageHost: null })).toBe('waiting_reader');
+    expect(captureState(live, ['doordash'], Date.parse(live.lastSeenAt!) - 1)).toBe('waiting_reader');
+    expect((await screenCaptureInfo([live]))?.[s.id].state).toBe('on');
+    expect((await screenCaptureInfo([{ ...live, storeIds: ['unmapped'] }]))?.[s.id].state).toBe('waiting_reader');
+  });
+
+  it('hides the previous POS receipt after a merchant-only remap without touching the order', async () => {
+    const s = await setup();
+    const result = await captureScreenOrders({ screenId: s.id, orders: [ORDER] });
+    if (!result.ok) throw new Error(result.error);
+    const id = result.results[0].orderId!;
+    const repo = getRepo();
+    const before = (await repo.getOrder(id))!;
+    expect(before.posOrderId).toBeTruthy();
+    expect((await screenCaptureInfo([s]))?.[s.id].last?.orderId).toBe(id);
+    await repo.upsertStore({ channel: 'doordash', channelStoreId: 'dd-ooeuf', brandName: 'OOeuf', locationCode: 'NDG_6284',
+      cloverMerchantId: 'TESTMERCH0002', autoAccept: false, online: true, meta: {} });
+    expect((await screenCaptureInfo([s]))?.[s.id].last).toBeNull();
+    expect((await repo.getOrder(id))?.posOrderId).toBe(before.posOrderId);
+  });
+
   it('when the captures cannot be read, it says nothing rather than "none"', async () => {
     const s = await setup();
     const repo = getRepo();
     const listDocs = repo.listDocs;
     repo.listDocs = (async (collection: string, filter?: any) => { if (collection === 'screen_captures') throw new Error('database down'); return listDocs.call(repo, collection, filter); }) as typeof repo.listDocs;
     try { expect(await screenCaptureInfo([s])).toBeNull(); } finally { repo.listDocs = listDocs; }
+  });
+});
+
+describe('isolated six-slot rehearsal with synthetic payloads and a fake register', () => {
+  // Heartbeats and screen orders are separate inputs. This exercises the real route handlers
+  // in memory and never claims that a mobile app supplied order details.
+  it.each([
+    ['s01', 'doordash', 'doordash', 'com.dd.ddmerchant', 'A'],
+    ['s02', 'doordash', 'doordash', 'com.dd.ddmerchant', 'B'],
+    ['s09', 'ubereats', 'uber_eats', 'com.uber.restaurants', 'A'],
+    ['s10', 'ubereats', 'uber_eats', 'com.uber.restaurants', 'B'],
+    ['s15', 'skip', 'skip', 'ca.skipthedishes.dashboard', 'A'],
+    ['s16', 'skip', 'skip', 'ca.skipthedishes.dashboard', 'B'],
+  ] as Array<[string, 'doordash' | 'ubereats' | 'skip', ChannelStore['channel'], string, string]>)('%s rejects a different kitchen, routes the assigned store once and deduplicates a replay', async (slot, platform, channel, app, kitchen) => {
+    const token = 'test-only-'.repeat(4);
+    vi.stubEnv('FOODHUB_SCREENS_AGENT_TOKEN', token);
+    vi.stubEnv('FOODHUB_SCREEN_CAPTURE_CHANNELS', channel);
+    vi.stubEnv('CLOVER_MERCHANT_TOKENS', JSON.stringify({ TESTMERCH0002: 'fixture-only' }));
+    try {
+      const heartbeat = await import('../app/api/foodhub/screens/heartbeat/route');
+      const orders = await import('../app/api/foodhub/screens/orders/route');
+      const request = (path: string, body: unknown) => new Request(`https://hub.test/api/foodhub/screens/${path}`, {
+        method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const repo = getRepo();
+      const route = (side: string) => ({ channel, channelStoreId: `fixture-${side}`, locationCode: `TEST_${side}`,
+        cloverMerchantId: side === 'A' ? MID : 'TESTMERCH0002', brandName: 'OOeuf', autoAccept: false, online: true, meta: {} });
+      const assigned = route(kitchen);
+      const other = route(kitchen === 'A' ? 'B' : 'A');
+      await repo.saveMenu(MENU);
+      await repo.upsertStore(assigned);
+      await repo.upsertStore(other);
+      const screen = await addScreen({ name: slot, platform, locationCode: assigned.locationCode, storeIds: [assigned.channelStoreId],
+        viewUrl: `https://screens.example.test/${slot}/` }, OWNER);
+      if ('error' in screen) throw new Error(screen.error);
+      const screenId = screen.id;
+      const beat = await heartbeat.POST(request('heartbeat', { assignmentFor: screenId,
+        screens: [{ id: screenId, mode: 'android', state: 'ok', app, waiting: 1 }] }));
+      expect(beat.status).toBe(200);
+      const bindingRevision = (await beat.json()).assignment.bindingRevision;
+      expect(bindingRevision).toMatch(/^[a-f0-9]{64}$/);
+      expect((await getScreen(screenId))?.captureReader).toBeNull();
+      expect(sent('POST', /atomic_order/)).toHaveLength(0);
+
+      const submit = async (storeId: string) => {
+        const resp = await orders.POST(request('orders', { screenId, bindingRevision, orders: [{ ...ORDER, storeId }] }));
+        expect(resp.status).toBe(200);
+        return (await resp.json()).results[0];
+      };
+      expect((await submit(other.channelStoreId)).status).toBe('kept');
+      expect(sent('POST', /atomic_order/)).toHaveLength(0);
+      const receipt = await submit(assigned.channelStoreId);
+      expect(receipt).toMatchObject({ status: 'entered', inClover: true });
+      expect(await repo.getOrder(receipt.orderId)).toMatchObject({ channel, channelStoreId: assigned.channelStoreId,
+        locationCode: assigned.locationCode, viaHub: 'screen', posOrderId: expect.any(String) });
+      expect((await submit(assigned.channelStoreId)).status).toBe('duplicate');
+      const writes = sent('POST', /atomic_order/);
+      expect(writes).toHaveLength(1);
+      expect(writes[0].path).toContain(`/merchants/${assigned.cloverMerchantId}/`);
+      expect(calls.every((call) => call.host === 'api.clover.test')).toBe(true);
+    } finally { vi.unstubAllEnvs(); }
   });
 });

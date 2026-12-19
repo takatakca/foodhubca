@@ -217,6 +217,7 @@ export function buildCompose(screens, opts = {}) {
       build: './gateway', restart: 'unless-stopped',
       environment: {
         SCREENS: webScreens.join(','), FOODHUB_ORIGIN: '${FOODHUB_ORIGIN}',
+        FOODHUB_SCREENS_AGENT_TOKEN: '${FOODHUB_SCREENS_AGENT_TOKEN}',
         SCREENS_VIEW_USER: '${SCREENS_VIEW_USER}', SCREENS_VIEW_PASSWORD: '${SCREENS_VIEW_PASSWORD}',
       },
       ports: [`${opts.gatewayHost ?? '127.0.0.1'}:${WEB_VIEW_PORT_BASE}:8080`],

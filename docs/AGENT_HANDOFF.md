@@ -1,3 +1,13 @@
+## 2026-12-19 — Combined relay validation · Codex FoodHub
+
+Test branch only. Pair #401 at a0d28237 with #400 at b255399b. Retain 1.9 recovery and stable hostnames, preserve the signed gateway setting and receipt checks, and emit inspection stages instead of raw errors. The combined web version is agent-1.9.1. No Android order detail path or activation is implied. See #358.
+
+## 2026-12-19 — FoodHub relay · #358 · Codex FoodHub
+
+The scope in the branch name was superseded. Focus on the mobile order path. The web agent now classifies inspection failures and checks each capture receipt. The generator supplies the existing signing variable to the gateway. PR #400 hides receipts if the destination changes and tests six synthetic slot assignments against in-memory routes and a fake register. A heartbeat proves agent connectivity only. Android reports app state and notification counts. It needs a verified order source before it can prove delivery.
+
+Keep activations on hold. Verify the single active relay, its saved profiles and the production target after migration. Reconcile each store against the destination kitchen and Clover merchant before enabling any reader. Use isolated fixtures and a test-only POS destination. The production order handler can record tender and print. See #358 for the operating checkpoint.
+
 ## 2026-12-06 — INTER-ACT / finalisation réelle BMO, dependencies LIVE ouvertes
 
 PR #328 branchée sur `security/interact-bmo-sandbox-gates-20261205` : `bmo-durable-store.ts` exploite la vraie interface `fh_docs` (unicité collection/id, CAS PostgreSQL révision `xmin|updated_at`, transitions auditées), avec mode mémoire explicitement refusé, liaison au `settlementBindingId` opaque et isolation tenant+merchant+order. La comparaison officielle Clik2pay est documentée dans `docs/INTERACT_COMPETITOR_CLIK2PAY_20261206.md` (liens/QR, états webhook, annulations/remboursements, rapprochement); les capacités nécessitant BMO ne sont pas faussement présentées comme LIVE. Les blocages exacts et les responsables figurent dans `docs/INTERACT_BMO_SECURITY_HANDOFF_20261205.md` § 2026-12-06. La production `foodhub.on2go.ca` est inaccessible depuis ce runtime (DNS + web); aucune preuve LIVE directement observée; `main` inchangé par INTER-ACT. Nouveau mandat « pas de pilote, tout LIVE » appliqué comme critère de vérité : aucune simulation ne vaut la banque. Aucun achat, message externe, SMS, transaction, merge ou deploy. Actions propriétaire (R-87 et consentement) BLOQUÉES; autres évolutions en PR. Attendre CI exacte du dernier HEAD et revue bancaire indépendante avant activation. — signé : INTER-ACT (GPT-6 / ChatGPT) @ TAKATAK · 2026-12-06

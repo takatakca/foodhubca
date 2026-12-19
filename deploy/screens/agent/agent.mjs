@@ -24,7 +24,7 @@ const SCREEN_ID = env('SCREEN_ID');
 const START_URL = currentPortalEntry(null, env('SCREEN_START_URL'));
 const CDP_URL = env('CDP_URL', 'http://127.0.0.1:9222');
 const EVERY_MS = Math.max(10, Number(env('HEARTBEAT_SECONDS', '20')) || 20) * 1000;
-const VERSION = 'agent-1.9.0';
+const VERSION = 'agent-1.9.1';
 
 if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN or SCREEN_ID.');
@@ -72,7 +72,7 @@ const reader = captureRequests({
     const line = shapes.line(url, payload);
     if (line) console.log(`Calibration: ${line}`);
   },
-  onTaken: (count) => console.log(`Order capture: ${count} order(s) handed to Food Hub.`),
+  onTaken: (counts) => console.log('Order capture receipts reported by Food Hub', counts),
   onRejected: (status) => {
     console.error(`Order capture: Food Hub answered ${status}.`);
     if (status === 409 || status === 503) { allowedChannels = []; captureCheckedAt = Date.now(); applyCaptureMode(); }
@@ -190,8 +190,10 @@ async function selectPages(pages) {
 
 async function inspect() {
   let p = null;
+  let stage = 'browser-connection';
   try {
     const active = await connection();
+    stage = 'tab-selection';
     const pages = active.contexts().flatMap((context) => context.pages());
     const match = await selectPages(pages);
     if (match?.ambiguousRoots) return { p: null, state: 'ok', url: null, title: null, foregroundUncertain: true };
@@ -211,7 +213,7 @@ async function inspect() {
       const plan = recoveryTab(pages.map((tab) => tab.url()));
       p = plan.kind === 'adopt' ? pages[plan.index] : null;
       return { p, open: plan.kind === 'open', state: 'blank', url: null, title: null,
-        why: plan.kind === 'none' ? `no tab shows the assigned portal (${pages.length} open${plan.host ? `, one on ${plan.host}` : ''}); nothing is replaced`
+        why: plan.kind === 'none' ? `no tab shows the assigned portal (${pages.length} open); nothing is replaced`
           : plan.kind === 'open' ? 'the browser has no tab' : 'no tab shows the assigned portal, an empty tab can be used' };
     }
     const { root, observed } = match;
@@ -219,19 +221,19 @@ async function inspect() {
     watch(trackedPage);
     // A closing or frozen sign-in popup must never trigger automatic recovery of its healthy opener.
     p = observed === root ? root.tab : null;
+    stage = 'page-title';
     const title = match.ambiguous ? null : await Promise.race([observed.tab.title(), new Promise((_, rej) => setTimeout(() => rej(new Error('page frozen')), 8000))]);
     // If it navigated while getting the title, recheck on the next heartbeat.
-    if (observed.tab.isClosed() || observed.url !== observed.tab.url()) return { p: null, state: 'blank', url: null, title: null };
+    if (observed.tab.isClosed() || observed.url !== observed.tab.url()) return { p: null, state: 'blank', url: null, title: null, why: 'navigation-changed' };
     const address = new URL(observed.url);
     // Older hubs read any bracketed title as a waiting-order count. Do not send that badge on an unverified view.
     const orderCountUncertain = observed.state === 'ok' && !isWebOrderView(observed.url, title);
     const reportedTitle = observed.state === 'login' || orderCountUncertain ? title?.replace(/^(?:\s*\(\d{1,3}\+?\)\s*)+/, '') ?? null : title;
     return { p: root.tab, state: observed.state, url: address.origin + address.pathname, title: reportedTitle,
       foregroundUncertain: match.ambiguous, orderCountUncertain: orderCountUncertain || undefined };
-  } catch (e) {
-    const error = e instanceof Error ? e.message : String(e);
-    return { p, state: 'crashed', url: null, title: null, error,
-      why: p ? `the merchant page does not answer (${error.slice(0, 120)})` : `the browser does not answer on its debugging port (${error.slice(0, 120)})` };
+  } catch {
+    // An exception string can carry a merchant URL or a signed link. Log the inspection stage only.
+    return { p, state: 'crashed', url: null, title: null, why: stage };
   }
 }
 
@@ -256,7 +258,7 @@ async function recover(p, open = false) {
       trackedPage = p;
       await p.goto(recoveryUrl, { timeout: 30_000 });
     }
-  } catch (e) { console.error('reload failed:', e instanceof Error ? e.message : e); }
+  } catch { console.error('Screen recovery failed during navigation.'); }
 }
 
 let running = false;
@@ -314,7 +316,7 @@ async function report() {
     }
     const r = await inspect();
     const bad = r.state === 'crashed' || r.state === 'blank';
-    // Said once per change, for the relay log (hosts only, never a path, a title or an order).
+    // Said once per change, for the relay log (no address, exception text, title or order).
     const why = bad ? `${r.state}: ${r.why ?? 'unknown'}` : null;
     if (why !== lastWhy) { if (why) console.error(`Screen ${SCREEN_ID} is ${why}.`); else console.log(`Screen ${SCREEN_ID} answers again (${r.state}).`); lastWhy = why; }
     if (bad) { badChecks++; goodChecks = 0; }

@@ -252,6 +252,37 @@ describe('what Stores → Platform screens shows for a screen (real orders only)
     expect((await screenCaptureInfo([{ ...s, bindingRevision: '11111111-1111-4111-8111-111111111111' }]))?.[s.id].last).toBeNull();
   });
 
+  it('does not call a heartbeat from a broken, ambiguous or unrouted screen a working reader', async () => {
+    const s = await setup();
+    await beat(s, 'on');
+    const live = (await getScreen(s.id))!;
+    for (const state of ['crashed', 'blank', 'login'] as const) {
+      expect(captureState({ ...live, state })).toBe('waiting_reader');
+    }
+    expect(captureState({ ...live, foregroundUncertain: true })).toBe('waiting_reader');
+    expect(captureState({ ...live, orderCountUncertain: true })).toBe('waiting_reader');
+    expect(captureState({ ...live, mode: 'android' })).toBe('waiting_reader');
+    expect(captureState({ ...live, pageHost: null })).toBe('waiting_reader');
+    expect(captureState(live, ['doordash'], Date.parse(live.lastSeenAt!) - 1)).toBe('waiting_reader');
+    expect((await screenCaptureInfo([live]))?.[s.id].state).toBe('on');
+    expect((await screenCaptureInfo([{ ...live, storeIds: ['unmapped'] }]))?.[s.id].state).toBe('waiting_reader');
+  });
+
+  it('hides the previous POS receipt after a merchant-only remap without touching the order', async () => {
+    const s = await setup();
+    const result = await captureScreenOrders({ screenId: s.id, orders: [ORDER] });
+    if (!result.ok) throw new Error(result.error);
+    const id = result.results[0].orderId!;
+    const repo = getRepo();
+    const before = (await repo.getOrder(id))!;
+    expect(before.posOrderId).toBeTruthy();
+    expect((await screenCaptureInfo([s]))?.[s.id].last?.orderId).toBe(id);
+    await repo.upsertStore({ channel: 'doordash', channelStoreId: 'dd-ooeuf', brandName: 'OOeuf', locationCode: 'NDG_6284',
+      cloverMerchantId: 'TESTMERCH0002', autoAccept: false, online: true, meta: {} });
+    expect((await screenCaptureInfo([s]))?.[s.id].last).toBeNull();
+    expect((await repo.getOrder(id))?.posOrderId).toBe(before.posOrderId);
+  });
+
   it('when the captures cannot be read, it says nothing rather than "none"', async () => {
     const s = await setup();
     const repo = getRepo();

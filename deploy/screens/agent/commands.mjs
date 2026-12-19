@@ -38,6 +38,12 @@ const MERCHANT_HOSTS = new Set(['order.doordash.com', 'merchant-portal.doordash.
   'restaurant.skipthedishes.com']);
 const LOGIN_HOSTS = ['auth.uber.com', 'identity.doordash.com'];
 const LOGIN_PATH = /\/(login|signin|sign-in|log-in|auth)(\/|$)/i;
+// Skip signs a merchant in on its own identity realm: both portal hosts send a signed-out screen to
+// https://api.skipthedishes.com/auth/realms/SkipTheDishes/protocol/openid-connect/auth?client_id=restaurant-portal…
+// (observed 2026-12-19). Without it s15/s16 reported blank with 0 reloads and login-fill was refused. Only that realm
+// is a sign-in page; nothing else on api.skipthedishes.com is a merchant window.
+const SKIP_IDENTITY_PATH = /^\/auth\/realms\/SkipTheDishes\//;
+const isSkipIdentity = (page) => page.protocol === 'https:' && page.hostname === 'api.skipthedishes.com' && !page.port && SKIP_IDENTITY_PATH.test(page.pathname);
 
 function webAddress(raw) {
   try {
@@ -80,7 +86,7 @@ export function matchScreenPage(startUrl, pageUrl) {
   const start = webAddress(startUrl);
   const page = webAddress(pageUrl);
   if (!start || !page) return null;
-  const identityHost = LOGIN_HOSTS.includes(page.hostname);
+  const identityHost = LOGIN_HOSTS.includes(page.hostname) || isSkipIdentity(page);
   // Skip's singular sign-in host serves the form at its root; a signed-in path there is not a login page.
   const skipSignIn = page.hostname === 'restaurant.skipthedishes.com' && /^\/(login|signin|sign-in)?\/?$/.test(page.pathname);
   const login = LOGIN_PATH.test(page.pathname) || identityHost || skipSignIn;
@@ -89,6 +95,39 @@ export function matchScreenPage(startUrl, pageUrl) {
   const provider = packageForUrl(start);
   if (provider && provider === packageForUrl(page) && (identityHost || MERCHANT_HOSTS.has(page.hostname) || (page.hostname === 'www.doordash.com' && /^\/merchant\/login\/?$/.test(page.pathname)))) return { state, priority: 1 };
   return null;
+}
+
+/** A tab with no site in it: empty, a browser error page, or the browser's own new-tab page. */
+export function isEmptyTab(url) {
+  return !url || url === 'about:blank' || url.startsWith('chrome-error://') || /^chrome:\/\/(newtab|new-tab-page)\/?$/.test(url);
+}
+
+/**
+ * What the agent may do when NO tab shows the assigned portal and it follows no tab yet (a restarted agent, a browser
+ * that started before the network was up): take over an empty tab, or open one when the browser has none.
+ * A tab on any other site is never replaced and no extra tab is opened next to it: the owner may be signing in there
+ * (Google's page, an identity host this kit does not know). `host` names it for the relay log, never its path.
+ *   { kind: 'adopt', index } | { kind: 'open' } | { kind: 'none', host }
+ */
+export function recoveryTab(urls) {
+  const list = Array.isArray(urls) ? urls : [];
+  if (!list.length) return { kind: 'open' };
+  const occupied = list.find((url) => !isEmptyTab(url));
+  if (occupied === undefined) return { kind: 'adopt', index: 0 };
+  let host = null;
+  try { host = new URL(occupied).hostname || null; } catch { /* unreadable address: no host to name */ }
+  const empty = list.findIndex((url) => isEmptyTab(url));
+  return empty >= 0 && list.every((url) => isEmptyTab(url) || !webAddress(url)) ? { kind: 'adopt', index: empty } : { kind: 'none', host };
+}
+
+/**
+ * Bad checks to wait before automatic recovery number `attempt` (0 = the first): 2, 4, 8, 16, then 30 (10 minutes at
+ * one check every 20 s). A page that keeps failing is no longer reloaded every 40 s: on a slow relay host that loop
+ * kept the host slow, and hundreds of reloads of a platform's sign-in page are exactly what the platform throttles.
+ */
+export function recoveryWaitChecks(attempt) {
+  const n = Number.isFinite(attempt) && attempt > 0 ? Math.floor(attempt) : 0;
+  return Math.min(30, 2 * 2 ** Math.min(n, 4));
 }
 
 /**

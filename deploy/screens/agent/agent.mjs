@@ -2,12 +2,14 @@
 // Manager…) through Chrome's debugging port, and every 20 s tells Food Hub whether it is up and still signed in.
 //   - Reads the page address and title, and Chromium's focus signal during sign-in. Never types or clicks anything.
 //   - Reads the orders the page itself loads ONLY when the owner switched capture on (order-capture.mjs); off by default.
-//   - Reloads its tracked page when it goes blank or crashes, or when Food Hub asks ("Reload").
+//   - Reloads its tracked page when it goes blank or crashes, or when Food Hub asks ("Reload"). With no tab on the
+//     assigned portal it takes over an EMPTY tab (or opens one) and goes to the portal; a tab on another site is never
+//     replaced. A page that keeps failing is retried less and less often (2, 4, 8, 16, then 30 checks).
 //   - Signs in only on Food Hub's explicit "login-fill" command, only on the assigned provider's login page,
 //     using secret relay-host environment variables (owner directive 2026-12-14). Hard-stops on MFA/code.
 // Settings (environment): see docs/PLATFORM_SCREENS.md.
 import { chromium } from 'playwright-core';
-import { allowedUrl, assignedOpenAllowed, assignmentTarget, commandsFor, matchScreenPage } from './commands.mjs';
+import { allowedUrl, assignedOpenAllowed, assignmentTarget, commandsFor, isEmptyTab, matchScreenPage, recoveryTab, recoveryWaitChecks } from './commands.mjs';
 
 import { currentPortalEntry, isWebOrderView } from './portals.mjs';
 import { readFileSync } from 'node:fs';
@@ -22,7 +24,7 @@ const SCREEN_ID = env('SCREEN_ID');
 const START_URL = currentPortalEntry(null, env('SCREEN_START_URL'));
 const CDP_URL = env('CDP_URL', 'http://127.0.0.1:9222');
 const EVERY_MS = Math.max(10, Number(env('HEARTBEAT_SECONDS', '20')) || 20) * 1000;
-const VERSION = 'agent-1.8.0';
+const VERSION = 'agent-1.9.0';
 
 if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN or SCREEN_ID.');
@@ -38,6 +40,11 @@ let trackedPage = null;
 const otherTabs = new WeakSet();
 let autoReloads = 0;
 let badChecks = 0;
+// Recoveries since the screen was last steadily fine: sets how long the next one waits (recoveryWaitChecks).
+let recoveries = 0;
+let goodChecks = 0;
+const STEADY_CHECKS = 15;
+let lastWhy = null;
 let ambiguousSignIn = false;
 
 // ---- Order capture (order-capture.mjs): off unless Food Hub allows this platform AND a rules file is present ----
@@ -193,9 +200,19 @@ async function inspect() {
     }
     ambiguousSignIn = Boolean(match?.ambiguous);
     if (!match) {
-      const url = trackedPage && pages.includes(trackedPage) ? trackedPage.url() : null;
-      p = url !== null && (isBlank(url) || isCrash(url)) ? trackedPage : null;
-      return { p, state: url && isCrash(url) ? 'crashed' : 'blank', url: null, title: null };
+      if (trackedPage && pages.includes(trackedPage)) {
+        const url = trackedPage.url();
+        p = isBlank(url) || isCrash(url) ? trackedPage : null;
+        return { p, state: isCrash(url) ? 'crashed' : 'blank', url: null, title: null,
+          why: isCrash(url) ? 'the merchant tab shows a browser error page' : isBlank(url) ? 'the merchant tab is empty' : 'the merchant tab left the assigned portal' };
+      }
+      // No tab was ever followed (a restarted agent, a browser that started before the network was up): an empty tab
+      // may be sent to the portal, a new one opened when there is none. A tab on another site is left alone.
+      const plan = recoveryTab(pages.map((tab) => tab.url()));
+      p = plan.kind === 'adopt' ? pages[plan.index] : null;
+      return { p, open: plan.kind === 'open', state: 'blank', url: null, title: null,
+        why: plan.kind === 'none' ? `no tab shows the assigned portal (${pages.length} open${plan.host ? `, one on ${plan.host}` : ''}); nothing is replaced`
+          : plan.kind === 'open' ? 'the browser has no tab' : 'no tab shows the assigned portal, an empty tab can be used' };
     }
     const { root, observed } = match;
     trackedPage = root.tab;
@@ -212,19 +229,31 @@ async function inspect() {
     return { p: root.tab, state: observed.state, url: address.origin + address.pathname, title: reportedTitle,
       foregroundUncertain: match.ambiguous, orderCountUncertain: orderCountUncertain || undefined };
   } catch (e) {
-    return { p, state: 'crashed', url: null, title: null, error: e instanceof Error ? e.message : String(e) };
+    const error = e instanceof Error ? e.message : String(e);
+    return { p, state: 'crashed', url: null, title: null, error,
+      why: p ? `the merchant page does not answer (${error.slice(0, 120)})` : `the browser does not answer on its debugging port (${error.slice(0, 120)})` };
   }
 }
 
-async function recover(p) {
-  if (!p || p.isClosed()) return;
-  const url = p.url();
+async function recover(p, open = false) {
   try {
+    if (open) {
+      if (!allowedUrl(recoveryUrl)) return;
+      const tab = await (await connection()).contexts()[0]?.newPage();
+      if (!tab) return;
+      autoReloads++;
+      trackedPage = tab;
+      await tab.goto(recoveryUrl, { timeout: 30_000 });
+      return;
+    }
+    if (!p || p.isClosed()) return;
+    const url = p.url();
     if (matchScreenPage(targetUrl, url)) {
       autoReloads++;
       await p.reload({ timeout: 30_000 });
-    } else if ((isBlank(url) || isCrash(url)) && allowedUrl(recoveryUrl)) {
+    } else if (isEmptyTab(url) && allowedUrl(recoveryUrl)) {
       autoReloads++;
+      trackedPage = p;
       await p.goto(recoveryUrl, { timeout: 30_000 });
     }
   } catch (e) { console.error('reload failed:', e instanceof Error ? e.message : e); }
@@ -272,6 +301,7 @@ function applyAssignment(assignment, target, opened = false) {
   recoveryUrl = target === START_URL ? START_URL : null;
   trackedPage = null;
   badChecks = 0;
+  recoveries = 0;
 }
 
 async function report() {
@@ -283,8 +313,13 @@ async function report() {
       assignmentChecked = true;
     }
     const r = await inspect();
-    badChecks = r.state === 'crashed' || r.state === 'blank' ? badChecks + 1 : 0;
-    if (badChecks >= 2) { await recover(r.p); badChecks = 0; }
+    const bad = r.state === 'crashed' || r.state === 'blank';
+    // Said once per change, for the relay log (hosts only, never a path, a title or an order).
+    const why = bad ? `${r.state}: ${r.why ?? 'unknown'}` : null;
+    if (why !== lastWhy) { if (why) console.error(`Screen ${SCREEN_ID} is ${why}.`); else console.log(`Screen ${SCREEN_ID} answers again (${r.state}).`); lastWhy = why; }
+    if (bad) { badChecks++; goodChecks = 0; }
+    else { badChecks = 0; if (++goodChecks >= STEADY_CHECKS) recoveries = 0; }
+    if (bad && badChecks >= recoveryWaitChecks(recoveries)) { await recover(r.p, r.open); badChecks = 0; recoveries++; }
     await refreshCapture();
     const body = await heartbeat([{ id: SCREEN_ID, state: r.state, title: r.title, url: r.url, autoReloads,
       foregroundUncertain: r.foregroundUncertain, orderCountUncertain: r.orderCountUncertain, capture: mode.capture ? 'on' : 'off' }]);
@@ -299,6 +334,9 @@ async function report() {
         console.error('Open refused: the portal does not match the assigned platform.');
         continue;
       }
+      // A person asked for this from Food Hub: the next automatic recovery waits the short delay again.
+      recoveries = 0;
+      badChecks = 0;
       const current = commandPage && !commandPage.isClosed() && matchScreenPage(targetUrl, commandPage.url()) ? commandPage : null;
       if (c.kind === 'login-fill') {
         // The command is handed out exactly once. A blank/unmatched tab (Skip's sign-in redirect,

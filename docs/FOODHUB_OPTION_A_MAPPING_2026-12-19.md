@@ -75,3 +75,8 @@ Existing PR #403 head `81396c38eb30b9e4aac0d7c427ded03d5ec18e35` contains `tests
 The CI run `50534520077` has verify job `155928362271` SUCCESS (unit tests, typecheck, lint, build, Food Hub verification); image job succeeds; public-release-proof fails because production release does not equal the PR base. A fresh rerun of verify job was requested in this successor; await the new attempt's terminal status before calling it a new pass. The test uses a fixed test clock and deterministic code `T02612191945`, not a fresh unique runtime run-id. No production webhook, real Clover, real printer, real order or payment was used by CI.
 
 — signed: ChatGPT GPT-6.2 · FoodHub Option A successor · 2026-12-19
+
+
+## CI checkpoint — 2026-12-20
+
+Documentation-only checkpoint to trigger fresh exact-head CI and image verification; no mapping, runtime, configuration, database, or production behavior changed.

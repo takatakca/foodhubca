@@ -80,3 +80,8 @@ The CI run `50534520077` has verify job `155928362271` SUCCESS (unit tests, type
 ## CI checkpoint — 2026-12-20
 
 Documentation-only checkpoint to trigger fresh exact-head CI and image verification; no mapping, runtime, configuration, database, or production behavior changed.
+
+
+## CI recovery checkpoint — 2026-12-20 (successor)
+
+Second documentation-only CI trigger after the PR close/reopen event did not create new workflow runs. No store mapping, Clover ID, screen assignment, runtime behavior, configuration, database, or production state changed. The exact PR head is advanced only by this dated audit note so GitHub can schedule fresh CI and image checks.

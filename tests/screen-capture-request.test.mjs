@@ -165,3 +165,51 @@ describe('request-scoped capture under reassignment and delayed bodies', () => {
     expect(post).not.toHaveBeenCalled();
   });
 });
+
+describe('screen receipt evidence', () => {
+  function fixture(json) {
+    const post = vi.fn(async () => ({ ok: true, status: 200, json }));
+    const onTaken = vi.fn();
+    const reader = captureRequests({ screenId: 'fixture-screen', post, onTaken });
+    reader.configure(state());
+    return { reader, post, onTaken };
+  }
+
+  it('reports only matched counts, independently of transport success', async () => {
+    const { reader, onTaken } = fixture(async () => ({ ok: true, results: [
+      { code: 'ABC', status: 'entered', orderId: 'private-a', inClover: true },
+      { code: 'DEF', status: 'entered', orderId: 'private-b', inClover: false },
+      { code: 'GHI', status: 'duplicate' },
+      { code: null, status: 'kept', reason: 'private-c' },
+      { code: 'MISMATCH', status: 'entered', orderId: 'private-d', inClover: true },
+      { code: 'MNO', status: 'entered', inClover: true },
+      { code: 'PQR', status: 'entered', orderId: 'private-e', inClover: 'true' },
+    ] }));
+    await reader.respond(response(reader, ['#a bc', 'DEF', 'GHI', '!', 'JKL', 'MNO', 'PQR'].map(order)));
+    expect(onTaken.mock.calls).toEqual([[{ cloverReported: 1, enteredWithoutClover: 1, duplicate: 1, kept: 1, unverified: 3 }]]);
+  });
+
+  it.each([
+    async () => { throw new Error('invalid JSON'); },
+    async () => ({ ok: true, results: [] }),
+    async () => ({ ok: false, results: [{ code: 'REQUEST001', status: 'duplicate' }] }),
+  ])('keeps an uncertain 2xx out of both success and automatic replay', async (json) => {
+    const { reader, post, onTaken } = fixture(json);
+    await reader.respond(response(reader));
+    await reader.respond(response(reader));
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(onTaken.mock.calls).toEqual([[{ cloverReported: 0, enteredWithoutClover: 0, duplicate: 0, kept: 0, unverified: 1 }]]);
+  });
+
+  it('does not attribute a delayed receipt to a different assignment', async () => {
+    const body = deferred();
+    const started = deferred();
+    const { reader, onTaken } = fixture(() => { started.resolve(); return body.promise; });
+    const pending = reader.respond(response(reader));
+    await started.promise;
+    reader.configure(state(B));
+    body.resolve({ ok: true, results: [{ code: 'REQUEST001', status: 'duplicate' }] });
+    await pending;
+    expect(onTaken).not.toHaveBeenCalled();
+  });
+});

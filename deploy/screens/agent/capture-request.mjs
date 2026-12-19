@@ -15,6 +15,29 @@ function sourceAllowed(raw, context, rule) {
   } catch { return false; }
 }
 
+// A transport acknowledgement stops replay. Only matched per-order receipts can attest processing.
+// Match normalizeOrderCode in lib/foodhub/screen-entry.ts and the ordered result list in screen-capture.ts.
+function receiptCounts(batch, body) {
+  const counts = { cloverReported: 0, enteredWithoutClover: 0, duplicate: 0, kept: 0, unverified: 0 };
+  if (body?.ok !== true || !Array.isArray(body.results) || body.results.length !== batch.length) {
+    return { ...counts, unverified: batch.length };
+  }
+  for (const [i, order] of batch.entries()) {
+    const normalized = String(order.code ?? '').trim().replace(/^#+/, '').replace(/\s+/g, '').toUpperCase();
+    const code = /^[A-Z0-9-]{3,40}$/.test(normalized) ? normalized : null;
+    const row = body.results[i];
+    if (row?.code !== code) counts.unverified++;
+    else if (row.status === 'kept') counts.kept++;
+    else if (code && row.status === 'duplicate') counts.duplicate++;
+    else if (code && row.status === 'entered' && typeof row.orderId === 'string' && row.orderId.trim()
+        && typeof row.inClover === 'boolean') {
+      if (row.inClover) counts.cloverReported++;
+      else counts.enteredWithoutClover++;
+    } else counts.unverified++;
+  }
+  return counts;
+}
+
 export function captureRequests({ screenId, post, onCalibration = () => {}, onRejected = () => {}, onTaken = () => {} }) {
   const requests = new WeakMap();
   let current = null;
@@ -60,8 +83,11 @@ export function captureRequests({ screenId, post, onCalibration = () => {}, onRe
         try {
           const response = await post({ screenId, bindingRevision: context.bindingRevision, orders: batch });
           taken = response.ok;
-          if (taken) onTaken(batch.length);
-          else if (context === current) onRejected(response.status);
+          if (taken && context === current) {
+            let receipt = null;
+            try { receipt = await response.json(); } catch { /* A 2xx may have already committed. */ }
+            if (context === current) onTaken(receiptCounts(batch, receipt));
+          } else if (!taken && context === current) onRejected(response.status);
         } finally {
           // Never mark/release another assignment's ledger, even if a delayed hand-over completed after reassignment.
           if (taken) context.ledger.mark(batch); else context.ledger.release(orders.slice(i));

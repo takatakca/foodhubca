@@ -151,6 +151,11 @@ export function validateScreens(input) {
   return errors.length ? { errors } : { screens };
 }
 
+/** The browser container's fixed host name for a screen service: letters, digits and hyphens only (RFC 1123). */
+export function screenHostname(svc) {
+  return `fh-${String(svc).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '')}`.slice(0, 63).replace(/-+$/, '');
+}
+
 /** Compose document (plain object) for the validated screens. Deterministic: same list → same document. */
 export function buildCompose(screens, opts = {}) {
   const tz = opts.timezone ?? 'America/Toronto';
@@ -164,6 +169,10 @@ export function buildCompose(screens, opts = {}) {
       web++;
       services[svc] = {
         image: CHROMIUM_IMAGE, restart: 'unless-stopped', shm_size: '1gb', security_opt: ['seccomp:unconfined'],
+        // A fixed host name: Chromium locks its profile with "<host name>-<pid>". A recreated container (a redeploy, a
+        // move to another server with its profiles) otherwise gets a new random name, takes its own stale lock for
+        // "another computer" and waits on a dialog instead of starting: the screen then shows "crashed" for good.
+        hostname: screenHostname(svc),
         environment: {
           PUID: '1000', PGID: '1000', TZ: tz, CUSTOM_USER: '${SCREENS_VIEW_USER}', PASSWORD: '${SCREENS_VIEW_PASSWORD}',
           TITLE: s.name, CHROME_CLI: `--remote-debugging-port=9222 ${s.startUrl}`,

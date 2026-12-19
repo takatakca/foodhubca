@@ -172,7 +172,7 @@ its sign-in loses orders without anyone noticing.
 - Watchtower: rules `screen_down` and `screen_waiting` in `lib/foodhub/watch/engine.ts`, only during the location's
   opening hours.
 - Page: `app/(console)/stores/screens/page.tsx`. Relay kit: `deploy/screens/` (compose file + `agent/agent.mjs`).
-- The web agent checks the configured merchant tab or a recognised sign-in redirect. An internal Chrome tab or an unrelated origin reports the screen as unavailable. A console `open` command selects a new target for the current agent process. Set the launcher URL for a provider change that should carry over to the next start.
+- The web agent checks the configured merchant tab or a recognised sign-in redirect. An internal Chrome tab or an unrelated origin reports the screen as unavailable. A console `open` command selects a new target for the current agent process. Set the launcher URL for a provider change that should carry over to the next start. Agent 1.9.0 (2026-12-19): with no tab on the assigned portal it takes over an empty tab (or opens one) and returns to the portal, never replacing a tab on another site; a page that keeps failing is retried after 2, 4, 8, 16, then 30 checks; the relay log says once per change why a screen is blank or crashed (host only); Skip's sign-in realm (`api.skipthedishes.com/auth/realms/SkipTheDishes/`) is a sign-in page; each browser container keeps a fixed host name. vps2 plan: `docs/RELAIS_ECRANS_VPS2_2026-12-19.md`.
 - Tests: `tests/platform-screens.test.ts`.
 
 ## Windows instead of Docker

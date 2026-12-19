@@ -1,6 +1,6 @@
 ## 2026-12-19 — FoodHub relay · #358 · Codex FoodHub
 
-The scope in the branch name was superseded. Focus on the mobile order path. The web agent now classifies inspection failures and checks each capture receipt. The generator supplies the existing signing variable to the gateway. A heartbeat proves agent connectivity only. Android reports app state and notification counts. It needs a verified order source before it can prove delivery.
+The scope in the branch name was superseded. Focus on the mobile order path. The web agent now classifies inspection failures and checks each capture receipt. The generator supplies the existing signing variable to the gateway. PR #400 hides receipts if the destination changes and tests six synthetic slot assignments against in-memory routes and a fake register. A heartbeat proves agent connectivity only. Android reports app state and notification counts. It needs a verified order source before it can prove delivery.
 
 Keep activations on hold. Verify the single active relay, its saved profiles and the production target after migration. Reconcile each store against the destination kitchen and Clover merchant before enabling any reader. Use isolated fixtures and a test-only POS destination. The production order handler can record tender and print. See #358 for the operating checkpoint.
 

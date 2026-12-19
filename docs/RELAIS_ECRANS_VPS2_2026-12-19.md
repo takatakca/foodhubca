@@ -64,6 +64,11 @@ notifications, jamais le contenu d'une commande : la capture vers Clover n'exist
 « Uber Eats Orders » est le même gestionnaire de commandes que l'app, dans un navigateur : c'est la voie qui peut
 marcher aujourd'hui. Android reste possible ensuite, sur un hôte avec KVM.
 
+**Skip est le cas à part.** L'écran web de Skip est le portail de gestion du partenaire, pas les commandes en direct :
+celles-ci n'existent que dans l'app Android « Partner Live Orders » (`docs/ORDER_SCREENS_RESCUE.md`). Pour Skip, la
+tablette de la plateforme ou un appareil Android virtuel (KVM) reste donc nécessaire ; un écran web Skip connecté ne
+montrera pas de commande. Uber Eats et DoorDash ont un vrai écran de commandes web.
+
 ## 4. Affectation des cuisines (après la migration, pas avant)
 
 Les 7 magasins Uber enregistrés dans Food Hub sont ceux de **Saint-Léonard** (5839 Jean-Talon E), rangés à tort sous

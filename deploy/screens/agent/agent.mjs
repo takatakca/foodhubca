@@ -22,7 +22,7 @@ const SCREEN_ID = env('SCREEN_ID');
 const START_URL = currentPortalEntry(null, env('SCREEN_START_URL'));
 const CDP_URL = env('CDP_URL', 'http://127.0.0.1:9222');
 const EVERY_MS = Math.max(10, Number(env('HEARTBEAT_SECONDS', '20')) || 20) * 1000;
-const VERSION = 'agent-1.8.0';
+const VERSION = 'agent-1.8.1';
 
 if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN or SCREEN_ID.');
@@ -65,7 +65,7 @@ const reader = captureRequests({
     const line = shapes.line(url, payload);
     if (line) console.log(`Calibration: ${line}`);
   },
-  onTaken: (count) => console.log(`Order capture: ${count} order(s) handed to Food Hub.`),
+  onTaken: (counts) => console.log('Order capture receipts reported by Food Hub', counts),
   onRejected: (status) => {
     console.error(`Order capture: Food Hub answered ${status}.`);
     if (status === 409 || status === 503) { allowedChannels = []; captureCheckedAt = Date.now(); applyCaptureMode(); }
@@ -181,10 +181,13 @@ async function selectPages(pages) {
   return { root, observed: root, ambiguous: true };
 }
 
+let lastInspectionFault = null;
 async function inspect() {
   let p = null;
+  let stage = 'browser-connection';
   try {
     const active = await connection();
+    stage = 'tab-selection';
     const pages = active.contexts().flatMap((context) => context.pages());
     const match = await selectPages(pages);
     if (match?.ambiguousRoots) return { p: null, state: 'ok', url: null, title: null, foregroundUncertain: true };
@@ -195,24 +198,27 @@ async function inspect() {
     if (!match) {
       const url = trackedPage && pages.includes(trackedPage) ? trackedPage.url() : null;
       p = url !== null && (isBlank(url) || isCrash(url)) ? trackedPage : null;
-      return { p, state: url && isCrash(url) ? 'crashed' : 'blank', url: null, title: null };
+      const crashed = url && isCrash(url);
+      return { p, state: crashed ? 'crashed' : 'blank', url: null, title: null,
+        fault: crashed ? 'browser-error-page' : p ? 'blank-tab' : 'no-assigned-tab' };
     }
     const { root, observed } = match;
     trackedPage = root.tab;
     watch(trackedPage);
     // A closing or frozen sign-in popup must never trigger automatic recovery of its healthy opener.
     p = observed === root ? root.tab : null;
+    stage = 'page-title';
     const title = match.ambiguous ? null : await Promise.race([observed.tab.title(), new Promise((_, rej) => setTimeout(() => rej(new Error('page frozen')), 8000))]);
     // If it navigated while getting the title, recheck on the next heartbeat.
-    if (observed.tab.isClosed() || observed.url !== observed.tab.url()) return { p: null, state: 'blank', url: null, title: null };
+    if (observed.tab.isClosed() || observed.url !== observed.tab.url()) return { p: null, state: 'blank', url: null, title: null, fault: 'navigation-changed' };
     const address = new URL(observed.url);
     // Older hubs read any bracketed title as a waiting-order count. Do not send that badge on an unverified view.
     const orderCountUncertain = observed.state === 'ok' && !isWebOrderView(observed.url, title);
     const reportedTitle = observed.state === 'login' || orderCountUncertain ? title?.replace(/^(?:\s*\(\d{1,3}\+?\)\s*)+/, '') ?? null : title;
     return { p: root.tab, state: observed.state, url: address.origin + address.pathname, title: reportedTitle,
       foregroundUncertain: match.ambiguous, orderCountUncertain: orderCountUncertain || undefined };
-  } catch (e) {
-    return { p, state: 'crashed', url: null, title: null, error: e instanceof Error ? e.message : String(e) };
+  } catch {
+    return { p, state: 'crashed', url: null, title: null, fault: stage };
   }
 }
 
@@ -227,7 +233,7 @@ async function recover(p) {
       autoReloads++;
       await p.goto(recoveryUrl, { timeout: 30_000 });
     }
-  } catch (e) { console.error('reload failed:', e instanceof Error ? e.message : e); }
+  } catch { console.error('Screen recovery failed during navigation.'); }
 }
 
 let running = false;
@@ -283,6 +289,9 @@ async function report() {
       assignmentChecked = true;
     }
     const r = await inspect();
+    // A healthy heartbeat is possible with a broken browser. Never log the URL, title or exception.
+    if (r.fault && r.fault !== lastInspectionFault) console.error('Screen inspection failed at', r.fault);
+    lastInspectionFault = r.fault ?? null;
     badChecks = r.state === 'crashed' || r.state === 'blank' ? badChecks + 1 : 0;
     if (badChecks >= 2) { await recover(r.p); badChecks = 0; }
     await refreshCapture();

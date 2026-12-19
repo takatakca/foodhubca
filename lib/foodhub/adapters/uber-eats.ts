@@ -27,9 +27,19 @@ const base = uberApiBase;
 // in the database (fh_kv, server-only), shared by every instance and restart, instead of one new token per cold start.
 // While a request is pending its promise is shared, so concurrent callers make ONE token call.
 const STORE_INSPECTION_SCOPE = 'eats.store';
+const ORDER_SCOPE = 'eats.order';
+const STATUS_WRITE_SCOPE = 'eats.store.status.write';
+/** What Food Hub asks for when UBER_OAUTH_SCOPE is empty. */
+export const UBER_DEFAULT_ORDER_SCOPES = `${ORDER_SCOPE} ${STORE_INSPECTION_SCOPE} ${STATUS_WRITE_SCOPE}`;
+const scopeList = (value: string) => [...new Set(value.split(/\s+/).filter(Boolean))];
+/** The scopes the order token may ask for: UBER_OAUTH_SCOPE is an allow-list, Food Hub never asks beyond it. */
+export function uberConfiguredOrderScopes(): string[] { return scopeList(process.env.UBER_OAUTH_SCOPE || UBER_DEFAULT_ORDER_SCOPES); }
 type TokenKind = 'orders' | 'report' | 'poll' | 'store-inspection';
 class UberOAuthScopeRefusedError extends Error {}
-type TokenCache = { value: string; expiresAt: number; fp: string } | null;
+/** True when Uber (or UBER_OAUTH_SCOPE itself) refused the scopes a call needs: a configuration answer, not an outage. */
+export function isUberScopeRefusal(error: unknown): error is Error { return error instanceof UberOAuthScopeRefusedError; }
+/** `missing`: scopes of the configured list that Uber refused when this token was issued (a narrower token). */
+type TokenCache = { value: string; expiresAt: number; fp: string; missing?: string[] } | null;
 const tokens: Record<TokenKind, { cached: TokenCache; inflight: Promise<string> | null }> = {
   orders: { cached: null, inflight: null },
   report: { cached: null, inflight: null },
@@ -37,13 +47,120 @@ const tokens: Record<TokenKind, { cached: TokenCache; inflight: Promise<string> 
   'store-inspection': { cached: null, inflight: null },
 };
 const TOKEN_KV = (kind: TokenKind) => `uber:token:${kind}`;
-/** Which app + host a stored token belongs to: a new client id/secret or a sandbox switch never reuses an old token. */
-const tokenFp = (kind: TokenKind) => crypto.createHash('sha256').update(`${kind}|${process.env.UBER_CLIENT_ID}|${process.env.UBER_CLIENT_SECRET}|${uberTokenUrl()}`).digest('hex').slice(0, 24);
+/**
+ * Which app + host a stored token belongs to: a new client id/secret or a sandbox switch never reuses an old token.
+ * The order token also carries its configured scope list, so an edit of UBER_OAUTH_SCOPE takes effect at once instead
+ * of after the 30 days the previous token would have lived.
+ */
+const tokenFp = (kind: TokenKind) => crypto.createHash('sha256').update(`${kind}|${process.env.UBER_CLIENT_ID}|${process.env.UBER_CLIENT_SECRET}|${uberTokenUrl()}${kind === 'orders' ? `|${uberConfiguredOrderScopes().join(' ')}` : ''}`).digest('hex').slice(0, 24);
 const fresh = (c: TokenCache, kind: TokenKind): c is NonNullable<TokenCache> => Boolean(c && c.fp === tokenFp(kind) && c.expiresAt > Date.now() + 60_000);
+
+// A narrower order token is retried against the full list every 6 h, so a scope Uber grants later is picked up by itself.
+const NARROW_TOKEN_TTL_MS = 6 * 3600_000;
+// A refused order token is not asked again for 10 minutes (Uber allows 100 token requests per hour per app); an edit of
+// the credentials or of UBER_OAUTH_SCOPE, a 401, or the owner's scope check asks again at once.
+const REFUSAL_TTL_MS = 10 * 60_000;
+const REFUSAL_KV = 'uber:token:orders:refusal';
+type Refusal = { fp: string; at: number; message: string };
+let orderRefusal: Refusal | null = null;
+const activeRefusal = (r: Refusal | null): r is Refusal => Boolean(r && r.fp === tokenFp('orders') && Date.now() - r.at < REFUSAL_TTL_MS);
+
+function requestClientToken(scope: string): Promise<Response> {
+  return timedFetch(uberTokenUrl(), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: process.env.UBER_CLIENT_ID || '', client_secret: process.env.UBER_CLIENT_SECRET || '', grant_type: 'client_credentials', scope }).toString(),
+  });
+}
+
+type Issued = { token: string; ttlMs: number; missing: string[] };
+function issued(json: any, missing: string[] = []): Issued {
+  if (!json?.access_token) throw new Error('Uber OAuth response had no access_token.');
+  const ttlMs = (Number(json.expires_in) || 2592000) * 1000;
+  return { token: String(json.access_token), ttlMs: missing.length ? Math.min(ttlMs, NARROW_TOKEN_TTL_MS) : ttlMs, missing };
+}
+
+/**
+ * The order token (orders, menus, store writes). Uber refuses a whole request (invalid_scope) when ONE of its scopes
+ * is not granted to the app, and then NOTHING would work. So, inside the configured list only:
+ *  1. the full list;
+ *  2. without eats.store.status.write, which Uber approves separately (pause/resume then fails on its own);
+ *  3. scope by scope, keeping what Uber grants — as long as eats.order is part of it, so orders keep flowing.
+ * A narrower token remembers what is missing (uberOrderTokenMissingScopes) and is short-lived.
+ */
+async function issueOrderToken(): Promise<Issued> {
+  const configured = uberConfiguredOrderScopes();
+  const wanted = configured.join(' ');
+  const remembered = activeRefusal(orderRefusal) ? orderRefusal : await getRepo().getKv<Refusal>(REFUSAL_KV).catch(() => null);
+  if (activeRefusal(remembered)) { orderRefusal = remembered; throw new UberOAuthScopeRefusedError(remembered.message); }
+  const res = await requestClientToken(wanted);
+  if (res.ok) return issued(await res.json());
+  const text = await res.text().catch(() => '');
+  let payload: any = null;
+  try { payload = JSON.parse(text); } catch { /* not JSON: the HTTP status is all there is */ }
+  // Uber answers { error, error_description } (invalid_scope, invalid_client…): that is what the owner needs to see.
+  const detail = [payload?.error, payload?.error_description].filter(Boolean).join(' — ');
+  const why = detail ? ` (${String(detail).slice(0, 200)})` : '';
+  const scopeRefused = res.status === 400 && /invalid_scope|scope/i.test(text);
+  let checked = '';
+  if (scopeRefused && configured.length > 1) {
+    const withoutStatus = configured.filter((scope) => scope !== STATUS_WRITE_SCOPE);
+    if (withoutStatus.length < configured.length) {
+      const narrower = await requestClientToken(withoutStatus.join(' '));
+      if (narrower.ok) return issued(await narrower.json(), [STATUS_WRITE_SCOPE]);
+    }
+    const granted: Array<{ scope: string; json: any }> = [];
+    for (const scope of configured) {
+      const one = await requestClientToken(scope);
+      if (one.ok) granted.push({ scope, json: await one.json().catch(() => null) });
+    }
+    const names = granted.map((g) => g.scope);
+    const missing = configured.filter((scope) => !names.includes(scope));
+    if (names.length && (!configured.includes(ORDER_SCOPE) || names.includes(ORDER_SCOPE))) {
+      if (names.length > 1) {
+        const union = await requestClientToken(names.join(' '));
+        if (union.ok) return issued(await union.json(), missing);
+      }
+      // One scope granted, or Uber refuses the scopes together: keep the one that takes the orders.
+      const keep = granted.find((g) => g.scope === ORDER_SCOPE) ?? granted[0];
+      return issued(keep.json, configured.filter((scope) => scope !== keep.scope));
+    }
+    checked = ` Checked one by one — granted: ${names.join(', ') || 'none'}; refused: ${missing.join(', ') || 'none'}.`;
+  }
+  const message = `Uber OAuth token refused: HTTP ${res.status}${why}${res.status === 429 ? ' — Uber allows 100 token requests per hour; Food Hub keeps one token for 30 days, so this clears by itself.' : ''}${/scope/i.test(detail) ? ` — UBER_OAUTH_SCOPE must list only scopes Uber granted to your app (now: ${wanted}).${checked}${checked ? ' Uber must approve the refused scopes for this app (production access); a “Testing” application only works with UBER_ENV=sandbox.' : ''}` : ''}`;
+  if (res.status === 400 && payload?.error === 'invalid_scope') {
+    orderRefusal = { fp: tokenFp('orders'), at: Date.now(), message };
+    await getRepo().setKv(REFUSAL_KV, orderRefusal).catch(() => undefined);
+    throw new UberOAuthScopeRefusedError(message);
+  }
+  throw new Error(message);
+}
+
+async function issueSingleScopeToken(kind: Exclude<TokenKind, 'orders'>): Promise<Issued> {
+  const wanted = {
+    report: process.env.UBER_REPORT_SCOPE || 'eats.report',
+    poll: 'eats.store.orders.read',
+    'store-inspection': STORE_INSPECTION_SCOPE,
+  }[kind];
+  const res = await requestClientToken(wanted);
+  if (res.ok) return issued(await res.json());
+  const payload = await res.json().catch(() => null);
+  if (kind === 'store-inspection') {
+    const hint = payload?.error === 'invalid_scope' ? ` (invalid_scope). Confirm Uber granted ${STORE_INSPECTION_SCOPE} to this app.` : '.';
+    const message = `Uber store inspection token refused: HTTP ${res.status}${hint}`;
+    if (res.status === 400 && payload?.error === 'invalid_scope') throw new UberOAuthScopeRefusedError(message);
+    throw new Error(message);
+  }
+  const detail = [payload?.error, payload?.error_description].filter(Boolean).join(' — ');
+  const why = detail ? ` (${String(detail).slice(0, 200)})` : '';
+  throw new Error(kind === 'report'
+    ? `Uber Reporting token refused: HTTP ${res.status}${why} — ask Uber to add the eats.report scope to your app.`
+    : `Uber order-list token refused: HTTP ${res.status}${why} — ask Uber to add the eats.store.orders.read scope (used to catch orders whose webhook never arrived).`);
+}
 
 async function fetchClientToken(kind: TokenKind): Promise<string> {
   const orderScope = process.env.UBER_OAUTH_SCOPE;
-  if (kind === 'store-inspection' && orderScope && !orderScope.split(/\s+/).includes(STORE_INSPECTION_SCOPE)) {
+  if (kind === 'store-inspection' && orderScope && !scopeList(orderScope).includes(STORE_INSPECTION_SCOPE)) {
     throw new UberOAuthScopeRefusedError(`UBER_OAUTH_SCOPE does not include ${STORE_INSPECTION_SCOPE}, which Uber requires for store inspection.`);
   }
   const slot = tokens[kind];
@@ -52,61 +169,41 @@ async function fetchClientToken(kind: TokenKind): Promise<string> {
   slot.inflight = (async () => {
     const stored = await getRepo().getKv<NonNullable<TokenCache>>(TOKEN_KV(kind)).catch(() => null);
     if (fresh(stored, kind)) { slot.cached = stored; return stored.value; }
-    const request = (scope: string) => timedFetch(uberTokenUrl(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ client_id: process.env.UBER_CLIENT_ID || '', client_secret: process.env.UBER_CLIENT_SECRET || '', grant_type: 'client_credentials', scope }).toString(),
-    });
-    const wanted = {
-      orders: orderScope || 'eats.order eats.store eats.store.status.write',
-      report: process.env.UBER_REPORT_SCOPE || 'eats.report',
-      poll: 'eats.store.orders.read',
-      'store-inspection': STORE_INSPECTION_SCOPE,
-    }[kind];
-    let res = await request(wanted);
-    // eats.store.status.write is approved separately by Uber: without it the combined request is refused (invalid_scope)
-    // and NOTHING would work. Fall back to orders + menus so orders keep flowing (pause/resume then fails on its own).
-    if (!res.ok && kind === 'orders' && !orderScope && res.status === 400) {
-      const body = await res.clone().text().catch(() => '');
-      if (/invalid_scope|scope/i.test(body)) res = await request('eats.order eats.store');
-    }
-    if (!res.ok) {
-      const payload = await res.json().catch(() => null);
-      if (kind === 'store-inspection') {
-        const hint = payload?.error === 'invalid_scope' ? ` (invalid_scope). Confirm Uber granted ${STORE_INSPECTION_SCOPE} to this app.` : '.';
-        const message = `Uber store inspection token refused: HTTP ${res.status}${hint}`;
-        if (res.status === 400 && payload?.error === 'invalid_scope') throw new UberOAuthScopeRefusedError(message);
-        throw new Error(message);
-      }
-      // Uber answers { error, error_description } (invalid_scope, invalid_client…): that is what the owner needs to see.
-      const detail = [payload?.error, payload?.error_description].filter(Boolean).join(' — ');
-      const why = detail ? ` (${String(detail).slice(0, 200)})` : '';
-      const message = kind === 'report'
-        ? `Uber Reporting token refused: HTTP ${res.status}${why} — ask Uber to add the eats.report scope to your app.`
-        : kind === 'poll'
-          ? `Uber order-list token refused: HTTP ${res.status}${why} — ask Uber to add the eats.store.orders.read scope (used to catch orders whose webhook never arrived).`
-          : `Uber OAuth token refused: HTTP ${res.status}${why}${res.status === 429 ? ' — Uber allows 100 token requests per hour; Food Hub keeps one token for 30 days, so this clears by itself.' : ''}${/scope/i.test(detail) ? ` — UBER_OAUTH_SCOPE must list only scopes Uber granted to your app (now: ${process.env.UBER_OAUTH_SCOPE || 'eats.order eats.store eats.store.status.write'}).` : ''}`;
-      if (kind === 'orders' && res.status === 400 && payload?.error === 'invalid_scope') throw new UberOAuthScopeRefusedError(message);
-      throw new Error(message);
-    }
-    const json = await res.json();
-    if (!json.access_token) throw new Error('Uber OAuth response had no access_token.');
-    slot.cached = { value: json.access_token, expiresAt: Date.now() + (Number(json.expires_in) || 2592000) * 1000, fp: tokenFp(kind) };
+    const got = kind === 'orders' ? await issueOrderToken() : await issueSingleScopeToken(kind);
+    slot.cached = { value: got.token, expiresAt: Date.now() + got.ttlMs, fp: tokenFp(kind), ...(got.missing.length ? { missing: got.missing } : {}) };
     await getRepo().setKv(TOKEN_KV(kind), slot.cached).catch(() => undefined);
+    if (kind === 'orders' && orderRefusal) {
+      orderRefusal = null;
+      await getRepo().setKv(REFUSAL_KV, null).catch(() => undefined);
+    }
     return slot.cached.value;
   })().finally(() => { slot.inflight = null; });
   return slot.inflight;
+}
+
+/**
+ * Scopes of the configured list that Uber refused for the order token in use ([] = the full list was granted, null =
+ * no order token yet). Read-only: never asks Uber.
+ */
+export async function uberOrderTokenMissingScopes(): Promise<string[] | null> {
+  const cached = fresh(tokens.orders.cached, 'orders') ? tokens.orders.cached : await getRepo().getKv<NonNullable<TokenCache>>(TOKEN_KV('orders')).catch(() => null);
+  return fresh(cached, 'orders') ? cached.missing ?? [] : null;
 }
 
 /** Drops the cached token (Uber answered 401: secret rotated or token revoked) so the next call fetches a fresh one. */
 /** Forgets the in-memory tokens only (what a cold start or another server instance sees); the stored ones stay. */
 export function forgetUberTokenMemory() {
   for (const k of Object.keys(tokens) as TokenKind[]) tokens[k].cached = null;
+  orderRefusal = null;
 }
 
 export async function invalidateUberToken(kind: TokenKind = 'orders'): Promise<void> {
   tokens[kind].cached = null;
   await getRepo().setKv(TOKEN_KV(kind), null).catch(() => undefined);
+  if (kind === 'orders') {
+    orderRefusal = null;
+    await getRepo().setKv(REFUSAL_KV, null).catch(() => undefined);
+  }
 }
 
 export async function uberAccessToken(): Promise<string> {
@@ -462,9 +559,12 @@ export async function listUberStorePages(get: (url: string) => Promise<Response>
   throw new IncompleteUberStoreListError('More stores remain after the 40-page limit.');
 }
 
-/** Lists stores provisioned to this app — used for one-click store discovery. */
+/**
+ * Lists stores provisioned to this app — used for one-click store discovery. A read: it asks Uber for eats.store only
+ * (GET /v1/eats/stores accepts it for an app token), so discovery never depends on the order or pause scopes.
+ */
 export async function discoverUberStores(): Promise<Array<{ id: string; name: string; address?: string }>> {
-  const rows = await listUberStorePages((url) => uberFetch(url));
+  const rows = await listUberStorePages((url) => uberFetch(url, {}, 'store-inspection'));
   return rows.map((s) => ({ id: String(s.store_id ?? s.id), name: String(s.name ?? ''), address: uberStoreAddress(s.location) }));
 }
 

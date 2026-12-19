@@ -89,6 +89,10 @@ describe('command line', () => {
     expect(parseArgs(['--screen', 's09', '--store-name', 'PPP Pizzeria', '--code', 'abc-123', '--send'])).toEqual({ args: args('s09', { storeName: 'PPP Pizzeria', code: 'ABC-123', send: true }) });
     expect(parseArgs(['--help'])).toMatchObject({ args: { help: true } });
     expect(parseArgs(['--screen', 's09', '--store', 'store-1', '--send'])).toEqual({ args: args('s09', { store: 'store-1', send: true }) });
+    // Inside a screen's agent container the screen is the container's own; an explicit --screen still wins.
+    expect(parseArgs([], { screen: 's10' })).toEqual({ args: args('s10') });
+    expect(parseArgs(['--screen', 's09'], { screen: 's10' })).toEqual({ args: args('s09') });
+    expect(parseArgs([], { screen: 'not a screen id' })).toHaveProperty('errors');
     for (const bad of [[], ['--send'], ['--screen'], ['--screen', '--send'], ['--screen', 's 9'], ['--screen', 's09', '--code', 'a'], ['--screen', 's09', '--paid'], ['--screen', 's09', '--store', 'x'.repeat(61)],
       ['--screen', 's09', '--send'], ['--screen', 's09', '--store', '27982486'], ['--screen', 's09', '--store', '27982486', '--send']]) {
       expect(parseArgs(bad), bad.join(' ')).toHaveProperty('errors');

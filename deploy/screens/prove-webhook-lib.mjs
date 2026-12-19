@@ -32,10 +32,11 @@ export function argsRefusal(args) {
 }
 
 /**
- * Command line: --screen <id> [--store <platform store id> | --store-name <brand>] [--code <A-Z0-9, 3-30>] [--send].
- * Without --send nothing is created: the readiness check only reads.
+ * Command line: [--screen <id>] [--store <platform store id> | --store-name <brand>] [--code <A-Z0-9, 3-30>] [--send].
+ * Without --send nothing is created: the readiness check only reads. Inside a screen's agent container the screen is
+ * the container's own (defaults.screen = its SCREEN_ID), so nobody types another screen's id by mistake.
  */
-export function parseArgs(argv) {
+export function parseArgs(argv, defaults = {}) {
   const out = { screen: '', store: '', storeName: '', code: '', send: false, help: false };
   const errors = [];
   const list = Array.isArray(argv) ? argv.map(String) : [];
@@ -50,6 +51,7 @@ export function parseArgs(argv) {
     else if (a === '--code') out.code = value().toUpperCase();
     else errors.push(`unknown argument: ${a.slice(0, 40)}`);
   }
+  if (!out.screen) out.screen = String(defaults.screen ?? '').trim();
   if (!out.help) {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(out.screen)) errors.push('--screen <id> is required (the screen id shown in Food Hub, e.g. s09)');
     if (out.store.length > 60) errors.push('--store is too long (60 characters at most)');
@@ -173,7 +175,8 @@ export const USAGE = [
   '  node prove-webhook.mjs --screen s09                              contrôle seulement, rien n’est créé',
   '  node prove-webhook.mjs --screen s09 --store-name "PPP Pizzeria" --send   envoie la commande test',
   '',
-  '  --screen <id>         l’écran, tel que Food Hub le nomme (s01, s09…)',
+  '  --screen <id>         l’écran, tel que Food Hub le nomme (s01, s09…) ; dans le conteneur de l’agent d’un écran,',
+  '                        c’est le sien par défaut (SCREEN_ID)',
   '  --store-name <nom>    le restaurant (marque) de la commande test : requis avec --send, ou bien',
   '  --store <id>          son numéro de magasin sur la plateforme',
   '  --code <CODE>         numéro de commande à utiliser (par défaut : T0 + date et heure UTC)',
@@ -181,6 +184,6 @@ export const USAGE = [
   '',
   'Codes de sortie : 0 prêt ou prouvé · 2 pas prêt · 3 partiel ou non placée · 4 déjà envoyée · 5 refusé · 6 sans réponse.',
   '',
-  'Variables lues (les mêmes que le relais, jamais affichées) : FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN.',
+  'Variables lues (les mêmes que le relais, jamais affichées) : FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN, SCREEN_ID.',
   'Après une preuve : ANNULER la commande test dans Food Hub ; elle est alors retirée de la caisse Clover.',
 ].join('\n');

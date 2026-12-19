@@ -8,15 +8,16 @@ Ce fichier dit ce qui est prouvé, ce qui a été corrigé, et la suite exacte. 
 `docs/PLATFORM_SCREENS_RELAY.md` (installation, capture), `docs/PLATFORM_SCREENS.md` (fonctionnement),
 `docs/ORDER_SCREENS_RESCUE.md` (voie Android).
 
-## 1. État prouvé (lecture seule, 2026-12-19 12:45–13:10 HNE)
+## 1. État prouvé (lecture seule, 2026-12-19 12:45–13:19 HNE)
 
 | Fait | Preuve |
 |---|---|
 | 6 écrans web (s01/s02 DoorDash, s09/s10 Uber Eats, s15/s16 Skip), agent 1.8.0, aucun magasin affecté, lecteur de capture éteint | base de production (`platform_screens`), relevés #358 |
 | DoorDash / Uber : alternent entre « connexion demandée » (hôte sain) et « planté » ; ~960 rechargements automatiques par écran en 2,3 jours | `docs/FOODHUB_LIVE_HANDOFF_2026-12-15.md`, relevés du 17 au 19 déc. |
 | Skip : « vide », 0 rechargement, depuis le 12 déc. | idem |
-| Skip envoie un écran déconnecté vers `api.skipthedishes.com/auth/realms/SkipTheDishes/…` (titre « Sign in to Skip », case « Verify you are human ») | navigateur, 13:10 HNE, depuis les deux adresses du portail |
+| Skip envoie un écran déconnecté vers `api.skipthedishes.com/auth/realms/SkipTheDishes/…` (titre « Sign in to Skip », case « Verify you are human ») | navigateur, 12:58 HNE, depuis les deux adresses du portail |
 | Les 4 commerces Uber suspendus sont 4 des **9 magasins NDG que Food Hub ne connaît pas** (§4) | `data/actual/platform-stores-uber.json` + base de production |
+| Version servie = `main` `ed880e1d`, santé 7/7, relais `ecrans.on2go.ca/healthz` = `ok` | `/api/release`, `/api/health`, 13:19 HNE |
 | Aucune commande n'est jamais entrée par une API de plateforme : les 4 commandes de la base viennent de Clover | `fh_orders` (4 lignes, `channel_store_id = clover:…`) |
 
 ## 2. Corrigé dans le code (agent relais 1.9.0, PR « relay self-heal »)
@@ -133,4 +134,4 @@ Clover.
 **Food Hub n'est pas déclaré fonctionnel** tant que la troisième ligne n'est pas prouvée en direct. Ensuite seulement :
 réactiver les 4 commerces Uber.
 
-— signé : Taktak (Claude Fable 5.2) @ Claude cloud · 2026-12-19 13:35
+— signé : Taktak (Claude Fable 5.2) @ Claude cloud · 2026-12-19 13:20

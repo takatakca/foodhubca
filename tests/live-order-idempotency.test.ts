@@ -146,3 +146,45 @@ it('a manual retry cannot bypass an inconclusive lookup after a crashed sender',
   expect(manual.pos).toMatchObject({ ok: false, uncertain: true });
   expect(writes).toBe(0);
 });
+
+it.each(['initial throw', 'initial null', 'retry throw', 'retry null'] as const)('holds a confirmed but unlinked receipt after %s', async failure => {
+  const repo = getRepo();
+  const prior = failure.startsWith('retry') ? await saved() : null;
+  onWrite = async () => {
+    if (writes !== 1) return;
+    vi.spyOn(repo, 'patchOrder').mockImplementationOnce(async () => {
+      if (failure.endsWith('throw')) throw new Error('Receipt write unavailable');
+      return null;
+    });
+  };
+  const first = await (prior ? resendToClover(prior) : processIncomingOrder(incoming())).catch(() => null);
+  const [order] = await repo.listOrders();
+  const key = cloverSendingClaimKey(order.id);
+  const held = await repo.getKv<Record<string, unknown>>(key);
+  expect(order.posOrderId).toBeFalsy();
+  expect(first?.pos?.ok).toBeFalsy();
+  await resendToClover(order, { manual: true });
+  expect(writes).toBe(1);
+  expect(held).toMatchObject({ awaitingReceipt: true, receipt: { posOrderId: 'NEW', merchantId: merchant } });
+  expect((await repo.listEvents(order.id)).some(event => event.type === 'needs_attention')).toBe(true);
+  await repo.setKv(key, { ...held, at: new Date(Date.now() - 660000).toISOString() });
+  await resendToClover(order, { manual: true });
+  expect(writes).toBe(1);
+});
+
+it('retains the pre-POST guard when receipt storage and the fallback hold are both unavailable', async () => {
+  const repo = getRepo();
+  const order = await saved();
+  const key = cloverSendingClaimKey(order.id);
+  onWrite = async () => {
+    if (writes !== 1) return;
+    vi.spyOn(repo, 'patchOrder').mockRejectedValueOnce(new Error('Receipt storage unavailable'));
+    vi.spyOn(repo, 'replaceKvIf').mockRejectedValueOnce(new Error('Hold storage unavailable'));
+  };
+  await resendToClover(order).catch(() => null);
+  const held = await repo.getKv<Record<string, unknown>>(key);
+  expect(held).toMatchObject({ awaitingReceipt: true });
+  await repo.setKv(key, { ...held, at: new Date(Date.now() - 660000).toISOString() });
+  await resendToClover(order, { manual: true });
+  expect(writes).toBe(1);
+});

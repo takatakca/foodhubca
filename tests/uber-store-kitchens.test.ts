@@ -93,7 +93,11 @@ describe('Stores → Mapping: known Uber stores', () => {
     const id = '627d09f0-8fb4-57f2-8ec1-6a71984ad267';
     const mapping = { channel: 'uber_eats', channelStoreId: id, brandName: 'PPP Pizzeria' };
     const first = await save({ ...mapping, locationCode: 'NDG_6284', cloverMerchantId: 'TESTMERCH0002', menuLocked: true, autoAccept: false });
-    expect(first.status).toBe(200);
+    expect(first.status).toBe(409);
+    expect(await getRepo().findStore('uber_eats', id)).toBeNull();
+    // A pre-existing row must still be inspectable and repairable. New writes cannot create it.
+    await getRepo().upsertStore({ ...mapping, channel: 'uber_eats', locationCode: 'NDG_6284', cloverMerchantId: 'TESTMERCH0002',
+      autoAccept: false, online: true, meta: { menuLocked: true } });
     const wrong = (await knownStores()).find((k) => k.storeId === id)!;
     expect(wrong).toMatchObject({ expectedLocation: 'SAINT_LEONARD', confirmedByPlatform: false, historicalLocationMismatch: true, locationMismatch: false, mapped: { brandName: 'PPP Pizzeria', locationCode: 'NDG_6284' } });
     expect((await knownStores()).filter((k) => k.historicalLocationMismatch)).toHaveLength(1);
@@ -117,9 +121,9 @@ describe('Stores → Mapping: known Uber stores', () => {
     }
     expect((await knownStores()).some((k) => k.historicalLocationMismatch)).toBe(false);
 
-    // Kitchens sharing a Clover merchant can explicitly select that same register.
-    expect((await save({ ...mapping, id: rowId, locationCode: 'NDG_6284', cloverMerchantId: 'TESTMERCH0003' })).status).toBe(200);
-    expect(await getRepo().findStore('uber_eats', id)).toMatchObject({ id: rowId, locationCode: 'NDG_6284', cloverMerchantId: 'TESTMERCH0003' });
+    // Explicitly passing the same register must not undo the kitchen repair.
+    expect((await save({ ...mapping, id: rowId, locationCode: 'NDG_6284', cloverMerchantId: 'TESTMERCH0003' })).status).toBe(409);
+    expect(await getRepo().findStore('uber_eats', id)).toMatchObject({ id: rowId, locationCode: 'SAINT_LEONARD', cloverMerchantId: 'TESTMERCH0003' });
   });
 
   it('validates every Uber activation pick before calling the provider or saving any mapping', async () => {
@@ -172,7 +176,9 @@ describe('scope of merchant inventory route results', () => {
   }
 
   async function linkStore(channelStoreId: string, locationCode: string) {
-    expect((await save({ channel: 'uber_eats', channelStoreId, brandName: 'PPP Pizzeria', locationCode })).status).toBe(200);
+    // Seed historical conflicts below the guarded write API for these read-only visibility tests.
+    await getRepo().upsertStore({ channel: 'uber_eats', channelStoreId, brandName: 'PPP Pizzeria', locationCode,
+      cloverMerchantId: null, autoAccept: false, online: true, meta: {} });
   }
 
   it('reports interrupted provider discovery without listing stores or changing saved kitchen assignments', async () => {

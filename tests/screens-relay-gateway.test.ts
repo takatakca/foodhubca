@@ -98,7 +98,7 @@ describe('gateway end to end (a fake screen with a websocket)', () => {
     const port = await free();
     const key = crypto.randomBytes(8).toString('hex');
     const gateway = spawn(process.execPath, [path.join(__dirname, '../deploy/screens/gateway/gateway.mjs')], {
-      env: { PORT: String(port), FOODHUB_SCREENS_AGENT_TOKEN: key, SCREENS: 's01', SCREENS_VIEW_USER: 'view',
+      env: { NODE_ENV: 'test', PORT: String(port), FOODHUB_SCREENS_AGENT_TOKEN: key, SCREENS: 's01', SCREENS_VIEW_USER: 'view',
         SCREENS_VIEW_PASSWORD: 'secret-pass', GATEWAY_UPSTREAM: `127.0.0.1:${(screen.address() as net.AddressInfo).port}` },
       stdio: 'ignore',
     });

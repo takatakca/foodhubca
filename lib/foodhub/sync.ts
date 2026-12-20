@@ -31,6 +31,7 @@ import { importCloverWebsiteOrders } from './pos/clover-website-orders';
 import { tickExtraBrandBilling } from './pos/clover-extra-brands';
 import { runOrderRecovery } from './recovery';
 import { getRepo } from './repo';
+import { claimSync, finishSync } from './sync-claim';
 import { startOfLocalDayMs } from './time';
 import { runWatch, type WatchReport } from './watch/engine';
 import type { ChannelKey, ChannelStore, PlatformState, PlatformStatus, StoredOrder } from './types';
@@ -86,13 +87,9 @@ export interface SyncReport {
 
 const LAST_KEY = 'sync:last';
 const LOCK_KEY = '__foodhubSyncRunning';
-/** KV claim so two dashboards / cron on separate serverless instances never run the housekeeping twice. */
-const KV_LOCK_KEY = 'sync:lock';
-const KV_LOCK_TTL_MS = 90_000;
 /** Status reads are cheap: a platform that does not answer in this time is treated as unreadable, not waited for. */
 const STATUS_READ_TIMEOUT_MS = 5_000;
 const MAX_CONSECUTIVE_TIMEOUTS = 3;
-type SyncLock = { at: string; id: string; done?: boolean };
 
 function minIntervalMs() {
   return Math.max(10, Number(process.env.FOODHUB_SYNC_MIN_INTERVAL_S) || 60) * 1000;
@@ -252,22 +249,26 @@ export async function autoCompleteOldOrders(now = Date.now()): Promise<number> {
 export async function runSync(opts: { trigger?: string; force?: boolean } = {}): Promise<{ ran: boolean; reason?: string; report: SyncReport | null }> {
   const repo = getRepo();
   const last = await lastSyncReport();
-  if (!opts.force && last && Date.now() - new Date(last.at).getTime() < minIntervalMs()) {
-    return { ran: false, reason: `Last sync ${Math.round((Date.now() - new Date(last.at).getTime()) / 1000)} s ago`, report: last };
+  // Timer ticks include startup. A second host must respect the last successful run,
+  // even when invoked by a caller that previously forced every tick.
+  const limited = opts.trigger === 'timer' || !opts.force;
+  const recent = (report: SyncReport | null) => limited && report && Date.now() - Date.parse(report.at) < minIntervalMs();
+  if (last && recent(last)) {
+    return { ran: false, reason: `Last sync ${Math.round((Date.now() - Date.parse(last.at)) / 1000)} s ago`, report: last };
   }
   const g = globalThis as unknown as Record<string, boolean>;
   if (g[LOCK_KEY]) return { ran: false, reason: 'A sync is already running', report: last };
-  // Claim the run in the KV store (serverless instances do not share memory); a fresh claim by another run wins.
-  const runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  const held = await repo.getKv<SyncLock>(KV_LOCK_KEY).catch(() => null);
-  if (held && !held.done && Date.now() - new Date(held.at).getTime() < KV_LOCK_TTL_MS) return { ran: false, reason: 'A sync is already running (another instance)', report: last };
-  await repo.setKv(KV_LOCK_KEY, { at: nowIso(), id: runId } satisfies SyncLock).catch(() => undefined);
-  const confirm = await repo.getKv<SyncLock>(KV_LOCK_KEY).catch(() => null);
-  if (confirm && confirm.id !== runId) return { ran: false, reason: 'A sync is already running (another instance)', report: last };
+  const mine = await claimSync(repo);
+  if (!mine) return { ran: false, reason: 'A sync is already running (another instance)', report: last };
   g[LOCK_KEY] = true;
   const started = Date.now();
   const platformErrors: NonNullable<SyncReport['platformErrors']> = {};
   try {
+    // Another server could have finished between the first read and our successful claim.
+    if (limited) {
+      const current = await lastSyncReport();
+      if (recent(current)) return { ran: false, reason: 'Another instance just finished a sync', report: current };
+    }
     // Orders first: due Clover retries and webhooks that were saved but not processed or failed — Uber's included, while
     // the 11.5-minute accept window is still open (recovery.ts → inbox.ts).
     await runOrderRecovery({ trigger: `sync:${opts.trigger || 'manual'}` }).catch(() => null);
@@ -382,8 +383,6 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
     return { ran: true, report };
   } finally {
     g[LOCK_KEY] = false;
-    // Release the claim (only ours); a run killed by the platform leaves it to expire after KV_LOCK_TTL_MS.
-    const cur = await repo.getKv<SyncLock>(KV_LOCK_KEY).catch(() => null);
-    if (!cur || cur.id === runId) await repo.setKv(KV_LOCK_KEY, { at: nowIso(), id: runId, done: true } satisfies SyncLock).catch(() => undefined);
+    await finishSync(repo, mine).catch(() => console.warn('[foodhub] sync lock release failed, waiting for expiry'));
   }
 }

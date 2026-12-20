@@ -19,7 +19,7 @@ import { getBrandMenu } from './menu/shared';
 import { modifierPriceFor, priceFor } from './menu/translate';
 import { processIncomingOrder } from './pipeline';
 import { getRepo } from './repo';
-import { optionARoute } from './screen-kitchen';
+import { matchesOptionALabel, optionARoute } from './screen-kitchen';
 import { isProtectedStore, normalizeOrderCode, screenEntryChannel } from './screen-entry';
 import { SCREEN_ENTRY_PREFIX, screenEntryOrderId } from './screen-entry-id';
 import { assertCaptureBinding, captureBindingSnapshot, ScreenCaptureBindingHold, type ScreenCaptureBinding } from './screen-capture-binding';
@@ -146,7 +146,7 @@ export function captureStore(stores: ChannelStore[], o: Pick<CapturedOrder, 'sto
     if (!byId) return undefined;
     const row = optionARoute(byId);
     if (!row || row.locationCode !== byId.locationCode || row.brandName !== byId.brandName) return undefined;
-    if (o.storeName && ![row.brandName, row.platformStoreName].some(label => fold(label) === fold(o.storeName!))) return undefined;
+    if (o.storeName && !matchesOptionALabel(byId, fold(o.storeName), fold)) return undefined;
     return byId;
   }
   if (o.storeName) {

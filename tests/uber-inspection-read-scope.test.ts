@@ -276,7 +276,8 @@ describe('manual Uber store inspection', () => {
     expect(await fetchUberStoreStatus(STORE)).toMatchObject({ ok: true, state: 'online' });
     expect(statusBearers).toEqual(['Bearer store-token-1']);
     expect(await fetchUberPosData(STORE)).toMatchObject({ ok: false, error: expect.stringContaining('invalid_scope') });
-    expect(tokenScopes).toEqual([READ_SCOPE, ORDER_SCOPES]);
+    // The order token asks the full list first, then falls back (without status.write, then scope by scope); eats.order is never granted here, so it still fails.
+    expect(tokenScopes).toEqual([READ_SCOPE, ORDER_SCOPES, 'eats.order eats.store', 'eats.order', 'eats.store', 'eats.store.status.write']);
     expect(posRequests).toHaveLength(1);
   });
 

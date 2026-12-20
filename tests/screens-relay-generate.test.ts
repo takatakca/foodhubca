@@ -58,6 +58,10 @@ describe('buildCompose', () => {
   it('creates one browser + one agent per screen, agents sharing the browser network, and one gateway for the web screens', () => {
     expect(Object.keys(doc.services)).toEqual(['uber-1', 'uber-1-agent', 'doordash-1', 'doordash-1-agent', 'skip-1', 'skip-1-agent', 'doordash-2', 'doordash-2-agent', 'gateway']);
     expect(doc.services.gateway.environment).toMatchObject({ SCREENS: 'uber-1,doordash-1,skip-1', FOODHUB_ORIGIN: '${FOODHUB_ORIGIN}' });
+    expect(doc.services.gateway.environment.FOODHUB_SCREENS_AGENT_TOKEN).toBe('${FOODHUB_SCREENS_AGENT_TOKEN}');
+    for (const name of ['uber-1', 'doordash-1', 'skip-1']) {
+      expect(doc.services[name].environment).not.toHaveProperty('FOODHUB_SCREENS_AGENT_TOKEN');
+    }
     expect(doc.counts).toEqual({ web: 3, android: 1 });
     for (const name of ['uber-1', 'doordash-1', 'skip-1', 'doordash-2']) expect(doc.services[`${name}-agent`].network_mode).toBe(`service:${name}`);
   });

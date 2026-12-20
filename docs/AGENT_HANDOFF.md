@@ -1,3 +1,7 @@
+## 2026-12-19 — FoodHub · #358 · Codex FoodHub · webhook verification
+
+PRs #401–403 include the combined recovery and initial proof CLI. This draft tightens the explicit proof protocol only. Use a matching hub and CLI. Standard heartbeats disclose no additional routing data. Production stays read-only. Exercise sends only in a separate test instance with the Clover sandbox, test merchant, payment recording off and isolated printing. Retire older CLI copies, which do not mark test traffic. Reconcile ambiguous results manually. A webhook receipt cannot establish merchant login, a real live-order response or independent POS readback. Check those separately for each assigned slot before considering activation.
+
 ## 2026-12-19 — FoodHub relay · #358 · Codex FoodHub
 
 The scope in the branch name was superseded. Focus on the mobile order path. The web agent now classifies inspection failures and checks each capture receipt. The generator supplies the existing signing variable to the gateway. PR #400 hides receipts if the destination changes and tests six synthetic slot assignments against in-memory routes and a fake register. A heartbeat proves agent connectivity only. Android reports app state and notification counts. It needs a verified order source before it can prove delivery.

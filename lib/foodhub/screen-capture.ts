@@ -22,7 +22,7 @@ import { getRepo } from './repo';
 import { isProtectedStore, normalizeOrderCode, screenEntryChannel } from './screen-entry';
 import { SCREEN_ENTRY_PREFIX, screenEntryOrderId } from './screen-entry-id';
 import { assertCaptureBinding, captureBindingSnapshot, ScreenCaptureBindingHold, type ScreenCaptureBinding } from './screen-capture-binding';
-import { getScreen, SCREEN_OFFLINE_AFTER_MS, type PlatformScreen } from './screens';
+import { getScreen, screenProofSandbox, SCREEN_OFFLINE_AFTER_MS, type PlatformScreen } from './screens';
 import { foodTaxes, locationProvince, type Province } from './taxes';
 import type { ChannelKey, ChannelStore, MasterMenu, NormalizedOrder, OrderLine } from './types';
 import { keepUnparsed } from './webhook-utils';
@@ -56,7 +56,7 @@ export const capturedOrderSchema = z.object({
   lines: z.array(capturedLine).min(1).max(60),
 });
 export type CapturedOrder = z.infer<typeof capturedOrderSchema>;
-export const captureSchema = z.object({ screenId: z.string().min(1).max(64), bindingRevision: z.string().max(64).nullish(), orders: z.array(z.unknown()).min(1).max(20) });
+export const captureSchema = z.object({ proof: z.literal(true).optional(), screenId: z.string().min(1).max(64), bindingRevision: z.string().max(64).nullish(), orders: z.array(z.unknown()).min(1).max(20) });
 
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 /** The one entry whose name matches (accents, case and punctuation ignored). Two matches = no match: never guess. */
@@ -190,6 +190,9 @@ export type CaptureOutcome = { ok: true; results: CaptureResult[] } | { ok: fals
 export async function captureScreenOrders(body: unknown, now = Date.now()): Promise<CaptureOutcome> {
   const parsed = captureSchema.safeParse(body);
   if (!parsed.success) return { ok: false, status: 400, error: 'Invalid capture: { screenId, orders: [...] } expected.' };
+  if (parsed.data.proof && !screenProofSandbox()) {
+    return { ok: false, status: 409, error: 'Screen proof requires the Clover sandbox with payment recording off.' };
+  }
   const screen = await getScreen(parsed.data.screenId);
   if (!screen) return { ok: false, status: 404, error: 'Unknown screen: add it in Stores → Platform screens.' };
   const channel = screenEntryChannel(screen.platform);

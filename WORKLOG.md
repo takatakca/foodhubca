@@ -1,3 +1,4 @@
+2026-12-19 | Codex FoodHub | fix/screen-proof-receipts-20261219 → draft | review pending | Scope webhook simulation to sandbox and validate its receipt | Review isolated tests and device evidence before any release.
 2026-12-19 | Codex FoodHub | fix/uber-discovery-scope-vps2 → PR #400 | blocked pending migration | Relay views, fault diagnosis, receipt checks, merchant remaps and six isolated routing cases | Verify the relay separately on VPS2 with an isolated test destination before any live capture.
 2026-12-17 | Codex | fix/storefront-checkout-idempotency-20261214 → PR #376 | Réconciliation avec #389 et #328 | Vérifier la CI du panier et des reprises de commande.
 2026-12-17 | Codex | PR #328 | Tests PostgreSQL INTER-ACT, BMO et commandes directes réunis | Vérifier les contrôles GitHub avant fusion.

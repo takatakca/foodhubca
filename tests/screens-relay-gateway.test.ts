@@ -47,7 +47,12 @@ describe('gateway rules', () => {
     expect(basicOk(b('view:wrong-pass'), 'view', 'secret-pass', crypto.timingSafeEqual)).toBe(false);
     expect(basicOk(undefined, 'view', 'secret-pass', crypto.timingSafeEqual)).toBe(false);
     expect(basicOk('Bearer x', 'view', 'secret-pass', crypto.timingSafeEqual)).toBe(false);
-    expect(basicOk(undefined, 'view', '', crypto.timingSafeEqual)).toBe(true); // not configured: the screens' own sign-in still asks
+  });
+
+  it('does not delegate anonymous access when the view credentials are missing', () => {
+    expect(basicOk(undefined, 'view', '', crypto.timingSafeEqual)).toBe(false);
+    expect(basicOk(undefined, 'view', '   ', crypto.timingSafeEqual)).toBe(false);
+    expect(basicOk(undefined, '', '', crypto.timingSafeEqual)).toBe(false);
   });
 });
 
@@ -105,6 +110,7 @@ describe('gateway end to end (a fake screen with a websocket)', () => {
     expect(redirect.headers.get('set-cookie')).toContain('HttpOnly');
     const asset = await fetch(base + 'asset', { headers: { cookie: `theme=dark; ${ticket}; scale=1` } });
     expect(asset.status).toBe(200);
+    expect(asset.headers.get('cache-control')).toContain('no-store');
     expect(seen).toEqual({ path: '/s01/asset', auth, cookie: 'theme=dark; scale=1' });
     expect((await fetch(base + '?fh_exp=1&fh_sig=expired')).status).toBe(401);
   });
@@ -116,6 +122,7 @@ describe('gateway end to end (a fake screen with a websocket)', () => {
     expect(seen.path).toBe('/s01/vnc.html?a=1');
     expect(seen.auth).toBe(auth); // forwarded: the screen's own sign-in uses the same view password, asked once
     expect(r.headers.get('x-frame-options')).toBeNull();
+    expect(r.headers.get('cache-control')).toContain('no-store');
     expect(r.headers.get('content-security-policy')).toBe('frame-ancestors https://foodhub.on2go.ca');
   });
 

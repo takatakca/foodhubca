@@ -65,7 +65,7 @@ async function start([id, platform], initial = 'active', calibrationOnly = false
   const login = platform === 'skip' ? 'https://api.skipthedishes.com/auth/realms/SkipTheDishes/authorize' : origin + '/login';
   const page = new Page(active, ({ blank: 'about:blank', login, other: 'https://unrelated.invalid/' })[initial] ?? active);
   const tabs = initial === 'none' ? [] : [page];
-  const s = { page, beats: [], posts: [], allow: true, binding: A };
+  const s = { page, tabs, beats: [], posts: [], allow: true, binding: A };
   let now = 1800000000000;
   Date.now = () => now;
   globalThis.setTimeout = () => ({ unref() {} });
@@ -99,10 +99,118 @@ async function start([id, platform], initial = 'active', calibrationOnly = false
     if (!options.method) return answer({ channels: s.allow ? [platform === 'ubereats' ? 'uber_eats' : platform] : [] });
     s.posts.push(data);
     s.onPost?.();
+    if (s.rejectPost) return { ok: false, status: s.rejectPost };
+    if (s.result) return answer(s.result);
     return answer({ ok: true, results: data.orders.map(o => ({ code: o.code, status: 'kept' })) });
   };
   await import(pathToFileURL(join(folder, 'agent.mjs')).href + '?case=' + (++runs));
   return s;
+}
+
+// One wedged CDP call cannot occupy the relay's only tick indefinitely.
+async function stalledInspection(slot) {
+  const s = await start(slot);
+  const stale = s.page.begin('BEFORE');
+  s.page.opener = () => new Promise(() => {});
+  const deadlines = [];
+  globalThis.setTimeout = (fn, ms) => { deadlines.push({ fn, ms }); return { unref() {} }; };
+  let completed = false;
+  const pending = s.tick().then(() => { completed = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  for (const d of deadlines) if (d.ms < 20_000) d.fn();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(completed, 'a stalled tab lookup stops heartbeat scheduling');
+  await pending;
+  assert.equal(s.beats.at(-1).state, 'crashed');
+  assert.equal(s.beats.at(-1).capture, 'off');
+  await stale();
+  assert.equal(s.posts.length, 0);
+  s.page.opener = async () => null;
+  await s.tick();
+  assert.equal(s.beats.at(-1).state, 'ok');
+  assert.equal(s.beats.at(-1).capture, 'on');
+  await s.page.begin('AFTER')();
+  assert.equal(s.posts.length, 1);
+  assert.deepEqual(s.page.moves, []);
+}
+
+async function captureRecheck(slot, status) {
+  const s = await start(slot);
+  s.rejectPost = status;
+  await s.page.begin('FAIL')();
+  assert.equal(s.posts.length, 1);
+  s.rejectPost = null;
+  await s.page.begin('EARLY')();
+  assert.equal(s.posts.length, 1);
+  s.permissionsFailure = 'transport';
+  await s.tick();
+  await s.page.begin('BLOCKED')();
+  assert.equal(s.posts.length, 1);
+  s.permissionsFailure = null;
+  await s.tick();
+  await s.page.begin('LIVE')();
+  assert.equal(s.posts.length, 2, 'recovered permission must not wait for the five-minute cache after ' + status);
+}
+
+async function ambiguousWindows(slot) {
+  const s = await start(slot, 'other');
+  s.tabs.splice(0, 1, new Page(s.page.active, s.page.active), new Page(s.page.active, s.page.active));
+  s.reply = { commands: [{ id: slot[0], kind: 'open', url: PORTAL_ENTRY.doordash }] };
+  await s.tick();
+  assert.equal(s.beats.at(-1).foregroundUncertain, true);
+  assert.equal(s.tabs.length, 2, 'ambiguous windows must not create a third merchant window');
+  assert.equal(s.posts.length, 0);
+}
+
+async function receiptAlert(slot, result) {
+  const s = await start(slot);
+  s.result = result;
+  const before = log.length;
+  await s.page.begin('ORDER')();
+  await s.page.begin('ORDER')();
+  assert.equal(s.posts.length, 1, 'ambiguous acknowledgement must not cause a blind retry');
+  assert.ok(log.slice(before).some(line => line.includes('Order capture requires reconciliation')), 'missing receipt or missing POS must alert');
+  assert.ok(log.slice(before).every(line => !line.includes('private-diagnostic-marker') && !line.includes('ORDER0')));
+}
+
+async function ledgerAcrossOutage(slot) {
+  const s = await start(slot);
+  await s.page.begin('COMMITTED')();
+  const stale = s.page.begin('STALE');
+  s.permissionsFailure = 'transport';
+  for (let i = 0; i < 15; i++) await s.tick();
+  assert.equal(s.beats.at(-1).capture, 'off');
+  await s.page.begin('OFFLINE')();
+  s.permissionsFailure = null;
+  await s.tick();
+  await stale();
+  await s.page.begin('COMMITTED')();
+  assert.equal(s.posts.length, 1, 'permission outage discarded the existing assignment’s receipt ledger');
+  s.binding = B;
+  await s.tick();
+  await s.page.begin('COMMITTED')();
+  assert.deepEqual(s.posts.map(post => post.bindingRevision), [A, B]);
+}
+
+async function recoveryRegressions() {
+  const cases = [
+    ['ledger after outage', () => ledgerAcrossOutage(slots[0])],
+    ['hung inspection', () => stalledInspection(slots[0])],
+    ['HTTP 503', () => captureRecheck(slots[0], 503)],
+    ['HTTP 409', () => captureRecheck(slots[0], 409)],
+    ['ambiguous windows', () => ambiguousWindows(slots[0])],
+    ['invalid receipt', () => receiptAlert(slots[0], { ok: true })],
+    ['missing Clover', () => receiptAlert(slots[0], { ok: true, results: [
+      { code: 'ORDER0', status: 'entered', orderId: 'private-diagnostic-marker', inClover: false },
+    ] })],
+  ];
+  const failures = [];
+  for (const [name, check] of cases) {
+    try { await check(); }
+    catch (error) { failures.push(name + ': ' + error.message); }
+  }
+  if (failures.length) throw new Error(failures.join('\n'));
+  process.stdout.write('PASS: ' + cases.length + ' relay recovery and reconciliation regressions.\n');
 }
 
 async function exercise(slot) {
@@ -258,6 +366,7 @@ try {
     line: { name: 'name', unitPrice: 'price' },
   }))));
 
+  await recoveryRegressions();
   await interruptionChecks(slots[0]);
   await commandChecks(slots[0]);
   for (const slot of slots) await exercise(slot);

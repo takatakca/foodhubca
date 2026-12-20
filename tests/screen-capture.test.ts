@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { _resetOrderTypeCache } from '../lib/foodhub/pos/clover-order';
 import { getRepo } from '../lib/foodhub/repo';
+import * as pipeline from '../lib/foodhub/pipeline';
 import { buildCapturedOrder, captureChannels, captureScreenOrders as captureBoundOrders, captureState, captureStore, screenCaptureInfo } from '../lib/foodhub/screen-capture';
 import { enterScreenOrder } from '../lib/foodhub/screen-entry';
 import { addScreen, getScreen, recordHeartbeat, type PlatformScreen } from '../lib/foodhub/screens';
@@ -130,6 +131,26 @@ describe('captured order → Clover, paid, once', () => {
     const again = await captureScreenOrders({ screenId: s.id, orders: [ORDER] });
     expect(again).toMatchObject({ ok: true, results: [{ code: 'A1B2C3', status: 'duplicate' }] });
     expect(sent('POST', /atomic_order/)).toHaveLength(1);
+  });
+
+  it.each(['conflicting receipt', 'wrong register', 'empty receipt'])('reports no Clover confirmation on %s even when local entry succeeded', async (failure) => {
+    const s = await setup();
+    const processOrder = pipeline.processIncomingOrder;
+    const spy = vi.spyOn(pipeline, 'processIncomingOrder').mockImplementation(async (...args) => {
+      const result = await processOrder(...args);
+      expect(result.order.posOrderId).toBeTruthy();
+      const updated = await getRepo().patchOrder(result.order.id,
+        failure === 'wrong register' ? { posMerchantId: 'TESTOTHER0001' } : {},
+        failure === 'conflicting receipt' ? { posError: 'Receipt needs review' } : failure === 'empty receipt' ? { posOrderId: ' ' } : {});
+      expect(updated).toBeTruthy();
+      return result;
+    });
+    try {
+      const capture = await captureScreenOrders({ screenId: s.id, orders: [ORDER] });
+      expect(capture).toMatchObject({ ok: true, results: [{ status: 'entered', inClover: false }] });
+      expect((await screenCaptureInfo([s]))?.[s.id].last?.inClover).toBe(false);
+      expect(sent('POST', /atomic_order/)).toHaveLength(1);
+    } finally { spy.mockRestore(); }
   });
 
   it('an order already typed by hand is not entered again by the capture', async () => {

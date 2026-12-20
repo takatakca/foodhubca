@@ -49,12 +49,12 @@ describe('two FoodHub sync workers', () => {
     await expect(claimSync(repo)).rejects.toThrow('Invalid sync lock');
   });
 
-  it('applies the cooldown to the second timer 28 seconds later, even with a legacy force flag', async () => {
+  it.each(['timer', 'cron', 'dashboard-auto'])('applies the cooldown to %s 28 seconds later, even with a legacy force flag', async (trigger) => {
     const repo = getRepo();
     expect(repo.mode).toBe('memory');
     await repo.setKv('sync:last', { at: new Date().toISOString(), trigger: 'timer' });
     vi.advanceTimersByTime(28_000);
-    expect(await runSync({ trigger: 'timer', force: true })).toMatchObject({ ran: false, reason: 'Last sync 28 s ago' });
+    expect(await runSync({ trigger, force: true })).toMatchObject({ ran: false, reason: 'Last sync 28 s ago' });
     expect(await repo.getKv('sync:lock')).toBeNull();
   });
 });

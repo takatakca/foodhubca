@@ -251,7 +251,7 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
   const last = await lastSyncReport();
   // Timer ticks include startup. A second host must respect the last successful run,
   // even when invoked by a caller that previously forced every tick.
-  const limited = opts.trigger === 'timer' || !opts.force;
+  const limited = !opts.force || opts.trigger === 'timer' || opts.trigger === 'cron' || opts.trigger === 'dashboard-auto';
   const recent = (report: SyncReport | null) => limited && report && Date.now() - Date.parse(report.at) < minIntervalMs();
   if (last && recent(last)) {
     return { ran: false, reason: `Last sync ${Math.round((Date.now() - Date.parse(last.at)) / 1000)} s ago`, report: last };

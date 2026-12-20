@@ -1,7 +1,7 @@
 # Mission note E — 2026-12-20 (ÉCRAN1 successor, 23:17–23:40 UTC)
 
 ## 1. FoodHub — UP, live SHA MOVED to main 86c0581
-Probes 2026-12-20: 23:17:41Z / 307 -> /hub; 23:17:42Z /api/health 200 (database, sync, watchtower, recovery, inbox, clover, console all "ok"); 23:17:43Z /api/release 200 sha 86c058162ed9eb2fbd184f195665556fd2bf9138 (was a931ee4 at 22:52Z). Re-check after E2E: see section end.
+Probes 2026-12-20: 23:17:41Z / 307 -> /hub; 23:17:42Z /api/health 200 (database, sync, watchtower, recovery, inbox, clover, console all "ok"); 23:17:43Z /api/release 200 sha 86c058162ed9eb2fbd184f195665556fd2bf9138 (was a931ee4 at 22:52Z). Re-check after E2E: 23:21:47Z /api/health 200, 23:21:48Z /api/release 200 (still 86c0581).
 verify:live read-only against that exact SHA (23:17:59Z): PASS exact SHA, PASS public directory + ON2GO CORS, PASS /api/health, PASS /login, PASS anonymous /api/foodhub/orders denied (401, 23:18:00Z). /hub, /commander 200.
 Safe orders test: simulated E2E (local mock Uber/DoorDash/Skip/Clover, no real order/charge/notification) on a worktree of the exact live SHA 86c0581: build + verify:foodhub = 671 passed, 0 failed.
 NOT live: main is now 2c2b819e (23:07:43Z, merge of #415, 16-store routing to the NDG register). Live 86c0581 predates it. Merged is not live for #415.

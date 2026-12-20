@@ -1,16 +1,8 @@
-// Proof of the screen webhook, end to end, with ONE test order at 0.00 $ (owner's order 2026-12-19: "proof with a
-// 0 $ order only, no paid test"). Pure helpers of prove-webhook.mjs, tested in tests/screens-webhook-proof.test.ts.
-//
-// The test order takes the very path a captured order takes: POST /api/foodhub/screens/orders with the relay's own
-// token and the screen's current binding → Food Hub order → Clover order + kitchen ticket. Nothing is sent to Uber
-// Eats, DoorDash or Skip, no platform screen needs to be signed in, and no money moves: the only line costs 0.00 $.
-// It is one real order in Food Hub and on the Clover register, clearly marked TEST: cancel it in Food Hub afterwards
-// (an unpaid Clover order is then removed from the register).
-//
-// What the relay's token cannot see: whether the screen's kitchen has a store with its Clover register. The check
-// says so instead of guessing, and --send always names the restaurant, so nobody sends a test order "somewhere".
+// Read-only relay preflight by default. Explicit --send is for an isolated Food Hub test instance
+// with Clover sandbox and payment recording off. It creates an order and requests a test print.
+// A matched result is Food Hub's acknowledgement, never a provider capture or independent POS readback.
 
-export const PROOF_VERSION = 'proof-1.1.0';
+export const PROOF_VERSION = 'proof-1.3.0';
 export const PROOF_LINE = 'TEST 0 $ - NE PAS PREPARER / DO NOT PREPARE';
 export const PROOF_NOTE = 'TEST 0 $ - PREUVE WEBHOOK FOOD HUB - NE PAS PREPARER';
 
@@ -53,6 +45,8 @@ export function parseArgs(argv, defaults = {}) {
   }
   if (!out.screen) out.screen = String(defaults.screen ?? '').trim();
   if (!out.help) {
+    const own = String(defaults.screen ?? '').trim();
+    if (out.send && own && own !== out.screen) errors.push('--send must use the agent’s SCREEN_ID');
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(out.screen)) errors.push('--screen <id> is required (the screen id shown in Food Hub, e.g. s09)');
     if (out.store.length > 60) errors.push('--store is too long (60 characters at most)');
     if (out.storeName.length > 120) errors.push('--store-name is too long (120 characters at most)');
@@ -86,17 +80,19 @@ const PLATFORM_CHANNEL = { doordash: 'doordash', ubereats: 'uber_eats', skip: 's
  *   assignment — POST /api/foodhub/screens/heartbeat (empty report, assignmentFor) → { status, assignment?, unknown? }
  * Returns { ready, checks: [{ ok, fr }], bindingRevision, platform }. Every refusal says what to do next.
  */
-export function readiness({ screen, channels, heartbeat }) {
+export function readiness({ screen, channels, heartbeat, send = false }) {
   const checks = [];
   const add = (ok, fr) => { checks.push({ ok, fr }); return ok; };
   const hubUp = add(heartbeat.status !== 0 || channels.status !== 0, heartbeat.status !== 0 || channels.status !== 0
     ? 'Food Hub répond.' : 'Food Hub ne répond pas (FOODHUB_URL, réseau, pare-feu).');
   if (!hubUp) return { ready: false, checks, bindingRevision: null, platform: null };
-  const authorized = add(heartbeat.status !== 401 && heartbeat.status !== 503, heartbeat.status === 401
+  const complete = heartbeat.status === 200 && channels.status === 200 && heartbeat.valid !== false && channels.valid !== false;
+  const authorized = add(complete, heartbeat.status === 401 || channels.status === 401
     ? 'Jeton refusé : FOODHUB_SCREENS_AGENT_TOKEN doit être le même ici et dans Food Hub (Coolify).'
-    : heartbeat.status === 503 ? 'Le relais est éteint dans Food Hub : FOODHUB_SCREENS_AGENT_TOKEN n’y est pas posé.' : 'Jeton du relais accepté.');
+    : heartbeat.status === 503 ? 'Le relais est éteint dans Food Hub : FOODHUB_SCREENS_AGENT_TOKEN n’y est pas posé.' : complete
+      ? 'Jeton du relais accepté.' : 'Réponse de contrôle incomplète ou refusée. Vérifier les deux routes du relais.');
   if (!authorized) return { ready: false, checks, bindingRevision: null, platform: null };
-  const assignment = heartbeat.status === 200 ? heartbeat.assignment ?? null : null;
+  const assignment = heartbeat.unknown?.includes?.(screen) ? null : heartbeat.assignment ?? null;
   const known = add(Boolean(assignment) && assignment.id === screen, assignment && assignment.id === screen
     ? `Écran ${screen} connu de Food Hub (plateforme : ${assignment.platform}).`
     : `Écran ${screen} inconnu de Food Hub : Magasins → Écrans des plateformes.`);
@@ -111,29 +107,33 @@ export function readiness({ screen, channels, heartbeat }) {
   const bound = add(Boolean(revision), revision
     ? 'Affectation de l’écran confirmée et lisible.'
     : 'Affectation en attente : dans Écrans des plateformes, donner à l’écran sa cuisine et ses magasins, puis « Confirmer le restaurant affiché ».');
-  return { ready: captureOn && bound, checks, bindingRevision: revision, platform };
+  const mapped = add(assignment.proof?.mapped === true, assignment.proof?.mapped === true
+    ? 'Magasins affectés à une même caisse explicite.'
+    : 'Aucune caisse unique confirmée pour les magasins de cet écran. Vérifier les affectations et la version de Food Hub.');
+  const sandbox = assignment.proof?.sandbox === true;
+  if (send) add(sandbox, sandbox ? 'Clover en environnement de test, enregistrement des paiements désactivé.'
+    : 'Envoi interdit. Utiliser uniquement une instance en mémoire isolée, reprises automatiques désactivées, avec Clover en environnement de test et enregistrement des paiements désactivé.');
+  return { ready: captureOn && bound && mapped && (!send || sandbox), checks, bindingRevision: revision, platform };
 }
 
-/**
- * What Food Hub answered for the test order, in one sentence and an outcome:
- *   proved    — entered AND in Clover;   partial — entered, not in Clover;
- *   duplicate — this code was already entered (run again in a minute, or pass --code);
- *   kept      — Food Hub could not place it (reason said);   refused — the request itself was refused.
- */
-export function describeResult({ status, body }) {
-  // No answer is not a refusal: the order may exist. The caller says how to find out without creating a second one.
-  if (status === 0) return { outcome: 'unknown', fr: 'Pas de réponse de Food Hub à l’envoi (délai dépassé ou coupure).' };
-  if (status !== 200 || !body || body.ok !== true || !Array.isArray(body.results) || body.results.length !== 1) {
-    const why = body && typeof body.error === 'string' ? body.error.slice(0, 300) : `HTTP ${status}`;
+/** A timeout, server failure or contradictory receipt may follow a committed write. */
+export function describeResult({ status, body }, expectedCode) {
+  const unknown = { outcome: 'unknown', fr: 'Réponse absente, incomplète ou sans correspondance avec la commande test.' };
+  if (body?.partial || (body?.ok === false && body.results !== undefined) || (body?.ok === true && body.error !== undefined)) return unknown;
+  if (status >= 400 && status < 500 && status !== 408 && body?.ok === false) {
+    const why = status === 409 && body.error?.startsWith?.('Missing or stale capture binding.')
+      ? 'Missing or stale capture binding.' : `HTTP ${status}`;
     return { outcome: 'refused', fr: `Food Hub a refusé l’envoi : ${why}` };
   }
-  const r = body.results[0] ?? {};
-  const code = typeof r.code === 'string' ? r.code : '?';
-  if (r.status === 'entered' && r.inClover === true) return { outcome: 'proved', orderId: r.orderId, fr: `PROUVÉ : commande test ${code} entrée dans Food Hub (${r.orderId}) ET dans Clover. Vérifier le billet à l’imprimante de cuisine et la sonnerie, puis ANNULER la commande dans Food Hub.` };
-  if (r.status === 'entered') return { outcome: 'partial', orderId: r.orderId, fr: `PARTIEL : commande test ${code} entrée dans Food Hub (${r.orderId}) mais PAS dans Clover. Ouvrir la commande dans Food Hub pour lire la raison donnée par Clover.` };
-  if (r.status === 'duplicate') return { outcome: 'duplicate', fr: `Déjà envoyée : la commande ${code} existe déjà. Aucune deuxième commande n’a été créée. Relancer dans une minute ou passer --code.` };
-  if (r.status === 'kept') return { outcome: 'kept', fr: `NON PLACÉE : ${String(r.reason ?? 'raison non donnée').slice(0, 300)} Aucune commande n’a été créée, rien dans Clover. L’essai est gardé sous Réglages → Plateformes → « Messages illisibles gardés ».` };
-  return { outcome: 'refused', fr: `Réponse non reconnue de Food Hub pour ${code}.` };
+  if (status !== 200 || body?.ok !== true || body.partial || !Array.isArray(body.results) || body.results.length !== 1) return unknown;
+  const r = body.results[0];
+  if (typeof expectedCode !== 'string' || !expectedCode.trim() || r?.code !== expectedCode) return unknown;
+  if (r.error !== undefined || (r.status !== 'entered' && (r.inClover !== undefined || r.orderId !== undefined))) return unknown;
+  if (r.status === 'duplicate') return { outcome: 'duplicate', fr: `Déjà envoyée : vérifier la commande ${expectedCode} dans Food Hub et Clover avant toute autre action.` };
+  if (r.status === 'kept') return { outcome: 'kept', fr: 'NON PLACÉE : consulter Réglages → Plateformes → « Messages illisibles gardés ».' };
+  if (r.status !== 'entered' || typeof r.orderId !== 'string' || !r.orderId.trim() || typeof r.inClover !== 'boolean') return unknown;
+  if (!r.inClover) return { outcome: 'partial', orderId: r.orderId, fr: `PARTIEL : commande test ${expectedCode} entrée dans Food Hub sans confirmation Clover.` };
+  return { outcome: 'proved', orderId: r.orderId, fr: `PROUVÉ côté webhook : Food Hub confirme la commande test ${expectedCode} et indique un reçu Clover. Vérifier séparément la caisse de test et le billet.` };
 }
 
 export const EXIT = Object.freeze({ proved: 0, ready: 0, 'not-ready': 2, partial: 3, kept: 3, duplicate: 4, refused: 5, unknown: 6, usage: 64 });
@@ -148,32 +148,33 @@ export async function runProof({ args, request, now = new Date() }) {
   if (refusal) return { exit: EXIT.usage, lines: [refusal], outcome: 'usage' };
   const [channels, heartbeat] = await Promise.all([
     request('GET', '/api/foodhub/screens/orders'),
-    request('POST', '/api/foodhub/screens/heartbeat', { version: PROOF_VERSION, assignmentFor: args.screen, screens: [] }),
+    request('POST', '/api/foodhub/screens/heartbeat', { version: PROOF_VERSION, proof: true, assignmentFor: args.screen, screens: [] }),
   ]);
-  const state = readiness({ screen: args.screen, channels: { status: channels.status, channels: channels.body?.channels },
-    heartbeat: { status: heartbeat.status, assignment: heartbeat.body?.assignment, unknown: heartbeat.body?.unknown } });
+  const complete = (body) => body?.ok === true && !body.partial && body.error === undefined;
+  const state = readiness({ screen: args.screen, send: args.send,
+    channels: { status: channels.status, valid: complete(channels.body), channels: channels.body?.channels },
+    heartbeat: { status: heartbeat.status, valid: complete(heartbeat.body) && Array.isArray(heartbeat.body.unknown),
+      assignment: heartbeat.body?.assignment, unknown: heartbeat.body?.unknown } });
   for (const c of state.checks) lines.push(`${c.ok ? 'OK ' : 'NON'}  ${c.fr}`);
   if (!state.ready) { lines.push('Pas prêt : rien n’a été envoyé.'); return { exit: EXIT['not-ready'], lines, outcome: 'not-ready' }; }
   if (!args.send) {
-    lines.push(`À VÉRIFIER dans Food Hub, ce contrôle ne le voit pas : la cuisine de l’écran a au moins un magasin ${state.platform} branché à sa caisse Clover (Magasins → Écrans des plateformes). Sans magasin, --send ne crée aucune commande.`);
-    lines.push('Prêt côté relais. Rien n’a été envoyé (contrôle seulement). Pour envoyer UNE commande test à 0,00 $ : relancer avec --send et le restaurant (--store-name ou --store).');
+    lines.push('À VÉRIFIER dans Food Hub et sur la plateforme : restaurant affiché, session, lecture et caisse attendue. Aucun envoi effectué.');
     return { exit: EXIT.ready, lines, outcome: 'ready' };
   }
   const order = proofOrder({ code: args.code, store: args.store, storeName: args.storeName, now });
   lines.push(`Envoi de la commande test ${order.code} à 0,00 $ par l’écran ${args.screen}…`);
-  const sent = await request('POST', '/api/foodhub/screens/orders', { screenId: args.screen, bindingRevision: state.bindingRevision, orders: [order] });
-  const said = describeResult(sent);
+  const sent = await request('POST', '/api/foodhub/screens/orders', { proof: true, screenId: args.screen, bindingRevision: state.bindingRevision, proofOrder: order });
+  const said = describeResult(sent, order.code);
   lines.push(said.fr);
-  // The same code is never entered twice: asking again with it tells whether the first try went through.
-  if (said.outcome === 'unknown') lines.push(`La commande test ${order.code} a peut-être été créée. Attendre une minute, regarder les commandes dans Food Hub, puis relancer AVEC LE MÊME NUMÉRO : --code ${order.code} --send. « Déjà envoyée » = elle existe ; sinon elle est créée cette fois, jamais deux fois.`);
+  if (said.outcome === 'unknown') lines.push(`Rechercher la commande ${order.code} dans Food Hub et Clover. Ne pas renvoyer avant rapprochement.`);
   return { exit: EXIT[said.outcome], lines, outcome: said.outcome, orderId: said.orderId, code: order.code };
 }
 
 export const USAGE = [
-  'Preuve du webhook des écrans avec UNE commande test à 0,00 $ (aucun paiement, aucune plateforme appelée).',
+  'Contrôle en lecture seule. Envoi réservé à une instance en mémoire isolée, reprises automatiques désactivées, avec Clover sandbox et enregistrement des paiements désactivé.',
   '',
   '  node prove-webhook.mjs --screen s09                              contrôle seulement, rien n’est créé',
-  '  node prove-webhook.mjs --screen s09 --store-name "PPP Pizzeria" --send   envoie la commande test',
+  '  node prove-webhook.mjs --screen s09 --store-name "Marque Test" --send   en environnement de test uniquement',
   '',
   '  --screen <id>         l’écran, tel que Food Hub le nomme (s01, s09…) ; dans le conteneur de l’agent d’un écran,',
   '                        c’est le sien par défaut (SCREEN_ID)',
@@ -182,8 +183,8 @@ export const USAGE = [
   '  --code <CODE>         numéro de commande à utiliser (par défaut : T0 + date et heure UTC)',
   '  --send                envoie la commande ; sans lui, le script ne fait que lire',
   '',
-  'Codes de sortie : 0 prêt ou prouvé · 2 pas prêt · 3 partiel ou non placée · 4 déjà envoyée · 5 refusé · 6 sans réponse.',
+  'Codes de sortie : 0 prêt ou prouvé · 2 pas prêt · 3 partiel ou non placée · 4 déjà envoyée · 5 refusé · 6 résultat incertain.',
   '',
   'Variables lues (les mêmes que le relais, jamais affichées) : FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN, SCREEN_ID.',
-  'Après une preuve : ANNULER la commande test dans Food Hub ; elle est alors retirée de la caisse Clover.',
+  'Vérifier séparément la commande et le billet dans l’environnement de test.',
 ].join('\n');

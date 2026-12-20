@@ -1,3 +1,15 @@
+## 2026-12-19 — Codex FoodHub · #358 · combined candidate
+
+Review [combined recovery](FOODHUB_COMBINED_RECOVERY.md) as one unit. The separate source drafts remain intact. No deploy or live write is authorized. The proof CLI now sends a distinct ephemeral-only request. A legacy server must reject it. Confirm the hosting incident, owner sign-in, real kitchen and register assignments, and evidence on each active view independently. Keep Skip blocked until a supported detail source is available.
+
+## 2026-12-19 — FoodHub · #358 · Codex FoodHub · browser recovery
+
+This incremental draft follows #402. First-response capture now waits for current permissions and assignment and listens before navigation. The offline six-slot fixture checks blank and missing windows, blocked login/history, reassignment, interrupted batches and bounded retries. It intentionally blocks the Skip partner dashboard. Verify the actual supported active-order client and titles with merchant owners. This is a web agent change only. Neither a merged app revision nor a portal heartbeat proves that the relay image was rebuilt, that Android is running or that an order reached a register. Review separately with the webhook proof draft #407. No activation.
+
+## 2026-12-19 — FoodHub · #358 · Codex FoodHub · webhook verification
+
+PRs #401–403 include the combined recovery and initial proof CLI. This draft tightens the explicit proof protocol only. Use a matching hub and CLI. Standard heartbeats disclose no additional routing data. Production stays read-only. Exercise sends only in a separate test instance with the Clover sandbox, test merchant, payment recording off and isolated printing. Retire older CLI copies, which do not mark test traffic. Reconcile ambiguous results manually. A webhook receipt cannot establish merchant login, a real live-order response or independent POS readback. Check those separately for each assigned slot before considering activation.
+
 ## 2026-12-19 — FoodHub relay · #358 · Codex FoodHub
 
 The scope in the branch name was superseded. Focus on the mobile order path. The web agent now classifies inspection failures and checks each capture receipt. The generator supplies the existing signing variable to the gateway. PR #400 hides receipts if the destination changes and tests six synthetic slot assignments against in-memory routes and a fake register. A heartbeat proves agent connectivity only. Android reports app state and notification counts. It needs a verified order source before it can prove delivery.

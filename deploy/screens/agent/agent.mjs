@@ -24,7 +24,7 @@ const SCREEN_ID = env('SCREEN_ID');
 const START_URL = currentPortalEntry(null, env('SCREEN_START_URL'));
 const CDP_URL = env('CDP_URL', 'http://127.0.0.1:9222');
 const EVERY_MS = Math.max(10, Number(env('HEARTBEAT_SECONDS', '20')) || 20) * 1000;
-const VERSION = 'agent-1.9.1';
+const VERSION = 'agent-1.9.2';
 
 if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN or SCREEN_ID.');
@@ -57,6 +57,8 @@ let captureRules = [];
 let allowedChannels = null;
 let platformNow = env('SCREEN_PLATFORM');
 let captureCheckedAt = 0;
+let permissionUnavailable = false;
+let heartbeatHeld = false;
 let mode = { platform: null, capture: false, calibrate: false };
 let bindingRevision = null;
 let captureOrigin = null;
@@ -85,7 +87,7 @@ function loadCaptureRules() {
     const { rules, error } = loadRules(readFileSync(RULES_FILE, 'utf8'));
     if (error) console.error(`Order capture: ${error}.`);
     captureRules = rules;
-  } catch (e) { console.error('Order capture: the rules file could not be read:', e instanceof Error ? e.message : e); }
+  } catch { console.error('Order capture: the rules file could not be read.'); }
 }
 
 function applyCaptureMode() {
@@ -103,17 +105,24 @@ function applyCaptureMode() {
   reader.configure({ ...mode, bindingRevision, origin: captureOrigin, rules: captureRules, calibrationOrigins: CALIBRATION_ORIGINS });
 }
 
-async function refreshCapture() {
+async function refreshCapture(recovering = false) {
   if (!captureRules.length && !CALIBRATE) return;
-  if (Date.now() - captureCheckedAt >= CAPTURE_CHECK_MS) {
+  if (permissionUnavailable || ((recovering || heartbeatHeld) && (mode.capture || mode.calibrate)) || Date.now() - captureCheckedAt >= CAPTURE_CHECK_MS) {
     captureCheckedAt = Date.now();
     try {
       const res = await fetch(`${FOODHUB_URL}/api/foodhub/screens/orders`, { headers: { authorization: `Bearer ${TOKEN}` }, redirect: 'error', signal: AbortSignal.timeout(10_000) });
-      const channels = res.ok ? (await res.json()).channels : [];
-      allowedChannels = Array.isArray(channels) ? channels : [];
-    } catch (e) {
-      // Food Hub not reachable: the last answer stands (nothing was ever allowed before the first one).
-      console.error('Order capture: Food Hub could not be asked:', e instanceof Error ? e.message : e);
+      const permission = res.ok ? await res.json() : null;
+      if (!Array.isArray(permission?.channels) || permission.ok === false || permission.error || permission.partial) {
+        throw new Error('Missing capture permission');
+      }
+      allowedChannels = permission.channels;
+      permissionUnavailable = false;
+    } catch {
+      // A failed lookup is distinct from an explicit empty allowlist. Retry next tick
+      // before navigating, or the page's only response could be lost during the outage.
+      permissionUnavailable = true;
+      allowedChannels = [];
+      console.error('Order capture: Food Hub could not be asked.');
     }
   }
   applyCaptureMode();
@@ -125,14 +134,48 @@ async function onResponse(response) {
   try {
     if (page !== trackedPage) return;
     await reader.respond(response);
-  } catch (e) { console.error('order capture failed:', e instanceof Error ? e.message : e); }
+  } catch { console.error('Order capture failed.'); }
+}
+
+// Keep each request on its original merchant document through JSON parsing and every batch.
+// A SPA may start its first fetch before it replaces a loading title. Wait briefly only for
+// that transition, never for a login, a new navigation or a history view to become eligible.
+let viewEpoch = 0;
+let obscured = false;
+
+async function liveView(page, address, epoch, phase) {
+  const current = () => page === trackedPage && !heartbeatHeld && !obscured && viewEpoch === epoch && !page.isClosed()
+    && page.url() === address && matchScreenPage(targetUrl, address)?.state === 'ok';
+  try {
+    for (let i = 0; current(); i++) {
+      const title = await Promise.race([page.title(), new Promise(resolve => setTimeout(() => resolve(null), 1500))]);
+      if (!current() || title == null) return false;
+      if (isWebOrderView(address, title)) return true;
+      if (phase === 'send' || i >= 10 || !/^(?:(?:loading|chargement)[.… ]*|uber eats|doordash(?: merchant portal)?)?$/i.test(title.trim())) return false;
+      if (phase === 'request') return true; // A loading title must settle before JSON is read.
+      await page.waitForTimeout(150);
+    }
+  } catch { /* Lost browser or frozen tab. */ }
+  return false;
 }
 
 /** Listens to the merchant window only (never another tab), once. */
 function watch(page) {
   if (!page || watched.has(page)) return;
   watched.add(page);
-  page.on('request', (request) => { if (page === trackedPage) reader.observe(request); });
+  page.on('framenavigated', frame => {
+    if (page === trackedPage && frame === page.mainFrame()) viewEpoch++;
+  });
+  page.on('popup', () => { if (page === trackedPage) { obscured = true; viewEpoch++; } });
+  page.on('request', request => {
+    if (page !== trackedPage || heartbeatHeld || obscured || (!mode.capture && !mode.calibrate)) return;
+    // Embedded history and login frames belong to this Page too. Only the top-level order app qualifies.
+    try { if (request.frame() !== page.mainFrame()) return; } catch { return; }
+    const address = page.url();
+    if (matchScreenPage(targetUrl, address)?.state !== 'ok') return;
+    const epoch = viewEpoch;
+    reader.observe(request, phase => liveView(page, address, epoch, phase));
+  });
   page.on('response', onResponse);
 }
 
@@ -197,6 +240,8 @@ async function inspect() {
     stage = 'tab-selection';
     const pages = active.contexts().flatMap((context) => context.pages());
     const match = await selectPages(pages);
+    obscured = Boolean(match?.ambiguousRoots || match?.ambiguous || (match?.observed && match.observed.tab !== match.root.tab));
+    if (obscured) viewEpoch++;
     if (match?.ambiguousRoots) return { p: null, state: 'ok', url: null, title: null, foregroundUncertain: true };
     if (match?.ambiguous && !ambiguousSignIn) {
       console.log('Sign-in window open; foreground unconfirmed. Omitting the page title until focus is clear.');
@@ -234,25 +279,27 @@ async function inspect() {
     const reportedTitle = observed.state === 'login' || orderCountUncertain ? title?.replace(/^(?:\s*\(\d{1,3}\+?\)\s*)+/, '') ?? null : title;
     return { p: root.tab, state: observed.state, url: address.origin + address.pathname, title: reportedTitle,
       foregroundUncertain: match.ambiguous, orderCountUncertain: orderCountUncertain || undefined };
-  } catch (e) {
-    const error = e instanceof Error ? e.message : String(e);
-    return { p, state: 'crashed', url: null, title: null, fault: stage, error,
-      why: p ? `the merchant page does not answer (${error.slice(0, 120)})` : `the browser does not answer on its debugging port (${error.slice(0, 120)})` };
+  } catch {
+    viewEpoch++;
+    return { p, state: 'crashed', url: null, title: null, fault: stage, why: stage };
   }
 }
 
-async function recover(p, open = false) {
+async function recover(p, open, inspectedUrl) {
   try {
     if (open) {
       if (!allowedUrl(recoveryUrl)) return;
-      const tab = await (await connection()).contexts()[0]?.newPage();
+      const contexts = (await connection()).contexts();
+      if (contexts.some(context => context.pages().length)) return;
+      const tab = await contexts[0]?.newPage();
       if (!tab) return;
       autoReloads++;
       trackedPage = tab;
+      watch(tab);
       await tab.goto(recoveryUrl, { timeout: 30_000 });
       return;
     }
-    if (!p || p.isClosed()) return;
+    if (!p || p.isClosed() || p.url() !== inspectedUrl) return;
     const url = p.url();
     if (matchScreenPage(targetUrl, url)) {
       autoReloads++;
@@ -260,6 +307,7 @@ async function recover(p, open = false) {
     } else if (isEmptyTab(url) && allowedUrl(recoveryUrl)) {
       autoReloads++;
       trackedPage = p;
+      watch(p);
       await p.goto(recoveryUrl, { timeout: 30_000 });
     }
   } catch { console.error('Screen recovery failed during navigation.'); }
@@ -281,7 +329,11 @@ async function heartbeat(screens) {
   });
   if (!res.ok) throw new Error(`Food Hub answered ${res.status}`);
   const body = await res.json();
-  if (!Array.isArray(body?.commands) || !Array.isArray(body?.unknown)) throw new Error('Unrecognized Food Hub heartbeat reply');
+  if (!Array.isArray(body?.commands) || !Array.isArray(body?.unknown) || body.ok === false || body.partial || body.error) throw new Error('Unrecognized Food Hub heartbeat reply');
+  if (body.unknown.includes(SCREEN_ID)) {
+    console.error(`Food Hub does not know screen ${SCREEN_ID}: add it in Stores → Platform screens.`);
+    throw new Error('Screen not registered');
+  }
   return body;
 }
 
@@ -292,9 +344,12 @@ function readTarget(assignment) {
   return target;
 }
 
+const assignmentId = assignment => assignment === undefined ? null
+  : JSON.stringify(assignment && [assignment.platform, assignment.origin, assignment.bindingRevision]);
+
 function applyAssignment(assignment, target, opened = false) {
   if (target === undefined) { assignmentKey = null; bindingRevision = null; captureOrigin = null; applyCaptureMode(); return; }
-  const key = JSON.stringify(assignment && [assignment.platform, assignment.origin, assignment.bindingRevision]);
+  const key = assignmentId(assignment);
   if (key === assignmentKey) return;
   assignmentKey = key;
   bindingRevision = /^[a-f0-9]{64}$/.test(assignment?.bindingRevision ?? '') ? assignment.bindingRevision : null;
@@ -328,17 +383,26 @@ async function report() {
     if (why !== lastWhy) { if (why) console.error(`Screen ${SCREEN_ID} is ${why}.`); else console.log(`Screen ${SCREEN_ID} answers again (${r.state}).`); lastWhy = why; }
     if (bad) { badChecks++; goodChecks = 0; }
     else { badChecks = 0; if (++goodChecks >= STEADY_CHECKS) recoveries = 0; }
-    if (bad && badChecks >= recoveryWaitChecks(recoveries)) { await recover(r.p, r.open); badChecks = 0; recoveries++; }
-    await refreshCapture();
+    const recoveryDue = bad && badChecks >= recoveryWaitChecks(recoveries);
+    const inspectedAssignment = assignmentKey;
+    const inspectedUrl = recoveryDue ? r.p?.url() : undefined;
+    await refreshCapture(recoveryDue);
     const body = await heartbeat([{ id: SCREEN_ID, state: r.state, title: r.title, url: r.url, autoReloads,
-      foregroundUncertain: r.foregroundUncertain, orderCountUncertain: r.orderCountUncertain, capture: mode.capture ? 'on' : 'off' }]);
-    if (body.unknown?.includes(SCREEN_ID)) console.error(`Food Hub does not know screen ${SCREEN_ID}: add it in Stores → Platform screens.`);
+      foregroundUncertain: r.foregroundUncertain, orderCountUncertain: r.orderCountUncertain, capture: mode.capture && !heartbeatHeld ? 'on' : 'off' }]);
     // reload, or open a platform's page (its sign-in page): the only two things Food Hub can ask. Nothing is clicked.
     const desiredTarget = readTarget(body.assignment);
+    // A command can navigate synchronously. Suppress traffic from the previous assignment until applied.
+    heartbeatHeld = inspectedAssignment !== assignmentId(body.assignment);
+    if (heartbeatHeld) viewEpoch++;
     let commandPage = r.p;
     let opened = false;
-    for (const c of commandsFor(body, SCREEN_ID)) {
-      if (c.kind === 'refused') { console.error(c.reason); continue; }
+    const commands = commandsFor(body, SCREEN_ID);
+    for (const c of commands) {
+      if (heartbeatHeld || !desiredTarget || !body.assignment || permissionUnavailable) {
+        console.error('Screen command refused: assignment or permission unconfirmed. Recheck before retrying.');
+        continue;
+      }
+      if (c.kind === 'refused') { console.error('Screen command refused.'); continue; }
       if (c.kind === 'open' && !assignedOpenAllowed(body.assignment, c.url)) {
         console.error('Open refused: the portal does not match the assigned platform.');
         continue;
@@ -354,10 +418,13 @@ async function report() {
         let fillPage = current;
         if (!fillPage && allowedUrl(targetUrl)) {
           const context = (await connection()).contexts()[0];
+          // An empty tab may have left the portal while the heartbeat was in flight.
+          if (commandPage && !commandPage.isClosed() && !isEmptyTab(commandPage.url())) continue;
           fillPage = commandPage && !commandPage.isClosed() ? commandPage : await context?.newPage();
           if (fillPage) {
             trackedPage = fillPage;
-            await fillPage.goto(targetUrl, { timeout: 30_000 }).catch((e) => console.error('login-fill open failed:', e instanceof Error ? e.message : e));
+            watch(fillPage);
+            await fillPage.goto(targetUrl, { timeout: 30_000 }).catch(() => console.error('Login-fill open failed.'));
             await fillPage.waitForTimeout(2500);
             if (!matchScreenPage(targetUrl, fillPage.url())) fillPage = null;
           }
@@ -375,19 +442,31 @@ async function report() {
         commandPage = current ?? (await context?.newPage());
         if (!commandPage) continue;
         trackedPage = commandPage;
+        watch(commandPage);
         targetUrl = c.url;
         recoveryUrl = c.url;
         opened = true;
-        await commandPage.goto(c.url, { timeout: 30_000 }).catch((e) => console.error('open failed:', e instanceof Error ? e.message : e));
+        await commandPage.goto(c.url, { timeout: 30_000 }).catch(() => console.error('Screen open failed.'));
       }
     }
     applyAssignment(body.assignment, desiredTarget, opened);
-  } catch (e) {
-    console.error('heartbeat failed:', e instanceof Error ? e.message : e);
+    heartbeatHeld = false;
+    // Refresh both permission and binding before a recovery can emit an initial request.
+    // A command or reassignment invalidates the old tab plan.
+    if (recoveryDue && !commands.length && !permissionUnavailable && inspectedAssignment === assignmentKey && badChecks > 0) {
+      await recover(r.p, r.open, inspectedUrl);
+      badChecks = 0;
+      recoveries++;
+    }
+  } catch {
+    // Invalidate in-flight responses, but preserve the assignment's duplicate ledger.
+    heartbeatHeld = true;
+    viewEpoch++;
+    console.error('Screen heartbeat or command failed.');
   }
 }
 
-console.log(`Screen agent ${VERSION} for ${SCREEN_ID} → ${FOODHUB_URL} (every ${EVERY_MS / 1000} s)`);
+console.log(`Screen agent ${VERSION} for ${SCREEN_ID} (every ${EVERY_MS / 1000} s)`);
 loadCaptureRules();
 await refreshCapture();
 await tick();

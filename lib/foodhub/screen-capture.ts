@@ -22,7 +22,7 @@ import { getRepo } from './repo';
 import { isProtectedStore, normalizeOrderCode, screenEntryChannel } from './screen-entry';
 import { SCREEN_ENTRY_PREFIX, screenEntryOrderId } from './screen-entry-id';
 import { assertCaptureBinding, captureBindingSnapshot, ScreenCaptureBindingHold, type ScreenCaptureBinding } from './screen-capture-binding';
-import { getScreen, SCREEN_OFFLINE_AFTER_MS, type PlatformScreen } from './screens';
+import { getScreen, screenProofSandbox, SCREEN_OFFLINE_AFTER_MS, type PlatformScreen } from './screens';
 import { foodTaxes, locationProvince, type Province } from './taxes';
 import type { ChannelKey, ChannelStore, MasterMenu, NormalizedOrder, OrderLine } from './types';
 import { keepUnparsed } from './webhook-utils';
@@ -56,7 +56,24 @@ export const capturedOrderSchema = z.object({
   lines: z.array(capturedLine).min(1).max(60),
 });
 export type CapturedOrder = z.infer<typeof capturedOrderSchema>;
-export const captureSchema = z.object({ screenId: z.string().min(1).max(64), bindingRevision: z.string().max(64).nullish(), orders: z.array(z.unknown()).min(1).max(20) });
+// A proof deliberately lacks "orders". Older hubs strip unknown fields and would otherwise
+// handle it as a real capture during mixed-version operation. Never accept a hybrid envelope.
+const target = { screenId: z.string().min(1).max(64), bindingRevision: z.string().max(64).nullish() };
+export const captureSchema = z.object({ ...target, orders: z.array(z.unknown()).min(1).max(20),
+  proof: z.never().optional(), proofOrder: z.never().optional() });
+const proofLine = 'TEST 0 $ - NE PAS PREPARER / DO NOT PREPARE';
+const proofNote = 'TEST 0 $ - PREUVE WEBHOOK FOOD HUB - NE PAS PREPARER';
+const proofRequest = z.object({ ...target, proof: z.literal(true),
+  proofOrder: z.object({
+    code: z.string().regex(/^[A-Z0-9-]{3,30}$/),
+    storeId: z.string().trim().min(1).max(60).optional(),
+    storeName: z.string().trim().min(1).max(120).optional(),
+    customerName: z.literal('TEST'), fulfillment: z.literal('pickup'), note: z.literal(proofNote),
+    placedAt: z.string().datetime(), tax: z.literal(0),
+    lines: z.tuple([z.object({ name: z.literal(proofLine), quantity: z.literal(1), unitPrice: z.literal(0) }).strict()]),
+  }).strict().refine(o => Boolean(o.storeId || o.storeName)),
+}).strict().transform(({ proofOrder, ...rest }) => ({ ...rest, orders: [proofOrder] }));
+const incoming = z.union([captureSchema, proofRequest]);
 
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 /** The one entry whose name matches (accents, case and punctuation ignored). Two matches = no match: never guess. */
@@ -188,8 +205,16 @@ export type CaptureOutcome = { ok: true; results: CaptureResult[] } | { ok: fals
 
 /** Takes the orders one screen's agent captured. Each is entered once, or kept with the reason. */
 export async function captureScreenOrders(body: unknown, now = Date.now()): Promise<CaptureOutcome> {
-  const parsed = captureSchema.safeParse(body);
+  const parsed = incoming.safeParse(body);
   if (!parsed.success) return { ok: false, status: 400, error: 'Invalid capture: { screenId, orders: [...] } expected.' };
+  const proof = parsed.data.proof === true;
+  // Recognize the reserved legacy fixture before routing or persisting any member of the batch.
+  if (!proof && parsed.data.orders.some(raw => (raw as { note?: unknown } | null)?.note === proofNote)) {
+    return { ok: false, status: 400, error: 'Use the isolated proof protocol.' };
+  }
+  if (proof && !screenProofSandbox()) {
+    return { ok: false, status: 409, error: 'Screen proof requires the memory repository, Clover sandbox, retry timer off and payment recording off.' };
+  }
   const screen = await getScreen(parsed.data.screenId);
   if (!screen) return { ok: false, status: 404, error: 'Unknown screen: add it in Stores → Platform screens.' };
   const channel = screenEntryChannel(screen.platform);
@@ -205,13 +230,16 @@ export async function captureScreenOrders(body: unknown, now = Date.now()): Prom
 
   const repo = getRepo();
   const stores = snapshot.stores;
+  if (proof && (!stores[0]?.cloverMerchantId?.trim() || !stores.every(s => s.cloverMerchantId === stores[0].cloverMerchantId))) {
+    return { ok: false, status: 409, error: 'Proof needs one explicitly mapped sandbox register.' };
+  }
   const catalog = await getCatalog();
   const results: CaptureResult[] = [];
   for (const raw of parsed.data.orders) {
     const one = capturedOrderSchema.safeParse(raw);
     const code = normalizeOrderCode((raw as { code?: unknown } | null)?.code);
     const keep = async (reason: string) => {
-      await keepUnparsed(channel, { source: 'screen_capture', screenId: screen.id, order: raw as Record<string, unknown> }, `Screen capture (${screen.name}): ${reason}`, code);
+      if (!proof) await keepUnparsed(channel, { source: 'screen_capture', screenId: screen.id, order: raw as Record<string, unknown> }, `Screen capture (${screen.name}): ${reason}`, code);
       results.push({ code, status: 'kept', reason });
     };
     if (!one.success || !code) { await keep('the captured order is incomplete (number, at least one dish with a name).'); continue; }
@@ -231,9 +259,22 @@ export async function captureScreenOrders(body: unknown, now = Date.now()): Prom
       if (!(error instanceof ScreenCaptureBindingHold)) throw error;
       await keep(error.message); continue;
     }
+    if (proof && (!screenProofSandbox() || built.order.total !== 0 || built.order.subtotal !== 0 || built.order.tax !== 0)) {
+      return { ok: false, status: 409, error: 'Proof is no longer isolated or zero priced.' };
+    }
     const out = await processIncomingOrder(built.order);
     if (out.duplicate) { results.push({ code, status: 'duplicate' }); continue; }
-    const order = (await repo.getOrder(out.order.id)) ?? out.order;
+    const saved = await repo.getOrder(out.order.id);
+    if (proof) {
+      // Never promote a fallback, a hold, or a receipt from a different register to evidence.
+      // Leave the real reader's last-capture record and event stream untouched.
+      const inClover = Boolean(saved?.posOrderId?.trim() && !saved.posError
+        && saved.timeline?.posMerchantId === destination.merchantId && saved.total === 0
+        && saved.displayId === code && saved.channelStoreId === store.channelStoreId);
+      results.push({ code, status: 'entered', orderId: saved?.id, inClover });
+      continue;
+    }
+    const order = saved ?? out.order;
     await repo.addEvent(order.id, 'screen_capture', { message: `Captured from the screen "${screen.name}" (${screen.id})`, screenId: screen.id });
     const inClover = Boolean(order.posOrderId);
     await logActivity({ actor: `Screen ${screen.name}`, source: 'automation', kind: 'order', action: 'screen_capture', status: inClover ? 'success' : 'failed', channel, brandName: order.brandName, locationCode: order.locationCode, orderId: order.id,

@@ -19,7 +19,7 @@ function sourceAllowed(raw, context, rule) {
 // Match normalizeOrderCode in lib/foodhub/screen-entry.ts and the ordered result list in screen-capture.ts.
 function receiptCounts(batch, body) {
   const counts = { cloverReported: 0, enteredWithoutClover: 0, duplicate: 0, kept: 0, unverified: 0 };
-  if (body?.ok !== true || !Array.isArray(body.results) || body.results.length !== batch.length) {
+  if (body?.ok !== true || Object.hasOwn(body, 'partial') || Object.hasOwn(body, 'error') || !Array.isArray(body.results) || body.results.length !== batch.length) {
     return { ...counts, unverified: batch.length };
   }
   for (const [i, order] of batch.entries()) {
@@ -51,32 +51,40 @@ export function captureRequests({ screenId, post, onCalibration = () => {}, onRe
       current = /^[a-f0-9]{64}$/.test(bindingRevision ?? '') && platform
         ? Object.freeze({ bindingRevision, platform, origin, rules: structuredClone(rules), calibrationOrigins: [...calibrationOrigins], capture, calibrate, ledger: seenStore() }) : null;
     },
-    observe(request) {
+    observe(request, liveView) {
       if (!current || (!current.capture && !current.calibrate)) return;
       const context = current;
       const candidate = ruleFor(context.rules, context.platform, request.url());
       const captureAllowed = context.capture && sourceAllowed(request.url(), context, candidate);
       const calibrationRule = { origins: [...context.calibrationOrigins, ...(Array.isArray(candidate?.origins) ? candidate.origins : [])] };
       const calibrateAllowed = context.calibrate && sourceAllowed(request.url(), context, calibrationRule);
-      if (!captureAllowed && !calibrateAllowed) return;
-      requests.set(request, { context, rule: captureAllowed ? candidate : null, calibrate: calibrateAllowed, calibrationRule });
+      if (!(captureAllowed && candidate) && !calibrateAllowed) return;
+      // Start the title check now, before a same-URL SPA can replace a history title with Orders.
+      const initialView = liveView?.('request');
+      requests.set(request, { context, initialView, liveView, rule: captureAllowed ? candidate : null, calibrate: calibrateAllowed, calibrationRule });
     },
     async respond(response) {
       const request = response.request();
       const observed = requests.get(request);
       requests.delete(request);
       if (!observed || observed.context !== current || !response.ok() || !/json/i.test(response.headers()['content-type'] ?? '')) return;
-      const { context } = observed;
+      const { context, liveView } = observed;
       const rule = observed.rule && sourceAllowed(response.url(), context, observed.rule) ? observed.rule : null;
       const calibrate = observed.calibrate && sourceAllowed(response.url(), context, observed.calibrationRule);
       if (!rule && !calibrate) return;
+      // The browser agent supplies a request-scoped view guard. Only matching JSON
+      // responses need title checks. Recheck the binding after each asynchronous check.
+      if (liveView && (!(await observed.initialView) || context !== current)) return;
+      if (liveView && (!(await liveView('response')) || context !== current)) return;
       let payload;
       try { payload = await response.json(); } catch { return; }
       if (context !== current) return;
+      if (liveView && (!(await liveView('send')) || context !== current)) return;
       if (calibrate) onCalibration(response.url(), payload);
       if (!rule) return;
       const orders = context.ledger.claim(extractOrders(payload, rule));
       for (let i = 0; i < orders.length; i += 20) {
+        if (i && liveView && !(await liveView('send'))) { context.ledger.release(orders.slice(i)); break; }
         if (context !== current) { context.ledger.release(orders.slice(i)); break; }
         const batch = orders.slice(i, i + 20);
         let taken = false;

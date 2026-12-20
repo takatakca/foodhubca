@@ -18,7 +18,7 @@ import { isProtectedDoorDashId } from './doordash/guard';
 import { FORBIDDEN_STORE_IDS } from './public-directory';
 import { getAdapter } from './adapters';
 import { lastOrderTimes } from './order-retry';
-import { cloverReadiness } from './pos/clover';
+import { cloverBaseUrl, cloverReadiness } from './pos/clover';
 import type { ChannelKey } from './types';
 import { parseWall, type WallState } from '../ui/screens-layout';
 import { getRepo } from './repo';
@@ -460,6 +460,7 @@ const reportSchema = z.object({
 });
 export const heartbeatSchema = z.object({
   assignmentFor: screenIdSchema.optional(),
+  proof: z.literal(true).optional(),
   version: z.string().max(40).optional().nullable(),
   screens: z.array(reportSchema).max(MAX_SLOTS),
 });
@@ -487,16 +488,31 @@ export function nextWaitingSince(prev: Pick<PlatformScreen, 'titleCount' | 'wait
 /** Save each screen's report and hand back the commands waiting for it (each command is given once). */
 export type AgentCommand = { id: string; kind: ScreenCommand['kind']; url?: string };
 
-type AgentAssignment = { id: string; platform: ScreenPlatform; origin: string | null; bindingRevision: string | null };
+// A zero-priced item alone cannot guarantee that Clover will report a zero total.
+// Recheck this policy on the capture request as well as on the read-only proof lookup.
+export function screenProofSandbox(): boolean {
+  return process.env.FOODHUB_FORCE_MEMORY === 'true' && getRepo().mode === 'memory'
+    && process.env.FOODHUB_RETRY_TIMER === 'off' && process.env.FOODHUB_CLOVER_RECORD_PAYMENT === 'off'
+    && cloverBaseUrl() === 'https://apisandbox.dev.clover.com';
+}
 
-async function screenAssignment(screen: PlatformScreen | null): Promise<AgentAssignment | null> {
+type AgentAssignment = { proof?: { mapped: boolean; sandbox: boolean }; id: string; platform: ScreenPlatform; origin: string | null; bindingRevision: string | null };
+
+async function screenAssignment(screen: PlatformScreen | null, proof = false): Promise<AgentAssignment | null> {
   if (!screen) return null;
   const start = screenStartUrl(screen.platform);
   const url = start ? new URL(start) : null;
   const matches = url && (screen.platform === 'other' || platformFromHost(url.hostname) === screen.platform);
   // No readable snapshot means no capture, but heartbeat/portal supervision remains available.
   const snapshot = screen.bindingConfirmationId ? null : await captureBindingSnapshot(screen).catch(() => null);
-  return { id: screen.id, platform: screen.platform, origin: matches ? url.origin : null, bindingRevision: snapshot?.bindingRevision ?? null };
+  // Even an empty destination list has a valid hash. Require one explicitly assigned register
+  // for the kitchen, without disclosing store or merchant IDs or trusting the default merchant.
+  const assignment = { id: screen.id, platform: screen.platform, origin: matches ? url.origin : null, bindingRevision: snapshot?.bindingRevision ?? null };
+  if (!proof) return assignment;
+  const stores = snapshot?.stores ?? [];
+  const merchant = stores[0]?.cloverMerchantId;
+  const mapped = Boolean(merchant?.trim()) && stores.every((store) => store.cloverMerchantId === merchant);
+  return { ...assignment, proof: { mapped, sandbox: screenProofSandbox() } };
 }
 
 export function sameScreenBinding(a: PlatformScreen, b: PlatformScreen): boolean {
@@ -579,7 +595,7 @@ export async function recordHeartbeat(hb: Heartbeat, now = new Date()): Promise<
   // An empty lookup neither consumes a command nor invents a fresh observation.
   if (hb.assignmentFor !== undefined && !assignmentReported) {
     try {
-      assignment = await screenAssignment(await getScreen(hb.assignmentFor));
+      assignment = await screenAssignment(await getScreen(hb.assignmentFor), hb.screens.length === 0 && hb.proof === true);
     } catch (error) {
       if (!commands.length) throw error;
       return { ...result(), partial: true };

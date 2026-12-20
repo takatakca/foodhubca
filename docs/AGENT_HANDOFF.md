@@ -1,3 +1,7 @@
+## 2026-12-19 — FoodHub · #358 · Codex FoodHub · browser recovery
+
+This incremental draft follows #402. First-response capture now waits for current permissions and assignment and listens before navigation. The offline six-slot fixture checks blank and missing windows, blocked login/history, reassignment, interrupted batches and bounded retries. It intentionally blocks the Skip partner dashboard. Verify the actual supported active-order client and titles with merchant owners. This is a web agent change only. Neither a merged app revision nor a portal heartbeat proves that the relay image was rebuilt, that Android is running or that an order reached a register. Review separately with the webhook proof draft #407. No activation.
+
 ## 2026-12-19 — FoodHub relay · #358 · Codex FoodHub
 
 The scope in the branch name was superseded. Focus on the mobile order path. The web agent now classifies inspection failures and checks each capture receipt. The generator supplies the existing signing variable to the gateway. PR #400 hides receipts if the destination changes and tests six synthetic slot assignments against in-memory routes and a fake register. A heartbeat proves agent connectivity only. Android reports app state and notification counts. It needs a verified order source before it can prove delivery.

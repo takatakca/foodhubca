@@ -51,32 +51,37 @@ export function captureRequests({ screenId, post, onCalibration = () => {}, onRe
       current = /^[a-f0-9]{64}$/.test(bindingRevision ?? '') && platform
         ? Object.freeze({ bindingRevision, platform, origin, rules: structuredClone(rules), calibrationOrigins: [...calibrationOrigins], capture, calibrate, ledger: seenStore() }) : null;
     },
-    observe(request) {
+    observe(request, liveView) {
       if (!current || (!current.capture && !current.calibrate)) return;
       const context = current;
       const candidate = ruleFor(context.rules, context.platform, request.url());
       const captureAllowed = context.capture && sourceAllowed(request.url(), context, candidate);
       const calibrationRule = { origins: [...context.calibrationOrigins, ...(Array.isArray(candidate?.origins) ? candidate.origins : [])] };
       const calibrateAllowed = context.calibrate && sourceAllowed(request.url(), context, calibrationRule);
-      if (!captureAllowed && !calibrateAllowed) return;
-      requests.set(request, { context, rule: captureAllowed ? candidate : null, calibrate: calibrateAllowed, calibrationRule });
+      if (!(captureAllowed && candidate) && !calibrateAllowed) return;
+      requests.set(request, { context, liveView, rule: captureAllowed ? candidate : null, calibrate: calibrateAllowed, calibrationRule });
     },
     async respond(response) {
       const request = response.request();
       const observed = requests.get(request);
       requests.delete(request);
       if (!observed || observed.context !== current || !response.ok() || !/json/i.test(response.headers()['content-type'] ?? '')) return;
-      const { context } = observed;
+      const { context, liveView } = observed;
       const rule = observed.rule && sourceAllowed(response.url(), context, observed.rule) ? observed.rule : null;
       const calibrate = observed.calibrate && sourceAllowed(response.url(), context, observed.calibrationRule);
       if (!rule && !calibrate) return;
+      // The browser agent supplies a request-scoped view guard. Only matching JSON
+      // responses need title checks. Recheck the binding after each asynchronous check.
+      if (liveView && (!(await liveView(true)) || context !== current)) return;
       let payload;
       try { payload = await response.json(); } catch { return; }
       if (context !== current) return;
+      if (liveView && (!(await liveView(false)) || context !== current)) return;
       if (calibrate) onCalibration(response.url(), payload);
       if (!rule) return;
       const orders = context.ledger.claim(extractOrders(payload, rule));
       for (let i = 0; i < orders.length; i += 20) {
+        if (i && liveView && !(await liveView(false))) { context.ledger.release(orders.slice(i)); break; }
         if (context !== current) { context.ledger.release(orders.slice(i)); break; }
         const batch = orders.slice(i, i + 20);
         let taken = false;

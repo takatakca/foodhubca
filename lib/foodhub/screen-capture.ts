@@ -136,10 +136,10 @@ export function captureStore(stores: ChannelStore[], o: Pick<CapturedOrder, 'sto
 const CAPTURES = 'screen_captures';
 /** The last order a screen's capture entered. Written with the order itself; one document per screen. */
 export interface LastCapture { at: string; code: string; orderId: string; inClover: boolean }
-type StoredCapture = LastCapture & { screenId: string; bindingRevision: string | null };
+type StoredCapture = LastCapture & { screenId: string; bindingRevision: string | null; destinationRevision?: string };
 
 /**
- * on             — Food Hub allows the platform and the screen's agent says its reader runs;
+ * on             — Food Hub allows the platform and a fresh web agent reports a reader on a confirmed order view;
  * waiting_reader — Food Hub allows it, the agent's reader is not running (no rule on the relay host, an agent older
  *                  than 1.5, or no signal): nothing is captured;
  * off            — the owner's switch does not list this platform (or it is linked through Clover, or "other").
@@ -147,12 +147,15 @@ type StoredCapture = LastCapture & { screenId: string; bindingRevision: string |
 export type CaptureState = 'on' | 'waiting_reader' | 'off';
 export interface ScreenCaptureInfo { state: CaptureState; last: LastCapture | null }
 
-export function captureState(screen: Pick<PlatformScreen, 'platform' | 'captureReader' | 'bindingConfirmationId' | 'lastSeenAt'>, channels: ChannelKey[] = captureChannels(), now = Date.now()): CaptureState {
+export function captureState(screen: Pick<PlatformScreen, 'platform' | 'captureReader' | 'bindingConfirmationId' | 'lastSeenAt' | 'mode' | 'state' | 'foregroundUncertain' | 'orderCountUncertain' | 'pageHost'>, channels: ChannelKey[] = captureChannels(), now = Date.now()): CaptureState {
   const channel = screenEntryChannel(screen.platform);
   if (!channel || !channels.includes(channel)) return 'off';
   // An agent that stopped reporting reads nothing, whatever it said last.
-  const live = !!screen.lastSeenAt && now - Date.parse(screen.lastSeenAt) <= SCREEN_OFFLINE_AFTER_MS;
-  return live && screen.captureReader === 'on' && !screen.bindingConfirmationId ? 'on' : 'waiting_reader';
+  const age = screen.lastSeenAt ? now - Date.parse(screen.lastSeenAt) : NaN;
+  const live = age >= 0 && age <= SCREEN_OFFLINE_AFTER_MS;
+  const orderView = screen.mode === 'web' && screen.state === 'ok' && !!screen.pageHost
+    && screen.foregroundUncertain === false && screen.orderCountUncertain === false;
+  return live && orderView && screen.captureReader === 'on' && !screen.bindingConfirmationId ? 'on' : 'waiting_reader';
 }
 
 /** Per screen id. `null` for the whole answer = the captures could not be read (the console then says nothing false). */
@@ -161,12 +164,23 @@ export async function screenCaptureInfo(screens: PlatformScreen[], now = Date.no
   let docs: Array<{ id: string; data: StoredCapture }>;
   try { docs = await getRepo().listDocs<StoredCapture>(CAPTURES, { limit: 200 }); } catch { return null; }
   const byScreen = new Map(docs.map((d) => [d.id, d.data]));
-  return Object.fromEntries(screens.map((s) => {
+  const rows = await Promise.all(screens.map(async (s): Promise<[string, ScreenCaptureInfo]> => {
     const c = byScreen.get(s.id);
-    // A capture made for the screen's former kitchen or account is not this screen's any more.
-    const mine = c && (c.bindingRevision ?? null) === (s.bindingRevision ?? null) ? c : null;
-    return [s.id, { state: captureState(s, channels, now), last: mine ? { at: mine.at, code: mine.code, orderId: mine.orderId, inClover: mine.inClover } : null }];
+    const state = captureState(s, channels, now);
+    // A store or POS can move without an edit to the screen. Do not carry a former merchant's
+    // receipt forward, including legacy rows which cannot establish their original destination.
+    const candidate = c?.screenId === s.id && c.destinationRevision && !s.bindingConfirmationId
+      && (c.bindingRevision ?? null) === (s.bindingRevision ?? null);
+    if (!candidate && state !== 'on') return [s.id, { state, last: null }];
+    const snapshot = await captureBindingSnapshot(s).catch(() => null);
+    const routed = !!snapshot?.destinations.length && snapshot.destinations.every((d) => !!d.merchantId);
+    const mine = candidate && snapshot && c.destinationRevision === snapshot.bindingRevision ? c : null;
+    return [s.id, {
+      state: state === 'on' && !routed ? 'waiting_reader' : state,
+      last: mine ? { at: mine.at, code: mine.code, orderId: mine.orderId, inClover: mine.inClover } : null,
+    }];
   }));
+  return Object.fromEntries(rows);
 }
 
 export interface CaptureResult { code: string | null; status: 'entered' | 'duplicate' | 'kept'; reason?: string; orderId?: string; inClover?: boolean }
@@ -226,7 +240,7 @@ export async function captureScreenOrders(body: unknown, now = Date.now()): Prom
       summary: `${CHANNEL_LABELS[channel]} #${code} captured from the screen "${screen.name}": ${order.lines.length} line(s), ${order.total.toFixed(2)} $${inClover ? ', in Clover' : `, not in Clover (${out.pos?.error ?? '—'})`}` });
     // For the console only; the order is already entered, so a failed note changes nothing.
     await repo.putDocs<StoredCapture>(CAPTURES, [{ id: screen.id, key: screen.locationCode, at: order.createdAt,
-      data: { screenId: screen.id, bindingRevision: screen.bindingRevision ?? null, at: order.createdAt, code, orderId: order.id, inClover } }]).catch(() => undefined);
+      data: { screenId: screen.id, bindingRevision: screen.bindingRevision ?? null, destinationRevision: snapshot.bindingRevision, at: order.createdAt, code, orderId: order.id, inClover } }]).catch(() => undefined);
     results.push({ code, status: 'entered', orderId: order.id, inClover });
   }
   return { ok: true, results };

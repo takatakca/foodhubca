@@ -23,6 +23,8 @@ x-agent: &agent
 services:
   uber-1:
     <<: *chromium
+    # Fixed host name: Chromium's profile lock survives a recreated container (see generate-lib.mjs).
+    hostname: fh-uber-1
     environment:
       PUID: "1000"
       PGID: "1000"
@@ -45,6 +47,8 @@ services:
 
   doordash-1:
     <<: *chromium
+    # Fixed host name: Chromium's profile lock survives a recreated container (see generate-lib.mjs).
+    hostname: fh-doordash-1
     environment:
       PUID: "1000"
       PGID: "1000"

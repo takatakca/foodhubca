@@ -8,16 +8,33 @@ import type { ChannelStore } from './types';
 
 const idKey = (id: string) => id.trim().toLowerCase();
 const register = (store: ChannelStore) => store.cloverMerchantId?.trim().toUpperCase() || '';
-const reserved = new Set(['YJ4W50YPJQSQ1', 'RNVTBYMCKXEJ1']);
+// The 16 verified Uber identities share the owner's NDG fulfillment counter.
+// The source addresses in the reference index are provider metadata only.
+const LIVE_KITCHEN = 'NDG_6284';
+const LIVE_REGISTER = 'YJ4W50YPJQSQ1';
+const reserved = new Set([LIVE_REGISTER, 'RNVTBYMCKXEJ1']);
 // Keep provider IDs and merchant labels out of source. These fingerprints only
 // veto mismatches. Destinations must still come from the current inventory.
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const references = new Map<string, { locationCode: string; brand: string; label: string }>(Object.entries(routeIndex));
 const fixtures = new Map(optionA.mappings.map(row => [idKey(row.channelStoreId), row] as const));
-const kitchens = new Set([...references.values()].map(row => row.locationCode));
-export const isOptionAKitchen = (code: string) => kitchens.has(code);
+const kitchens = new Set<string>([...references.values()].map(row => row.locationCode));
+export const isOptionAKitchen = (code: string) => code === LIVE_KITCHEN || kitchens.has(code);
 const fixture = (key: string) => process.env.NODE_ENV === 'test' ? fixtures.get(key) : undefined;
 const knownId = (key: string) => references.has(digest(key)) || !!fixture(key);
+const liveUber = (store: Pick<ChannelStore, 'channel' | 'channelStoreId'>) =>
+  store.channel === 'uber_eats' && references.has(digest(idKey(store.channelStoreId)));
+const liveInventory = (inventory: ChannelStore[]) =>
+  inventory.some(store => liveUber(store) || register(store) === LIVE_REGISTER);
+const wrongRegister = (merchant: string, live: boolean) =>
+  live ? merchant !== LIVE_REGISTER : !merchant || reserved.has(merchant);
+
+// DoorDash and Skip never inherit an Uber ID. The live kitchen requires a
+// separate explicit mapping for each of their confirmed provider stores.
+export function singleCounterMapping(channel: string, location: string, merchant: string | null | undefined, inventory: ChannelStore[]) {
+  return (channel === 'doordash' || channel === 'skip') && location === LIVE_KITCHEN
+    && (merchant?.trim().toUpperCase() === LIVE_REGISTER || liveInventory(inventory));
+}
 
 export function optionARoute(store: Pick<ChannelStore, 'channel' | 'channelStoreId' | 'brandName'>) {
   if (store.channel !== 'uber_eats') return undefined;
@@ -26,17 +43,20 @@ export function optionARoute(store: Pick<ChannelStore, 'channel' | 'channelStore
   if (!row) return fixture(key);
   // Keep a known but inconsistent row visible to the kitchen-wide conflict check.
   const valid = digest(key + '|brand|' + store.brandName) === row.brand;
-  return { locationCode: row.locationCode, brandName: valid ? store.brandName : null };
+  return { locationCode: LIVE_KITCHEN, brandName: valid ? store.brandName : null };
 }
 
-// Check one change at a time so the seven legacy rows can be repaired individually.
+// Validate one mapping per write so existing rows can be repaired individually.
 // The screen guard below still checks the entire inventory before a real dispatch.
 export function blockedOptionAMapping(candidate: Omit<ChannelStore, 'id'>, inventory: ChannelStore[], currentId?: string) {
   const route = optionARoute(candidate);
-  if (!route) return false;
-  const merchant = candidate.cloverMerchantId?.trim().toUpperCase();
-  if (!merchant || reserved.has(merchant) || route.locationCode !== candidate.locationCode
-      || route.brandName !== candidate.brandName) return true;
+  const counter = singleCounterMapping(candidate.channel, candidate.locationCode, candidate.cloverMerchantId, inventory);
+  if (!route && !counter) return false;
+  const live = counter || liveUber(candidate);
+  const supplied = candidate.cloverMerchantId?.trim() || '';
+  const merchant = live ? supplied : supplied.toUpperCase();
+  if (wrongRegister(merchant, live) || !candidate.channelStoreId.trim()) return true;
+  if (route && (route.locationCode !== candidate.locationCode || route.brandName !== candidate.brandName)) return true;
   return inventory.some(store => {
     if (store.id === currentId) return false;
     if (store.channel === candidate.channel && idKey(store.channelStoreId) === idKey(candidate.channelStoreId)) return true;
@@ -57,33 +77,36 @@ export function matchesOptionALabel(store: ChannelStore, folded: string, fold: (
 
 /** Use the same inventory read for selection and register comparison. Re-evaluated before dispatch. */
 export function blockedScreenKitchen(screen: PlatformScreen, selected: ChannelStore[], inventory: ChannelStore[]) {
-  // Neither a wildcard assignment nor the default register is safe in either production kitchen.
+  // Preserve unrelated stores and isolated fixtures. The numbered production
+  // slots fail closed even before their first mapping has been staged.
+  const live = screen.locationCode === LIVE_KITCHEN &&
+    (/^s(?:01|02|09|10|15|16)$/.test(screen.id) || liveInventory(inventory) || selected.some(liveUber));
   // DoorDash and Skip have their own IDs. Never infer them from the Uber reference list.
   if (screen.platform !== 'ubereats') {
-    if (!kitchens.has(screen.locationCode)) return false;
+    if (!live && !kitchens.has(screen.locationCode)) return false;
     const assigned = new Set(screen.storeIds ?? []);
     if (!assigned.size || assigned.size !== selected.length || assigned.size !== screen.storeIds?.length) return true;
-    const merchant = register(selected[0]);
-    if (!merchant || reserved.has(merchant)) return true;
+    const merchant = live ? selected[0].cloverMerchantId?.trim() || '' : register(selected[0]);
+    if (wrongRegister(merchant, live)) return true;
     for (const store of selected) {
       if (store.channel !== screen.platform || store.locationCode !== screen.locationCode ||
-          !store.channelStoreId.trim() || !assigned.delete(store.channelStoreId) || register(store) !== merchant) return true;
+          !store.channelStoreId.trim() || !assigned.delete(store.channelStoreId) || register(store) !== merchant || (live && store.cloverMerchantId !== LIVE_REGISTER)) return true;
     }
     return inventory.some(store => !!register(store) && (register(store) === merchant) !== (store.locationCode === screen.locationCode));
   }
   const ids = new Set(screen.storeIds ?? []);
-  const applies = kitchens.has(screen.locationCode) || selected.some(optionARoute)
+  const applies = live || kitchens.has(screen.locationCode) || selected.some(optionARoute)
     || [...ids].some(id => knownId(idKey(id)));
   if (!applies) return false;
   // Manual entry permits an empty list to mean the entire kitchen. Automatic routing here
   // needs every assigned ID accounted for, including absent or newly moved stores.
-  if (!ids.size || ids.size !== selected.length || !kitchens.has(screen.locationCode)) return true;
+  if (!ids.size || ids.size !== selected.length || ids.size !== screen.storeIds?.length || !isOptionAKitchen(screen.locationCode)) return true;
   const merchant = register(selected[0]);
-  if (!merchant || reserved.has(merchant)) return true;
+  if (wrongRegister(merchant, live)) return true;
   for (const store of selected) {
     const expected = optionARoute(store);
     if (!expected || expected.locationCode !== screen.locationCode || store.locationCode !== screen.locationCode
-      || expected.brandName !== store.brandName || !ids.has(store.channelStoreId) || register(store) !== merchant) return true;
+      || expected.brandName !== store.brandName || !ids.has(store.channelStoreId) || register(store) !== merchant || (live && store.cloverMerchantId !== LIVE_REGISTER)) return true;
     ids.delete(store.channelStoreId);
   }
   if (ids.size) return true;

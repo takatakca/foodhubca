@@ -1,5 +1,9 @@
 # FoodHub production orders on VPS2
 
+## Owner decision at 16:46 EST on 20 December 2026
+
+Use one dispatch kitchen, `NDG_6284`, and one Clover register, `YJ4W50YPJQSQ1`, for all 16 approved Uber IDs and verified delivery assignments. Preserve the seven Saint-Léonard and nine NDG source identities. Never assign the dormant register. See [the routing checklist](FOODHUB_OPTION_A_APPLY_PACKET.md). No receipt email is part of this operation.
+
 ## Identify the live application
 
 Use the [VPS2 cutover record](https://github.com/takatakca/foodhubca/issues/358#issuecomment-7873243347) and [operator receipt](https://github.com/takatakca/foodhubca/issues/358#issuecomment-7878306468). The former VPS1 app also received builds. Do not redeliver its webhook, re-enable the retired Actions writer or start another order consumer.
@@ -16,7 +20,7 @@ Run `npm run verify:live -- --read-only --url https://foodhub.on2go.ca/ --sha "$
 ## Prove an actual order
 
 1. Open [Stores and screens](https://foodhub.on2go.ca/stores/screens). Check s01 first, then s02, s09, s10, s15 and s16 individually. The operator verifies the provider account, active order view, correct assigned store and kitchen, capture reader and two advancing heartbeats at least two minutes apart. Do not share signed screen URLs. The Skip management portal and Android count observer cannot deliver order lines. Verify an order-detail integration separately for Skip.
-2. Inspect [store mapping](https://foodhub.on2go.ca/stores/mapping) and a fresh authorized store inventory. Verify Clover registers with the operator and follow [Option A](FOODHUB_OPTION_A_APPLY_PACKET.md) for Uber. Never infer readiness from a local online flag.
+2. Inspect [store mapping](https://foodhub.on2go.ca/stores/mapping) and a fresh authorized store inventory. Verify the shared Clover register with the operator and follow [Option A](FOODHUB_OPTION_A_APPLY_PACKET.md) for Uber. Never infer readiness from a local online flag.
 3. Reconcile a genuine provider order and provider-side acceptance with authenticated relay delivery to `POST /api/foodhub/screens/orders`, exactly one FoodHub order and its `screen_capture` event in [order history](https://foodhub.on2go.ca/orders?view=history). Verify screen, provider ID, kitchen, items, quantities, total and times. Local acceptance alone cannot prove marketplace acceptance.
 4. Independently match the Clover order and intended register to that FoodHub order, including lines and total. Confirm the kitchen alert and ticket with the operator. Record sanitized references and timestamps. Do not resubmit an uncertain order, enable unverified stores or treat a simulation as a sale.
 

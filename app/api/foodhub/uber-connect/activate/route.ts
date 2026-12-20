@@ -33,6 +33,7 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
   for (const p of picks) {
     const existing = await repo.findStore('uber_eats', p.storeId);
     if (existing && !inScope(actor, existing.locationCode)) return fail(`Store ${p.storeId} is mapped to ${existing.locationCode}, which is outside your locations.`, 403);
+    if (String(p.cloverMerchantId || existing?.cloverMerchantId || '').trim().toUpperCase() === 'RNVTBYMCKXEJ1') return fail('This Clover register is not authorized for delivery.', 409);
     const badMerchant = storeCloverMerchantIdProblem({ channel: 'uber_eats', locationCode: p.locationCode, cloverMerchantId: p.cloverMerchantId }, existing);
     if (badMerchant) return fail(badMerchant.en);
     if (optionARoute({ channel: 'uber_eats', channelStoreId: p.storeId, brandName: p.brandName })) {
@@ -40,7 +41,7 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
           existing.brandName !== p.brandName || existing.locationCode !== p.locationCode ||
           (p.cloverMerchantId?.trim() && p.cloverMerchantId.trim() !== existing.cloverMerchantId) ||
           blockedOptionAMapping(existing, await repo.listStores(), existing.id)) {
-        return fail('Verify and save the approved kitchen and dedicated register before activating this Uber store.', 409);
+        return fail('Verify and save the approved kitchen and Clover register before activating this Uber store.', 409);
       }
       staged.set(p.storeId, existing);
     }

@@ -1,6 +1,6 @@
 // The 7 Uber store UUIDs the owner gave on 2026-10-04 are all at 5839 Rue Jean-Talon E (Saint-Léonard) in Uber's own
-// records, though Uber names most of them "(Hochelaga)". Production had them mapped to NDG_6284. Food Hub now
-// suggests their real kitchen, and flags (with a one-click move) any of them mapped elsewhere.
+// records, though Uber names most of them "(Hochelaga)". Discovery retains this address history.
+// The owner directs all sixteen deliveries to NDG_6284, even when the provider address differs.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import rawUber from '../data/actual/platform-stores-uber.json';
 import rawLocations from '../data/actual/locations.json';
@@ -42,7 +42,7 @@ const ctx = { params: Promise.resolve({}) } as any;
 const ownerPost = (path: string, body: Record<string, unknown>) => new Request(`http://hub.local/api/foodhub/${path}`, { method: 'POST', headers: { authorization: `Basic ${Buffer.from('owner:Owner-pass-123').toString('base64')}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
 const save = (body: Record<string, unknown>) => POST(ownerPost('stores', body), ctx);
 
-describe('the 7 known Uber stores are in the Saint-Léonard kitchen', () => {
+describe('the 7 known Uber stores have Saint-Léonard provider addresses', () => {
   it('data/actual records SAINT_LEONARD and 5839 Jean-Talon for exactly those 7 UUIDs', () => {
     expect(stores.map((s) => s.store_id).sort()).toEqual([...SAINT_LEONARD_UUIDS].sort());
     expect(stores.every((s) => s.location_code === 'SAINT_LEONARD' && /^5839 Rue Jean-Talon E\b.*H1S 1M4$/.test(s.address_on_uber))).toBe(true);
@@ -56,7 +56,7 @@ describe('the 7 known Uber stores are in the Saint-Léonard kitchen', () => {
     expect(uberProvision.suggestMapping('Pi pita (Hochelaga)').suggestedLocation).toBe('HOCHELAGA');
   });
 
-  it('the NDG stores are only a reference list: other UUIDs, at 6280 Somerled, never Po Poulet', () => {
+  it('the nine NDG provider IDs are distinct and recorded at 6280 Somerled, never Po Poulet', () => {
     expect(ndg.length).toBe(9);
     expect(ndg.some((s) => SAINT_LEONARD_UUIDS.includes(s.store_id))).toBe(false);
     expect(ndg.every((s) => /^6280 Somerled|^6280 Avenue Somerled/.test(s.address_on_uber) && (s.location_code === undefined || s.location_code === 'NDG_MAIN'))).toBe(true);
@@ -89,7 +89,7 @@ describe('Stores → Mapping: known Uber stores', () => {
     expect(list[0]).toMatchObject({ confirmedByPlatform: true, expectedLocation: 'NDG_MAIN' });
   });
 
-  it('flags a store mapped to NDG_6284 and moves it only with an explicit destination Clover merchant', async () => {
+  it('retains provider geography while repairing a legacy row to the shared NDG register', async () => {
     const id = '627d09f0-8fb4-57f2-8ec1-6a71984ad267';
     const mapping = { channel: 'uber_eats', channelStoreId: id, brandName: 'PPP Pizzeria' };
     const first = await save({ ...mapping, locationCode: 'NDG_6284', cloverMerchantId: 'TESTMERCH0002', menuLocked: true, autoAccept: false });
@@ -113,17 +113,18 @@ describe('Stores → Mapping: known Uber stores', () => {
     expect((await save({ ...move, id: rowId, cloverMerchantId: '123456789' })).status).toBe(400);
     expect(await getRepo().findStore('uber_eats', id)).toEqual(before);
 
-    for (const permit of [{ cloverMerchantId: ' TESTMERCH0003 ' }, {}]) {
-      expect((await save({ ...move, id: rowId, ...permit })).status).toBe(200);
+    expect((await save({ ...move, id: rowId, cloverMerchantId: 'TESTMERCH0003' })).status).toBe(409);
+    const repair = { ...mapping, locationCode: 'NDG_6284' };
+    for (const permit of [{ cloverMerchantId: ' YJ4W50YPJQSQ1 ' }, {}]) {
+      expect((await save({ ...repair, id: rowId, ...permit })).status).toBe(200);
       const store = await getRepo().findStore('uber_eats', id);
-      expect(store).toMatchObject({ id: rowId, locationCode: 'SAINT_LEONARD', brandName: 'PPP Pizzeria', cloverMerchantId: 'TESTMERCH0003', autoAccept: false });
+      expect(store).toMatchObject({ id: rowId, locationCode: 'NDG_6284', brandName: 'PPP Pizzeria', cloverMerchantId: 'YJ4W50YPJQSQ1', autoAccept: false });
       expect(store?.meta?.menuLocked).toBe(true);
     }
-    expect((await knownStores()).some((k) => k.historicalLocationMismatch)).toBe(false);
-
-    // Explicitly passing the same register must not undo the kitchen repair.
-    expect((await save({ ...mapping, id: rowId, locationCode: 'NDG_6284', cloverMerchantId: 'TESTMERCH0003' })).status).toBe(409);
-    expect(await getRepo().findStore('uber_eats', id)).toMatchObject({ id: rowId, locationCode: 'SAINT_LEONARD', cloverMerchantId: 'TESTMERCH0003' });
+    // Sharing the correct register cannot authorize a second destination or a register change.
+    expect((await save({ ...move, id: rowId, cloverMerchantId: 'YJ4W50YPJQSQ1' })).status).toBe(409);
+    expect((await save({ ...repair, id: rowId, cloverMerchantId: 'RNVTBYMCKXEJ1' })).status).toBe(409);
+    expect(await getRepo().findStore('uber_eats', id)).toMatchObject({ id: rowId, locationCode: 'NDG_6284', cloverMerchantId: 'YJ4W50YPJQSQ1' });
   });
 
   it('validates every Uber activation pick before calling the provider or saving any mapping', async () => {

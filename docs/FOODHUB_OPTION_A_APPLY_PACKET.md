@@ -1,37 +1,28 @@
-# FoodHub Option A — apply packet and tonight's validation order
+# FoodHub order routing for the single NDG register
 
-Status: **DRAFT / NOT APPLIED**. This packet is an offline preparation artifact. It does not call Food Hub, Uber, Clover, or any production endpoint.
+## Destination decision on 20 December 2026 at 16:46 EST
 
-## Exact target
+All 16 approved Uber Eats store IDs must route to kitchen `NDG_6284` and Clover merchant `YJ4W50YPJQSQ1`. Never route an order to the dormant `RNVTBYMCKXEJ1` register. This decision supersedes the earlier two-register plan.
 
-- Seven Uber Eats stores at 5839 Rue Jean-Talon E → `SAINT_LEONARD` and one dedicated, independently verified Clover merchant/register.
-- Nine Uber Eats stores at 6280 Avenue Somerled → `NDG_MAIN` and a different independently verified Clover merchant/register.
-- `NDG_6284` remains separate. Never reuse historical `YJ4W50YPJQSQ1` or dormant `RNVTBYMCKXEJ1`.
-- The template in `data/actual/option-a-live-apply-payload.template.json` contains **synthetic test stores only**. Discard any previously generated packet containing those IDs. The generator now checks the 16 provider records from `platform-stores-uber.json` against the screen routing index and the brand catalog. Missing, duplicated or inconsistent rows stop generation. Each proposed row sets `autoAccept` to false. The candidate stages new approved rows with local online and automatic acceptance flags off. Older releases may default new rows to online. Existing online flags are preserved. Do not assume that writing a mapping pauses a store or confirms its public availability.
+The seven Saint-Léonard records and nine NDG_MAIN records describe the original provider inventory. Preserve that provenance in `platform-stores-uber.json` and `option-a-references.json`. The generator checks the source group, provider ID, displayed label and unique catalog brand for each entry before assigning the single destination. Distinct provider IDs can share a brand. Never infer a store ID from a brand name.
 
-## Generate the payload (offline only)
+## Review the packet privately
 
-Verify both registers in Clover by merchant name and address. Supply `FOODHUB_CLOVER_SAINT_LEONARD_ID` and `FOODHUB_CLOVER_NDG_MAIN_ID` in the operator’s private environment. Run `node scripts/build-foodhub-option-a-payload.mjs` privately. Keep all output out of logs, Git, chat and CI. The tool validates format and routing consistency. Only Clover can establish register ownership.
+1. Use `FOODHUB_CLOVER_NDG_6284_ID` for this invocation with the approved register ID. The previous split-register inputs are rejected even when the new variable is also supplied.
+2. Run `node scripts/build-foodhub-option-a-payload.mjs` privately. The tool only prints a JSON review packet. It makes no network calls or database writes. Do not publish the packet or use the synthetic template as a live inventory.
+3. Require 16 unique approved IDs, one kitchen and one register. Every proposal sets `autoAccept` to false. Preserve manual control over existing active stores. Neither the generator nor the local online flag establishes provider availability.
 
-The script only prints JSON. It has no network client, does not write to Supabase, does not POST to Food Hub, and has no apply mode. A generated payload is not authorization to apply it.
+## Apply and check only authorized changes
 
-## Required live apply gates
+1. Confirm the live application revision on VPS2 and the active merchant at the kitchen. Verify the register against Clover and stop on any identity conflict. Preserve the authenticated `GET /api/foodhub/stores` result as the rollback baseline. Include row IDs, provider IDs, destinations and acceptance settings.
+2. Compare every proposal with the current row. Leave matching routes alone. Reconcile differences individually through the authorized `POST /api/foodhub/stores` path. Recheck the affected row before the next change. Do not replace existing mappings with new rows. Never invoke provider activation to repair a mapping.
+3. For an owner-authorized data repair when the console is locked, use authenticated production inventory reads, match all 16 exact provider IDs and catalog brands, and insert only verified missing records in one guarded transaction. Leave their online and automatic acceptance flags off. Preserve existing rows and compare the stored result with the full inventory. Never use a screen count or a provider label as the identifier.
+4. Repeat the authenticated GET and compare all 16 provider IDs, names, brands, destination and register. DoorDash and Skip require their own verified merchant IDs and assignments. These Uber IDs cannot supply those bindings.
+5. Follow the [single-screen recovery procedure](RUNBOOK_FOODHUB_DEPLOY_S01_20261220.md#one-screen-recovery-on-the-verified-vps2-host). Verify merchant identity and the active orders view in each isolated profile. An authorized operator completes authentication there. Require explicit bindings, confirmed revisions and two advancing healthy heartbeats at least 120 seconds apart. Check shared channel permissions before enabling readers, including any existing direct Clover integration. Skip requires a supported line-item source. Its portal and an Android count alone cannot deliver order details.
+6. For a genuine incoming order, reconcile provider acceptance, authenticated capture and one FoodHub record with exactly one receipt on the approved register and a witnessed kitchen ticket. Check the order ID, lines, quantities, totals and times. Review ambiguous results at the original register before any retry.
 
-1. Matt/operator personally signs into s01 DoorDash and completes MFA. Verify merchant identity visually and obtain two consecutive heartbeats at least two minutes apart; capture remains OFF.
-2. Continue one screen at a time: s02 DoorDash, s09 then s10 Uber Eats, s15 then s16 Skip. For each, verify merchant name/address, page title, non-login state, no auth/error banner, and two heartbeats at least two minutes apart. Do not restart multiple screens together. Skip web is not a supported live-order capture source; keep Skip capture OFF and require a linked order-detail integration. The Android observer alone cannot supply line items.
-3. Clover owner/manager independently confirms distinct IDs and register identities for SAINT_LEONARD and NDG_MAIN. Keep NDG_6284 separate. Never reuse the prohibited IDs.
-4. A Food Hub owner/manager with explicit `stores:map` authorization takes a fresh authenticated `GET /api/foodhub/stores` snapshot and records all existing row IDs, location codes and Clover merchant IDs. Preserve this as the rollback baseline.
-5. Only after all above gates, apply seven updates and nine creates through the documented `POST /api/foodhub/stores` upsert route, then repeat GET and compare all 16 records. Do not call `/api/foodhub/stores/create` for existing rows and do not call Uber activation.
-6. Enable supported capture only after exact screen/store/merchant bindings are verified and independently read back. Keep capture OFF for any screen without a confirmed assignment.
+## Rollback and evidence
 
-## Rollback
+Stop on conflicting mappings or an incomplete inventory. Restore a changed row only if it still matches the state written by this operation and its earlier destination remains authorized. Preserve concurrent edits and seek reconciliation for created rows or any prior destination that conflicts with the current order policy.
 
-Use the before-GET snapshot. Roll back a row only if its current value still matches the exact post-apply value written by this operation; restore its recorded prior location and Clover merchant ID. Never overwrite a later operator change. If no complete before snapshot exists, do not apply.
-
-## Isolated $0 proof harness
-
-Use the isolated Vitest harness in `tests/screens-webhook-proof.test.ts`. It forces memory, disables payment recording and retries, and replaces all fetch calls with a sandbox stub. The simulation uses synthetic stores and merchants. No provider traffic is required. The test verifies one mocked POS destination per row and rejects cross-kitchen attribution. Never send a production test. See [combined recovery steps](FOODHUB_COMBINED_RECOVERY.md).
-
-## Scope boundary
-
-Apply, release, production test orders and activation are separate decisions. No network write is part of generating this packet.
+The synthetic template and isolated fixtures in `tests/screens-webhook-proof.test.ts` exercise simulated orders only. No customer order should be placed for a test. A green build or a review packet cannot prove live delivery.

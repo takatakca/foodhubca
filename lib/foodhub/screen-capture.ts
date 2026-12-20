@@ -235,7 +235,7 @@ export async function captureScreenOrders(body: unknown, now = Date.now()): Prom
 
   const snapshot = await captureBindingSnapshot(screen);
   if (snapshot.blocked) {
-    return { ok: false, status: 409, error: 'Capture paused. Verify the assigned provider IDs, kitchen and dedicated Clover register.' };
+    return { ok: false, status: 409, error: 'Capture paused. Verify the assigned provider IDs, kitchen and shared Clover register.' };
   }
   if (!parsed.data.bindingRevision || parsed.data.bindingRevision !== snapshot.bindingRevision) {
     return { ok: false, status: 409, error: 'Missing or stale capture binding. Refresh the relay assignment before observing another request.' };

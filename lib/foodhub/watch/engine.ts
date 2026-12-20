@@ -12,6 +12,7 @@ import { deadlineFor } from '../deadline';
 import { inboxSummary } from '../inbox';
 import { effectiveHours, getHours, holidaysFor, isOpenAt, localDate, openIntervals } from '../hours';
 import { DEVICE_OFFLINE_AFTER_MS, deviceHeartbeatAt, deviceSilentSince, listDevices } from '../identity/devices';
+import { isScreenCapture } from '../screen-capture-binding';
 import { getScreen, listScreens, SCREEN_PLATFORM_LABEL, screenStatus, type PlatformScreen } from '../screens';
 import { aiConfigured, callConfigured, maskContact, normalizePhone, placeCall, postToChat, sendSms } from '../notify';
 import { listCases, RECOVERABLE } from '../recon/engine';
@@ -272,7 +273,7 @@ async function detect(s: WatchSettings, now: number) {
           title: `Le livreur attend ${ord(o)} depuis ${Math.round(wait)} min`, titleEn: `Courier waiting ${Math.round(wait)} min for ${ord(o)}`, detail: `${where}${courier.name ? ` · ${courier.name}` : ''}`, detailEn: `${where}${courier.name ? ` · ${courier.name}` : ''}` });
       }
     }
-    if (on('pos_failed') && o.viaHub === 'screen' && !o.viaPos && !o.posError && !o.posOrderId
+    if (on('pos_failed') && isScreenCapture(o) && !o.viaPos && !o.posError && !o.posOrderId?.trim()
         && OPEN_ORDER.includes(o.status) && age >= 90) {
       // A process can stop after insertion or after the POS request. Never infer that a replay is safe.
       out.push({ ...base, key: `pos_failed:${o.id}`, kind: 'pos_failed', severity: 'critical',
@@ -280,13 +281,15 @@ async function detect(s: WatchSettings, now: number) {
         detail: `${where} · Vérifier la caisse d’origine et le billet avant tout renvoi.`,
         detailEn: `${where} · Check the original register and kitchen ticket before any resend.` });
     }
-    if (on('pos_failed') && o.posError && !o.posOrderId && OPEN_ORDER.includes(o.status)) {
+    if (on('pos_failed') && o.posError && !o.posOrderId?.trim() && OPEN_ORDER.includes(o.status)) {
       // While Food Hub is still retrying Clover by itself (30 s, 2 min) the incident shows on screen only (info never
       // escalates); once the retries are used up it turns critical and the escalation starts at once.
-      const retrying = Boolean(o.timeline?.posRetry?.nextAt) && !o.timeline?.posRetry?.gaveUpAt;
+      // A stranded retry must not suppress the kitchen alarm indefinitely.
+      const retryAt = Date.parse(o.timeline?.posRetry?.nextAt ?? '');
+      const retrying = Number.isFinite(retryAt) && now - retryAt < 90_000 && !o.timeline?.posRetry?.gaveUpAt;
       out.push({ ...base, key: `pos_failed:${o.id}`, kind: 'pos_failed', severity: retrying ? 'info' : 'critical',
-        title: retrying ? `Clover n’a pas encore reçu ${ord(o)} — nouvel essai automatique` : `Clover n’a pas reçu ${ord(o)}`,
-        titleEn: retrying ? `Clover has not got ${ord(o)} yet — retrying automatically` : `Clover did not get ${ord(o)}`,
+        title: retrying ? `Clover n’a pas encore reçu ${ord(o)} — nouvel essai automatique` : `Vérifier la livraison Clover de ${ord(o)}`,
+        titleEn: retrying ? `Clover has not got ${ord(o)} yet — retrying automatically` : `Verify Clover delivery for ${ord(o)}`,
         detail: `${where} · ${o.posError}`, detailEn: `${where} · ${o.posError}` });
     }
     if (on('customer_issue') && age < 2 * 3600 && o.status === 'cancelled' && o.timeline?.cancelledBy && o.timeline.cancelledBy !== 'store') {

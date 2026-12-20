@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as clover from '../lib/foodhub/pos/clover';
+import * as settlement from '../lib/foodhub/clover-settle';
 import * as platform from '../lib/foodhub/pos/clover-platform-orders';
 import * as website from '../lib/foodhub/pos/clover-website-orders';
 import { getRepo } from '../lib/foodhub/repo';
@@ -52,6 +53,65 @@ describe('Clover merchant isolation and sync ownership', () => {
       expect(order?.status).toBe(order?.externalOrderId);
       expect(await repo.listEvents(id)).toEqual([]);
     }
+  });
+
+  it.each([
+    { label: 'was cancelled', change: { status: 'cancelled' as const } },
+    { label: 'became ready', change: { status: 'ready' as const } },
+    { label: 'failed dispatch', change: { posError: 'Register unavailable' } },
+    { label: 'was rescheduled', change: { timeline: { fireAt: '2099-01-01T00:00:00Z' } } },
+    { label: 'lost its optimistic write', change: null },
+  ])('skips an order that $label between the scan and the guarded write', async ({ change }) => {
+    vi.stubEnv('FOODHUB_AUTO_COMPLETE_MIN', '90');
+    const repo = getRepo();
+    const now = Date.now();
+    const createdAt = new Date(now - 120 * 60_000).toISOString();
+    const { order } = await repo.insertOrderIfNew({
+      channel: 'uber_eats', marketplace: 'uber_eats', externalOrderId: 'racing', channelStoreId: 's', fulfillment: 'delivery',
+      placedAt: createdAt, createdAt, currency: 'CAD', subtotal: 1, tax: 0, deliveryFee: 0, tip: 0, discount: 0, total: 1, lines: [], raw: {},
+    });
+    await repo.updateOrder(order.id, { status: 'accepted' });
+    const settle = vi.spyOn(settlement, 'settleInClover').mockResolvedValue(null);
+    const patch = repo.patchOrder.bind(repo);
+    vi.spyOn(repo, 'patchOrder').mockImplementationOnce(async (id, timeline, extra, guard) => {
+      if (!change) return null;
+      await repo.updateOrder(id, change);
+      return patch(id, timeline, extra, guard);
+    });
+    expect(await autoCompleteOldOrders(now)).toBe(0);
+    expect(settle).not.toHaveBeenCalled();
+    expect(await repo.getOrder(order.id)).toMatchObject(change ?? { status: 'accepted' });
+    expect((await repo.getOrder(order.id))?.status).not.toBe('completed');
+    expect(await repo.listEvents(order.id)).toEqual([]);
+  });
+
+  it('requires a receipt for automatic capture while preserving manual screen entry', async () => {
+    vi.stubEnv('FOODHUB_AUTO_COMPLETE_MIN', '90');
+    const now = Date.now();
+    const createdAt = new Date(now - 120 * 60_000).toISOString();
+    const repo = getRepo();
+    const settle = vi.spyOn(settlement, 'settleInClover').mockResolvedValue(null);
+    const seed = async (source: string, posOrderId?: string) => {
+      const { order } = await repo.insertOrderIfNew({
+        channel: 'uber_eats', marketplace: 'uber_eats', externalOrderId: source + (posOrderId ?? 'missing'), channelStoreId: 's', fulfillment: 'delivery',
+        placedAt: createdAt, createdAt, currency: 'CAD', subtotal: 1, tax: 0, deliveryFee: 0, tip: 0, discount: 0, total: 1,
+        lines: [], viaHub: 'screen', raw: { source },
+      });
+      await repo.updateOrder(order.id, { status: 'accepted', posOrderId });
+      return order.id;
+    };
+    const captured = await seed('screen_capture');
+    const blank = await seed('screen_capture', ' ');
+    const confirmed = await seed('screen_capture', 'confirmed');
+    const manual = await seed('manual');
+    expect(await autoCompleteOldOrders(now)).toBe(2);
+    for (const id of [captured, blank]) {
+      expect((await repo.getOrder(id))?.status).toBe('accepted');
+      expect(await repo.listEvents(id)).toEqual([]);
+    }
+    expect((await repo.getOrder(confirmed))?.status).toBe('completed');
+    expect((await repo.getOrder(manual))?.status).toBe('completed');
+    expect(settle).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the successful merchant and reports the rejected sales read without leaking exception text', async () => {

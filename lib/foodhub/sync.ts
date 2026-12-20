@@ -31,6 +31,7 @@ import { importCloverWebsiteOrders } from './pos/clover-website-orders';
 import { tickExtraBrandBilling } from './pos/clover-extra-brands';
 import { runOrderRecovery } from './recovery';
 import { getRepo } from './repo';
+import { isScreenCapture } from './screen-capture-binding';
 import { claimSync, finishSync, renewSync } from './sync-claim';
 import { startOfLocalDayMs } from './time';
 import { runWatch, type WatchReport } from './watch/engine';
@@ -245,21 +246,26 @@ export async function autoCompleteOldOrders(now = Date.now()): Promise<number> {
   const minutes = Number(process.env.FOODHUB_AUTO_COMPLETE_MIN ?? 90);
   if (!(minutes > 0)) return 0;
   const repo = getRepo();
-  // Scheduled (advance) orders wait for their fire time: their age only starts counting from fireAt, never before.
+  // A timer cannot confirm a dispatch. Automatic capture requires a receipt even
+  // when the worker stopped before persisting an error. Manual entry stays separate.
+  const eligible = (order: StoredOrder) => {
+    if (!order.posOrderId?.trim() && (isScreenCapture(order) || (order.posError && !order.viaPos))) return false;
+    const age = now - autoCompleteBaseMs(order);
+    return age > minutes * 60_000 && age < 48 * 3600_000;
+  };
   const stale = (await repo.listOrders({ statuses: ['accepted', 'ready', 'dispatched'], limit: 1000, excludeCloverOperatorTests: true }))
-    // A timer is never evidence of delivery. Keep failed Clover submissions visible
-    // to the retry worker and operator until there is a receipt or a manual decision.
-    .filter((o) => !(o.posError && !o.posOrderId && !o.viaPos))
-    .filter((o) => !(o.timeline?.fireAt && Date.parse(o.timeline.fireAt) > now))
-    .filter((o) => now - autoCompleteBaseMs(o) > minutes * 60_000)
-    // Never sweep up ancient open orders (an upgrade, a long outage): only those expected done in the last 48 h.
-    .filter((o) => now - autoCompleteBaseMs(o) < 48 * 3600_000);
-  for (const o of stale) {
-    const done = await repo.patchOrder(o.id, { completedAt: o.timeline?.completedAt ?? new Date(now).toISOString() }, { status: 'completed' });
-    await repo.addEvent(o.id, 'auto_completed', { afterMinutes: minutes });
-    await settleInClover(done); // closes the Clover order as paid
+    .filter(eligible);
+  let completed = 0;
+  for (const order of stale) {
+    // The repository re-evaluates the predicate on each optimistic retry.
+    const done = await repo.patchOrder(order.id, { completedAt: order.timeline?.completedAt ?? new Date(now).toISOString() },
+      { status: 'completed' }, current => current.status === order.status && eligible(current));
+    if (!done) continue;
+    completed++;
+    await repo.addEvent(order.id, 'auto_completed', { afterMinutes: minutes });
+    await settleInClover(done);
   }
-  return stale.length;
+  return completed;
 }
 
 export async function runSync(opts: { trigger?: string; force?: boolean } = {}): Promise<{ ran: boolean; reason?: string; report: SyncReport | null }> {

@@ -1,4 +1,4 @@
-// Safety checks for automatic screen capture only. The reference list is a veto on
+// Safety checks for approved store mappings and order dispatch. The reference list is a veto on
 // inconsistent routes. It never supplies a destination or writes a store mapping.
 import { createHash } from 'node:crypto';
 import routeIndex from './option-a-references.json';
@@ -15,6 +15,7 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 const references = new Map<string, { locationCode: string; brand: string; label: string }>(Object.entries(routeIndex));
 const fixtures = new Map(optionA.mappings.map(row => [idKey(row.channelStoreId), row] as const));
 const kitchens = new Set([...references.values()].map(row => row.locationCode));
+export const isOptionAKitchen = (code: string) => kitchens.has(code);
 const fixture = (key: string) => process.env.NODE_ENV === 'test' ? fixtures.get(key) : undefined;
 const knownId = (key: string) => references.has(digest(key)) || !!fixture(key);
 
@@ -56,7 +57,20 @@ export function matchesOptionALabel(store: ChannelStore, folded: string, fold: (
 
 /** Use the same inventory read for selection and register comparison. Re-evaluated before dispatch. */
 export function blockedScreenKitchen(screen: PlatformScreen, selected: ChannelStore[], inventory: ChannelStore[]) {
-  if (screen.platform !== 'ubereats') return false;
+  // Neither a wildcard assignment nor the default register is safe in either production kitchen.
+  // DoorDash and Skip have their own IDs. Never infer them from the Uber reference list.
+  if (screen.platform !== 'ubereats') {
+    if (!kitchens.has(screen.locationCode)) return false;
+    const assigned = new Set(screen.storeIds ?? []);
+    if (!assigned.size || assigned.size !== selected.length || assigned.size !== screen.storeIds?.length) return true;
+    const merchant = register(selected[0]);
+    if (!merchant || reserved.has(merchant)) return true;
+    for (const store of selected) {
+      if (store.channel !== screen.platform || store.locationCode !== screen.locationCode ||
+          !store.channelStoreId.trim() || !assigned.delete(store.channelStoreId) || register(store) !== merchant) return true;
+    }
+    return inventory.some(store => !!register(store) && (register(store) === merchant) !== (store.locationCode === screen.locationCode));
+  }
   const ids = new Set(screen.storeIds ?? []);
   const applies = kitchens.has(screen.locationCode) || selected.some(optionARoute)
     || [...ids].some(id => knownId(idKey(id)));

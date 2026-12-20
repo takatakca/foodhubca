@@ -5,6 +5,8 @@ import { inScope, withPerm } from '@/lib/foodhub/auth';
 import { getCatalog } from '@/lib/foodhub/catalog';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
 import { storeCloverMerchantIdProblem } from '@/lib/foodhub/pos/clover';
+import { blockedOptionAMapping, optionARoute } from '@/lib/foodhub/screen-kitchen';
+import type { ChannelStore } from '@/lib/foodhub/types';
 import { getRepo } from '@/lib/foodhub/repo';
 
 export const dynamic = 'force-dynamic';
@@ -26,18 +28,40 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
   const badLocation = picks.find((p) => !catalog.locations.some((l) => l.code === p.locationCode));
   if (badLocation) return fail(`Unknown location "${badLocation.locationCode}". Add it in Brands & Locations first.`);
   const repo = getRepo();
+  // Activation is an external side effect. Only use a pre-verified mapping for an approved kitchen.
+  const staged = new Map<string, ChannelStore>();
   for (const p of picks) {
     const existing = await repo.findStore('uber_eats', p.storeId);
     if (existing && !inScope(actor, existing.locationCode)) return fail(`Store ${p.storeId} is mapped to ${existing.locationCode}, which is outside your locations.`, 403);
     const badMerchant = storeCloverMerchantIdProblem({ channel: 'uber_eats', locationCode: p.locationCode, cloverMerchantId: p.cloverMerchantId }, existing);
     if (badMerchant) return fail(badMerchant.en);
+    if (optionARoute({ channel: 'uber_eats', channelStoreId: p.storeId, brandName: p.brandName })) {
+      if (!existing || staged.has(p.storeId) || existing.channelStoreId !== p.storeId ||
+          existing.brandName !== p.brandName || existing.locationCode !== p.locationCode ||
+          (p.cloverMerchantId?.trim() && p.cloverMerchantId.trim() !== existing.cloverMerchantId) ||
+          blockedOptionAMapping(existing, await repo.listStores(), existing.id)) {
+        return fail('Verify and save the approved kitchen and dedicated register before activating this Uber store.', 409);
+      }
+      staged.set(p.storeId, existing);
+    }
   }
   const r = uberEatsAdapter.readiness();
   if (!r.canSend) return fail(`Activation changes your Uber stores, so it needs the live switch: ${r.note}`, 409);
   const results = await activateUberStores(String(b.id), picks);
+  let unconfirmed = false;
   for (const a of results) {
     if (!a.result.ok) continue;
     const p = picks.find((x) => x.storeId === a.storeId)!;
+    const prior = staged.get(a.storeId);
+    if (prior) {
+      // Preserve a concurrent mapping or provisioning edit. Never reissue a provider request here.
+      const saved = await repo.updateStore(prior.id, { meta: {
+        ...prior.meta, provisionedAt: new Date().toISOString(), ...(prior.meta?.provisioned === true ? {} : { awaitingProvision: true }),
+        ...(a.pos ? { uberPos: a.pos } : {}),
+      } }, prior);
+      if (!saved) unconfirmed = true;
+      continue;
+    }
     const existing = await repo.findStore('uber_eats', a.storeId);
     await repo.upsertStore({
       id: existing?.id, channel: 'uber_eats', channelStoreId: a.storeId, brandName: p.brandName, locationCode: p.locationCode,
@@ -52,8 +76,9 @@ export const POST = withPerm('stores:map', async (req, _ctx, actor) => {
   }
   const okCount = results.filter((x) => x.result.ok).length;
   const elsewhere = results.filter((x) => x.pos?.orderManager === 'other').length;
-  await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: 'uber_activate', status: okCount === results.length ? (elsewhere ? 'info' : 'success') : 'failed', channel: 'uber_eats',
+  await logActivity({ actor: actor.name, source: actor.source, kind: 'settings', action: 'uber_activate', status: unconfirmed ? 'failed' : okCount === results.length ? (elsewhere ? 'info' : 'success') : 'failed', channel: 'uber_eats',
     summary: `Uber Eats store activation: ${okCount}/${results.length} activated${elsewhere ? `, ${elsewhere} still taking orders through another integration (UrbanPiper)` : ''} (${picks.map((p) => `${p.brandName} · ${p.locationCode}`).join(', ')})`,
     detail: { results: results.map((x) => ({ storeId: x.storeId, ok: x.result.ok, orderManager: x.pos?.orderManager ?? null, message: x.message })) } });
+  if (unconfirmed) return fail('Uber responded but the local mapping changed. Check provider status and the saved mapping before any retry.', 409);
   return ok({ results: results.map((x) => ({ storeId: x.storeId, ok: x.result.ok, orderManager: x.pos?.orderManager ?? null, message: x.message })) });
 });

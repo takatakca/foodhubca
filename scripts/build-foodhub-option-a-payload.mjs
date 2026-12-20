@@ -30,9 +30,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       saintLeonardMerchantId: process.env.FOODHUB_CLOVER_SAINT_LEONARD_ID,
       ndgMainMerchantId: process.env.FOODHUB_CLOVER_NDG_MAIN_ID,
     });
-    process.stdout.write(JSON.stringify(payload, null, 2) + "\\n");
+    process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
   } catch (error) {
-    process.stderr.write((error instanceof Error ? error.message : "Payload validation failed") + "\\n");
+    process.stderr.write((error instanceof Error ? error.message : "Payload validation failed") + "\n");
     process.exitCode = 2;
   }
 }

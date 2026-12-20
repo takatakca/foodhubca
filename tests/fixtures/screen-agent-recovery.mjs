@@ -229,6 +229,12 @@ async function commandChecks(slot) {
     await fresh.tick();
     assert.deepEqual(fresh.page.moves, ['goto']);
     assert.equal(fresh.posts.length, 1);
+    const downgrade = await start(slot, 'none');
+    downgrade.reply = { commands, assignment: undefined };
+    await downgrade.tick();
+    await downgrade.tick();
+    assert.deepEqual(downgrade.page.moves, []);
+    assert.equal(downgrade.posts.length, 0);
     for (const stale of [{ assignment: changed }, { assignment: undefined }, { unknown: [id] }, { partial: true }]) {
       const s = await start(slot, 'none');
       s.reply = { commands, ...stale };

@@ -36,6 +36,7 @@ let targetUrl = START_URL;
 let recoveryUrl = START_URL;
 let assignmentKey = null;
 let assignmentChecked = false;
+let assignmentProtocolSeen = false;
 let trackedPage = null;
 const otherTabs = new WeakSet();
 let autoReloads = 0;
@@ -348,6 +349,7 @@ const assignmentId = assignment => assignment === undefined ? null
   : JSON.stringify(assignment && [assignment.platform, assignment.origin, assignment.bindingRevision]);
 
 function applyAssignment(assignment, target, opened = false) {
+  if (assignment !== undefined) assignmentProtocolSeen = true;
   if (target === undefined) { assignmentKey = null; bindingRevision = null; captureOrigin = null; applyCaptureMode(); return; }
   const key = assignmentId(assignment);
   if (key === assignmentKey) return;
@@ -398,7 +400,16 @@ async function report() {
     let opened = false;
     const commands = commandsFor(body, SCREEN_ID);
     for (const c of commands) {
-      if (heartbeatHeld || !desiredTarget || !body.assignment || permissionUnavailable) {
+      // A hub that has never issued assignments may still send official-site navigation
+      // to a monitoring-only agent. Never downgrade to legacy mode after an assignment.
+      const legacyNavigation = !assignmentProtocolSeen && body.assignment === undefined
+        && !captureRules.length && !CALIBRATE && (c.kind === 'open' || c.kind === 'reload');
+      // A deliberate platform change can carry a simultaneous open for its exact new
+      // entry. Suppress observation until the new assignment has been installed. Never
+      // fill credentials, reload, or use the previous provider on the transition.
+      const openNewTarget = heartbeatHeld && c.kind === 'open' && body.assignment
+        && desiredTarget && c.url === desiredTarget && !body.assignment.bindingRevision;
+      if (permissionUnavailable || (!legacyNavigation && !openNewTarget && (heartbeatHeld || !desiredTarget || !body.assignment))) {
         console.error('Screen command refused: assignment or permission unconfirmed. Recheck before retrying.');
         continue;
       }

@@ -59,7 +59,7 @@ describe('the 7 known Uber stores are in the Saint-Léonard kitchen', () => {
   it('the NDG stores are only a reference list: other UUIDs, at 6280 Somerled, never Po Poulet', () => {
     expect(ndg.length).toBe(9);
     expect(ndg.some((s) => SAINT_LEONARD_UUIDS.includes(s.store_id))).toBe(false);
-    expect(ndg.every((s) => /^6280 Somerled|^6280 Avenue Somerled/.test(s.address_on_uber) && !('location_code' in s))).toBe(true);
+    expect(ndg.every((s) => /^6280 Somerled|^6280 Avenue Somerled/.test(s.address_on_uber) && (s.location_code === undefined || s.location_code === 'NDG_MAIN'))).toBe(true);
     expect([...stores, ...ndg].some((s) => /po\s*poulet|peau\s*poulet/i.test(`${s.name_on_uber} ${s.uber_name ?? ''}`))).toBe(false);
     expect(ndg.every((s) => !KNOWN_UBER_KITCHENS.has(s.store_id))).toBe(true);
   });

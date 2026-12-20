@@ -94,6 +94,28 @@ describe('gateway end to end (a fake screen with a websocket)', () => {
     expect(slash.headers.get('location')).toBe('/s01/?x=1');
   });
 
+  it('keeps liveness available but refuses signed links if the configured key falls below the Hub minimum', async () => {
+    const port = await free();
+    const key = crypto.randomBytes(8).toString('hex');
+    const gateway = spawn(process.execPath, [path.join(__dirname, '../deploy/screens/gateway/gateway.mjs')], {
+      env: { PORT: String(port), FOODHUB_SCREENS_AGENT_TOKEN: key, SCREENS: 's01', SCREENS_VIEW_USER: 'view',
+        SCREENS_VIEW_PASSWORD: 'secret-pass', GATEWAY_UPSTREAM: `127.0.0.1:${(screen.address() as net.AddressInfo).port}` },
+      stdio: 'ignore',
+    });
+    const origin = `http://127.0.0.1:${port}`;
+    try {
+      for (let i = 0; i < 40; i++) {
+        if (await fetch(origin + '/healthz').then(res => res.ok).catch(() => false)) break;
+        await new Promise(resolve => setTimeout(resolve, 75));
+      }
+      expect((await fetch(origin + '/healthz')).status).toBe(200);
+      const exp = Math.floor(Date.now() / 1000) + 90;
+      const sig = crypto.createHmac('sha256', key).update(`screens-view:${exp}`).digest('hex');
+      expect((await fetch(`${origin}/s01/?fh_sig=${sig}&fh_exp=${exp}`)).status).toBe(401);
+      expect((await fetch(origin + '/s01/', { headers: { authorization: auth } })).status).toBe(200);
+    } finally { gateway.kill(); }
+  });
+
   it('consumes signed links and gateway cookies without forwarding them to a screen', async () => {
     const exp = Math.floor(Date.now() / 1000) + 90;
     const sig = crypto.createHmac('sha256', testKey).update(`screens-view:${exp}`).digest('hex');

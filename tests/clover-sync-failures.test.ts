@@ -3,7 +3,7 @@ import * as clover from '../lib/foodhub/pos/clover';
 import * as platform from '../lib/foodhub/pos/clover-platform-orders';
 import * as website from '../lib/foodhub/pos/clover-website-orders';
 import { getRepo } from '../lib/foodhub/repo';
-import { lastSyncAt, runSync } from '../lib/foodhub/sync';
+import { autoCompleteOldOrders, lastSyncAt, runSync } from '../lib/foodhub/sync';
 
 const merchants = ['REGISTERONE', 'REGISTERTWO'];
 const sales = (merchantId: string) => ({ merchantId, ok: true, gross: 12, tips: 0, tax: 0, refunds: 0, net: 12, payments: 1 });
@@ -27,6 +27,31 @@ describe('Clover merchant isolation and sync ownership', () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+  });
+
+  it('keeps overdue undelivered Clover orders open without sweeping cancelled or unrelated orders', async () => {
+    vi.stubEnv('FOODHUB_AUTO_COMPLETE_MIN', '90');
+    const repo = getRepo();
+    const now = Date.now();
+    const createdAt = new Date(now - 120 * 60_000).toISOString();
+    const seed = async (externalOrderId: string, status: 'accepted' | 'ready' | 'dispatched' | 'cancelled', error?: string) => {
+      const { order } = await repo.insertOrderIfNew({
+        channel: 'uber_eats', marketplace: 'uber_eats', externalOrderId, channelStoreId: 's', fulfillment: 'delivery',
+        placedAt: createdAt, createdAt, currency: 'CAD', subtotal: 1, tax: 0, deliveryFee: 0, tip: 0, discount: 0, total: 1, lines: [], raw: {},
+      });
+      await repo.updateOrder(order.id, { status, posError: error });
+      return order.id;
+    };
+    const unresolved = await Promise.all((['accepted', 'ready', 'dispatched', 'cancelled'] as const)
+      .map(status => seed(status, status, 'Clover unavailable')));
+    const local = await seed('no-pos', 'accepted');
+    expect(await autoCompleteOldOrders(now)).toBe(1);
+    expect((await repo.getOrder(local))?.status).toBe('completed');
+    for (const id of unresolved) {
+      const order = await repo.getOrder(id);
+      expect(order?.status).toBe(order?.externalOrderId);
+      expect(await repo.listEvents(id)).toEqual([]);
+    }
   });
 
   it('keeps the successful merchant and reports the rejected sales read without leaking exception text', async () => {

@@ -125,3 +125,24 @@ it.each(['outage', 'malformed', 'ambiguous', 'truncated'] as const)('holds an un
   expect((await resendToClover(order)).pos).toMatchObject({ ok: true, adopted: true, posOrderId: receipt.id });
   expect(writes).toBe(0);
 });
+
+it('reconciles an expired send even if the worker crashed before saving any error or receipt', async () => {
+  const order = await saved();
+  await getRepo().setKv(cloverSendingClaimKey(order.id), { at: new Date(Date.now() - 660000).toISOString(), owner: 'lost-worker' });
+  lookup = () => Response.json({ elements: [{ id: 'ORIGINAL', title: cloverOrderTitle(order), total: 1150 }] });
+  const next = await resendToClover(order);
+  expect(writes).toBe(0);
+  expect(next.pos).toMatchObject({ ok: true, adopted: true, posOrderId: 'ORIGINAL' });
+});
+
+it('a manual retry cannot bypass an inconclusive lookup after a crashed sender', async () => {
+  const order = await saved();
+  await getRepo().setKv(cloverSendingClaimKey(order.id), { at: new Date(Date.now() - 660000).toISOString() });
+  lookup = () => Response.json({}, { status: 503 });
+  const first = await resendToClover(order);
+  expect(first.pos).toMatchObject({ ok: false, uncertain: true });
+  expect((await getRepo().getOrder(order.id))?.timeline?.posRetry?.uncertain).toBe(true);
+  const manual = await resendToClover(order, { manual: true });
+  expect(manual.pos).toMatchObject({ ok: false, uncertain: true });
+  expect(writes).toBe(0);
+});

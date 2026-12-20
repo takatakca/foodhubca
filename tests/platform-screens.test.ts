@@ -1,5 +1,6 @@
 // Platform screens: the relay host's Uber Eats / DoorDash order screens inside Food Hub (docs/PLATFORM_SCREENS.md).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import optionA from '../data/actual/option-a-live-apply-payload.template.json';
 import { saveLocation } from '../lib/foodhub/catalog';
 import * as notify from '../lib/foodhub/notify';
 import { hashPassword } from '../lib/foodhub/auth';
@@ -224,11 +225,33 @@ describe('relay agent heartbeat', () => {
 });
 
 describe('retrieving a relay screen assignment', () => {
+  async function assignedScreen() {
+    const row = optionA.mappings.find(route => route.locationCode === 'SAINT_LEONARD')!;
+    await getRepo().upsertStore({ channel: 'uber_eats', channelStoreId: row.channelStoreId,
+      brandName: row.brandName, locationCode: row.locationCode, cloverMerchantId: 'TESTMERCH0001',
+      autoAccept: false, online: false, meta: {} });
+    const screen = await addScreen({ name: 'Assigned slot', platform: 'ubereats', locationCode: row.locationCode,
+      storeIds: [row.channelStoreId], viewUrl: 'https://screens.example.ca/uber-1/' }, ACTOR);
+    if ('error' in screen) throw new Error(screen.error);
+    return screen;
+  }
+
   const lookup = (id: string) => heartbeatRoute(hbReq({ assignmentFor: id, screens: [] }, `Bearer ${TOKEN}`));
   afterEach(() => vi.unstubAllEnvs());
 
-  it('authenticates a read-only lookup before any report and preserves the queued command', async () => {
+  it('keeps the portal visible and withholds capture for an unassigned Saint-Léonard screen', async () => {
     const s = await newScreen();
+    await requestReload(s.id, ACTOR);
+    const assignment = { id: s.id, platform: 'ubereats', origin: 'https://merchants.ubereats.com', bindingRevision: null };
+    expect(await (await lookup(s.id)).json()).toMatchObject({ commands: [], assignment });
+    expect(await recordHeartbeat({ assignmentFor: s.id, screens: [{ id: s.id, state: 'crashed' }] })).toEqual({
+      assignment, commands: [{ id: s.id, kind: 'reload' }], unknown: [],
+    });
+    expect(screenStatus((await getScreen(s.id))!)).toBe('error');
+  });
+
+  it('authenticates a read-only lookup before any report and preserves the queued command', async () => {
+    const s = await assignedScreen();
     await requestReload(s.id, ACTOR);
     const repo = getRepo();
     const before = structuredClone(await repo.getDoc(SCREENS, s.id));
@@ -280,7 +303,7 @@ describe('retrieving a relay screen assignment', () => {
   });
 
   it('returns only an allowed origin compatible with the assigned provider, including custom other screens', async () => {
-    const s = await newScreen();
+    const s = await assignedScreen();
     const query = () => recordHeartbeat({ assignmentFor: s.id, screens: [] });
     vi.stubEnv('FOODHUB_SCREEN_START_UBEREATS', 'https://merchants-beta.ubereats.com/private/path?q=fixture#fragment');
     expect((await query()).assignment).toEqual({ id: s.id, platform: 'ubereats', origin: 'https://merchants-beta.ubereats.com', bindingRevision: expect.any(String) });

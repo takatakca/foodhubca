@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "status": "REFERENCE_ONLY_BLOCKED_PENDING_CLOVER_IDS_AND_OWNER_GET",
+  "channel": "uber_eats",
+  "mappings": [
+    {
+      "channelStoreId": "SYNTHETIC-A-01",
+      "platformStoreName": "Offline fixture SYNTHETIC-A-01",
+      "brandName": "Test brand SYNTHETIC-A-01",
+      "locationCode": "SAINT_LEONARD",
+      "cloverMerchantId": null
+    },
+    {
+      "channelStoreId": "SYNTHETIC-A-02",
+      "platformStoreName": "Offline fixture SYNTHETIC-A-02",
+      "brandName": "Test brand SYNTHETIC-A-02",
+      "locationCode": "SAINT_LEONARD",
+      "cloverMerchantId": null
+    },
+    {
+      "channelStoreId": "SYNTHETIC-A-03",
+      "platformStoreName": "Offline fixture SYNTHETIC-A-03",
+      "brandName": "Test brand SYNTHETIC-A-03",
+      "locationCode": "SAINT_LEONARD",
+      "cloverMerchantId": null
+    },
+    {
+      "channelStoreId": "SYNTHETIC-A-04",
+      "platformStoreName": "Offline fixture SYNTHETIC-A-04",
+      "brandName": "Test brand SYNTHETIC-A-04",
+      "locationCode": "SAINT_LEONARD",
+      "cloverMerchantId": null
+    },
+    {
+      "channelStoreId": "SYNTHETIC-A-05",
+      "platformStoreName": "Offline fixture SYNTHETIC-A-05",
+      "brandName": "Test brand SYNTHETIC-A-05",
+      "locationCode": "SAINT_LEONARD",
+      "cloverMerchantId": null
+    },
+    {
+      "channelStoreId": "SYNTHETIC-A-06",
+      "platformStoreName": "Offline fixture SYNTHETIC-A-06",
+      "brandName": "Test brand SYNTHETIC-A-06",
+      "locationCode": "SAINT_LEONARD",
+      "cloverMerchantId": null
+    },
+    {
+      "channelStoreId": "SYNTHETIC-A-07",
+      "platformStoreName": "Offline fixture SYNTHETIC-A-07",
+      "brandName": "Test brand SYNTHETIC-A-07",
+      "locationCode": "SAINT_LEONARD",
+      "cloverMerchantId": null
+    },
+    {
+      "channelStoreId": "SYNTHETIC-B-08",
+      "platformStoreName": "Offline fixture SYNTHETIC-B-08",
+      "brandName": "Test brand SYNTHETIC-B-08",
+      "locationCode": "NDG_MAIN",
+      "cloverMerchantId": null
+    },
+    {
+      "channelStoreId": "SYNTHETIC-B-09",
+      "platformStoreName": "Offline fixture SYNTHETIC-B-09",
+      "brandName": "Test brand SYNTHETIC-B-09",
+      "locationCode": "NDG_MAIN",
+      "cloverMerchantId": null
+    },
+    {
+      "channelStoreId": "SYNTHETIC-B-10",
+      "platformStoreName": "Offline fixture SYNTHETIC-B-10",
+      "brandName": "Test brand SYNTHETIC-B-10",
+      "locationCode": "NDG_MAIN",
+      "cloverMerchantId": null
+    },
+    {
+      "channelStoreId": "SYNTHETIC-B-11",
+      "platformStoreName": "Offline fixture SYNTHETIC-B-11",
+      "brandName": "Test brand SYNTHETIC-B-11",
+      "locationCode": "NDG_MAIN",
+      "cloverMerchantId": null
+    },
+    {
+      "channelStoreId": "SYNTHETIC-B-12",
+      "platformStoreName": "Offline fixture SYNTHETIC-B-12",
+      "brandName": "OOeuf",
+      "locationCode": "NDG_MAIN",
+      "cloverMerchantId": null
+    },
+    {
+      "channelStoreId": "SYNTHETIC-B-13",
+      "platformStoreName": "Offline fixture SYNTHETIC-B-13",
+      "brandName": "OOeuf",
+      "locationCode": "NDG_MAIN",
+      "cloverMerchantId": null
+    },
+    {
+      "channelStoreId": "SYNTHETIC-B-14",
+      "platformStoreName": "Offline fixture SYNTHETIC-B-14",
+      "brandName": "Test brand SYNTHETIC-B-14",
+      "locationCode": "NDG_MAIN",
+      "cloverMerchantId": null
+    },
+    {
+      "channelStoreId": "SYNTHETIC-B-15",
+      "platformStoreName": "Offline fixture SYNTHETIC-B-15",
+      "brandName": "Test brand SYNTHETIC-B-15",
+      "locationCode": "NDG_MAIN",
+      "cloverMerchantId": null
+    },
+    {
+      "channelStoreId": "SYNTHETIC-B-16",
+      "platformStoreName": "Offline fixture SYNTHETIC-B-16",
+      "brandName": "Test brand SYNTHETIC-B-16",
+      "locationCode": "NDG_MAIN",
+      "cloverMerchantId": null
+    }
+  ]
+}

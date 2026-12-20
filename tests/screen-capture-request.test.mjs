@@ -192,6 +192,8 @@ describe('screen receipt evidence', () => {
   it.each([
     async () => { throw new Error('invalid JSON'); },
     async () => ({ ok: true, results: [] }),
+    async () => ({ ok: true, partial: true, results: [{ code: 'REQUEST001', status: 'entered', orderId: 'fixture', inClover: true }] }),
+    async () => ({ ok: true, error: 'uncertain', results: [{ code: 'REQUEST001', status: 'entered', orderId: 'fixture', inClover: true }] }),
     async () => ({ ok: false, results: [{ code: 'REQUEST001', status: 'duplicate' }] }),
   ])('keeps an uncertain 2xx out of both success and automatic replay', async (json) => {
     const { reader, post, onTaken } = fixture(json);

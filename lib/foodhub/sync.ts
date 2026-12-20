@@ -251,8 +251,13 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
   const last = await lastSyncReport();
   // Timer ticks include startup. A second host must respect the last successful run,
   // even when invoked by a caller that previously forced every tick.
-  const limited = !opts.force || opts.trigger === 'timer' || opts.trigger === 'cron' || opts.trigger === 'dashboard-auto';
-  const recent = (report: SyncReport | null) => limited && report && Date.now() - Date.parse(report.at) < minIntervalMs();
+  // With no internal timer the authenticated cron endpoint is the scheduler. It must
+  // still process due tickets and closures after an unrelated dashboard sync.
+  const cron = opts.trigger === 'cron';
+  const limited = !opts.force || opts.trigger === 'timer' || opts.trigger === 'dashboard-auto'
+    || (cron && Number(process.env.FOODHUB_INTERNAL_SYNC_MIN) > 0);
+  const recent = (report: SyncReport | null) => report && (limited || (cron && report.trigger === 'timer'))
+    && Date.now() - Date.parse(report.at) < minIntervalMs();
   if (last && recent(last)) {
     return { ran: false, reason: `Last sync ${Math.round((Date.now() - Date.parse(last.at)) / 1000)} s ago`, report: last };
   }
@@ -265,7 +270,7 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
   const platformErrors: NonNullable<SyncReport['platformErrors']> = {};
   try {
     // Another server could have finished between the first read and our successful claim.
-    if (limited) {
+    if (limited || cron) {
       const current = await lastSyncReport();
       if (recent(current)) return { ran: false, reason: 'Another instance just finished a sync', report: current };
     }

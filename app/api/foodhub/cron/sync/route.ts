@@ -12,7 +12,7 @@ export const GET = guard(async (req: NextRequest) => {
   const secret = process.env.CRON_SECRET;
   const header = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!secret || !safeEqual(header, secret)) return fail('Unauthorized', 401);
-  const res = await runSync({ trigger: 'cron' });
+  const res = await runSync({ trigger: 'cron', force: true });
   const r = res.report;
   return ok({
     ran: res.ran, reason: res.reason ?? null, stores: r?.stores.length ?? 0, errors: r ? r.stores.filter((s) => !s.ok).length : 0,

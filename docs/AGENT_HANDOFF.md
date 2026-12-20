@@ -1,3 +1,9 @@
+## 2026-12-20 — FoodHub · #409 · automatic routing
+
+Automatic screen capture now checks the 16 approved provider IDs against their kitchen and brand. Explicitly select the intended IDs on each affected screen. The owner must verify the dedicated register. An empty list, a missing store, register sharing, and a wrong kitchen block assignment and dispatch. A provider ID distinguishes the two OOeuf stores even if the displayed brand is identical. The reference file supplies no live mappings. Manual entry remains separate. No live settings were changed. Recheck the relay release separately from the application.
+
+Signed Codex FoodHub · 2026-12-20 EST
+
 ## 2026-12-19 — Codex FoodHub · #358 · combined candidate
 
 Review [combined recovery](FOODHUB_COMBINED_RECOVERY.md) as one unit. The separate source drafts remain intact. No deploy or live write is authorized. The proof CLI now sends a distinct ephemeral-only request. A legacy server must reject it. Confirm the hosting incident, owner sign-in, real kitchen and register assignments, and evidence on each active view independently. Keep Skip blocked until a supported detail source is available.

@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { defaultCloverMerchant } from './pos/clover';
 import { ScreenCaptureBindingHold, withCloverDispatchGuard } from './pos/clover-dispatch';
 import { getRepo } from './repo';
+import { blockedScreenKitchen } from './screen-kitchen';
 import { maybeInClover } from './order-retry';
 import type { PlatformScreen } from './screens';
 import type { ChannelKey, NormalizedOrder, StoredOrder } from './types';
@@ -48,7 +49,10 @@ export async function captureBindingSnapshot(screen: PlatformScreen) {
   // These readers also serve the intake pipeline; defer their graph until the adapters have initialized.
   const { screenEntryChannel, screenEntryStores } = await import('./screen-entry');
   const channel = screenEntryChannel(screen.platform);
-  const stores = await screenEntryStores(screen);
+  const inventory = channel === 'uber_eats' ? await getRepo().listStores() : undefined;
+  const selected = await screenEntryStores(screen, inventory);
+  const blocked = inventory ? blockedScreenKitchen(screen, selected, inventory) : false;
+  const stores = blocked ? [] : selected;
   const fallback = stores.some((store) => !store.cloverMerchantId) ? await defaultCloverMerchant({ requireRead: true }) : null;
   const destinations: CaptureDestination[] = stores.map((store) => ({ channel: store.channel, channelStoreId: store.channelStoreId,
     brandName: store.brandName, locationCode: store.locationCode, merchantId: store.cloverMerchantId || fallback || null }))
@@ -58,7 +62,7 @@ export async function captureBindingSnapshot(screen: PlatformScreen) {
     viewUrl: screen.viewUrl, storeIds: [...new Set(screen.storeIds ?? [])].sort(),
     revision: screen.bindingRevision ?? null, confirmation: screen.bindingConfirmationId ?? null, destinations,
   })).digest('hex');
-  return { bindingRevision, channel, stores, destinations };
+  return { bindingRevision, channel, stores, destinations, blocked };
 }
 
 export async function assertCaptureBinding(order: NormalizedOrder, merchantId?: string | null): Promise<void> {
@@ -83,7 +87,7 @@ async function verifyCaptureBinding(order: NormalizedOrder, merchantId?: string 
   const screen = await getScreen(b.screenId);
   if (!screen || screen.bindingConfirmationId) throw new ScreenCaptureBindingHold();
   const snapshot = await captureBindingSnapshot(screen);
-  if (snapshot.bindingRevision !== b.revision) throw new ScreenCaptureBindingHold();
+  if (snapshot.blocked || snapshot.bindingRevision !== b.revision) throw new ScreenCaptureBindingHold();
   const latestScreen = await getScreen(b.screenId);
   if (!latestScreen || !sameScreenBinding(screen, latestScreen)) throw new ScreenCaptureBindingHold();
 }

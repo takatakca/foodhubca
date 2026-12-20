@@ -141,12 +141,12 @@ export function buildScreenEntryOrder(input: ScreenEntryInput, ctx: BuildContext
 }
 
 /** A store this screen can enter orders for: mapped in Food Hub, same kitchen, on the screen's list (when it has one). */
-export async function screenEntryStores(screen: PlatformScreen): Promise<ChannelStore[]> {
+export async function screenEntryStores(screen: PlatformScreen, inventory?: ChannelStore[]): Promise<ChannelStore[]> {
   const channel = screenEntryChannel(screen.platform);
   if (!channel) return [];
   const listed = new Set(screen.storeIds ?? []);
-  return (await getRepo().listStores(channel))
-    .filter((s) => s.locationCode === screen.locationCode && (!listed.size || listed.has(s.channelStoreId)) && !isProtectedStore(s.channelStoreId))
+  return (inventory ?? await getRepo().listStores(channel))
+    .filter((s) => s.channel === channel && s.locationCode === screen.locationCode && (!listed.size || listed.has(s.channelStoreId)) && !isProtectedStore(s.channelStoreId))
     .sort((a, b) => a.brandName.localeCompare(b.brandName));
 }
 

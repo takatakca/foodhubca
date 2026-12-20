@@ -6,7 +6,7 @@ import { POST as heartbeatPost } from '../app/api/foodhub/screens/heartbeat/rout
 import { _resetOrderTypeCache } from '../lib/foodhub/pos/clover-order';
 import { allowedActions, runOrderAction } from '../lib/foodhub/pipeline';
 import { getRepo } from '../lib/foodhub/repo';
-import { buildCapturedOrder, capturedOrderSchema, captureSchema } from '../lib/foodhub/screen-capture';
+import { buildCapturedOrder, capturedOrderSchema, captureSchema, captureStore } from '../lib/foodhub/screen-capture';
 import { addScreen, getScreen, requestReload, type PlatformScreen } from '../lib/foodhub/screens';
 // @ts-expect-error plain ESM module without types
 import { argsRefusal, describeResult, EXIT, parseArgs, proofCode, proofOrder, PROOF_LINE, readiness, runProof } from '../deploy/screens/prove-webhook-lib.mjs';
@@ -290,6 +290,67 @@ describe('the proof against Food Hub’s real routes', () => {
     expect(calls).toEqual([]);
   });
 
+  it('withholds automatic assignment for inherited, incomplete and wrong-kitchen Option A stores', async () => {
+    const row = optionA.mappings[0];
+    const route = { channel: 'uber_eats' as const, channelStoreId: row.channelStoreId, brandName: row.brandName,
+      locationCode: row.locationCode, cloverMerchantId: MID, autoAccept: false, online: false, meta: {} };
+    const assignment = async (locationCode: string, storeIds: string[]) => {
+      const screen = await addScreen({ name: 'Check', platform: 'ubereats', locationCode, storeIds,
+        viewUrl: 'https://screens.example.test/s09/' }, OWNER);
+      if ('error' in screen) throw new Error(screen.error);
+      const lookup = await hub()('POST', '/api/foodhub/screens/heartbeat', { assignmentFor: screen.id, screens: [], proof: true });
+      expect(lookup.status).toBe(200);
+      return lookup.body.assignment;
+    };
+    const refused = { bindingRevision: null, proof: { mapped: false } };
+    await getRepo().upsertStore({ ...route, locationCode: 'NDG_6284' });
+    expect(await assignment('NDG_6284', [row.channelStoreId])).toMatchObject(refused);
+    await getRepo().upsertStore(route);
+    expect(await assignment(row.locationCode, [])).toMatchObject(refused);
+    expect(await assignment(row.locationCode, [row.channelStoreId, 'absent'])).toMatchObject(refused);
+    expect(await assignment(row.locationCode, [row.channelStoreId])).toMatchObject({ proof: { mapped: true } });
+    await getRepo().upsertStore({ ...route, cloverMerchantId: null });
+    expect(await assignment(row.locationCode, [row.channelStoreId])).toMatchObject(refused);
+    expect(sent('POST', /./)).toEqual([]);
+  });
+
+  it('withdraws a previously valid assignment if its register appears at another kitchen', async () => {
+    const row = optionA.mappings[0];
+    const route = { channel: 'uber_eats' as const, channelStoreId: row.channelStoreId, brandName: row.brandName,
+      locationCode: row.locationCode, cloverMerchantId: MID, autoAccept: false, online: false, meta: {} };
+    await getRepo().upsertStore(route);
+    const screen = await addScreen({ name: 'Check', platform: 'ubereats', locationCode: row.locationCode,
+      storeIds: [row.channelStoreId], viewUrl: 'https://screens.example.test/s09/' }, OWNER);
+    if ('error' in screen) throw new Error(screen.error);
+    const send = hub();
+    const lookup = () => send('POST', '/api/foodhub/screens/heartbeat', { assignmentFor: screen.id, screens: [] });
+    const bindingRevision = (await lookup()).body.assignment.bindingRevision;
+    expect(bindingRevision).toMatch(/^[a-f0-9]{64}$/);
+    await getRepo().upsertStore({ ...route, channel: 'doordash', channelStoreId: 'other', locationCode: 'NDG_6284' });
+    expect((await lookup()).body.assignment.bindingRevision).toBeNull();
+    const response = await send('POST', '/api/foodhub/screens/orders', { screenId: screen.id, bindingRevision,
+      proof: true, proofOrder: proofOrder({ now: NOW, store: row.channelStoreId }) });
+    expect(response.status).toBe(409);
+    expect(await getRepo().listOrders({ limit: 10 })).toEqual([]);
+    expect(sent('POST', /./)).toEqual([]);
+  });
+
+  it('uses the two NDG OOeuf provider IDs separately and rejects contradictions', async () => {
+    const rows = optionA.mappings.filter(row => row.locationCode === 'NDG_MAIN' && row.brandName === 'OOeuf');
+    expect(rows).toHaveLength(2);
+    for (const row of rows) await getRepo().upsertStore({ channel: 'uber_eats', channelStoreId: row.channelStoreId,
+      brandName: row.brandName, locationCode: row.locationCode, cloverMerchantId: MID, autoAccept: false, online: false, meta: {} });
+    const stores = await getRepo().listStores('uber_eats');
+    expect(captureStore(stores, { storeName: 'OOeuf' })).toBeUndefined();
+    for (const row of rows) {
+      const storeId = row.channelStoreId;
+      const other = rows.find(candidate => candidate.channelStoreId !== storeId)!;
+      expect(captureStore(stores, { storeId, storeName: 'OOeuf' })?.channelStoreId).toBe(storeId);
+      expect(captureStore(stores, { storeId, storeName: row.platformStoreName })?.channelStoreId).toBe(storeId);
+      expect(captureStore(stores, { storeId, storeName: other.platformStoreName })).toBeUndefined();
+    }
+  });
+
   it('routes every Option A store once in isolated memory and rejects cross-kitchen evidence', async () => {
     const destinations = { SAINT_LEONARD: 'SYNTHSAINT001', NDG_MAIN: 'SYNTHNDG00001' };
     process.env.CLOVER_MERCHANT_TOKENS = JSON.stringify(Object.fromEntries(Object.values(destinations).map(id => [id, 'fixture-token'])));
@@ -299,7 +360,7 @@ describe('the proof against Food Hub’s real routes', () => {
       for (const row of rows) await getRepo().upsertStore({ channel: 'uber_eats', channelStoreId: row.channelStoreId,
         brandName: row.brandName, locationCode, cloverMerchantId, autoAccept: false, online: true, meta: {} });
       const slot = locationCode === 'SAINT_LEONARD' ? 's09' : 's10';
-      const screen = await addScreen({ name: 'Fixture ' + slot, platform: 'ubereats', locationCode,
+      const screen = await addScreen({ name: 'Fixture ' + slot, platform: 'ubereats', locationCode, storeIds: rows.map(row => row.channelStoreId),
         viewUrl: 'https://screens.example.test/' + slot + '/' }, OWNER);
       if ('error' in screen) throw new Error(screen.error);
       const other = optionA.mappings.find(row => row.locationCode !== locationCode)!;

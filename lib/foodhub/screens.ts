@@ -507,7 +507,7 @@ async function screenAssignment(screen: PlatformScreen | null, proof = false): P
   const snapshot = screen.bindingConfirmationId ? null : await captureBindingSnapshot(screen).catch(() => null);
   // Even an empty destination list has a valid hash. Require one explicitly assigned register
   // for the kitchen, without disclosing store or merchant IDs or trusting the default merchant.
-  const assignment = { id: screen.id, platform: screen.platform, origin: matches ? url.origin : null, bindingRevision: snapshot?.bindingRevision ?? null };
+  const assignment = { id: screen.id, platform: screen.platform, origin: matches ? url.origin : null, bindingRevision: snapshot && !snapshot.blocked ? snapshot.bindingRevision : null };
   if (!proof) return assignment;
   const stores = snapshot?.stores ?? [];
   const merchant = stores[0]?.cloverMerchantId;

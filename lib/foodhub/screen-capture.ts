@@ -19,6 +19,7 @@ import { getBrandMenu } from './menu/shared';
 import { modifierPriceFor, priceFor } from './menu/translate';
 import { processIncomingOrder } from './pipeline';
 import { getRepo } from './repo';
+import { optionARoute } from './screen-kitchen';
 import { isProtectedStore, normalizeOrderCode, screenEntryChannel } from './screen-entry';
 import { SCREEN_ENTRY_PREFIX, screenEntryOrderId } from './screen-entry-id';
 import { assertCaptureBinding, captureBindingSnapshot, ScreenCaptureBindingHold, type ScreenCaptureBinding } from './screen-capture-binding';
@@ -139,6 +140,15 @@ export function buildCapturedOrder(input: CapturedOrder, ctx: CaptureContext): {
 export function captureStore(stores: ChannelStore[], o: Pick<CapturedOrder, 'storeId' | 'storeName'>): ChannelStore | undefined {
   const byId = o.storeId ? stores.find((s) => s.channelStoreId === o.storeId) : undefined;
   if (o.storeId && !byId) return undefined;
+  // Two NDG stores use the same brand. Require the provider ID for every Option A
+  // capture. An optional label must agree with that exact brand or official store name.
+  if (stores.some(optionARoute)) {
+    if (!byId) return undefined;
+    const row = optionARoute(byId);
+    if (!row || row.locationCode !== byId.locationCode || row.brandName !== byId.brandName) return undefined;
+    if (o.storeName && ![row.brandName, row.platformStoreName].some(label => fold(label) === fold(o.storeName!))) return undefined;
+    return byId;
+  }
   if (o.storeName) {
     const key = fold(o.storeName);
     const hits = stores.filter((s) => fold(s.brandName) === key || (key.length > 3 && (key.includes(fold(s.brandName)) || fold(s.brandName).includes(key))));
@@ -224,6 +234,9 @@ export async function captureScreenOrders(body: unknown, now = Date.now()): Prom
   if (screen.bindingConfirmationId) return { ok: false, status: 409, error: 'This screen was reassigned: a manager must confirm it in Stores → Platform screens first.' };
 
   const snapshot = await captureBindingSnapshot(screen);
+  if (snapshot.blocked) {
+    return { ok: false, status: 409, error: 'Capture paused. Verify the assigned provider IDs, kitchen and dedicated Clover register.' };
+  }
   if (!parsed.data.bindingRevision || parsed.data.bindingRevision !== snapshot.bindingRevision) {
     return { ok: false, status: 409, error: 'Missing or stale capture binding. Refresh the relay assignment before observing another request.' };
   }

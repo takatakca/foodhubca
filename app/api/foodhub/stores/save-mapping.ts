@@ -6,7 +6,7 @@ import { getCatalog } from '@/lib/foodhub/catalog';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
 import { menuLockOf } from '@/lib/foodhub/menu/lock';
 import { storeCloverMerchantIdProblem } from '@/lib/foodhub/pos/clover';
-import { blockedOptionAMapping, optionARoute } from '@/lib/foodhub/screen-kitchen';
+import { blockedOptionAMapping, optionARoute, singleCounterMapping } from '@/lib/foodhub/screen-kitchen';
 import { getRepo } from '@/lib/foodhub/repo';
 import { skipStatusBinding } from '@/lib/foodhub/store-availability/skip-status-request';
 
@@ -50,6 +50,7 @@ export async function saveMapping(req: Request, actor: AuthUser, intent: 'create
     if (!inScope(actor, mapped.locationCode)) return fail(scopeError(actor, mapped.locationCode)!, 403);
     return fail(`This ${channel === 'skip' ? 'Skip' : 'Uber Eats'} store already has a mapping. Open that mapping before moving it.`, 409);
   }
+  if (String(b.cloverMerchantId || existing?.cloverMerchantId || '').trim().toUpperCase() === 'RNVTBYMCKXEJ1') return fail('This Clover register is not authorized for delivery.', 409);
   const badMerchant = storeCloverMerchantIdProblem({ channel, locationCode, cloverMerchantId: b.cloverMerchantId }, existing);
   if (badMerchant) return fail(badMerchant.en);
   // "Never change this store's menu" + the platform's own store number (DoorDash store number ≠ merchant_supplied_id).
@@ -86,30 +87,34 @@ export async function saveMapping(req: Request, actor: AuthUser, intent: 'create
   if (existing && optionARoute(existing) && (existing.channel !== channel || existing.channelStoreId !== channelStoreId)) {
     return fail('An approved provider mapping cannot be reassigned to another store.', 409);
   }
-  const stage = approved && !existing;
+  const merchant = b.cloverMerchantId ? String(b.cloverMerchantId).trim() : existing?.cloverMerchantId ?? null;
+  const inventory = approved || ((channel === 'doordash' || channel === 'skip') && locationCode === 'NDG_6284')
+    ? await repo.listStores() : [];
+  const guarded = !!approved || singleCounterMapping(channel, locationCode, merchant, inventory);
+  const stage = guarded && !existing;
   const mapping = {
     channel,
     channelStoreId,
     brandName,
     locationCode,
-    cloverMerchantId: b.cloverMerchantId ? String(b.cloverMerchantId).trim() : existing?.cloverMerchantId ?? null,
+    cloverMerchantId: merchant,
     autoAccept: stage ? false : b.autoAccept === undefined ? existing?.autoAccept ?? true : Boolean(b.autoAccept),
     online: existing?.online ?? !stage,
     pausedUntil: existing?.pausedUntil ?? null,
     lastStatusSource: existing?.lastStatusSource ?? null,
     meta,
   };
-  if (approved && blockedOptionAMapping(mapping, await repo.listStores(), existing?.id)) {
-    return fail('Check the approved provider store, brand, kitchen and dedicated Clover register before saving.', 409);
+  if (guarded && blockedOptionAMapping(mapping, inventory, existing?.id)) {
+    return fail('Check the approved provider store, brand, kitchen and approved Clover register before saving.', 409);
   }
   // A Skip status request belongs to the binding it was sent for.
   if (existing?.channel === 'skip' && skipStatusBinding(existing) !== skipStatusBinding(mapping)) delete meta.skipStatusRequest;
   // Compare against the row we authorized to avoid losing a concurrent register or Skip status edit.
   const skipEdit = !createOnly && Boolean(existing) && (existing?.channel === 'skip' || channel === 'skip');
-  const guardedEdit = skipEdit || !!approved;
+  const guardedEdit = skipEdit || guarded;
   const store = createOnly ? await repo.insertStoreIfAbsent(mapping)
     : guardedEdit && existing ? await repo.updateStore(existing.id, mapping, existing)
-    : (approved || channel === 'skip') ? await repo.insertStoreIfAbsent(mapping)
+    : (guarded || channel === 'skip') ? await repo.insertStoreIfAbsent(mapping)
     : await repo.upsertStore({ ...mapping, id: existing?.id });
   if (!store && guardedEdit && existing) return fail('This store changed while the mapping was being saved. Refresh and try again.', 409);
   if (!store) {

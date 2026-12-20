@@ -147,7 +147,7 @@ async function approvedRouteHold(order: StoredOrder, store: ChannelStore | null)
   if (order.channel !== 'uber_eats' || order.viaPos || isScreenCapture(order)) return null;
   const approved = optionARoute({ channel: order.channel, channelStoreId: order.channelStoreId, brandName: order.brandName ?? '' });
   if (!approved) return null;
-  const reason = 'Verify the approved Uber kitchen and dedicated Clover register before dispatch.';
+  const reason = 'Verify the approved Uber kitchen and shared Clover register before dispatch.';
   if (!store || store.channel !== order.channel || store.channelStoreId !== order.channelStoreId
     || store.brandName !== order.brandName || store.locationCode !== order.locationCode) return reason;
   const inventory = await getRepo().listStores();

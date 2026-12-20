@@ -133,10 +133,64 @@ Clover.
 | Preuve | État |
 |---|---|
 | Simulée, bout en bout : vrai agent + vrai Chromium + fausse page de plateforme → Food Hub → Clover simulé, une seule commande, pas de doublon après rechargement ou redémarrage (`tests/screens-relay-capture-e2e.test.ts`) | passe avec l'agent 1.9.0 |
-| Écrans opérationnels sur vps2 (6/6 « connexion demandée », puis « en ligne » après connexion) | à faire (§3, §5) |
-| Commande 0 $ réelle reçue, sonnée, acceptée, entrée dans Clover | **non prouvé** |
+| Écrans opérationnels sur vps2, agent 1.9.0 | **pas stable.** 14:32 HNE : 6/6 à « connexion demandée », Skip compris (le correctif Skip fonctionne). 14:39 HNE : 3/6 retombés à « planté », puis plus aucun battement ; l'application n'écrit plus dans sa base depuis 14:40 HNE. État vivant : issue #358 |
+| Webhook réel à 0 $ : jeton du relais → Food Hub de production → caisse Clover → billet de cuisine (§7.1) | outil prêt, **non exécuté** |
+| Commande réelle d'une plateforme reçue, sonnée, acceptée, entrée dans Clover | **non prouvé** |
 
-**Food Hub n'est pas déclaré fonctionnel** tant que la troisième ligne n'est pas prouvée en direct. Ensuite seulement :
-réactiver les 4 commerces Uber.
+**Food Hub n'est pas déclaré fonctionnel** tant que les deux dernières lignes ne sont pas prouvées en direct. Ensuite
+seulement : réactiver les 4 commerces Uber.
 
-— signé : Taktak (Claude Fable 5.2) @ Claude cloud · 2026-12-19 13:20
+### 7.1 Preuve du webhook avec une commande test à 0 $ (`deploy/screens/prove-webhook.mjs`)
+
+Elle prend exactement le chemin d'une commande captée (`POST /api/foodhub/screens/orders`, jeton du relais, affectation
+de l'écran) et crée **une** commande marquée TEST, une ligne à 0,00 $, taxe 0,00 $. Aucun paiement, aucun appel à
+Uber, DoorDash ou Skip, et **aucune connexion de plateforme n'est nécessaire** : elle prouve webhook → Food Hub →
+Clover → billet de cuisine sans attendre les connexions ni les règles de capture.
+
+Avant (propriétaire) :
+
+1. Food Hub en production contient cette version (la garde « 0,00 $ = aucun paiement »). Sans elle, et tant que
+   l'enregistrement des paiements dans Clover est actif (il l'est par défaut), la commande test reçoit dans Clover une
+   tentative de paiement de 0,00 $ : refusée, elle laisse une alerte « non payée » ; acceptée, la commande une fois
+   annulée reste dans Clover comme vente payée à vérifier.
+2. Coolify → Food Hub : `FOODHUB_SCREEN_CAPTURE_CHANNELS=ubereats`, puis redéployer. C'est l'interrupteur de capture :
+   décision du propriétaire.
+3. Écrans des plateformes : donner à un écran Uber (ex. `s09`) une cuisine qui a au moins un magasin Uber branché avec
+   sa caisse Clover, puis « Confirmer le restaurant affiché ». Aujourd'hui les 6 écrans sont sur `NDG_MAIN`, qui n'a ni
+   magasin ni caisse : l'envoi répondrait `NON PLACÉE`, aucun magasin Uber Eats sur la cuisine de l'écran.
+
+Depuis le conteneur de l'agent de l'écran (tout relais, Coolify compris : il a déjà le jeton, l'adresse de Food Hub et
+son numéro d'écran, et la requête part d'où partent celles de l'agent ; rien n'est affiché du jeton) :
+
+```
+A=$(docker ps --format '{{.Names}}' | grep -m1 's09-agent')     # l'agent de l'écran Uber choisi
+docker cp prove-webhook.mjs "$A":/tmp/ && docker cp prove-webhook-lib.mjs "$A":/tmp/
+# 1. Contrôle seulement : ne crée rien, ne change rien à l'écran, dit ce qui manque.
+docker exec "$A" node /tmp/prove-webhook.mjs
+# 2. Envoi d'UNE commande test à 0,00 $ : le restaurant est obligatoire (nom de la marque, ou --store <numéro>).
+docker exec "$A" node /tmp/prove-webhook.mjs --store-name "PPP Pizzeria" --send
+```
+
+Sur un relais installé avec `setup.sh`, la même chose depuis `deploy/screens` avec son `.env` :
+`docker run --rm --env-file .env -v "$PWD":/kit:ro node:22-alpine node /kit/prove-webhook.mjs --screen s09`.
+
+Le contrôle voit le jeton, l'écran, l'interrupteur de capture et l'affectation confirmée. **Il ne voit pas** si la
+cuisine de l'écran a un magasin avec sa caisse Clover (le jeton du relais n'y a pas accès) : il le dit, et c'est à
+vérifier dans Food Hub avant `--send`.
+
+Réponses de `--send` (code de sortie) : `PROUVÉ` (0 : dans Food Hub **et** dans Clover), `PARTIEL` (3 : dans Food Hub,
+pas dans Clover ; la raison de Clover est sur la commande), `NON PLACÉE` (3 : raison dite, aucune commande créée, rien
+dans Clover, l'essai est gardé sous Réglages → Plateformes → « Messages illisibles gardés »), `Déjà envoyée` (4 : le
+même numéro ne crée jamais une deuxième commande), refus (5), **sans réponse** (6 : délai dépassé ou coupure ; la
+commande existe peut-être : relancer avec le même numéro, `--code <numéro> --send`, comme le script l'écrit).
+
+À constater en cuisine pour que la preuve compte : le billet « TEST 0 $ - NE PAS PREPARER » sort de l'imprimante
+Clover et la commande s'affiche dans Food Hub. **À noter sur place, sans le présumer :** la tablette Food Hub de la
+cuisine sonne-t-elle pour cette commande ? L'outil prouve l'entrée dans Food Hub et dans Clover, pas la sonnerie.
+**Après : annuler la commande test dans Food Hub.** Rien n'est envoyé à la plateforme (le message « annulez-la aussi
+dans l'écran » ne s'applique pas : la commande test n'existe sur aucune plateforme). Non payée, elle est supprimée de
+la caisse Clover ; si Clover refuse la suppression elle est renommée « CANCELLED », et rien n'est touché dans Clover si
+`FOODHUB_CLOVER_DELETE_CANCELLED=off`. Annuler avant de changer l'affectation de l'écran. Une commande à 0,00 $
+n'enregistre aucun paiement dans Clover (`recordCloverPayment` : rien à payer, rien envoyé).
+
+— signé : Taktak (Claude Fable 5.2) @ Claude cloud · 2026-12-19 13:20, §7 mis à jour 15:10

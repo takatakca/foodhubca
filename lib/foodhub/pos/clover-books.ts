@@ -147,9 +147,6 @@ export async function recordCloverPayment(order: StoredOrder, mid: string | null
   const merchant = mid || process.env.CLOVER_MERCHANT_ID;
   if (!merchant || !order.posOrderId) return { ok: false, skipped: true, error: 'Order is not in Clover.' };
   try {
-    const tender = await ensureLabeled(merchant, 'tenders', platformLabel(order.channel));
-    if (!tender.id) return { ok: false, error: `Could not find or create the "${platformLabel(order.channel)}" tender in Clover: ${tender.error}` };
-    const tenderId = tender.id;
     const amounts = cloverPaymentAmounts(order);
     const taxAmount = amounts.taxAmount;
     let amount = amounts.amount;
@@ -158,6 +155,12 @@ export async function recordCloverPayment(order: StoredOrder, mid: string | null
       const cloverTotal = Number((await cloverJson(merchant, `/orders/${encodeURIComponent(order.posOrderId)}`)).json?.total);
       if (Number.isFinite(cloverTotal) && cloverTotal > 0) amount = cloverTotal;
     }
+    // Nothing was charged (a 0.00 $ order, e.g. the screen webhook's test order): there is no payment to record, and
+    // a 0.00 $ payment must not be sent to the register or reported as a failed one. The Clover order stays unpaid.
+    if (!(amount > 0)) return { ok: false, skipped: true, error: 'Nothing to record in Clover: the order total is 0.00 $.' };
+    const tender = await ensureLabeled(merchant, 'tenders', platformLabel(order.channel));
+    if (!tender.id) return { ok: false, error: `Could not find or create the "${platformLabel(order.channel)}" tender in Clover: ${tender.error}` };
+    const tenderId = tender.id;
     const res = await cloverJson(merchant, `/orders/${encodeURIComponent(order.posOrderId)}/payments`, {
       method: 'POST',
       body: JSON.stringify({

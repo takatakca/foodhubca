@@ -41,7 +41,9 @@ export function blockedScreenKitchen(screen: PlatformScreen, selected: ChannelSt
     if (key && key === merchant && store.locationCode !== screen.locationCode) return true;
     if (key && store.locationCode === screen.locationCode && key !== merchant) return true;
     const expected = optionARoute(store);
-    if (!expected || expected.locationCode !== screen.locationCode) continue;
+    if (!expected) continue;
+    if (store.locationCode === screen.locationCode && expected.locationCode !== screen.locationCode) return true;
+    if (expected.locationCode !== screen.locationCode) continue;
     const id = idKey(store.channelStoreId);
     if (seen.has(id) || store.locationCode !== expected.locationCode || store.brandName !== expected.brandName || key !== merchant) return true;
     seen.add(id);

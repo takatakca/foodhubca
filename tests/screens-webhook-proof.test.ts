@@ -311,6 +311,12 @@ describe('the proof against Food Hub’s real routes', () => {
     expect(await assignment(row.locationCode, [row.channelStoreId])).toMatchObject({ proof: { mapped: true } });
     await getRepo().upsertStore({ ...route, cloverMerchantId: null });
     expect(await assignment(row.locationCode, [row.channelStoreId])).toMatchObject(refused);
+    const ndg = optionA.mappings.find(entry => entry.locationCode === 'NDG_MAIN')!;
+    await getRepo().upsertStore({ ...route, brandName: ndg.brandName, locationCode: ndg.locationCode, channelStoreId: ndg.channelStoreId });
+    expect(await assignment(ndg.locationCode, [ndg.channelStoreId])).toMatchObject({ proof: { mapped: true } });
+    // An unselected Saint-Léonard store must not be present at the same NDG register.
+    await getRepo().upsertStore({ ...route, locationCode: ndg.locationCode });
+    expect(await assignment(ndg.locationCode, [ndg.channelStoreId])).toMatchObject(refused);
     expect(sent('POST', /./)).toEqual([]);
   });
 

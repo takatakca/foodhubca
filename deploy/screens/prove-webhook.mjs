@@ -1,17 +1,17 @@
 #!/usr/bin/env node
-// Proof of the screen webhook with ONE test order at 0.00 $: relay token → Food Hub → Clover order + kitchen ticket.
+// Isolated sandbox proof with ONE test order at 0.00 $: relay token → Food Hub → Clover order + kitchen ticket.
 // Read prove-webhook-lib.mjs first. No dependency: Node 22 only.
 //
 //   From inside the screen's own agent container (any relay, Coolify included: it already has the token, the
 //   address and its SCREEN_ID, and the request leaves from where the agent's requests leave):
 //     docker cp prove-webhook.mjs <s09-agent>:/tmp/ && docker cp prove-webhook-lib.mjs <s09-agent>:/tmp/
 //     docker exec <s09-agent> node /tmp/prove-webhook.mjs
-//     docker exec <s09-agent> node /tmp/prove-webhook.mjs --store-name "PPP Pizzeria" --send
+//     Keep the production invocation read-only. Never repoint a production kitchen to the sandbox.
 //   Or on a relay host installed with setup.sh, from deploy/screens (the .env the relay already uses):
 //     docker run --rm --env-file .env -v "$PWD":/kit:ro node:22-alpine node /kit/prove-webhook.mjs --screen s09
 //
-// Without --send it only reads. With --send it creates one real order marked TEST (0.00 $) in Food Hub and on the
-// Clover register of the screen's kitchen: the owner decides when, and cancels it in Food Hub afterwards.
+// --send requires an isolated test hub using the Clover sandbox with payment recording off.
+// The simulated order exercises the webhook directly. It cannot prove provider login or capture.
 import { EXIT, parseArgs, runProof, USAGE } from './prove-webhook-lib.mjs';
 
 const parsed = parseArgs(process.argv.slice(2), { screen: process.env.SCREEN_ID });

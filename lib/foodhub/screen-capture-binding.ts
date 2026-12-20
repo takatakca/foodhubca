@@ -49,7 +49,7 @@ export async function captureBindingSnapshot(screen: PlatformScreen) {
   // These readers also serve the intake pipeline; defer their graph until the adapters have initialized.
   const { screenEntryChannel, screenEntryStores } = await import('./screen-entry');
   const channel = screenEntryChannel(screen.platform);
-  const inventory = channel === 'uber_eats' || isOptionAKitchen(screen.locationCode) ? await getRepo().listStores() : undefined;
+  const inventory = channel === 'uber_eats' || (channel && isOptionAKitchen(screen.locationCode)) ? await getRepo().listStores() : undefined;
   const selected = await screenEntryStores(screen, inventory);
   const blocked = inventory ? blockedScreenKitchen(screen, selected, inventory) : false;
   const stores = blocked ? [] : selected;

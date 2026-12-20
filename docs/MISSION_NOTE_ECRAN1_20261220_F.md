@@ -1,0 +1,27 @@
+# Mission note F — 2026-12-20 (ÉCRAN1 successor, 23:28–23:45 UTC)
+
+## 1. FoodHub — LIVE = main 2c2b819e (deploy happened since note E)
+Probes 2026-12-20: 23:28:49Z / 307 -> /hub; 23:28:49Z /api/health 200 (database, sync, watchtower, recovery, inbox, clover, console all "ok"); 23:28:50Z /api/release 200 sha 2c2b819eaa55bb59f698c1c7eeda07275f4ab075 (was 86c0581 at 23:21Z). Re-check 23:32:30Z health 200, 23:32:31Z release 200.
+verify:live read-only on that exact SHA (23:29:05Z): PASS exact SHA, PASS public directory + ON2GO CORS, PASS /api/health, PASS /login, PASS anonymous /api/foodhub/orders denied (401, 23:29:06Z). /hub, /commander 200. Corroborated by ÉCRAN 13 verify-production run 50694376125 (23:24Z, PASS, exact SHA = main head). Who deployed it: not visible to me.
+Simulated orders E2E (local mocks of Uber/DoorDash/Skip/Clover; no real order/charge/notification) on a worktree of exactly 2c2b819: build + verify:foodhub = 671 passed, 0 failed.
+This includes #415 (16 stores -> shared NDG_6284 register). Merged AND now live (SHA proven). NOT proven: that real merchant orders route correctly. Operator steps already prepared in docs/RUNBOOK_FOODHUB_DEPLOY_S01_20261220.md §C (merchant apps, one test order by staff, Clover order ID, kitchen ring, then taking-orders ON). Limit, word for word (#411): "An authorized operator is needed for both and for merchant verification."
+
+## 2. PR zero
+Audits: 18:30Z 10 -> 21:19Z 5 -> 22:11Z 5 -> 22:52Z 3 -> 23:17Z 2 -> 23:32Z 2. By repo: academytakatak 1 (#14), qmaps 1 (#500), other 22 = 0. I merged/closed nothing. Earlier merged/closed by others: https://github.com/takatakca/foodhubca/pull/415 (merged), https://github.com/takatakca/academytakatak/pull/12 and /13 (closed unmerged), mimtcaapp #207/#215/#220, seotakatak #14/#15/#17 (merged).
+- qmaps #500 diagnosed (run 22:41Z logs): the check is the diagnostic working correctly. Production API api.qmaps.ca and proxies qmaps.ca, www.qmaps.ca, qmaps.takatak.ca all PASS release (SHA 8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396, no-store) and health, and PASS anonymous /me/directory-preferences 401; they FAIL only GET /collections, /me/collections, /me/collection-names with HTTP 404. Live API 8e6ffa9 is 511 commits behind qmaps main 439fb2e2 (collections not deployed). qmaps.ca/api/v1/collections 404 at 23:29:21Z. The PR changes only a workflow, so it cannot fix this; merging a red diagnostic is unsafe. Exact proof needed: deploy qmaps main to the API, then re-run public-probes.
+- academytakatak #14 (draft): head is 32 commits ahead of main, 148 files, only 1 commit over its base fleet/academy-recovery-fencing-20261219 (14 files); its base branch (PR #13) was closed unmerged, so merging #14 into a non-main branch proves nothing. CI "Academy CI" success at 04:00Z. Repo rule: "Do not claim deployment unless actual Coolify deployment UUID, matching SHA and ready response are verified." Exact proof needed: owner decision whether the recovery-lab stack (#12-#14) is wanted on main; if yes, one reviewed PR against main, CI green, then Coolify UUID + SHA + /api/ready.
+
+## 3. Four projects
+(a) Boss + TAK Auth + Knowledge AI: knowledgeAI /api/health 200, revision = main (23:32:33Z). Decision package refined with the exact receipt mechanics: https://github.com/takatakca/knowledgeAI/blob/claude/keen-maxwell-y5kjme/docs/TAK-AUTH-DECISION-PACKAGE-20261220.md (commit 4f87813e92323c99f13ae12d3c011551a1648404). Finding: takatak-v1 workflow reconcile-production-migrations refuses the workspace/R2F apply unless the receipt is a URL https://github.com/takatakca/takatak-v1/issues/675#issuecomment-<n>; issue #675 has NO receipt comment. Backup/restore receipt NOT produced: needs production database access and a person who may sign it. takatak-v1 has 0 open PRs (main 39128d93); another agent (SCREEN 5) already triages it, not duplicated.
+(b) TAKATAK.CA: re-audit 23:32Z: / 200, /api/release 200 = 02f32d79 (unchanged; takatak-v1 main 272 commits ahead; merged is not live). Earlier audit (23:18Z) found no safe non-visual defect to fix; /llms.txt 404 and homepage no-store left as owner product decisions, not changed.
+(c) review.takatak.ca still 000 (23:32:32Z), no public DNS. Operator steps, from takatak-v1 docs/REVEW_QMAPS_AGENT_RELEASE.md step 5: (1) add the DNS record for review.takatak.ca; (2) add review.takatak.ca as a domain with HTTPS on the existing TAKATAK Coolify application; (3) deploy V1 code after exact CI; (4) verify public root, account redirects, /api/health/ready, deployed SHA, authorised QMAPS exchange. The doc: "Les règles de code ne créent ni DNS ni certificat." The route /reviews already exists in code; review.takatak.ca is routed there by exact-host rule.
+(d) Rapide = R2F RAPIDE2FIX: takatakca/r2fca still out of scope: "GitHub access to this repository is not enabled for this session." Next: owner confirms Rapide = R2F and grants access; V1 side awaits the #675 receipt before migrations #519/#544.
+
+## 4. Remaining blockers (word for word)
+- FoodHub: "An authorized operator is needed for both and for merchant verification."
+- r2fca: "GitHub access to this repository is not enabled for this session."
+- #675 receipt: no signed backup/restore receipt comment exists; needs production DB access.
+- qmaps API 511 commits behind main; takatak.ca 272 commits behind; review.takatak.ca no DNS.
+- Network note: api.qmaps.ca is not allowed in this session; I did not change environment settings.
+
+— signé : INFO HAVANA — info@havanaresort.ca — ÉCRAN1 — 2026-12-20

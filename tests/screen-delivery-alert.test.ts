@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { runDry, type DryRun } from '../lib/foodhub/dry-run';
+import { DEFAULT_RULES } from '../lib/foodhub/watch/types';
 import { getRepo } from '../lib/foodhub/repo';
-import { listIncidents, runWatch, saveWatchSettings } from '../lib/foodhub/watch/engine';
+import { actOnIncident, getIncident, listIncidents, runWatch, saveWatchSettings } from '../lib/foodhub/watch/engine';
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
@@ -31,4 +33,128 @@ it.each(['stalled', 'blank', 'overdue', 'manual'] as const)('handles %s screen d
   expect((await repo.getOrder(order.id))?.posOrderId?.trim()).toBeFalsy();
   await repo.updateOrder(order.id, { posOrderId: 'receipt' });
   expect(await check(120)).toHaveLength(0);
+});
+
+const owner = { username: 'owner', name: 'Owner', source: 'dashboard' as const };
+
+async function retryFixture(postToChat = true) {
+  vi.stubGlobal('__foodhubMem', undefined);
+  vi.stubEnv('FOODHUB_FORCE_MEMORY', 'true');
+  vi.stubEnv('LIVE_CONNECTORS_GLOBAL_ENABLED', 'false');
+  vi.stubEnv('ALERT_WEBHOOK_URL', undefined);
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline test')));
+  await saveWatchSettings({
+    enabled: true, postToChat, aiExplain: false, autoTextLateCustomers: false, unacceptedAfterSec: 600,
+    rules: { ...DEFAULT_RULES, pos_failed: { enabled: true, escalate: false } },
+  }, owner);
+  const start = Date.now();
+  const repo = getRepo();
+  const { order } = await repo.insertOrderIfNew({
+    channel: 'doordash', marketplace: 'doordash', externalOrderId: 'PRIVATE-ORDER', viaHub: 'screen',
+    channelStoreId: 'sandbox', fulfillment: 'delivery', locationCode: 'TEST', brandName: 'PRIVATE-BRAND',
+    placedAt: new Date(start).toISOString(), createdAt: new Date(start).toISOString(), currency: 'CAD',
+    subtotal: 0, tax: 0, total: 0, deliveryFee: 0, tip: 0, discount: 0, lines: [], raw: { source: 'screen_capture' },
+  });
+  const retry = { attempts: 1, nextAt: new Date(start + 5000).toISOString() };
+  await repo.patchOrder(order.id, { posRetry: retry }, { posError: 'PRIVATE-ERROR' });
+  const dry: DryRun = { sent: [] };
+  const tick = (ms: number) => runDry(dry, () => runWatch({ force: true, now: start + ms }));
+  const incident = async () => (await listIncidents()).find(i => i.kind === 'pos_failed' && i.orderId === order.id)!;
+  const messages = () => dry.sent.filter(m => m.channel === 'chat' && m.body.includes('Clover'));
+  const activity = async () => (await repo.listActivity()).filter(a => a.action === 'pos_failed' && a.orderId === order.id);
+  return { repo, order, tick, incident, messages, activity, retry, start };
+}
+
+it.each(['deadline', 'give up', 'acknowledged'] as const)('alerts once on Clover retry escalation (%s)', async scenario => {
+  const { repo, order, tick, incident, messages, activity, retry, start } = await retryFixture();
+  const first = await tick(1000);
+  const info = await incident();
+  expect(info.severity).toBe('info');
+  if (scenario === 'acknowledged') await actOnIncident(info.id, 'ack', owner);
+  await tick(94_999);
+  expect(messages()).toHaveLength(0);
+  expect(await activity()).toHaveLength(0);
+  if (scenario === 'give up') {
+    await repo.patchOrder(order.id, { posRetry: { ...retry, nextAt: new Date(start + 150_000).toISOString(), gaveUpAt: new Date(start + 95_000).toISOString() } });
+  }
+  const report = await tick(95_000);
+  expect(report.opened).toBe(0);
+  expect(report.open).toBe(first.open);
+  expect(await incident()).toMatchObject({ id: info.id, severity: 'critical', status: 'open' });
+  expect(messages()).toHaveLength(1);
+  expect(messages()[0].body).toContain('/alerts?i=' + info.id);
+  expect(messages()[0].body).toContain('billet');
+  expect(messages()[0].body).not.toContain('PRIVATE');
+  await tick(120_000);
+  expect((await incident()).steps.filter(s => s.kind === 'chat' && s.ok)).toHaveLength(1);
+  expect(await activity()).toHaveLength(1);
+  expect((await repo.getOrder(order.id))?.posOrderId).toBeFalsy();
+  await repo.updateOrder(order.id, { posOrderId: 'matched-receipt' });
+  await tick(130_000);
+  expect((await getIncident(info.id))?.status).toBe('resolved');
+  expect(messages()).toHaveLength(1);
+});
+
+it('keeps a snoozed retry silent until the next active critical detection', async () => {
+  const { tick, incident, messages } = await retryFixture();
+  await tick(1000);
+  await actOnIncident((await incident()).id, 'snooze', owner, { minutes: 5 });
+  await tick(95_000);
+  expect((await incident()).status).toBe('snoozed');
+  expect(messages()).toHaveLength(0);
+  await tick(310_000);
+  await tick(330_000);
+  expect(messages()).toHaveLength(1);
+});
+
+it.each(['disabled', 'receipt', 'snoozed receipt'] as const)('keeps chat quiet for %s', async scenario => {
+  const { repo, order, tick, incident, messages } = await retryFixture(scenario !== 'disabled');
+  await tick(1000);
+  if (scenario === 'snoozed receipt') {
+    await actOnIncident((await incident()).id, 'snooze', owner, { minutes: 5 });
+    await tick(95_000);
+  }
+  if (scenario !== 'disabled') await repo.updateOrder(order.id, { posOrderId: 'receipt' });
+  await tick(100_000);
+  await tick(310_000);
+  expect(messages()).toHaveLength(0);
+  expect((await incident()).status).toBe(scenario === 'disabled' ? 'open' : 'resolved');
+});
+
+it('uses neutral receipt guidance and keeps raw order details out of fresh critical chat', async () => {
+  const { tick, incident, messages } = await retryFixture();
+  await tick(96_000);
+  await tick(110_000);
+  expect(messages()).toHaveLength(1);
+  expect(messages()[0].body).not.toContain('PRIVATE');
+  expect((await incident()).suggestions?.[0]).toContain('billet');
+  expect((await incident()).detail).not.toContain('PRIVATE-ERROR');
+});
+
+it('defers a snoozed alert through a rescheduled retry until the receipt is critical again', async () => {
+  const { repo, order, start, tick, incident, messages } = await retryFixture();
+  await tick(1000);
+  await actOnIncident((await incident()).id, 'snooze', owner, { minutes: 5 });
+  await tick(95_000);
+  await repo.patchOrder(order.id, { posRetry: { attempts: 2, nextAt: new Date(start + 350_000).toISOString() } });
+  await tick(150_000);
+  await tick(310_000);
+  expect(messages()).toHaveLength(0);
+  await tick(440_000);
+  await tick(450_000);
+  expect(messages()).toHaveLength(1);
+});
+
+it('records a rejected chat post without retrying the order or claiming alert delivery', async () => {
+  const { repo, order, tick, incident } = await retryFixture();
+  await tick(1000);
+  vi.stubEnv('ALERT_WEBHOOK_URL', 'https://chat.invalid/test');
+  const post = vi.fn().mockResolvedValue(new Response('', { status: 503 }));
+  vi.stubGlobal('fetch', post);
+  await runWatch({ force: true, now: Date.now() + 100_000 });
+  await runWatch({ force: true, now: Date.now() + 120_000 });
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post.mock.calls[0][1].body).not.toContain('PRIVATE');
+  expect((await incident()).steps.filter(s => s.kind === 'chat')).toMatchObject([{ ok: false }]);
+  expect((await repo.getOrder(order.id))?.posOrderId).toBeFalsy();
 });

@@ -1,3 +1,11 @@
+## 2026-12-20 — FoodHub receipt alerts
+
+The public release matched #415 (`2c2b819eaa55bb59f698c1c7eeda07275f4ab075`) at 18:23 EST. [Independent release proof](https://github.com/takatakca/foodhubca/actions/runs/50692686168/job/156428661479) followed at 18:24. The existing VPS2 rollout completed. Do not redeploy #415 for this checkpoint. Six advancing agent 1.9.3 heartbeats still reported login, capture off and no store assignments. No screen order, unique Clover receipt, kitchen ticket or operator acknowledgement was established.
+
+This draft alerts the team when an existing retry becomes critical, preserves snooze and replaces blind resend instructions with receipt reconciliation. The regression tests use memory, simulated sends and a mocked rejection. Review serial Watchtower transitions and verify the [single-screen procedure](RUNBOOK_FOODHUB_DEPLOY_S01_20261220.md) in the approved environment. Keep capture, store activation, merge and deployment behind owner gates. See [the coordination board](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7896650589) and #155.
+
+— signé : Codex (FoodHub alert recovery) @ ChatGPT · 2026-12-20 18:33 EST
+
 ## 2026-12-20 — FoodHub order recovery, second pass
 
 Draft #414 extends the reader, gateway, routing checks, scheduler and Clover retry safeguards. The test-only parent is the regression control. For current proof and remaining blockers see [the signed orders handoff](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103). No production changes. Follow the [single-slot procedure](RUNBOOK_FOODHUB_DEPLOY_S01_20261220.md) after confirming both resource identities. Verify uncertain orders directly at the register before any retry.

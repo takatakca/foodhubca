@@ -288,9 +288,9 @@ async function detect(s: WatchSettings, now: number) {
       const retryAt = Date.parse(o.timeline?.posRetry?.nextAt ?? '');
       const retrying = Number.isFinite(retryAt) && now - retryAt < 90_000 && !o.timeline?.posRetry?.gaveUpAt;
       out.push({ ...base, key: `pos_failed:${o.id}`, kind: 'pos_failed', severity: retrying ? 'info' : 'critical',
-        title: retrying ? `Clover n’a pas encore reçu ${ord(o)} — nouvel essai automatique` : `Vérifier la livraison Clover de ${ord(o)}`,
-        titleEn: retrying ? `Clover has not got ${ord(o)} yet — retrying automatically` : `Verify Clover delivery for ${ord(o)}`,
-        detail: `${where} · ${o.posError}`, detailEn: `${where} · ${o.posError}` });
+        title: retrying ? `Reçu Clover en attente pour ${ord(o)}` : `Vérifier la livraison Clover de ${ord(o)}`,
+        titleEn: retrying ? `Awaiting Clover receipt for ${ord(o)}` : `Verify Clover delivery for ${ord(o)}`,
+        detail: `${where} · ${PLAYBOOK.pos_failed.fr}`, detailEn: `${where} · ${PLAYBOOK.pos_failed.en}` });
     }
     if (on('customer_issue') && age < 2 * 3600 && o.status === 'cancelled' && o.timeline?.cancelledBy && o.timeline.cancelledBy !== 'store') {
       const who = o.timeline.cancelledBy === 'customer' ? ['le client', 'the customer'] : ['la plateforme', 'the platform'];
@@ -763,6 +763,8 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     const seen = new Set<string>();
     const iso = new Date(now).toISOString();
     const fresh: Incident[] = [];
+    const criticalReceipts: Incident[] = [];
+    const receiptAlerts: Incident[] = [];
     const dirty = new Map<string, Incident>();
 
     for (const d of detections) {
@@ -783,7 +785,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
       const guidance = { explanation: `${p.fr}\n\n${p.en}`, suggestions: p.doFr };
       if (cur) {
         // Refresh legacy sale/open-state claims on the existing incident without resetting its escalation or acknowledgement.
-        if (d.kind === 'platform_silent') Object.assign(cur, guidance);
+        if (d.kind === 'platform_silent' || d.kind === 'pos_failed') Object.assign(cur, guidance);
         const up = SEV[d.severity] > SEV[cur.severity];
         const reopened = cur.status === 'resolved';
         const unsnoozed = cur.status === 'snoozed' && cur.snoozedUntil && Date.parse(cur.snoozedUntil) <= now;
@@ -799,6 +801,18 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
         if (up) { cur.severity = d.severity; cur.count += 1; if (cur.status === 'acknowledged') { cur.status = 'open'; cur.steps.push({ at: iso, kind: 'reopened', message: 'Plus grave — réouvert / Got worse — reopened' }); } }
         if (reopened) { cur.status = 'open'; cur.resolvedAt = null; cur.resolvedBy = null; cur.steps.push({ at: iso, kind: 'reopened', message: 'Le problème est revenu / Problem came back' }); }
         if (unsnoozed) { cur.status = 'open'; cur.snoozedUntil = null; cur.steps.push({ at: iso, kind: 'reopened', message: 'Fin de la sourdine / Snooze ended' }); }
+        // During a Clover retry the open incident was informational, so it never reached chat.
+        // Keep the same incident and escalation history. Snoozing defers chat until a fresh detection.
+        if (d.kind === 'pos_failed' && up && d.severity === 'critical') {
+          criticalReceipts.push(cur);
+          if (s.postToChat) cur.posChatPending = true;
+        }
+        if (cur.posChatPending && (cur.status === 'acknowledged' || !s.postToChat)) delete cur.posChatPending;
+        // An intervening retry can be informational even though the saved peak severity is critical.
+        if (cur.posChatPending && cur.status === 'open' && d.kind === 'pos_failed' && d.severity === 'critical') {
+          receiptAlerts.push(cur);
+          delete cur.posChatPending;
+        }
         dirty.set(cur.id, cur);
         report.updated++;
       } else {
@@ -830,21 +844,26 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
         Object.assign(i, { status: 'resolved', resolvedAt: iso, resolvedBy: 'auto', updatedAt: iso });
         i.steps.push({ at: iso, kind: 'resolved', by: 'auto', message: reason ? TABLET_RESOLUTION[reason] : 'Réglé / Fixed', ...(reason ? { deviceOfflineResolution: reason } : {}) });
       }
+      delete i.posChatPending;
       dirty.set(i.id, i);
       report.resolved++;
     }
 
-    // New warning / critical incidents → team chat; Claude explains the first few.
-    for (const i of fresh) {
+    // A promotion is an update, not another open incident. Keep it out of the fresh counts.
+    for (const i of [...fresh, ...receiptAlerts]) {
       if (i.severity === 'info') continue;
       if (s.postToChat) {
-        const r = await postToChat({ title: i.title, text: [i.detail, PLAYBOOK[i.kind].doFr[0]].filter(Boolean).join('\n'), severity: i.severity, link: `${publicBaseUrl()}/alerts?i=${i.id}` }, { purpose: 'alert', incidentId: i.id });
+        // Leave provider errors and order identifiers inside the authenticated console.
+        const message = i.kind === 'pos_failed'
+          ? { title: KIND_LABEL.pos_failed.fr, text: PLAYBOOK.pos_failed.doFr[0] }
+          : { title: i.title, text: [i.detail, PLAYBOOK[i.kind].doFr[0]].filter(Boolean).join('\n') };
+        const r = await postToChat({ ...message, severity: i.severity, link: `${publicBaseUrl()}/alerts?i=${i.id}` }, { purpose: 'alert', incidentId: i.id });
         if (!r.skipped) i.steps.push({ at: iso, kind: 'chat', to: 'team chat', ok: r.ok, message: r.message });
       }
     }
     if (s.aiExplain && aiConfigured()) {
-      // Intake silence has no provider-side provenance. Keep its explanation grounded in the local evidence.
-      for (const i of fresh.filter((x) => x.severity !== 'info' && x.kind !== 'platform_silent').slice(0, 2)) {
+      // Local silence and a missing receipt cannot establish what the provider did. Keep the verified guidance.
+      for (const i of fresh.filter((x) => x.severity !== 'info' && x.kind !== 'platform_silent' && x.kind !== 'pos_failed').slice(0, 2)) {
         const text = await explainIncident(i, { location: i.locationCode, brand: i.brandName, channel: i.channel, playbook: PLAYBOOK[i.kind].fr });
         if (text) { i.explanation = text; i.steps.push({ at: iso, kind: 'ai', message: 'Explication par Claude / Explained by Claude' }); }
       }
@@ -871,7 +890,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     for (const i of live.values()) if (!DEVICE_ALERT_KINDS.includes(i.kind) && !dirty.has(i.id) && (await escalate(i, s, users, now, quiet, kitchenPhones))) dirty.set(i.id, i);
 
     for (const i of dirty.values()) await saveIncident(i);
-    for (const i of fresh.filter((x) => x.severity === 'critical')) {
+    for (const i of [...fresh, ...criticalReceipts].filter((x) => x.severity === 'critical')) {
       await logActivity({ actor: 'Watchtower', source: 'automation', kind: 'incident', action: i.kind, status: 'info', locationCode: i.locationCode, brandName: i.brandName, orderId: i.orderId, summary: i.titleEn });
     }
     report.open = [...live.values(), ...fresh].filter((i) => i.status === 'open' || i.status === 'acknowledged').length;

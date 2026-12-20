@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import template from "../data/actual/option-a-live-apply-payload.template.json";
-// @ts-expect-error plain ESM module without declaration file
 import { buildOptionAPayload } from "../scripts/build-foodhub-option-a-payload.mjs";
 
 const SAINT = "TEST_SAINT_LEONARD_MERCHANT";

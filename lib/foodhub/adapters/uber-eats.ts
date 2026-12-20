@@ -101,24 +101,32 @@ async function issueOrderToken(): Promise<Issued> {
   // Uber answers { error, error_description } (invalid_scope, invalid_client…): that is what the owner needs to see.
   const detail = [payload?.error, payload?.error_description].filter(Boolean).join(' — ');
   const why = detail ? ` (${String(detail).slice(0, 200)})` : '';
-  const scopeRefused = res.status === 400 && /invalid_scope|scope/i.test(text);
+  const scopeRefused = res.status === 400 && payload?.error === 'invalid_scope';
   let checked = '';
   if (scopeRefused && configured.length > 1) {
+    // Only an explicit scope denial is evidence for dropping a scope. A quota or upstream
+    // failure must stop the probes and must not populate the ten-minute denial cache.
+    const probe = async (scope: string) => {
+      const attempt = await requestClientToken(scope);
+      if (attempt.ok) return attempt;
+      if (attempt.status === 400 && (await attempt.json().catch(() => null))?.error === 'invalid_scope') return attempt;
+      throw new Error(`Uber OAuth fallback failed: HTTP ${attempt.status}`);
+    };
     const withoutStatus = configured.filter((scope) => scope !== STATUS_WRITE_SCOPE);
     if (withoutStatus.length < configured.length) {
-      const narrower = await requestClientToken(withoutStatus.join(' '));
+      const narrower = await probe(withoutStatus.join(' '));
       if (narrower.ok) return issued(await narrower.json(), [STATUS_WRITE_SCOPE]);
     }
     const granted: Array<{ scope: string; json: any }> = [];
     for (const scope of configured) {
-      const one = await requestClientToken(scope);
+      const one = await probe(scope);
       if (one.ok) granted.push({ scope, json: await one.json().catch(() => null) });
     }
     const names = granted.map((g) => g.scope);
     const missing = configured.filter((scope) => !names.includes(scope));
     if (names.length && (!configured.includes(ORDER_SCOPE) || names.includes(ORDER_SCOPE))) {
       if (names.length > 1) {
-        const union = await requestClientToken(names.join(' '));
+        const union = await probe(names.join(' '));
         if (union.ok) return issued(await union.json(), missing);
       }
       // One scope granted, or Uber refuses the scopes together: keep the one that takes the orders.
@@ -145,6 +153,14 @@ async function issueSingleScopeToken(kind: Exclude<TokenKind, 'orders'>): Promis
   const res = await requestClientToken(wanted);
   if (res.ok) return issued(await res.json());
   const payload = await res.json().catch(() => null);
+  if (kind === 'poll') {
+    // This error reaches the sync report. Never copy the provider's description there.
+    const message = `Uber order-list token refused: HTTP ${res.status}`;
+    if (res.status === 400 && payload?.error === 'invalid_scope') {
+      throw new UberOAuthScopeRefusedError(message + ' (invalid_scope). Missed-order polling unavailable.');
+    }
+    throw new Error(message);
+  }
   if (kind === 'store-inspection') {
     const hint = payload?.error === 'invalid_scope' ? ` (invalid_scope). Confirm Uber granted ${STORE_INSPECTION_SCOPE} to this app.` : '.';
     const message = `Uber store inspection token refused: HTTP ${res.status}${hint}`;
@@ -153,9 +169,7 @@ async function issueSingleScopeToken(kind: Exclude<TokenKind, 'orders'>): Promis
   }
   const detail = [payload?.error, payload?.error_description].filter(Boolean).join(' — ');
   const why = detail ? ` (${String(detail).slice(0, 200)})` : '';
-  throw new Error(kind === 'report'
-    ? `Uber Reporting token refused: HTTP ${res.status}${why} — ask Uber to add the eats.report scope to your app.`
-    : `Uber order-list token refused: HTTP ${res.status}${why} — ask Uber to add the eats.store.orders.read scope (used to catch orders whose webhook never arrived).`);
+  throw new Error(`Uber Reporting token refused: HTTP ${res.status}${why} — ask Uber to add the eats.report scope to your app.`);
 }
 
 async function fetchClientToken(kind: TokenKind): Promise<string> {
@@ -491,7 +505,9 @@ export async function fetchUberStoreStatus(storeId: string): Promise<{ ok: boole
     const res = await uberFetch(`${base()}/v1/eats/store/${encodeURIComponent(storeId)}/status`, {}, 'store-inspection');
     // Any HTTP error (incl. 404) is 'unknown': the last good state is kept. Deactivation only comes from an explicit offlineReason.
     if (!res.ok) return { ok: false, state: 'unknown', error: `Uber status HTTP ${res.status}` };
-    return { ok: true, ...normalizeUberStatus(await res.json()) };
+    const status = normalizeUberStatus(await res.json());
+    if (status.state === 'unknown') return { ok: false, state: 'unknown', error: 'Uber status missing or unrecognized' };
+    return { ok: true, ...status };
   } catch (error) {
     return { ok: false, state: 'unknown', error: error instanceof Error ? error.message : String(error), ...(error instanceof UberOAuthScopeRefusedError ? { oauthScopeRefused: true } : {}) };
   }
@@ -623,7 +639,8 @@ export async function listUberCreatedOrders(storeId: string): Promise<Array<{ id
   const res = await uberFetch(`${base()}/v1/eats/stores/${encodeURIComponent(storeId)}/created-orders?limit=50`, {}, 'poll');
   if (!res.ok) throw new Error(`Uber created-orders HTTP ${res.status}`);
   const json = await res.json();
-  return (Array.isArray(json?.orders) ? json.orders : []).filter((o: any) => o?.id).map((o: any) => ({ id: String(o.id), placedAt: o.placed_at ? String(o.placed_at) : null }));
+  if (!Array.isArray(json?.orders)) throw new Error('Uber created-orders response missing an order list');
+  return json.orders.filter((o: any) => o?.id).map((o: any) => ({ id: String(o.id), placedAt: o.placed_at ? String(o.placed_at) : null }));
 }
 
 const money = (m: any) => (m && typeof m === 'object' ? (typeof m.amount_e5 === 'number' ? m.amount_e5 / 100000 : fromCents(m.amount)) : 0);

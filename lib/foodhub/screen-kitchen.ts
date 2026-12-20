@@ -18,7 +18,7 @@ const kitchens = new Set([...references.values()].map(row => row.locationCode));
 const fixture = (key: string) => process.env.NODE_ENV === 'test' ? fixtures.get(key) : undefined;
 const knownId = (key: string) => references.has(digest(key)) || !!fixture(key);
 
-export function optionARoute(store: ChannelStore) {
+export function optionARoute(store: Pick<ChannelStore, 'channel' | 'channelStoreId' | 'brandName'>) {
   if (store.channel !== 'uber_eats') return undefined;
   const key = idKey(store.channelStoreId);
   const row = references.get(digest(key));
@@ -26,6 +26,22 @@ export function optionARoute(store: ChannelStore) {
   // Keep a known but inconsistent row visible to the kitchen-wide conflict check.
   const valid = digest(key + '|brand|' + store.brandName) === row.brand;
   return { locationCode: row.locationCode, brandName: valid ? store.brandName : null };
+}
+
+// Check one change at a time so the seven legacy rows can be repaired individually.
+// The screen guard below still checks the entire inventory before a real dispatch.
+export function blockedOptionAMapping(candidate: Omit<ChannelStore, 'id'>, inventory: ChannelStore[], currentId?: string) {
+  const route = optionARoute(candidate);
+  if (!route) return false;
+  const merchant = candidate.cloverMerchantId?.trim().toUpperCase();
+  if (!merchant || reserved.has(merchant) || route.locationCode !== candidate.locationCode
+      || route.brandName !== candidate.brandName) return true;
+  return inventory.some(store => {
+    if (store.id === currentId) return false;
+    if (store.channel === candidate.channel && idKey(store.channelStoreId) === idKey(candidate.channelStoreId)) return true;
+    const other = register(store);
+    return !!other && (other === merchant) !== (store.locationCode === candidate.locationCode);
+  });
 }
 
 export function matchesOptionALabel(store: ChannelStore, folded: string, fold: (s: string) => string) {

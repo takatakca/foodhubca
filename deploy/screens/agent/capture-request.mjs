@@ -41,6 +41,7 @@ function receiptCounts(batch, body) {
 export function captureRequests({ screenId, post, onCalibration = () => {}, onRejected = () => {}, onTaken = () => {} }) {
   const requests = new WeakMap();
   let current = null;
+  let scope = null;
   let key = '';
   return {
     configure({ bindingRevision, platform, origin, rules = [], calibrationOrigins = [], capture = false, calibrate = false }) {
@@ -48,8 +49,14 @@ export function captureRequests({ screenId, post, onCalibration = () => {}, onRe
       if (nextKey === key) return;
       key = nextKey;
       // Legacy/missing assignments still supervise the page, but cannot capture it under an unverified binding.
-      current = /^[a-f0-9]{64}$/.test(bindingRevision ?? '') && platform
-        ? Object.freeze({ bindingRevision, platform, origin, rules: structuredClone(rules), calibrationOrigins: [...calibrationOrigins], capture, calibrate, ledger: seenStore() }) : null;
+      current = null;
+      if (!/^[a-f0-9]{64}$/.test(bindingRevision ?? '')) { scope = null; return; }
+      // A permission outage disables observation (platform becomes null) and invalidates
+      // old requests. Preserve only the same binding's successful and pending claims.
+      if (scope && (scope.bindingRevision !== bindingRevision || scope.origin !== origin || (platform && scope.platform !== platform))) scope = null;
+      if (!platform) return;
+      scope ??= { bindingRevision, platform, origin, ledger: seenStore() };
+      current = Object.freeze({ ...scope, rules: structuredClone(rules), calibrationOrigins: [...calibrationOrigins], capture, calibrate });
     },
     observe(request, liveView) {
       if (!current || (!current.capture && !current.calibrate)) return;

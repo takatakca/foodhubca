@@ -223,7 +223,7 @@ export async function buildHealth(opts: { now?: number; uptimeSec?: number; incl
     : gaveUp.length
       ? { status: 'down', detail: `${gaveUp.length} open order(s) Clover did not receive.`, detailFr: `${gaveUp.length} commande(s) ouverte(s) que Clover n’a pas reçue(s).` }
       : notInClover.length || merchantsDown
-        ? { status: 'warn', detail: `${notInClover.length} order(s) being retried in Clover; ${merchantsDown} merchant(s) did not answer the last sync.`, detailFr: `${notInClover.length} commande(s) en nouvel essai Clover ; ${merchantsDown} marchand(s) sans réponse à la dernière synchro.` }
+        ? { status: 'warn', detail: `${notInClover.length} order(s) being retried in Clover; ${merchantsDown} unresolved Clover sync issue(s).`, detailFr: `${notInClover.length} commande(s) en nouvel essai Clover ; ${merchantsDown} problème(s) de synchronisation Clover non résolu(s).` }
         : { status: 'ok', detail: 'Clover receives the orders.', detailFr: 'Clover reçoit les commandes.' };
 
   // When the database probe fails, these reads were skipped. Preserve all failure

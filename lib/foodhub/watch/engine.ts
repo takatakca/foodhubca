@@ -222,7 +222,7 @@ async function detect(s: WatchSettings, now: number) {
   const tz = foodhubTimeZone();
   const [savedCatalog, savedHours, orders, stores, devices, jobs, sync, screens] = await Promise.all([
     getCatalog({ strict: true }).catch(() => null), getHours({ strict: true }).catch(() => null), repo.listOrders({ since: new Date(now - 24 * 3600_000).toISOString(), limit: 3000, excludeCloverOperatorTests: true }),
-    repo.listStores(), listDevices({ all: true }), repo.listJobs(200), repo.getKv<Pick<SyncReport, 'at' | 'platformErrors' | 'stores' | 'clover' | 'cloverConfigured' | 'cloverExpectedMerchantIds'>>('sync:last').catch(() => null), listScreens().catch(() => []),
+    repo.listStores(), listDevices({ all: true }), repo.listJobs(200), repo.getKv<Pick<SyncReport, 'at' | 'platformErrors' | 'uberMissed' | 'stores' | 'clover' | 'cloverConfigured' | 'cloverExpectedMerchantIds'>>('sync:last').catch(() => null), listScreens().catch(() => []),
   ]);
   const catalog = savedCatalog ?? seedCatalog();
   const loc = (code?: string | null) => (code ? catalog.locations.find((l) => l.code === code)?.name ?? code : 'magasin non relié');
@@ -271,6 +271,14 @@ async function detect(s: WatchSettings, now: number) {
         out.push({ ...base, key: `courier_waiting:${o.id}`, kind: 'courier_waiting', severity: wait >= 8 ? 'critical' : 'warning',
           title: `Le livreur attend ${ord(o)} depuis ${Math.round(wait)} min`, titleEn: `Courier waiting ${Math.round(wait)} min for ${ord(o)}`, detail: `${where}${courier.name ? ` · ${courier.name}` : ''}`, detailEn: `${where}${courier.name ? ` · ${courier.name}` : ''}` });
       }
+    }
+    if (on('pos_failed') && o.viaHub === 'screen' && !o.viaPos && !o.posError && !o.posOrderId
+        && OPEN_ORDER.includes(o.status) && age >= 90) {
+      // A process can stop after insertion or after the POS request. Never infer that a replay is safe.
+      out.push({ ...base, key: `pos_failed:${o.id}`, kind: 'pos_failed', severity: 'critical',
+        title: `Reçu Clover à vérifier pour ${ord(o)}`, titleEn: `Verify Clover receipt for ${ord(o)}`,
+        detail: `${where} · Vérifier la caisse d’origine et le billet avant tout renvoi.`,
+        detailEn: `${where} · Check the original register and kitchen ticket before any resend.` });
     }
     if (on('pos_failed') && o.posError && !o.posOrderId && OPEN_ORDER.includes(o.status)) {
       // While Food Hub is still retrying Clover by itself (30 s, 2 min) the incident shows on screen only (info never
@@ -457,6 +465,11 @@ async function detect(s: WatchSettings, now: number) {
   const authFailure = /\b(?:invalid_scope|insufficient_scope|missing_scope|invalid_token|access_denied|unauthorized)\b|(?:token|credential)s?\s+(?:has\s+)?expired|expired\s+(?:token|credential)|(?:OAuth|API)\s+(?:scope|credential).*(?:refused|denied|missing)|permission\s+denied/i;
   const refusedAuthChannels = new Set<string>();
   if (syncFresh && sync) {
+    // Store inspection and missed-order polling use different OAuth grants.
+    const pollError = sync.uberMissed?.error;
+    if (typeof pollError === 'string' && (authFailure.test(pollError) || /^Uber (?:order-list token refused:|created-orders) HTTP (?:401|403)\b/.test(pollError))) {
+      refusedAuthChannels.add('uber_eats');
+    }
     for (const [channel, error] of Object.entries(sync.platformErrors ?? {})) {
       if (typeof error !== 'string' || !authFailure.test(error)) continue;
       if (channel !== 'clover' && !Object.prototype.hasOwnProperty.call(CHANNEL_LABELS, channel)) continue;
@@ -493,7 +506,7 @@ async function detect(s: WatchSettings, now: number) {
   const recoveredAuthChannels = new Set<string>();
   if (syncFresh && sync) {
     for (const channel of ['uber_eats', 'doordash'] as const) {
-      if (sync.platformErrors?.[channel]) continue;
+      if (sync.platformErrors?.[channel] || (channel === 'uber_eats' && sync.uberMissed?.error)) continue;
       const expected = stores.filter((store) => store.channel === channel && !isRelayStore(store));
       const rows = Array.isArray(sync.stores) ? sync.stores.filter((row) => row.channel === channel && row.polled === true) : [];
       if (expected.length > 0 && expected.every((store) => rows.some((row) => row.storeId === store.id && row.ok === true)) && rows.every((row) => row.ok === true)) {

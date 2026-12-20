@@ -31,7 +31,7 @@ import { importCloverWebsiteOrders } from './pos/clover-website-orders';
 import { tickExtraBrandBilling } from './pos/clover-extra-brands';
 import { runOrderRecovery } from './recovery';
 import { getRepo } from './repo';
-import { claimSync, finishSync } from './sync-claim';
+import { claimSync, finishSync, renewSync } from './sync-claim';
 import { startOfLocalDayMs } from './time';
 import { runWatch, type WatchReport } from './watch/engine';
 import type { ChannelKey, ChannelStore, PlatformState, PlatformStatus, StoredOrder } from './types';
@@ -110,12 +110,25 @@ export async function lastSyncReport(): Promise<SyncReport | null> {
 export const SYNC_AT_KEY = 'sync:at';
 export interface SyncAt { at: string; cloverDown: number }
 
+// Sales can succeed while either order import fails. Count affected merchants once,
+// including those missing from an incomplete batch. A registry failure is a warning
+// even if every merchant in the fallback list answered successfully.
+function cloverFailures(report: Pick<SyncReport, 'clover' | 'cloverExpectedMerchantIds' | 'platformErrors'>) {
+  const rows = report.clover ?? [];
+  const incomplete = new Set(report.cloverExpectedMerchantIds ?? []);
+  for (const row of rows) if (row.ok) incomplete.delete(row.merchantId);
+  for (const row of rows) {
+    if (!row.ok || row.platformOrdersError || row.websiteOrdersError) incomplete.add(row.merchantId);
+  }
+  return Math.max(incomplete.size, report.platformErrors?.clover ? 1 : 0);
+}
+
 export async function lastSyncAt(): Promise<SyncAt | null> {
   const tiny = await getRepo().getKv<SyncAt>(SYNC_AT_KEY);
   if (tiny?.at) return tiny;
   // Until the first sync after an upgrade writes sync:at.
   const full = await lastSyncReport();
-  return full ? { at: full.at, cloverDown: (full.clover ?? []).filter((c) => !c.ok).length } : null;
+  return full ? { at: full.at, cloverDown: cloverFailures(full) } : null;
 }
 
 async function pool<T, R>(items: T[], size: number, fn: (t: T) => Promise<R>): Promise<R[]> {
@@ -234,6 +247,9 @@ export async function autoCompleteOldOrders(now = Date.now()): Promise<number> {
   const repo = getRepo();
   // Scheduled (advance) orders wait for their fire time: their age only starts counting from fireAt, never before.
   const stale = (await repo.listOrders({ statuses: ['accepted', 'ready', 'dispatched'], limit: 1000, excludeCloverOperatorTests: true }))
+    // A timer is never evidence of delivery. Keep failed Clover submissions visible
+    // to the retry worker and operator until there is a receipt or a manual decision.
+    .filter((o) => !(o.posError && !o.posOrderId && !o.viaPos))
     .filter((o) => !(o.timeline?.fireAt && Date.parse(o.timeline.fireAt) > now))
     .filter((o) => now - autoCompleteBaseMs(o) > minutes * 60_000)
     // Never sweep up ancient open orders (an upgrade, a long outage): only those expected done in the last 48 h.
@@ -263,8 +279,9 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
   }
   const g = globalThis as unknown as Record<string, boolean>;
   if (g[LOCK_KEY]) return { ran: false, reason: 'A sync is already running', report: last };
-  const mine = await claimSync(repo);
-  if (!mine) return { ran: false, reason: 'A sync is already running (another instance)', report: last };
+  const claimed = await claimSync(repo);
+  if (!claimed) return { ran: false, reason: 'A sync is already running (another instance)', report: last };
+  let mine = claimed;
   g[LOCK_KEY] = true;
   const started = Date.now();
   const platformErrors: NonNullable<SyncReport['platformErrors']> = {};
@@ -279,12 +296,14 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
     await runOrderRecovery({ trigger: `sync:${opts.trigger || 'manual'}` }).catch(() => null);
     // …and orders still waiting on Uber that no webhook ever announced (stores where Food Hub is the order manager).
     const uberMissed = await recoverMissedUberOrders().catch((e) => ({ recovered: 0, error: e instanceof Error ? e.message : String(e) }));
+    mine = await renewSync(repo, mine);
     const reopened = await reopenExpiredPauses().catch(() => []);
     const autoCompleted = await autoCompleteOldOrders().catch(() => 0);
     const itemsReenabled = await reenableExpiredItems().catch(() => 0);
     const holidayClosures = await applyHolidayClosures().catch(() => 0);
     const scheduledPublishes = await runDuePublishes().catch(() => 0);
     const reportsSent = await sendDueReports().catch(() => 0);
+    mine = await renewSync(repo, mine);
     const scheduledFired = await fireDueScheduled().catch(() => 0);
     const inv = await pollCloverInventory().catch((e) => ({ turnedOff: 0, turnedOn: 0, priceChanges: 0, errors: [String(e?.message ?? e)] }));
     const recon = await dailyReconciliation().catch(() => null);
@@ -293,6 +312,7 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
     await runAutopilot({ sync: { reopened: reopened.length, itemsReenabled, scheduledPublishes, autoCompleted, holidayClosures, recon, cloverInventory: inv } }).catch(() => null);
     // Clover extra-brand billing (off unless FOODHUB_CLOVER_METERED_ENABLED=true; at most once an hour).
     await tickExtraBrandBilling().catch((e) => console.error('[foodhub] extra-brand billing failed', e instanceof Error ? e.message : e));
+    mine = await renewSync(repo, mine);
     const stores = await repo.listStores();
     const dayStart = startOfLocalDayMs();
     const todays = await repo.listOrders({ since: new Date(dayStart).toISOString(), limit: 2000 });
@@ -301,6 +321,7 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
     const expectedMerchants = await allCloverMerchants(storeMerchantIds, { strict: true }).catch(() => null);
     // Preserve the prior best-effort sync of known merchants, but do not certify complete recovery on a registry failure.
     const merchants = expectedMerchants ?? knownCloverMerchants(storeMerchantIds);
+    if (expectedMerchants === null) platformErrors.clover = 'Clover merchant registry unavailable. Sync coverage is incomplete.';
 
     // Each platform polls with its own pool, so one platform that hangs never starves the others; after
     // MAX_CONSECUTIVE_TIMEOUTS in a row the rest of that platform is skipped for this run (reported, not hidden).
@@ -337,7 +358,12 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
       // the restaurant's own Clover sales, so they stay in the in-store total.
       const website = await importCloverWebsiteOrders(mid).catch((e) => ({ imported: 0, pending: undefined, error: String(e?.message ?? e) }));
       const excluded = new Set([...injected, ...viaClover.posOrderIds]);
-      const sales = await cloverSalesSince(mid, dayStart, excluded);
+      // Token lookup can reject before cloverSalesSince reaches its own error handler.
+      // Settle just this merchant so other workers finish before the shared lease is released.
+      const sales = await cloverSalesSince(mid, dayStart, excluded).catch((): CloverSales => ({
+        merchantId: mid, ok: false, gross: 0, tips: 0, tax: 0, refunds: 0, net: 0, payments: 0,
+        error: 'Clover sales read failed.',
+      }));
       const locationCodes = [...new Set(stores.filter((s) => (s.cloverMerchantId || process.env.CLOVER_MERCHANT_ID) === mid).map((s) => s.locationCode))];
       return {
         ...sales, locationCodes, platformOrders: viaClover.imported,
@@ -356,7 +382,10 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
     });
     const cloverRes = settled[groups.length];
     const clover: SyncReport['clover'] = cloverRes.status === 'fulfilled' ? (cloverRes.value as SyncReport['clover']) : [];
-    if (cloverRes.status === 'rejected') platformErrors.clover = cloverRes.reason instanceof Error ? cloverRes.reason.message : String(cloverRes.reason);
+    if (cloverRes.status === 'rejected') platformErrors.clover = 'Clover sync did not finish.';
+    if (clover.some(row => row.platformOrdersError || row.websiteOrdersError)) {
+      platformErrors.clover ??= 'Clover order import incomplete. Verify platform and website receipts.';
+    }
     storeRows.sort((a, b) => (a.brandName + a.locationCode + a.channel).localeCompare(b.brandName + b.locationCode + b.channel));
 
     const report: SyncReport = {
@@ -380,9 +409,10 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
       ...(expectedMerchants !== null ? { cloverExpectedMerchantIds: expectedMerchants } : {}),
       ...(Object.keys(platformErrors).length ? { platformErrors } : {}),
     };
+    mine = await renewSync(repo, mine);
     await repo.setKv(LAST_KEY, report);
     // /api/health reads only this tiny key (the full report holds every store row and Clover's sales).
-    await repo.setKv(SYNC_AT_KEY, { at: report.at, cloverDown: clover.filter((c) => !c.ok).length } satisfies SyncAt).catch(() => undefined);
+    await repo.setKv(SYNC_AT_KEY, { at: report.at, cloverDown: cloverFailures(report) } satisfies SyncAt).catch(() => undefined);
     // The Watchtower looks at the fresh statuses right away (tablets, late orders, stores…).
     report.watch = await runWatch({ trigger: `sync:${report.trigger}`, force: true }).catch(() => null);
     return { ran: true, report };

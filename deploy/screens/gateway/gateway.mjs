@@ -17,12 +17,15 @@ const TEMPLATE = env('GATEWAY_UPSTREAM', '{screen}:3000');
 const PORT = Number(env('PORT', '8080')) || 8080;
 
 const AGENT_TOKEN = env('FOODHUB_SCREENS_AGENT_TOKEN');
+// Match the Hub's minimum token length. Liveness remains available when viewing is disabled.
+const signedViews = AGENT_TOKEN.length >= 24;
+if (!signedViews && (!USER || !PASSWORD)) console.error('Screen viewing disabled: no valid authentication method configured.');
 // Signed view link issued by Food Hub to a signed-in user: ?fh_exp=<unix>&fh_sig=HMAC(agent token, "screens-view:"+exp).
 // Valid link sets a short cookie so the screen's assets/websocket (no query) pass too. Gateway then injects the
 // screens' own Basic sign-in upstream server-side: the view password never reaches the browser.
 const sigFor = (exp) => crypto.createHmac('sha256', AGENT_TOKEN).update(`screens-view:${exp}`).digest('hex');
 const sigOk = (exp, sig) => {
-  if (!AGENT_TOKEN || !/^\d+$/.test(exp || '') || Number(exp) * 1000 < Date.now()) return false;
+  if (!signedViews || !/^\d+$/.test(exp || '') || Number(exp) * 1000 < Date.now()) return false;
   const want = Buffer.from(sigFor(exp)); const got = Buffer.from(sig || '');
   return want.length === got.length && crypto.timingSafeEqual(want, got);
 };
@@ -56,10 +59,11 @@ const server = http.createServer((req, res) => {
   if (!screen) { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); res.end('No such screen.'); return; }
   const via = tokenAuth(req, url);
   if (!basicAuth(req) && !via) return deny(res);
-  const setCookie = via === 'link' ? { 'set-cookie': cookieHeader(url), 'cache-control': 'private, no-store' } : {};
+  // All authenticated responses can contain merchant data, including cookie and Basic requests.
+  const viewHeaders = { 'cache-control': 'private, no-store', ...(via === 'link' ? { 'set-cookie': cookieHeader(url) } : {}) };
   if (needsSlash(url.pathname, screen)) {
     url.pathname += '/';
-    res.writeHead(via === 'link' ? 302 : 301, { location: screenPath(url), ...setCookie });
+    res.writeHead(via === 'link' ? 302 : 301, { location: screenPath(url), ...viewHeaders });
     res.end();
     return;
   }
@@ -70,10 +74,10 @@ const server = http.createServer((req, res) => {
   else delete headers.cookie;
   if (via) headers.authorization = upstreamAuth();
   const fwd = http.request({ host: up.host, port: up.port, method: req.method, path: screenPath(url), headers }, (r) => {
-    res.writeHead(r.statusCode ?? 502, { ...rewriteHeaders(r.headers, POLICY), ...setCookie });
+    res.writeHead(r.statusCode ?? 502, { ...rewriteHeaders(r.headers, POLICY), ...viewHeaders });
     r.pipe(res);
   });
-  fwd.on('error', () => { if (!res.headersSent) { res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', ...setCookie }); } res.end(`Screen ${screen} is not answering (is its container running?).`); });
+  fwd.on('error', () => { if (!res.headersSent) { res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', ...viewHeaders }); } res.end(`Screen ${screen} is not answering (is its container running?).`); });
   req.pipe(fwd);
 });
 

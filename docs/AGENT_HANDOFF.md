@@ -1,3 +1,7 @@
+## 2026-12-20 — FoodHub order recovery, second pass
+
+Draft #414 extends the reader, gateway, routing checks, scheduler and Clover retry safeguards. The test-only parent is the regression control. For current proof and remaining blockers see [the signed orders handoff](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103). No production changes. Follow the [single-slot procedure](RUNBOOK_FOODHUB_DEPLOY_S01_20261220.md) after confirming both resource identities. Verify uncertain orders directly at the register before any retry.
+
 ## 2026-12-20 — FoodHub live orders
 
 Use the [VPS2 order recovery procedure](RUNBOOK_FOODHUB_DEPLOY_S01_20261220.md). The cutover supersedes the old deployment target. The Option A generator now checks each approved provider ID, kitchen, catalog brand and platform label against the same references as the reader. Discard packets containing synthetic IDs. No production mapping was written. Resume after restoring ingress and confirming the two dedicated registers and active merchant sessions. Keep the relay and app releases separate and verify actual order delivery at the register and kitchen.

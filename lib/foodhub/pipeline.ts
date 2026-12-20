@@ -275,25 +275,48 @@ async function processIncomingOrderBound(n: NormalizedOrder, opts: Parameters<ty
   // 1) POS injection (+ order type, payment record, kitchen ticket).
   // One register may serve several kitchens. Hold an order whose route cannot be determined until it has a mapping.
   const routingHold = opts.holdClover ? null : await unmappedCloverHold(current, store);
-  let pos: InjectResult = opts.holdClover
-    ? { ok: false, skipped: true, error: opts.holdClover }
-    : routingHold
-    ? { ok: false, skipped: false, error: routingHold }
-    : await sendToClover(current, store, route).catch(async (err) => {
-      if (err instanceof ScreenCaptureBindingHold) return { ok: false as const, error: err.message, mappingChanged: true };
-      // A remap during Clover setup can leave the correct local order inserted before its first register write.
-      // Keep it resumable on an immediate replay once the original destination is restored.
-      if (err instanceof UberOrderRouteHold) await repo.updateOrder(order.id, { posError: err.message });
-      throw err;
-    });
-  if (pos.ok) {
-    current = await recordCloverSuccess(current, store, pos);
-  } else {
-    if (isScreenCapture(current)) {
-      current = await holdCapturedOrder(current, pos.error, { uncertain: pos.uncertain, failure: !pos.mappingChanged });
-      if (isCaptureReceiptHold(current.posError) || current.posOrderId) pos = { ...pos, error: current.posError ?? pos.error, mappingChanged: true, uncertain: maybeInClover(current) || pos.uncertain };
-    } else current = (await repo.updateOrder(order.id, { posError: pos.error })) ?? current;
-    await repo.addEvent(order.id, pos.skipped ? 'pos_skipped' : 'pos_failed', { error: pos.error, ...(pos.uncertain ? { uncertain: true } : {}) });
+  // The first POST and retries share a single claim through receipt persistence. A manual retry
+  // can start from the dashboard while the original delivery is still resolving its menu.
+  const needsClaim = !opts.holdClover && !routingHold && !n.viaPos && cloverInjectionEnabled();
+  const claim = needsClaim ? await claimCloverSending(order.id) : null;
+  if (needsClaim && !claim) {
+    const error = 'Clover send ownership could not be confirmed. Check the register before retrying.';
+    await repo.addEvent(order.id, 'needs_attention', { reason: error });
+    return { order: (await repo.getOrder(order.id)) ?? current, duplicate: false, pos: { ok: false, error } };
+  }
+  let pos: InjectResult;
+  try {
+    if (claim) {
+      const fresh = await repo.getOrder(order.id);
+      if (!fresh) throw new Error('Order missing before Clover dispatch');
+      if (fresh.posOrderId || fresh.status !== 'new' || fresh.posError || fresh.timeline?.posRetry) {
+        return { order: fresh, duplicate: false, pos: fresh.posOrderId
+          ? { ok: true, posOrderId: fresh.posOrderId }
+          : { ok: false, error: fresh.posError || 'Order changed before Clover dispatch. Review its status.' } };
+      }
+    }
+    pos = opts.holdClover
+      ? { ok: false, skipped: true, error: opts.holdClover }
+      : routingHold
+      ? { ok: false, skipped: false, error: routingHold }
+      : await sendToClover(current, store, route).catch(async (err) => {
+        if (err instanceof ScreenCaptureBindingHold) return { ok: false as const, error: err.message, mappingChanged: true };
+        // A remap during Clover setup can leave the correct local order inserted before its first register write.
+        // Keep it resumable on an immediate replay once the original destination is restored.
+        if (err instanceof UberOrderRouteHold) await repo.updateOrder(order.id, { posError: err.message });
+        throw err;
+      });
+    if (pos.ok) {
+      current = await recordCloverSuccess(current, store, pos);
+    } else {
+      if (isScreenCapture(current)) {
+        current = await holdCapturedOrder(current, pos.error, { uncertain: pos.uncertain, failure: !pos.mappingChanged });
+        if (isCaptureReceiptHold(current.posError) || current.posOrderId) pos = { ...pos, error: current.posError ?? pos.error, mappingChanged: true, uncertain: maybeInClover(current) || pos.uncertain };
+      } else current = (await repo.updateOrder(order.id, { posError: pos.error })) ?? current;
+      await repo.addEvent(order.id, pos.skipped ? 'pos_skipped' : 'pos_failed', { error: pos.error, ...(pos.uncertain ? { uncertain: true } : {}) });
+    }
+  } finally {
+    if (claim) await releaseCloverSending(order.id, claim);
   }
   const confirmedId = isScreenCapture(current) ? current.posOrderId : pos.ok ? pos.posOrderId : undefined;
   const posOutcome = pos.ok ? (confirmedId ? { ok: true, posOrderId: confirmedId } : { ok: false, error: current.posError })
@@ -611,14 +634,18 @@ type CloverResendOutcome = { order: StoredOrder; pos: InjectResult; store: Chann
  * Accepting is the caller's decision.
  */
 export async function resendToClover(order: StoredOrder, opts: { manual?: boolean; by?: string; attempt?: number } = {}): Promise<CloverResendOutcome> {
-  if (!(await claimCloverSending(order.id))) return { order, pos: { ok: false, skipped: true, error: 'Food Hub is already sending this order to Clover — check again in a few seconds.' }, store: null };
+  const claim = await claimCloverSending(order.id);
+  if (!claim) return { order, pos: { ok: false, skipped: true, error: 'Food Hub is already sending this order to Clover or cannot confirm send ownership. Check again shortly.' }, store: null };
   try {
-    const current = (await getRepo().getOrder(order.id)) ?? order;
+    const current = await getRepo().getOrder(order.id);
+    if (!current || current.posOrderId || current.viaPos || ['cancelled', 'completed', 'failed'].includes(current.status)) {
+      return { order: current ?? order, pos: { ok: false, skipped: true, error: 'Order is missing, closed or already in Clover. Refresh before retrying.' }, store: null };
+    }
     const notice = await recordedSkipNotice(current);
     if (notice) return { order: notice.order, pos: heldBeforeClover(notice.order), store: null };
     return await withCaptureBinding(current, () => resendNow(current, opts));
   } finally {
-    await releaseCloverSending(order.id);
+    await releaseCloverSending(order.id, claim);
   }
 }
 
@@ -634,24 +661,43 @@ export const cloverSendingClaimKey = (orderId: string) => `clover_sending:${orde
  * the next sender takes it over — the same stuck-claim window as the metered phone minutes (clover-phone-minutes.ts). */
 const CLOVER_SEND_CLAIM_STUCK_MS = 10 * 60_000;
 
-async function claimCloverSending(orderId: string): Promise<boolean> {
-  if (cloverSending().has(orderId)) return false;
+type CloverSendClaim = { at: string; owner: string };
+
+async function claimCloverSending(orderId: string): Promise<CloverSendClaim | null> {
+  if (cloverSending().has(orderId)) return null;
   const repo = getRepo();
   const key = cloverSendingClaimKey(orderId);
-  // The claim store itself failing must not stop sends: fall back to this process's guard alone (as before this fix).
-  if (await repo.claimKv(key, { at: nowIso() }).catch(() => true)) { cloverSending().add(orderId); return true; }
-  const held = await repo.getKv<{ at?: string }>(key).catch(() => null);
-  const at = held?.at ? Date.parse(held.at) : NaN;
-  if (Number.isFinite(at) && Date.now() - at > CLOVER_SEND_CLAIM_STUCK_MS) {
-    await repo.releaseKv(key).catch(() => undefined);
-    if (await repo.claimKv(key, { at: nowIso() }).catch(() => true)) { cloverSending().add(orderId); return true; }
+  const claim = { at: nowIso(), owner: crypto.randomUUID() };
+  try {
+    if (!(await repo.claimKv(key, claim))) {
+      const held = await repo.getKv<{ at?: string }>(key);
+      const at = held?.at ? Date.parse(held.at) : NaN;
+      if (!held || !Number.isFinite(at) || Date.now() - at <= CLOVER_SEND_CLAIM_STUCK_MS) return null;
+      if (!(await repo.replaceKvIf(key, held, claim))) return null;
+      // The lost worker may have created the ticket before it could save a receipt or error.
+      // Persist uncertainty while we own the lease, so even a later manual retry must reconcile.
+      // If the guarded write fails, leave this lease in place for the next safe takeover.
+      const row = await repo.getOrder(orderId);
+      if (!row) return null;
+      if (!row.posOrderId && !row.viaPos && !['cancelled', 'completed', 'failed'].includes(row.status) && !row.timeline?.posRetry?.uncertain) {
+        const prior = row.timeline?.posRetry;
+        const marked = await repo.patchOrder(orderId, { posRetry: { ...prior, attempts: prior?.attempts ?? 0, nextAt: prior?.nextAt ?? null, uncertain: true } }, {},
+          fresh => !fresh.posOrderId && !fresh.viaPos && fresh.status === row.status && fresh.posError === row.posError
+            && JSON.stringify(fresh.timeline?.posRetry) === JSON.stringify(prior));
+        if (!marked) return null;
+      }
+    }
+  } catch {
+    // A timed-out INSERT may have committed. Never fall back to a process-local send.
+    return null;
   }
-  return false;
+  cloverSending().add(orderId);
+  return claim;
 }
 
-async function releaseCloverSending(orderId: string): Promise<void> {
+async function releaseCloverSending(orderId: string, claim: CloverSendClaim): Promise<void> {
+  await getRepo().releaseKvIf(cloverSendingClaimKey(orderId), claim).catch(() => undefined);
   cloverSending().delete(orderId);
-  await getRepo().releaseKv(cloverSendingClaimKey(orderId)).catch(() => undefined);
 }
 
 /** True while any server is sending that order to Clover (the retry runner leaves it alone). A claim left by a
@@ -736,9 +782,16 @@ async function resendNow(order: StoredOrder, opts: { manual?: boolean; by?: stri
   } else if (maybeInClover(current)) {
     const mid = captureBinding(current)?.merchantId ?? (store?.cloverMerchantId || (await defaultCloverMerchant()));
     const token = mid ? await cloverToken(mid).catch(() => null) : null;
-    if (mid && token) {
-      const hit = await findCloverOrderByTitle(mid, token, cloverBaseUrl(), current, Date.parse(current.createdAt) - 5 * 60_000).catch(() => null);
+    try {
+      if (!mid || !token) throw new Error('Missing Clover lookup credentials');
+      const hit = await findCloverOrderByTitle(mid, token, cloverBaseUrl(), current, Date.parse(current.createdAt) - 5 * 60_000);
       if (hit) pos = { ok: true, posOrderId: hit.id, merchantId: mid, adopted: true, ...(hit.totalCents !== undefined ? { totalCents: hit.totalCents } : {}) };
+    } catch {
+      // An unavailable or ambiguous lookup is not evidence of an empty register. Preserve
+      // the original error/uncertainty so every later retry must still reconcile first.
+      const error = 'Clover receipt lookup inconclusive. Check the original register before retrying.';
+      await repo.addEvent(order.id, 'needs_attention', { reason: error, ...tag });
+      return { order: current, pos: { ok: false, error, uncertain: true }, store };
     }
   }
   try {

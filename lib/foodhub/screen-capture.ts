@@ -278,20 +278,22 @@ export async function captureScreenOrders(body: unknown, now = Date.now()): Prom
     const out = await processIncomingOrder(built.order);
     if (out.duplicate) { results.push({ code, status: 'duplicate' }); continue; }
     const saved = await repo.getOrder(out.order.id);
+    // A local order can retain a Clover ID while a receipt conflict is on hold.
+    // Require persisted evidence for the chosen order and register on every path.
+    const confirmed = Boolean(saved?.posOrderId?.trim() && !saved.posError
+      && destination.merchantId && saved.timeline?.posMerchantId === destination.merchantId
+      && saved.displayId === code && saved.channelStoreId === store.channelStoreId);
     if (proof) {
-      // Never promote a fallback, a hold, or a receipt from a different register to evidence.
       // Leave the real reader's last-capture record and event stream untouched.
-      const inClover = Boolean(saved?.posOrderId?.trim() && !saved.posError
-        && saved.timeline?.posMerchantId === destination.merchantId && saved.total === 0
-        && saved.displayId === code && saved.channelStoreId === store.channelStoreId);
+      const inClover = confirmed && saved?.total === 0;
       results.push({ code, status: 'entered', orderId: saved?.id, inClover });
       continue;
     }
     const order = saved ?? out.order;
     await repo.addEvent(order.id, 'screen_capture', { message: `Captured from the screen "${screen.name}" (${screen.id})`, screenId: screen.id });
-    const inClover = Boolean(order.posOrderId);
+    const inClover = confirmed;
     await logActivity({ actor: `Screen ${screen.name}`, source: 'automation', kind: 'order', action: 'screen_capture', status: inClover ? 'success' : 'failed', channel, brandName: order.brandName, locationCode: order.locationCode, orderId: order.id,
-      summary: `${CHANNEL_LABELS[channel]} #${code} captured from the screen "${screen.name}": ${order.lines.length} line(s), ${order.total.toFixed(2)} $${inClover ? ', in Clover' : `, not in Clover (${out.pos?.error ?? '—'})`}` });
+      summary: `${CHANNEL_LABELS[channel]} #${code} captured from the screen "${screen.name}": ${order.lines.length} line(s), ${order.total.toFixed(2)} $${inClover ? ', in Clover' : `, Clover receipt unconfirmed (${order.posError ?? out.pos?.error ?? 'verify the register'})`}` });
     // For the console only; the order is already entered, so a failed note changes nothing.
     await repo.putDocs<StoredCapture>(CAPTURES, [{ id: screen.id, key: screen.locationCode, at: order.createdAt,
       data: { screenId: screen.id, bindingRevision: screen.bindingRevision ?? null, destinationRevision: snapshot.bindingRevision, at: order.createdAt, code, orderId: order.id, inClover } }]).catch(() => undefined);

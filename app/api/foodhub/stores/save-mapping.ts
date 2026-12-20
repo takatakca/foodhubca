@@ -6,6 +6,7 @@ import { getCatalog } from '@/lib/foodhub/catalog';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
 import { menuLockOf } from '@/lib/foodhub/menu/lock';
 import { storeCloverMerchantIdProblem } from '@/lib/foodhub/pos/clover';
+import { blockedOptionAMapping, optionARoute } from '@/lib/foodhub/screen-kitchen';
 import { getRepo } from '@/lib/foodhub/repo';
 import { skipStatusBinding } from '@/lib/foodhub/store-availability/skip-status-request';
 
@@ -81,27 +82,36 @@ export async function saveMapping(req: Request, actor: AuthUser, intent: 'create
     const next = menuLockOf({ channel, channelStoreId, meta });
     if (!next.locked || next.source === 'store') return fail(`This store's menu stays locked: ${standing.reason}`, 409);
   }
+  const approved = optionARoute({ channel, channelStoreId, brandName });
+  if (existing && optionARoute(existing) && (existing.channel !== channel || existing.channelStoreId !== channelStoreId)) {
+    return fail('An approved provider mapping cannot be reassigned to another store.', 409);
+  }
+  const stage = approved && !existing;
   const mapping = {
     channel,
     channelStoreId,
     brandName,
     locationCode,
     cloverMerchantId: b.cloverMerchantId ? String(b.cloverMerchantId).trim() : existing?.cloverMerchantId ?? null,
-    autoAccept: b.autoAccept === undefined ? existing?.autoAccept ?? true : Boolean(b.autoAccept),
-    online: existing?.online ?? true,
+    autoAccept: stage ? false : b.autoAccept === undefined ? existing?.autoAccept ?? true : Boolean(b.autoAccept),
+    online: existing?.online ?? !stage,
     pausedUntil: existing?.pausedUntil ?? null,
     lastStatusSource: existing?.lastStatusSource ?? null,
     meta,
   };
+  if (approved && blockedOptionAMapping(mapping, await repo.listStores(), existing?.id)) {
+    return fail('Check the approved provider store, brand, kitchen and dedicated Clover register before saving.', 409);
+  }
   // A Skip status request belongs to the binding it was sent for.
   if (existing?.channel === 'skip' && skipStatusBinding(existing) !== skipStatusBinding(mapping)) delete meta.skipStatusRequest;
-  // A Skip edit only applies to the row that was read, so a concurrent status request is never overwritten.
+  // Compare against the row we authorized to avoid losing a concurrent register or Skip status edit.
   const skipEdit = !createOnly && Boolean(existing) && (existing?.channel === 'skip' || channel === 'skip');
+  const guardedEdit = skipEdit || !!approved;
   const store = createOnly ? await repo.insertStoreIfAbsent(mapping)
-    : skipEdit && existing ? await repo.updateStore(existing.id, mapping, existing)
-    : channel === 'skip' ? await repo.insertStoreIfAbsent(mapping)
+    : guardedEdit && existing ? await repo.updateStore(existing.id, mapping, existing)
+    : (approved || channel === 'skip') ? await repo.insertStoreIfAbsent(mapping)
     : await repo.upsertStore({ ...mapping, id: existing?.id });
-  if (!store && skipEdit) return fail('This store changed while the mapping was being saved. Refresh and try again.', 409);
+  if (!store && guardedEdit && existing) return fail('This store changed while the mapping was being saved. Refresh and try again.', 409);
   if (!store) {
     // Another request can claim the same platform store after our initial lookup.
     const winner = await repo.findStore(channel, channelStoreId);

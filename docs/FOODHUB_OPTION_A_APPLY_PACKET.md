@@ -7,7 +7,7 @@ Status: **DRAFT / NOT APPLIED**. This packet is an offline preparation artifact.
 - Seven Uber Eats stores at 5839 Rue Jean-Talon E → `SAINT_LEONARD` and one dedicated, independently verified Clover merchant/register.
 - Nine Uber Eats stores at 6280 Avenue Somerled → `NDG_MAIN` and a different independently verified Clover merchant/register.
 - `NDG_6284` remains separate. Never reuse historical `YJ4W50YPJQSQ1` or dormant `RNVTBYMCKXEJ1`.
-- The template in `data/actual/option-a-live-apply-payload.template.json` contains **synthetic test stores only**. Discard any previously generated packet containing those IDs. The generator now checks the 16 provider records from `platform-stores-uber.json` against the screen routing index and the brand catalog. Missing, duplicated or inconsistent rows stop generation. Each proposed row sets `autoAccept` to false. The mapping endpoint preserves existing local online flags and defaults new rows to online. Do not assume that writing a mapping pauses a store or confirms its public availability.
+- The template in `data/actual/option-a-live-apply-payload.template.json` contains **synthetic test stores only**. Discard any previously generated packet containing those IDs. The generator now checks the 16 provider records from `platform-stores-uber.json` against the screen routing index and the brand catalog. Missing, duplicated or inconsistent rows stop generation. Each proposed row sets `autoAccept` to false. The candidate stages new approved rows with local online and automatic acceptance flags off. Older releases may default new rows to online. Existing online flags are preserved. Do not assume that writing a mapping pauses a store or confirms its public availability.
 
 ## Generate the payload (offline only)
 

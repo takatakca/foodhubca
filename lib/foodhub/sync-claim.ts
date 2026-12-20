@@ -21,6 +21,14 @@ export async function claimSync(repo: Storage): Promise<SyncLock | null> {
   return acquired ? mine : null;
 }
 
+// Recheck ownership at phase boundaries and before publishing. If the lease expired and
+// another host took over, stop rather than overwriting its report or running another phase.
+export async function renewSync(repo: Storage, mine: SyncLock): Promise<SyncLock> {
+  const next = { ...mine, at: new Date().toISOString() };
+  if (!await repo.replaceKvIf(KEY, mine, next)) throw new Error('Sync lock ownership lost');
+  return next;
+}
+
 export function finishSync(repo: Storage, mine: SyncLock) {
   // A slow runner must not overwrite a successor that reclaimed an expired lock.
   return repo.replaceKvIf(KEY, mine, { ...mine, at: new Date().toISOString(), done: true });

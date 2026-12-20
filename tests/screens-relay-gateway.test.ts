@@ -47,7 +47,12 @@ describe('gateway rules', () => {
     expect(basicOk(b('view:wrong-pass'), 'view', 'secret-pass', crypto.timingSafeEqual)).toBe(false);
     expect(basicOk(undefined, 'view', 'secret-pass', crypto.timingSafeEqual)).toBe(false);
     expect(basicOk('Bearer x', 'view', 'secret-pass', crypto.timingSafeEqual)).toBe(false);
-    expect(basicOk(undefined, 'view', '', crypto.timingSafeEqual)).toBe(true); // not configured: the screens' own sign-in still asks
+  });
+
+  it('does not delegate anonymous access when the view credentials are missing', () => {
+    expect(basicOk(undefined, 'view', '', crypto.timingSafeEqual)).toBe(false);
+    expect(basicOk(undefined, 'view', '   ', crypto.timingSafeEqual)).toBe(false);
+    expect(basicOk(undefined, '', '', crypto.timingSafeEqual)).toBe(false);
   });
 });
 
@@ -89,6 +94,28 @@ describe('gateway end to end (a fake screen with a websocket)', () => {
     expect(slash.headers.get('location')).toBe('/s01/?x=1');
   });
 
+  it('keeps liveness available but refuses signed links if the configured key falls below the Hub minimum', async () => {
+    const port = await free();
+    const key = crypto.randomBytes(8).toString('hex');
+    const gateway = spawn(process.execPath, [path.join(__dirname, '../deploy/screens/gateway/gateway.mjs')], {
+      env: { NODE_ENV: 'test', PORT: String(port), FOODHUB_SCREENS_AGENT_TOKEN: key, SCREENS: 's01', SCREENS_VIEW_USER: 'view',
+        SCREENS_VIEW_PASSWORD: 'secret-pass', GATEWAY_UPSTREAM: `127.0.0.1:${(screen.address() as net.AddressInfo).port}` },
+      stdio: 'ignore',
+    });
+    const origin = `http://127.0.0.1:${port}`;
+    try {
+      for (let i = 0; i < 40; i++) {
+        if (await fetch(origin + '/healthz').then(res => res.ok).catch(() => false)) break;
+        await new Promise(resolve => setTimeout(resolve, 75));
+      }
+      expect((await fetch(origin + '/healthz')).status).toBe(200);
+      const exp = Math.floor(Date.now() / 1000) + 90;
+      const sig = crypto.createHmac('sha256', key).update(`screens-view:${exp}`).digest('hex');
+      expect((await fetch(`${origin}/s01/?fh_sig=${sig}&fh_exp=${exp}`)).status).toBe(401);
+      expect((await fetch(origin + '/s01/', { headers: { authorization: auth } })).status).toBe(200);
+    } finally { gateway.kill(); }
+  });
+
   it('consumes signed links and gateway cookies without forwarding them to a screen', async () => {
     const exp = Math.floor(Date.now() / 1000) + 90;
     const sig = crypto.createHmac('sha256', testKey).update(`screens-view:${exp}`).digest('hex');
@@ -105,6 +132,7 @@ describe('gateway end to end (a fake screen with a websocket)', () => {
     expect(redirect.headers.get('set-cookie')).toContain('HttpOnly');
     const asset = await fetch(base + 'asset', { headers: { cookie: `theme=dark; ${ticket}; scale=1` } });
     expect(asset.status).toBe(200);
+    expect(asset.headers.get('cache-control')).toContain('no-store');
     expect(seen).toEqual({ path: '/s01/asset', auth, cookie: 'theme=dark; scale=1' });
     expect((await fetch(base + '?fh_exp=1&fh_sig=expired')).status).toBe(401);
   });
@@ -116,6 +144,7 @@ describe('gateway end to end (a fake screen with a websocket)', () => {
     expect(seen.path).toBe('/s01/vnc.html?a=1');
     expect(seen.auth).toBe(auth); // forwarded: the screen's own sign-in uses the same view password, asked once
     expect(r.headers.get('x-frame-options')).toBeNull();
+    expect(r.headers.get('cache-control')).toContain('no-store');
     expect(r.headers.get('content-security-policy')).toBe('frame-ancestors https://foodhub.on2go.ca');
   });
 

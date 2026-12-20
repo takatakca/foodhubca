@@ -254,9 +254,14 @@ export async function recoverMissedUberOrders(now = Date.now()): Promise<{ recov
         const route = await bindUberOrderRoute(o.id, s.channelStoreId, s);
         const outcome = await handleUberEvent({ event_type: 'orders.notification', meta: { resource_id: o.id, user_id: s.channelStoreId, status: 'pos' }, resource_href: `${uberApiBase()}/v2/eats/order/${encodeURIComponent(o.id)}` }, route);
         if (outcome.alreadyFinished) continue;
+        if (!outcome.orderId) {
+          error ??= 'Uber order details could not be processed. Check unparsed payloads.';
+          continue;
+        }
       } catch (err) {
-        if (!(err instanceof UberOrderRouteHold)) throw err;
-        error = err.message;
+        // A failed detail read for one order must not starve later orders or cancellation checks.
+        // Never retry a write here. A later sweep checks the persisted order first.
+        error ??= err instanceof UberOrderRouteHold ? err.message : 'Uber order recovery incomplete. Check order activity before retrying.';
         continue;
       }
       recovered++;

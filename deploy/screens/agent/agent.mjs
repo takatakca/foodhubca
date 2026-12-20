@@ -24,7 +24,7 @@ const SCREEN_ID = env('SCREEN_ID');
 const START_URL = currentPortalEntry(null, env('SCREEN_START_URL'));
 const CDP_URL = env('CDP_URL', 'http://127.0.0.1:9222');
 const EVERY_MS = Math.max(10, Number(env('HEARTBEAT_SECONDS', '20')) || 20) * 1000;
-const VERSION = 'agent-1.9.2';
+const VERSION = 'agent-1.9.3';
 
 if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN or SCREEN_ID.');
@@ -75,10 +75,22 @@ const reader = captureRequests({
     const line = shapes.line(url, payload);
     if (line) console.log(`Calibration: ${line}`);
   },
-  onTaken: (counts) => console.log('Order capture receipts reported by Food Hub', counts),
+  onTaken: (counts) => {
+    // Keep the 2xx duplicate guard. An uncertain receipt needs reconciliation, never a blind resend.
+    if (counts.unverified || counts.enteredWithoutClover || counts.kept) {
+      console.error('Order capture requires reconciliation. Check the provider, Food Hub and Clover before retrying.', counts);
+    } else console.log('Order capture receipts reported by Food Hub', counts);
+  },
   onRejected: (status) => {
     console.error(`Order capture: Food Hub answered ${status}.`);
-    if (status === 409 || status === 503) { allowedChannels = []; captureCheckedAt = Date.now(); applyCaptureMode(); }
+    if (status === 409 || status === 503) {
+      // Fail closed immediately. Obtain fresh permission AND a heartbeat on the next tick
+      // instead of treating a transient rejection as a five-minute administrative denial.
+      heartbeatHeld = true;
+      permissionUnavailable = true;
+      allowedChannels = [];
+      applyCaptureMode();
+    }
   },
 });
 
@@ -218,10 +230,6 @@ async function selectPages(pages) {
   const root = roots[0];
   if (!root) return null;
   const children = candidates.filter(candidate => candidate.opener === root.tab);
-  // If the merchant window closes, an already-unrelated tab must not become the new command target.
-  for (const tab of pages) {
-    if (tab !== root.tab) otherTabs.add(tab);
-  }
   const signIns = children.filter(child => child.state === 'login');
   if (!signIns.length) return { root, observed: root };
   // A background or minimized login window alone does not justify a login alert. Commands still target the root.
@@ -232,6 +240,18 @@ async function selectPages(pages) {
   return { root, observed: root, ambiguous: true };
 }
 
+// opener() and the CDP focus probe can hang indefinitely on a crashed Chromium.
+// Only race read-only inspection, never a navigation, command, order POST or full tick.
+// Late results from these probes cannot mutate tracking or start another recovery.
+async function boundedInspection(probe) {
+  let timer;
+  try {
+    return await Promise.race([probe, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Screen inspection timed out')), 8000);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
 let lastInspectionFault = null;
 async function inspect() {
   let p = null;
@@ -240,7 +260,7 @@ async function inspect() {
     const active = await connection();
     stage = 'tab-selection';
     const pages = active.contexts().flatMap((context) => context.pages());
-    const match = await selectPages(pages);
+    const match = await boundedInspection(selectPages(pages));
     obscured = Boolean(match?.ambiguousRoots || match?.ambiguous || (match?.observed && match.observed.tab !== match.root.tab));
     if (obscured) viewEpoch++;
     if (match?.ambiguousRoots) return { p: null, state: 'ok', url: null, title: null, foregroundUncertain: true };
@@ -266,12 +286,14 @@ async function inspect() {
           : plan.kind === 'open' ? 'the browser has no tab' : 'no tab shows the assigned portal, an empty tab can be used' };
     }
     const { root, observed } = match;
+    // Apply selection only after the probe completes within its deadline.
+    for (const tab of pages) if (tab !== root.tab) otherTabs.add(tab);
     trackedPage = root.tab;
     watch(trackedPage);
     // A closing or frozen sign-in popup must never trigger automatic recovery of its healthy opener.
     p = observed === root ? root.tab : null;
     stage = 'page-title';
-    const title = match.ambiguous ? null : await Promise.race([observed.tab.title(), new Promise((_, rej) => setTimeout(() => rej(new Error('page frozen')), 8000))]);
+    const title = match.ambiguous ? null : await boundedInspection(observed.tab.title());
     // If it navigated while getting the title, recheck on the next heartbeat.
     if (observed.tab.isClosed() || observed.url !== observed.tab.url()) return { p: null, state: 'blank', url: null, title: null, fault: 'navigation-changed' };
     const address = new URL(observed.url);
@@ -282,6 +304,7 @@ async function inspect() {
       foregroundUncertain: match.ambiguous, orderCountUncertain: orderCountUncertain || undefined };
   } catch {
     viewEpoch++;
+    if (!p) obscured = true;
     return { p, state: 'crashed', url: null, title: null, fault: stage, why: stage };
   }
 }
@@ -385,12 +408,12 @@ async function report() {
     if (why !== lastWhy) { if (why) console.error(`Screen ${SCREEN_ID} is ${why}.`); else console.log(`Screen ${SCREEN_ID} answers again (${r.state}).`); lastWhy = why; }
     if (bad) { badChecks++; goodChecks = 0; }
     else { badChecks = 0; if (++goodChecks >= STEADY_CHECKS) recoveries = 0; }
-    const recoveryDue = bad && badChecks >= recoveryWaitChecks(recoveries);
+    const recoveryDue = bad && (r.p || r.open) && badChecks >= recoveryWaitChecks(recoveries);
     const inspectedAssignment = assignmentKey;
     const inspectedUrl = recoveryDue ? r.p?.url() : undefined;
     await refreshCapture(recoveryDue);
     const body = await heartbeat([{ id: SCREEN_ID, state: r.state, title: r.title, url: r.url, autoReloads,
-      foregroundUncertain: r.foregroundUncertain, orderCountUncertain: r.orderCountUncertain, capture: mode.capture && !heartbeatHeld ? 'on' : 'off' }]);
+      foregroundUncertain: r.foregroundUncertain, orderCountUncertain: r.orderCountUncertain, capture: mode.capture && !heartbeatHeld && !obscured && !bad ? 'on' : 'off' }]);
     // reload, or open a platform's page (its sign-in page): the only two things Food Hub can ask. Nothing is clicked.
     const desiredTarget = readTarget(body.assignment);
     // A command can navigate synchronously. Suppress traffic from the previous assignment until applied.
@@ -400,6 +423,10 @@ async function report() {
     let opened = false;
     const commands = commandsFor(body, SCREEN_ID);
     for (const c of commands) {
+      if (r.foregroundUncertain || r.fault === 'tab-selection' || r.fault === 'browser-connection') {
+        console.error('Screen command refused: merchant window unconfirmed. Recheck before retrying.');
+        continue;
+      }
       // A hub that has never issued assignments may still send official-site navigation
       // to a monitoring-only agent. Never downgrade to legacy mode after an assignment.
       const legacyNavigation = !assignmentProtocolSeen && body.assignment === undefined

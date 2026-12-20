@@ -12,6 +12,7 @@ import { deadlineFor } from '../deadline';
 import { inboxSummary } from '../inbox';
 import { effectiveHours, getHours, holidaysFor, isOpenAt, localDate, openIntervals } from '../hours';
 import { DEVICE_OFFLINE_AFTER_MS, deviceHeartbeatAt, deviceSilentSince, listDevices } from '../identity/devices';
+import { isScreenCapture } from '../screen-capture-binding';
 import { getScreen, listScreens, SCREEN_PLATFORM_LABEL, screenStatus, type PlatformScreen } from '../screens';
 import { aiConfigured, callConfigured, maskContact, normalizePhone, placeCall, postToChat, sendSms } from '../notify';
 import { listCases, RECOVERABLE } from '../recon/engine';
@@ -222,7 +223,7 @@ async function detect(s: WatchSettings, now: number) {
   const tz = foodhubTimeZone();
   const [savedCatalog, savedHours, orders, stores, devices, jobs, sync, screens] = await Promise.all([
     getCatalog({ strict: true }).catch(() => null), getHours({ strict: true }).catch(() => null), repo.listOrders({ since: new Date(now - 24 * 3600_000).toISOString(), limit: 3000, excludeCloverOperatorTests: true }),
-    repo.listStores(), listDevices({ all: true }), repo.listJobs(200), repo.getKv<Pick<SyncReport, 'at' | 'platformErrors' | 'stores' | 'clover' | 'cloverConfigured' | 'cloverExpectedMerchantIds'>>('sync:last').catch(() => null), listScreens().catch(() => []),
+    repo.listStores(), listDevices({ all: true }), repo.listJobs(200), repo.getKv<Pick<SyncReport, 'at' | 'platformErrors' | 'uberMissed' | 'stores' | 'clover' | 'cloverConfigured' | 'cloverExpectedMerchantIds'>>('sync:last').catch(() => null), listScreens().catch(() => []),
   ]);
   const catalog = savedCatalog ?? seedCatalog();
   const loc = (code?: string | null) => (code ? catalog.locations.find((l) => l.code === code)?.name ?? code : 'magasin non relié');
@@ -272,13 +273,23 @@ async function detect(s: WatchSettings, now: number) {
           title: `Le livreur attend ${ord(o)} depuis ${Math.round(wait)} min`, titleEn: `Courier waiting ${Math.round(wait)} min for ${ord(o)}`, detail: `${where}${courier.name ? ` · ${courier.name}` : ''}`, detailEn: `${where}${courier.name ? ` · ${courier.name}` : ''}` });
       }
     }
-    if (on('pos_failed') && o.posError && !o.posOrderId && OPEN_ORDER.includes(o.status)) {
+    if (on('pos_failed') && isScreenCapture(o) && !o.viaPos && !o.posError && !o.posOrderId?.trim()
+        && OPEN_ORDER.includes(o.status) && age >= 90) {
+      // A process can stop after insertion or after the POS request. Never infer that a replay is safe.
+      out.push({ ...base, key: `pos_failed:${o.id}`, kind: 'pos_failed', severity: 'critical',
+        title: `Reçu Clover à vérifier pour ${ord(o)}`, titleEn: `Verify Clover receipt for ${ord(o)}`,
+        detail: `${where} · Vérifier la caisse d’origine et le billet avant tout renvoi.`,
+        detailEn: `${where} · Check the original register and kitchen ticket before any resend.` });
+    }
+    if (on('pos_failed') && o.posError && !o.posOrderId?.trim() && OPEN_ORDER.includes(o.status)) {
       // While Food Hub is still retrying Clover by itself (30 s, 2 min) the incident shows on screen only (info never
       // escalates); once the retries are used up it turns critical and the escalation starts at once.
-      const retrying = Boolean(o.timeline?.posRetry?.nextAt) && !o.timeline?.posRetry?.gaveUpAt;
+      // A stranded retry must not suppress the kitchen alarm indefinitely.
+      const retryAt = Date.parse(o.timeline?.posRetry?.nextAt ?? '');
+      const retrying = Number.isFinite(retryAt) && now - retryAt < 90_000 && !o.timeline?.posRetry?.gaveUpAt;
       out.push({ ...base, key: `pos_failed:${o.id}`, kind: 'pos_failed', severity: retrying ? 'info' : 'critical',
-        title: retrying ? `Clover n’a pas encore reçu ${ord(o)} — nouvel essai automatique` : `Clover n’a pas reçu ${ord(o)}`,
-        titleEn: retrying ? `Clover has not got ${ord(o)} yet — retrying automatically` : `Clover did not get ${ord(o)}`,
+        title: retrying ? `Clover n’a pas encore reçu ${ord(o)} — nouvel essai automatique` : `Vérifier la livraison Clover de ${ord(o)}`,
+        titleEn: retrying ? `Clover has not got ${ord(o)} yet — retrying automatically` : `Verify Clover delivery for ${ord(o)}`,
         detail: `${where} · ${o.posError}`, detailEn: `${where} · ${o.posError}` });
     }
     if (on('customer_issue') && age < 2 * 3600 && o.status === 'cancelled' && o.timeline?.cancelledBy && o.timeline.cancelledBy !== 'store') {
@@ -457,6 +468,11 @@ async function detect(s: WatchSettings, now: number) {
   const authFailure = /\b(?:invalid_scope|insufficient_scope|missing_scope|invalid_token|access_denied|unauthorized)\b|(?:token|credential)s?\s+(?:has\s+)?expired|expired\s+(?:token|credential)|(?:OAuth|API)\s+(?:scope|credential).*(?:refused|denied|missing)|permission\s+denied/i;
   const refusedAuthChannels = new Set<string>();
   if (syncFresh && sync) {
+    // Store inspection and missed-order polling use different OAuth grants.
+    const pollError = sync.uberMissed?.error;
+    if (typeof pollError === 'string' && (authFailure.test(pollError) || /^Uber (?:order-list token refused:|created-orders) HTTP (?:401|403)\b/.test(pollError))) {
+      refusedAuthChannels.add('uber_eats');
+    }
     for (const [channel, error] of Object.entries(sync.platformErrors ?? {})) {
       if (typeof error !== 'string' || !authFailure.test(error)) continue;
       if (channel !== 'clover' && !Object.prototype.hasOwnProperty.call(CHANNEL_LABELS, channel)) continue;
@@ -493,7 +509,7 @@ async function detect(s: WatchSettings, now: number) {
   const recoveredAuthChannels = new Set<string>();
   if (syncFresh && sync) {
     for (const channel of ['uber_eats', 'doordash'] as const) {
-      if (sync.platformErrors?.[channel]) continue;
+      if (sync.platformErrors?.[channel] || (channel === 'uber_eats' && sync.uberMissed?.error)) continue;
       const expected = stores.filter((store) => store.channel === channel && !isRelayStore(store));
       const rows = Array.isArray(sync.stores) ? sync.stores.filter((row) => row.channel === channel && row.polled === true) : [];
       if (expected.length > 0 && expected.every((store) => rows.some((row) => row.storeId === store.id && row.ok === true)) && rows.every((row) => row.ok === true)) {

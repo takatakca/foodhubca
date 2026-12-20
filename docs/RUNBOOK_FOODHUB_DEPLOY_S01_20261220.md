@@ -1,42 +1,40 @@
-# Runbook — FoodHub deploy and s01 live proof (owner steps, 2026-12-20)
+# FoodHub production orders on VPS2
 
-Target commit: `655b62718f33ac05baa3eb23685ade398a61787e` (FoodHub combined recovery #409), or the newer `main` head. As of 18:40Z, `main` = `f43214ddd0c9e2a12dde7926b7411d893c1de1b6` (docs-only, #412); code is identical to 655b627 and `npm run verify:foodhub` passed 671/0 on it.
+## Identify the live application
 
-**Status at 18:40Z:** the production verifier (run 50664474611) could not fetch `https://foodhub.on2go.ca/api/release` from GitHub runners (`TypeError`), while the 17:23Z release check had reached it and returned a SHA mismatch. Production has changed since then. Check the host first (step A0).
-Why owner: Coolify (app `1ijktzayh4dbcnn37igo8ktv`) and the merchant apps/Clover need the owner's sessions. Nothing here needs a secret typed into chat.
+Use the [VPS2 cutover record](https://github.com/takatakca/foodhubca/issues/358#issuecomment-7873243347) and [operator receipt](https://github.com/takatakca/foodhubca/issues/358#issuecomment-7878306468). The former VPS1 app also received builds. Do not redeliver its webhook, re-enable the retired Actions writer or start another order consumer.
 
-## Why this route (do not change it)
-- Production has one writer: Coolify's native GitHub App, deploy on push to `main` (docs/DEPLOYMENT.md §3, docs/RELEASE_GHCR_COOLIFY.md).
-- `Deploy Food Hub to Coolify` (Actions) is deliberately disabled. Do not re-enable it: it would create a second production writer.
+1. Check the [hub](https://foodhub.on2go.ca/hub), [release](https://foodhub.on2go.ca/api/release), [health](https://foodhub.on2go.ca/api/health) and [screen gateway](https://ecrans.on2go.ca/healthz). An offline page is cached and cannot establish order delivery. A timeout has no HTTP status.
+2. In Coolify match the domain, VPS2, repository, branch, proxy upstream, persistent data, actual image revision, last successful deployment and scheduler ownership. The cutover recorded application `foodhubca-vps2` (`mnf5bnh0txpqlwwedg1odmyo`) and service `foodhub-ecrans-relais-vps2` (`jjqgapeykhg8u2qjvgjo4arp`). Verify both before acting. Check the deployment queue and whether an old worker still writes. If the control plane also times out, use the existing host console to inspect resources, proxy and container health first.
+3. Preserve profiles, logs, current settings and a known healthy VPS2 rollback image. Address the observed failure before deploying. Use the verified native VPS2 application once for the approved revision. Record its deployment ID, time and image digest. Keep one scheduler and one relay. Avoid simultaneous Chromium restarts per the [prior outage](https://github.com/takatakca/foodhubca/issues/358#issuecomment-7878690087).
+4. Verify the running image's commit against the approved full SHA and the public response. A runtime release marker can be stale. Changing the marker alone cannot prove delivery. Verify the relay version separately.
 
-## A0. Is production up? (Coolify + browser, 1 min)
-Open `https://foodhub.on2go.ca/hub` in a browser. If it does not load, or Coolify shows the app unhealthy or stopped, the priority is restoring service (Coolify → application → Restart, then the rollback in docs/DEPLOYMENT.md) before any new deploy. Record what you saw.
+## Check public readiness
 
-## A. Deploy the target SHA (Coolify, ~5 min)
-1. Open Coolify → application `1ijktzayh4dbcnn37igo8ktv`. Source: repo `takatakca/foodhubca`, branch `main`, GitHub App `g-r-o-u-p-e-t-a-k-a-t-a-k-github`, "Deploy on push" ON.
-2. In GitHub → Settings → GitHub Apps → that app → Advanced → Recent deliveries: find the push delivery for `655b627` (17:23Z). If it failed or is missing, click Redeliver.
-3. If no new deployment started, click Deploy on the app (source commit = `655b627…`). Record the deployment ID.
-4. Wait until the container is healthy (Coolify health check `node /app/scripts/check-runtime.mjs`).
+Run `npm run verify:live -- --read-only --url https://foodhub.on2go.ca/ --sha "$APPROVED_FULL_SHA"` with the approved 40-character commit. Separately verify HTTP 200 on health with all seven checks passing, the gateway, login, directory and CORS, and HTTP 401 on the orders API without credentials. Hold activation on a mismatch, error or stale evidence.
 
-## B. Prove the release (any machine with the repo, read-only)
-```
-git fetch origin main && git switch --detach 655b62718f33ac05baa3eb23685ade398a61787e
-npm ci
-npm run verify:live -- --url https://foodhub.on2go.ca/ --sha 655b62718f33ac05baa3eb23685ade398a61787e
-```
-Pass = `/api/release` returns this full SHA, directory and CORS OK, `/login` 200, anonymous `/api/foodhub/orders` 401.
-Then re-run the `Verify Food Hub production release` workflow (manual, ref main). Pass = `public-release-proof` green.
-If it fails: do not take orders; see the rollback in docs/DEPLOYMENT.md (image `foodhub-rollback:20261015-before-auto`, after the owner's approval).
+## Prove an actual order
 
-## C. s01 live run (owner, ~15 min, only after B passes)
-1. Settings → go-live: confirm the store mapping is correct (Option A, Matt-approved on 2026-12-20).
-2. Open the virtual screen (`/screens`) on the kitchen display. Confirm the heartbeat tile shows a recent timestamp.
-3. Open the official merchant app (Uber Manager, DoorDash or Skip). Place ONE test order, or have a staff member do it, on a store the owner chooses.
-4. Watch FoodHub orders: the order must appear, with the webhook received (`/api/foodhub/webhooks/...` log entry).
-5. Confirm the order reaches Clover (Clover order ID shown on the FoodHub order).
-6. Confirm the audible ring on the kitchen device. Note the device and time.
-7. Turn taking-orders ON for the store and confirm the public storefront shows "accepting orders".
-8. Record each step with a time (ET) and a screenshot in the Drive note.
+1. Open [Stores and screens](https://foodhub.on2go.ca/stores/screens). Check s01 first, then s02, s09, s10, s15 and s16 individually. The operator verifies the provider account, active order view, correct assigned store and kitchen, capture reader and two advancing heartbeats at least two minutes apart. Do not share signed screen URLs. The Skip management portal and Android count observer cannot deliver order lines. Verify an order-detail integration separately for Skip.
+2. Inspect [store mapping](https://foodhub.on2go.ca/stores/mapping) and a fresh authorized store inventory. Verify Clover registers with the operator and follow [Option A](FOODHUB_OPTION_A_APPLY_PACKET.md) for Uber. Never infer readiness from a local online flag.
+3. Reconcile a genuine provider order and provider-side acceptance with authenticated relay delivery to `POST /api/foodhub/screens/orders`, exactly one FoodHub order and its `screen_capture` event in [order history](https://foodhub.on2go.ca/orders?view=history). Verify screen, provider ID, kitchen, items, quantities, total and times. Local acceptance alone cannot prove marketplace acceptance.
+4. Independently match the Clover order and intended register to that FoodHub order, including lines and total. Confirm the kitchen alert and ticket with the operator. Record sanitized references and timestamps. Do not resubmit an uncertain order, enable unverified stores or treat a simulation as a sale.
 
-## Report back
-Post the Coolify deployment ID, the `verify:live` output and the s01 results (steps 2–7) as a signed comment on foodhubca issue #411.
+Record the release and operating evidence separately in the signed handoff. Report any unproven step explicitly.
+
+## One-screen recovery on the verified VPS2 host
+
+Use only the existing Coolify service. A restart keeps the current image. It cannot install the candidate agent. Verify the application, gateway and agent versions separately. Keep any pending traffic on its original receiving system until it is reconciled.
+
+1. Record the running app revision and image digest, deployment queue and rollback image. Verify the proxy routes FoodHub to port 3000 and the relay domain to the gateway. Inspect resource saturation, OOM events, restart counts, free disk and shared memory. Confirm one scheduler, one relay, no stale VPS1 worker and no in-flight change.
+2. Check application health and the gateway before touching a slot. Require an exact approved release, HTTP 200 on health with 7/7 checks and HTTP 200 with body `ok` on the gateway. A request without a signed link, cookies or credentials to a registered desktop at `/s01/` must return 401. A 404 means the slot is missing. Gateway health alone proves no desktop is usable. If the host or proxy is down, restore it first. If only the gateway is unhealthy, inspect its service and routing before any restart. Never restart a healthy fleet to fix ingress.
+3. Open the Coolify terminal on the confirmed host, in the **existing relay Compose project**. Check `docker compose config --services` and `docker compose ps --all` against Coolify. Stop on any mismatch, including project name, mount path, hostname or a second project. Use only the numbered project generated by `deploy/screens/generate-lib.mjs`. The checked-in Compose example has different service names. Never run setup or use a fresh checkout as a Compose project. Do not print the complete configuration. Keep the six persistent profiles and stable hostnames.
+4. Check s01 first. With capture disabled, check for a pending assignment confirmation in Stores → Screens. Until the manager has verified the merchant in its own portal and confirmed that exact assignment, heartbeats can be suppressed. Never approve an unknown binding to force a heartbeat. After confirmation, discard prior observations. Inspect the last heartbeat and sanitized errors for s01 and s01-agent, then check the actual merchant page. If Chromium is frozen and the container is running, use `docker compose restart --no-deps s01` on that project only or the matching single-container Restart in Coolify. Never restart the host or whole service. Do not recreate containers or remove locks, profiles or volumes.
+5. Check the public endpoints again and inspect s01 for two normal heartbeat intervals (default 20 seconds each). If the browser is responsive but the sidecar is still stale and its network namespace is correct, use `docker compose restart --no-deps s01-agent` once. If either container is stopped or points at the wrong namespace, stop and diagnose the deployment before recreating anything. A restart alone cannot fix authentication, assignment or reader configuration.
+6. The operator opens s01 via the authenticated screen dashboard and personally signs in to the assigned DoorDash merchant, completing MFA there. Use the existing profile only. Stop on wrong merchant, challenge, ambiguous windows or inactive view. Select the active orders view. Verify the actual merchant name, address and provider store ID against the register and assigned kitchen. A login page does not count.
+7. Verify two advancing heartbeats at least 120 seconds apart with state ok, correct agent, active view and exact store binding. Keep profiles isolated. The agent needs a validated read-only rules mount, authorized platform and a fresh binding revision. A revision can cover zero stores. Verify the exact destinations and check receipt errors and unexpected redirects. A mounted rules file is read at agent startup. A new image, mount or environment change requires its own controlled rollout. Authorization can be shared across a platform. Review every affected slot and exclude channels already arriving through Clover. Keep capture and marketplace activation off during this recovery. Repeat the single-slot procedure for s02 (DoorDash), s09 and s10 (Uber Eats), s15 and s16 (Skip). For Skip verify transport and login only. Skip remains unqualified without a supported source of line items.
+8. Stop the sequence on any service regression, authorization failure, stale signal, uncertain POS result or kitchen mismatch. Preserve logs and compare the prior deployment receipts. Never resend an ambiguous order. Resume only after reconciling the original provider ID with FoodHub and Clover. No customer order should be created for testing.
+
+## Reconcile an interrupted Clover write
+
+Read the original order, its events, timeline and destination. Inspect the corresponding `clover_sending` claim through authorized read-only tools. When `awaitingReceipt` is set, age alone never permits a new POST. If a receipt was retained on the claim, use that ID and the original merchant to reconcile the register, order lines, total and kitchen ticket. A missing ID does not prove absence. A process may have stopped before or after posting. Require a witnessed register check and a reviewed reconciliation before changing any hold. Never clear claims in bulk or infer delivery from an accepted status. A late original worker must not still be writing.

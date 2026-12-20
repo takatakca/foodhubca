@@ -17,7 +17,7 @@
 // in the merchant's inventory"). Tax rates come from each inventory item and cannot be overridden on an atomic order.
 import { MARKETPLACE_LABELS, toCents } from '../config';
 import { screenEntryStoreRef } from '../screen-entry-id';
-import { cloverFetch } from './clover-http';
+import { cloverFetch, cloverFetchJson } from './clover-http';
 import { ScreenCaptureBindingHold } from './clover-dispatch';
 import type { ChannelKey, ChannelStore, MasterMenu, MenuItem, MenuModifier, OrderLine, OrderMappingWarning, OrderModifier, StoredOrder } from '../types';
 import { orderSourceLabel } from '../types';
@@ -275,12 +275,24 @@ export function cloverTipCents(order: Pick<StoredOrder, 'tip' | 'fulfillment' | 
  */
 export async function findCloverOrderByTitle(mid: string, token: string, base: string, order: CloverOrderTitleFields, sinceMs: number): Promise<{ id: string; totalCents?: number } | null> {
   const want = normalizeCloverOrderTitle(cloverOrderTitle(order));
-  const qs = new URLSearchParams({ filter: `createdTime>=${Math.floor(sinceMs)}`, limit: '100' });
-  const res = await cloverFetch(`${base}/v3/merchants/${encodeURIComponent(mid)}/orders?${qs}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
-  if (!res.ok) throw new Error(`Clover orders HTTP ${res.status}`);
-  const rows: any[] = (await res.json())?.elements ?? [];
-  const hit = rows.find((o) => normalizeCloverOrderTitle(o?.title) === want && !/^cancel/i.test(String(o?.title ?? '')));
-  if (!hit?.id) return null;
+  if (!Number.isFinite(sinceMs)) throw new Error('Missing Clover reconciliation window');
+  // A full page does not prove absence. Keep the lookup bounded even if the API ignores offset.
+  let hit: { id: string; total?: unknown } | undefined;
+  const limit = 100;
+  for (let page = 0; page < 5; page++) {
+    const qs = new URLSearchParams({ filter: `createdTime>=${Math.floor(sinceMs)}`, limit: String(limit), offset: String(page * limit) });
+    const { status, json } = await cloverFetchJson(`${base}/v3/merchants/${encodeURIComponent(mid)}/orders?${qs}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
+    if (status !== 200 || !Array.isArray(json?.elements)) throw new Error('Incomplete Clover order lookup');
+    for (const row of json.elements) {
+      if (!row || typeof row.id !== 'string' || !row.id.trim()) throw new Error('Malformed Clover order');
+      if (normalizeCloverOrderTitle(row.title) !== want || /^cancel/i.test(String(row.title ?? ''))) continue;
+      if (hit && hit.id !== row.id) throw new Error('Multiple Clover orders match the same title');
+      hit = row;
+    }
+    if (json.elements.length < limit) break;
+    if (page === 4) throw new Error('Clover order lookup exceeded its page limit');
+  }
+  if (!hit) return null;
   const total = Number(hit.total);
   return { id: String(hit.id), ...(Number.isFinite(total) ? { totalCents: total } : {}) };
 }

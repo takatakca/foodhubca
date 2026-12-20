@@ -45,7 +45,8 @@ export function rewriteHeaders(headers, policy) {
 
 /** "Basic …" header matches the relay host's view user and password (constant-time on equal lengths). */
 export function basicOk(header, user, password, timingSafeEqual) {
-  if (!password) return true; // no view password configured: the screens' own sign-in (KasmVNC) still asks
+  // Anonymous access must not depend on an upstream desktop's password settings.
+  if (!user?.trim() || !password?.trim()) return false;
   const m = /^Basic\s+([A-Za-z0-9+/=]+)$/.exec(String(header ?? ''));
   if (!m) return false;
   const given = Buffer.from(Buffer.from(m[1], 'base64').toString('utf8'));

@@ -4,6 +4,12 @@ The scope in the branch name was superseded. Focus on the mobile order path. The
 
 Keep activations on hold. Verify the single active relay, its saved profiles and the production target after migration. Reconcile each store against the destination kitchen and Clover merchant before enabling any reader. Use isolated fixtures and a test-only POS destination. The production order handler can record tender and print. See #358 for the operating checkpoint.
 
+## 2026-12-20 — Codex FoodHub · worker overlap
+
+Two hosts sent successful store PATCH requests for the same four records 27–28 seconds apart. Automatic sync now uses the existing shared cooldown, an atomic claim, and conditional release. This limits collisions among upgraded workers. It cannot turn off a legacy scheduler or guarantee uninterrupted ownership after the 90-second expiry. Observe the running resources, identify the production consumer and verify a full uninterrupted cycle from VPS2 alone. Keep the previous profiles intact. No hosting changes in this draft.
+
+Signed Codex FoodHub · 2026-12-20 EST
+
 ## 2026-12-06 — INTER-ACT / finalisation réelle BMO, dependencies LIVE ouvertes
 
 PR #328 branchée sur `security/interact-bmo-sandbox-gates-20261205` : `bmo-durable-store.ts` exploite la vraie interface `fh_docs` (unicité collection/id, CAS PostgreSQL révision `xmin|updated_at`, transitions auditées), avec mode mémoire explicitement refusé, liaison au `settlementBindingId` opaque et isolation tenant+merchant+order. La comparaison officielle Clik2pay est documentée dans `docs/INTERACT_COMPETITOR_CLIK2PAY_20261206.md` (liens/QR, états webhook, annulations/remboursements, rapprochement); les capacités nécessitant BMO ne sont pas faussement présentées comme LIVE. Les blocages exacts et les responsables figurent dans `docs/INTERACT_BMO_SECURITY_HANDOFF_20261205.md` § 2026-12-06. La production `foodhub.on2go.ca` est inaccessible depuis ce runtime (DNS + web); aucune preuve LIVE directement observée; `main` inchangé par INTER-ACT. Nouveau mandat « pas de pilote, tout LIVE » appliqué comme critère de vérité : aucune simulation ne vaut la banque. Aucun achat, message externe, SMS, transaction, merge ou deploy. Actions propriétaire (R-87 et consentement) BLOQUÉES; autres évolutions en PR. Attendre CI exacte du dernier HEAD et revue bancaire indépendante avant activation. — signé : INTER-ACT (GPT-6 / ChatGPT) @ TAKATAK · 2026-12-06

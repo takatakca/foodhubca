@@ -8,7 +8,7 @@ export const maxDuration = 60;
 
 // Dashboard-triggered sync. runSync is not read-only (re-opens pauses, settles orders in Clover, runs due
 // publishes/reports), so POST needs "stores:toggle"; { force: true } skips the FOODHUB_SYNC_MIN_INTERVAL_S
-// rate limit (default 60 s) and is honoured for admins only. The cron route calls runSync directly.
+// rate limit (default 60 s) and is honoured only for a manual admin action. The cron route calls runSync directly.
 export const POST = withPerm('stores:toggle', async (req, _ctx, actor) => {
   const body = await readJson(req);
   const res = await runSync({ trigger: body.trigger === 'auto' ? 'dashboard-auto' : 'dashboard', force: body.force === true && can(actor.role, 'admin') });

@@ -1,42 +1,23 @@
-# Runbook — FoodHub deploy and s01 live proof (owner steps, 2026-12-20)
+# FoodHub production orders on VPS2
 
-Target commit: `655b62718f33ac05baa3eb23685ade398a61787e` (FoodHub combined recovery #409), or the newer `main` head. As of 18:40Z, `main` = `f43214ddd0c9e2a12dde7926b7411d893c1de1b6` (docs-only, #412); code is identical to 655b627 and `npm run verify:foodhub` passed 671/0 on it.
+## Identify the live application
 
-**Status at 18:40Z:** the production verifier (run 50664474611) could not fetch `https://foodhub.on2go.ca/api/release` from GitHub runners (`TypeError`), while the 17:23Z release check had reached it and returned a SHA mismatch. Production has changed since then. Check the host first (step A0).
-Why owner: Coolify (app `1ijktzayh4dbcnn37igo8ktv`) and the merchant apps/Clover need the owner's sessions. Nothing here needs a secret typed into chat.
+Use the [VPS2 cutover record](https://github.com/takatakca/foodhubca/issues/358#issuecomment-7873243347) and [operator receipt](https://github.com/takatakca/foodhubca/issues/358#issuecomment-7878306468). The former VPS1 app also received builds. Do not redeliver its webhook, re-enable the retired Actions writer or start another order consumer.
 
-## Why this route (do not change it)
-- Production has one writer: Coolify's native GitHub App, deploy on push to `main` (docs/DEPLOYMENT.md §3, docs/RELEASE_GHCR_COOLIFY.md).
-- `Deploy Food Hub to Coolify` (Actions) is deliberately disabled. Do not re-enable it: it would create a second production writer.
+1. Check the [hub](https://foodhub.on2go.ca/hub), [release](https://foodhub.on2go.ca/api/release), [health](https://foodhub.on2go.ca/api/health) and [screen gateway](https://ecrans.on2go.ca/healthz). An offline page is cached and cannot establish order delivery. A timeout has no HTTP status.
+2. In Coolify match the domain, VPS2, repository, branch, proxy upstream, persistent data, actual image revision, last successful deployment and scheduler ownership. The cutover recorded application `foodhubca-vps2` (`mnf5bnh0txpqlwwedg1odmyo`) and service `foodhub-ecrans-relais-vps2` (`jjqgapeykhg8u2qjvgjo4arp`). Verify both before acting. Check the deployment queue and whether an old worker still writes. If the control plane also times out, use the existing host console to inspect resources, proxy and container health first.
+3. Preserve profiles, logs, current settings and a known healthy VPS2 rollback image. Address the observed failure before deploying. Use the verified native VPS2 application once for the approved revision. Record its deployment ID, time and image digest. Keep one scheduler and one relay. Avoid simultaneous Chromium restarts per the [prior outage](https://github.com/takatakca/foodhubca/issues/358#issuecomment-7878690087).
+4. Verify the running image's commit against the approved full SHA and the public response. A runtime release marker can be stale. Changing the marker alone cannot prove delivery. Verify the relay version separately.
 
-## A0. Is production up? (Coolify + browser, 1 min)
-Open `https://foodhub.on2go.ca/hub` in a browser. If it does not load, or Coolify shows the app unhealthy or stopped, the priority is restoring service (Coolify → application → Restart, then the rollback in docs/DEPLOYMENT.md) before any new deploy. Record what you saw.
+## Check public readiness
 
-## A. Deploy the target SHA (Coolify, ~5 min)
-1. Open Coolify → application `1ijktzayh4dbcnn37igo8ktv`. Source: repo `takatakca/foodhubca`, branch `main`, GitHub App `g-r-o-u-p-e-t-a-k-a-t-a-k-github`, "Deploy on push" ON.
-2. In GitHub → Settings → GitHub Apps → that app → Advanced → Recent deliveries: find the push delivery for `655b627` (17:23Z). If it failed or is missing, click Redeliver.
-3. If no new deployment started, click Deploy on the app (source commit = `655b627…`). Record the deployment ID.
-4. Wait until the container is healthy (Coolify health check `node /app/scripts/check-runtime.mjs`).
+Run `npm run verify:live -- --read-only --url https://foodhub.on2go.ca/ --sha "$APPROVED_FULL_SHA"` with the approved 40-character commit. Separately verify HTTP 200 on health with all seven checks passing, the gateway, login, directory and CORS, and HTTP 401 on the orders API without credentials. Hold activation on a mismatch, error or stale evidence.
 
-## B. Prove the release (any machine with the repo, read-only)
-```
-git fetch origin main && git switch --detach 655b62718f33ac05baa3eb23685ade398a61787e
-npm ci
-npm run verify:live -- --url https://foodhub.on2go.ca/ --sha 655b62718f33ac05baa3eb23685ade398a61787e
-```
-Pass = `/api/release` returns this full SHA, directory and CORS OK, `/login` 200, anonymous `/api/foodhub/orders` 401.
-Then re-run the `Verify Food Hub production release` workflow (manual, ref main). Pass = `public-release-proof` green.
-If it fails: do not take orders; see the rollback in docs/DEPLOYMENT.md (image `foodhub-rollback:20261015-before-auto`, after the owner's approval).
+## Prove an actual order
 
-## C. s01 live run (owner, ~15 min, only after B passes)
-1. Settings → go-live: confirm the store mapping is correct (Option A, Matt-approved on 2026-12-20).
-2. Open the virtual screen (`/screens`) on the kitchen display. Confirm the heartbeat tile shows a recent timestamp.
-3. Open the official merchant app (Uber Manager, DoorDash or Skip). Place ONE test order, or have a staff member do it, on a store the owner chooses.
-4. Watch FoodHub orders: the order must appear, with the webhook received (`/api/foodhub/webhooks/...` log entry).
-5. Confirm the order reaches Clover (Clover order ID shown on the FoodHub order).
-6. Confirm the audible ring on the kitchen device. Note the device and time.
-7. Turn taking-orders ON for the store and confirm the public storefront shows "accepting orders".
-8. Record each step with a time (ET) and a screenshot in the Drive note.
+1. Open [Stores and screens](https://foodhub.on2go.ca/stores/screens). Check s01 first, then s02, s09, s10, s15 and s16 individually. The operator verifies the provider account, active order view, correct assigned store and kitchen, capture reader and two advancing heartbeats at least two minutes apart. Do not share signed screen URLs. The Skip management portal and Android count observer cannot deliver order lines. Verify an order-detail integration separately for Skip.
+2. Inspect [store mapping](https://foodhub.on2go.ca/stores/mapping) and a fresh authorized store inventory. Verify Clover registers with the operator and follow [Option A](FOODHUB_OPTION_A_APPLY_PACKET.md) for Uber. Never infer readiness from a local online flag.
+3. Reconcile a genuine provider order and provider-side acceptance with authenticated relay delivery to `POST /api/foodhub/screens/orders`, exactly one FoodHub order and its `screen_capture` event in [order history](https://foodhub.on2go.ca/orders?view=history). Verify screen, provider ID, kitchen, items, quantities, total and times. Local acceptance alone cannot prove marketplace acceptance.
+4. Independently match the Clover order and intended register to that FoodHub order, including lines and total. Confirm the kitchen alert and ticket with the operator. Record sanitized references and timestamps. Do not resubmit an uncertain order, enable unverified stores or treat a simulation as a sale.
 
-## Report back
-Post the Coolify deployment ID, the `verify:live` output and the s01 results (steps 2–7) as a signed comment on foodhubca issue #411.
+Record the release and operating evidence separately in the signed handoff. Report any unproven step explicitly.

@@ -5,7 +5,8 @@ export interface OptionAMapping {
   platformStoreName: string;
   brandName: string;
   locationCode: OptionALocation;
-  cloverMerchantId: string | null;
+  cloverMerchantId: string;
+  autoAccept: false;
 }
 export interface OptionAPayload {
   schemaVersion: 1;

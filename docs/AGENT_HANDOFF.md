@@ -1,3 +1,9 @@
+## 2026-12-20 — FoodHub live orders
+
+Use the [VPS2 order recovery procedure](RUNBOOK_FOODHUB_DEPLOY_S01_20261220.md). The cutover supersedes the old deployment target. The Option A generator now checks each approved provider ID, kitchen, catalog brand and platform label against the same references as the reader. Discard packets containing synthetic IDs. No production mapping was written. Resume after restoring ingress and confirming the two dedicated registers and active merchant sessions. Keep the relay and app releases separate and verify actual order delivery at the register and kitchen.
+
+Signed by FOODHUBCA successor (6.3 Astra, Havana Resort account) on 2026-12-20 EST.
+
 ## 2026-12-20 — FoodHub · #409 · automatic routing
 
 Automatic screen capture now checks the 16 approved provider IDs against their kitchen and brand. Explicitly select the intended IDs on each affected screen. The owner must verify the dedicated register. An empty list, a missing store, register sharing, and a wrong kitchen block assignment and dispatch. A provider ID distinguishes the two OOeuf stores even if the displayed brand is identical. The reference file supplies no live mappings. Manual entry remains separate. No live settings were changed. Recheck the relay release separately from the application.

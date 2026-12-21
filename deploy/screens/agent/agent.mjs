@@ -24,7 +24,7 @@ const SCREEN_ID = env('SCREEN_ID');
 const START_URL = currentPortalEntry(null, env('SCREEN_START_URL'));
 const CDP_URL = env('CDP_URL', 'http://127.0.0.1:9222');
 const EVERY_MS = Math.max(10, Number(env('HEARTBEAT_SECONDS', '20')) || 20) * 1000;
-const VERSION = 'agent-1.9.3';
+const VERSION = 'agent-1.9.4';
 
 if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN or SCREEN_ID.');
@@ -200,6 +200,19 @@ async function connection() {
 const isBlank = (url) => !url || url === 'about:blank';
 const isCrash = (url) => url.startsWith('chrome-error://');
 
+// A heartbeat deadline only ends our wait. Playwright still holds a callback
+// until the browser replies. Reusing the old result could observe the wrong
+// document, so refuse repeated inspections instead of joining the old promise.
+class InspectionPending extends Error {}
+const focusChecks = new WeakSet();
+const titleChecks = new WeakSet();
+async function inspectOnce(active, tab, read) {
+  if (active.has(tab)) throw new InspectionPending();
+  active.add(tab);
+  try { return await read(); }
+  finally { active.delete(tab); }
+}
+
 async function hasNativeFocus(tab) {
   let session;
   try {
@@ -234,7 +247,7 @@ async function selectPages(pages) {
   if (!signIns.length) return { root, observed: root };
   // A background or minimized login window alone does not justify a login alert. Commands still target the root.
   const related = [root, ...signIns];
-  const focus = await Promise.all(related.map(candidate => hasNativeFocus(candidate.tab)));
+  const focus = await Promise.all(related.map(({ tab }) => inspectOnce(focusChecks, tab, () => hasNativeFocus(tab))));
   const focused = related.filter((_, i) => focus[i] === true);
   if (!focus.includes(null) && focused.length === 1) return { root, observed: focused[0] };
   return { root, observed: root, ambiguous: true };
@@ -247,7 +260,7 @@ async function boundedInspection(probe) {
   let timer;
   try {
     return await Promise.race([probe, new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Screen inspection timed out')), 8000);
+      timer = setTimeout(() => reject(new InspectionPending()), 8000);
     })]);
   } finally { clearTimeout(timer); }
 }
@@ -293,7 +306,8 @@ async function inspect() {
     // A closing or frozen sign-in popup must never trigger automatic recovery of its healthy opener.
     p = observed === root ? root.tab : null;
     stage = 'page-title';
-    const title = match.ambiguous ? null : await boundedInspection(observed.tab.title());
+    const title = match.ambiguous ? null : await boundedInspection(
+      inspectOnce(titleChecks, observed.tab, () => observed.tab.title()));
     // If it navigated while getting the title, recheck on the next heartbeat.
     if (observed.tab.isClosed() || observed.url !== observed.tab.url()) return { p: null, state: 'blank', url: null, title: null, fault: 'navigation-changed' };
     const address = new URL(observed.url);
@@ -302,8 +316,16 @@ async function inspect() {
     const reportedTitle = observed.state === 'login' || orderCountUncertain ? title?.replace(/^(?:\s*\(\d{1,3}\+?\)\s*)+/, '') ?? null : title;
     return { p: root.tab, state: observed.state, url: address.origin + address.pathname, title: reportedTitle,
       foregroundUncertain: match.ambiguous, orderCountUncertain: orderCountUncertain || undefined };
-  } catch {
+  } catch (error) {
     viewEpoch++;
+    // A slow reply is not evidence that it is safe to navigate, fill or
+    // capture. A new page or a fresh successful inspection can clear the hold.
+    if (error instanceof InspectionPending) {
+      obscured = true;
+      // Keep this local. The Hub treats foregroundUncertain as a responsive
+      // browser with an ambiguous foreground and preserves the previous state.
+      return { p: null, state: 'crashed', url: null, title: null, fault: stage, why: stage, inspectionPending: true };
+    }
     if (!p) obscured = true;
     return { p, state: 'crashed', url: null, title: null, fault: stage, why: stage };
   }
@@ -423,7 +445,7 @@ async function report() {
     let opened = false;
     const commands = commandsFor(body, SCREEN_ID);
     for (const c of commands) {
-      if (r.foregroundUncertain || r.fault === 'tab-selection' || r.fault === 'browser-connection') {
+      if (r.inspectionPending || r.foregroundUncertain || r.fault === 'tab-selection' || r.fault === 'browser-connection') {
         console.error('Screen command refused: merchant window unconfirmed. Recheck before retrying.');
         continue;
       }

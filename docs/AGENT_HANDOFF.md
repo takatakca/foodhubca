@@ -1,3 +1,13 @@
+## 20 December 2026 · 22:51 EST · HOLD on browser probe changes
+
+On main 74c113c8 an eight-second deadline lets a heartbeat finish while Chromium still holds its request. In isolation, a stalled title lookup and failed heartbeat responses left 30 outstanding title reads after 30 ticks. This requires a stuck browser operation. An HTTP outage by itself did not reproduce it. No measurement attributes the host's RAM loss to these callbacks.
+
+The candidate web agent 1.9.4 limits each tab to one pending heartbeat title lookup and one native focus inspection. A late reply only releases the guard. A new tick must recheck the page. The agent reports a failed inspection, withholds capture and refuses commands on uncertain evidence. Ordinary crash recovery remains separate. The hub's foreground ambiguity flag would mask a crashed screen, so the guard stays local. No platform session, Docker policy or live incident was changed.
+
+Keep the relay separate from the application release and from #418. The owner requires actual host memory measurements before a rollout. Confirm the native queue, ingress and both sources of successful database lock updates first. Use the [capacity diagnostics](https://github.com/takatakca/foodhubca/tree/70ae89490b3d88896c119037c6cb762f34f9696f/scripts/foodhub-capacity) without disturbing profiles or existing orders. Test one authorized relay with capture held and check two advancing heartbeats and the assigned orders view before scheduling a wider change. See #155, #411 and #46.
+
+— signé : Codex (FoodHub VPS2) @ ChatGPT · 2026-12-20 22:51 EST
+
 ## 2026-12-20 — Six screen routes and Uber store inspection
 
 A legacy kitchen with an unrelated register could pass a screen assignment check even with live inventory. The six reserved slots now require the approved kitchen when live mappings are present. The assignment proof withholds the binding revision on mismatch. Five additional Uber store GETs now share the store inspection token. Nine isolated regressions failed on the previous code and pass on this branch.

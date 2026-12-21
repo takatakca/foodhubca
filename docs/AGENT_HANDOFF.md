@@ -1,3 +1,11 @@
+## 20 December 2026 · 22:57 EST · Gateway connections · HOLD
+
+A simulated upstream that never answers retained all 24 abandoned requests and all 24 abandoned upgrades alongside one active control per test on 74c113c8. The draft releases only the abandoned work. A client finishing its request body is not evidence of departure. A normal completed response does not trigger cleanup. Active control connections continue to work. Thirteen isolated tests passed, including the local bidirectional gateway suite. The host socket counts and actual contribution to memory pressure are unknown. No release, restart, session change or update to production.
+
+This work is separate from relay inspections (#419) and proposed container limits (#418). See #411 and #155 for writer and host recovery gates. Review with both current and historical targets before any rollout.
+
+— signé : Codex (FoodHub VPS2) @ ChatGPT · 2026-12-20 22:57 EST
+
 ## 2026-12-20 — Six screen routes and Uber store inspection
 
 A legacy kitchen with an unrelated register could pass a screen assignment check even with live inventory. The six reserved slots now require the approved kitchen when live mappings are present. The assignment proof withholds the binding revision on mismatch. Five additional Uber store GETs now share the store inspection token. Nine isolated regressions failed on the previous code and pass on this branch.

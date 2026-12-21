@@ -1,6 +1,5 @@
-import { approvalGate, inScope, scopeFilter, withPerm } from '@/lib/foodhub/auth';
+import { approvalGate, consoleScope, inScope, withPerm } from '@/lib/foodhub/auth';
 import { fail, ok, readJson } from '@/lib/foodhub/http';
-import { getDevice } from '@/lib/foodhub/identity/devices';
 import { maskContact, sendSms } from '@/lib/foodhub/notify';
 import { getRepo } from '@/lib/foodhub/repo';
 import { customerContact } from '@/lib/foodhub/watch/customer';
@@ -21,16 +20,10 @@ export const GET = withPerm('view', async (req, _ctx, actor) => {
   const status = (q.get('status') || '').split(',').filter((s) => STATUSES.includes(s as IncidentStatus)) as IncidentStatus[];
   const days = Math.max(1, Math.min(30, Number(q.get('days') || 3)));
   const id = q.get('id') || undefined;
-  let locationCodes = scopeFilter(actor, list(q.get('locations')));
-  if (id && actor.deviceId) {
-    // A direct link can bypass the console's selected location, but it still belongs on this tablet.
-    const device = await getDevice(actor.deviceId);
-    if (!device?.locationCode || device.revoked || (locationCodes && !locationCodes.includes(device.locationCode))) {
-      return ok({ incidents: [] });
-    }
-    locationCodes = [device.locationCode];
-  }
-  const incidents = await listIncidents({ id, status, since: new Date(Date.now() - days * 86400_000).toISOString(), locationCodes });
+  const locationCodes = await consoleScope(actor, list(q.get('locations')));
+  if (locationCodes === null) return ok({ incidents: [] });
+  const incidents = await listIncidents({ id, status, since: new Date(Date.now() - days * 86400_000).toISOString(),
+    locationCodes, activeScreens: q.get('activeScreens') === '1' });
   return ok({ incidents });
 });
 

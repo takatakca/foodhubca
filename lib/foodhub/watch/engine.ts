@@ -14,7 +14,7 @@ import { effectiveHours, getHours, holidaysFor, isOpenAt, localDate, openInterva
 import { DEVICE_OFFLINE_AFTER_MS, deviceHeartbeatAt, deviceSilentSince, listDevices } from '../identity/devices';
 import { isScreenCapture } from '../screen-capture-binding';
 import { getScreen, listScreens, SCREEN_PLATFORM_LABEL, screenStatus, type PlatformScreen } from '../screens';
-import { aiConfigured, callConfigured, maskContact, normalizePhone, placeCall, postToChat, sendSms } from '../notify';
+import { aiConfigured, callConfigured, maskContact, normalizePhone, OUTBOX, type OutboxEntry, placeCall, postToChat, sendSms } from '../notify';
 import { listCases, RECOVERABLE } from '../recon/engine';
 import { getRepo } from '../repo';
 import { isWaitingScheduled } from '../scheduling';
@@ -96,11 +96,23 @@ export async function saveWatchSettings(patch: Partial<WatchSettings>, actor: Ac
 
 // ---------- incidents store ----------
 
-export async function listIncidents(filter: { id?: string; status?: IncidentStatus[]; since?: string; limit?: number; locationCodes?: string[] } = {}): Promise<Incident[]> {
-  const docs = await getRepo().listDocs<Incident>(INCIDENTS, {
-    since: filter.since, ids: filter.id ? [filter.id] : undefined, limit: filter.limit ?? 500,
-  });
-  let list = docs.map((d) => d.data);
+const SCREEN_INCIDENTS: IncidentKind[] = ['screen_down', 'screen_waiting'];
+
+export async function listIncidents(filter: { id?: string; status?: IncidentStatus[]; since?: string; limit?: number; locationCodes?: string[]; activeScreens?: boolean } = {}): Promise<Incident[]> {
+  const repo = getRepo();
+  // The history window applies to fixed alerts. A screen can still need a person days
+  // after the first detection. Keep explicit links and historical queries date-bound.
+  const includeScreens = filter.activeScreens && filter.since && !filter.id;
+  const limit = filter.limit ?? 500;
+  const [recent, ongoing] = await Promise.all([
+    repo.listDocs<Incident>(INCIDENTS, { since: filter.since, ids: filter.id ? [filter.id] : undefined, limit }),
+    includeScreens ? repo.listDocs<Incident>(INCIDENTS, {
+      kinds: SCREEN_INCIDENTS, statuses: ['open', 'acknowledged', 'snoozed'], limit,
+    }) : [],
+  ]);
+  // Even an outage inside the time window may have fallen off the latest page.
+  // Keep the normal page's status when an incident is present in both reads.
+  let list = [...new Map([...ongoing, ...recent].map(d => [d.id, d.data])).values()];
   if (filter.id) list = list.filter((i) => i.id === filter.id);
   if (filter.status?.length) list = list.filter((i) => filter.status!.includes(i.status));
   if (filter.locationCodes?.length) list = list.filter((i) => !i.locationCode || filter.locationCodes!.includes(i.locationCode));
@@ -111,8 +123,10 @@ export async function getIncident(id: string): Promise<Incident | null> {
   return (await getRepo().getDoc<Incident>(INCIDENTS, id))?.data ?? null;
 }
 
+const incidentDoc = (i: Incident) => ({ id: i.id, key: i.key, at: i.openedAt, data: i });
+
 async function saveIncident(i: Incident) {
-  await getRepo().putDocs<Incident>(INCIDENTS, [{ id: i.id, key: i.key, at: i.openedAt, data: i }]);
+  await getRepo().putDocs<Incident>(INCIDENTS, [incidentDoc(i)]);
   return i;
 }
 
@@ -285,12 +299,11 @@ async function detect(s: WatchSettings, now: number) {
       // While Food Hub is still retrying Clover by itself (30 s, 2 min) the incident shows on screen only (info never
       // escalates); once the retries are used up it turns critical and the escalation starts at once.
       // A stranded retry must not suppress the kitchen alarm indefinitely.
-      const retryAt = Date.parse(o.timeline?.posRetry?.nextAt ?? '');
-      const retrying = Number.isFinite(retryAt) && now - retryAt < 90_000 && !o.timeline?.posRetry?.gaveUpAt;
+      const retrying = cloverRetryPending(o, now);
       out.push({ ...base, key: `pos_failed:${o.id}`, kind: 'pos_failed', severity: retrying ? 'info' : 'critical',
-        title: retrying ? `Clover n’a pas encore reçu ${ord(o)} — nouvel essai automatique` : `Vérifier la livraison Clover de ${ord(o)}`,
-        titleEn: retrying ? `Clover has not got ${ord(o)} yet — retrying automatically` : `Verify Clover delivery for ${ord(o)}`,
-        detail: `${where} · ${o.posError}`, detailEn: `${where} · ${o.posError}` });
+        title: retrying ? `Reçu Clover en attente pour ${ord(o)}` : `Vérifier la livraison Clover de ${ord(o)}`,
+        titleEn: retrying ? `Awaiting Clover receipt for ${ord(o)}` : `Verify Clover delivery for ${ord(o)}`,
+        detail: `${where} · ${PLAYBOOK.pos_failed.fr}`, detailEn: `${where} · ${PLAYBOOK.pos_failed.en}` });
     }
     if (on('customer_issue') && age < 2 * 3600 && o.status === 'cancelled' && o.timeline?.cancelledBy && o.timeline.cancelledBy !== 'store') {
       const who = o.timeline.cancelledBy === 'customer' ? ['le client', 'the customer'] : ['la plateforme', 'the platform'];
@@ -596,9 +609,9 @@ function callText(i: Incident, lang: 'fr' | 'en') {
 }
 
 /** Incidents the kitchen itself can fix: the kitchen phone rings first (like Uber calling the restaurant). */
-const DEVICE_ALERT_KINDS: IncidentKind[] = ['device_offline', 'screen_down', 'screen_waiting'];
+const DEVICE_ALERT_KINDS: IncidentKind[] = ['device_offline', ...SCREEN_INCIDENTS];
 const KITCHEN_KINDS: IncidentKind[] = ['order_unaccepted', 'order_unseen', 'device_offline', 'device_muted', 'screen_down', 'screen_waiting', 'courier_waiting', 'pos_failed'];
-const FIRST_SCREEN_CALL_NEEDS_VOICE = 'Premier appel en attente de la configuration de Twilio Voice. / First call pending until Twilio Voice is configured.';
+const FIRST_CALL_NEEDS_VOICE = 'Premier appel en attente de la configuration de Twilio Voice. / First call pending until Twilio Voice is configured.';
 
 /** The first destination for an incident that can be handled by the kitchen. */
 export function firstAlertCallTarget(kind: IncidentKind, sharedPhone: string | null, kitchenPhone?: string): { to: string; purpose: 'alert_shared_screen' | 'alert_kitchen' } | null {
@@ -609,17 +622,70 @@ export function firstAlertCallTarget(kind: IncidentKind, sharedPhone: string | n
 }
 
 /** A failed claim reply precedes dispatch. Release only this attempt's reservation, never another call's. */
-async function claimFirstScreenCall(incidentId: string, now: number): Promise<boolean | null> {
-  const key = `watch:first-screen-call:${incidentId}`;
+async function claimFirstCall(incidentId: string, now: number, screenAlert: boolean): Promise<boolean | null> {
+  const key = screenAlert ? `watch:first-screen-call:${incidentId}` : `watch:first-kitchen-call:${incidentId}`;
   const reservation = { at: new Date(now).toISOString(), id: crypto.randomUUID() };
   const repo = getRepo();
   try {
     return await repo.claimKv(key, reservation);
   } catch {
     await repo.releaseKvIf(key, reservation).catch(() => {
-      console.warn('[Watchtower] Could not confirm cleanup of a first screen call reservation.');
+      console.warn(`[Watchtower] Could not confirm cleanup of a first ${screenAlert ? 'screen' : 'kitchen'} call reservation.`);
     });
     return null;
+  }
+}
+
+function cloverRetryPending(order: StoredOrder, now: number) {
+  const retry = order.timeline?.posRetry;
+  const retryAt = Date.parse(retry?.nextAt ?? '');
+  return Number.isFinite(retryAt) && now - retryAt < 90_000 && !retry?.gaveUpAt;
+}
+
+/** A promoted retry already has a durable incident ID. A failed incident save after
+ * dispatch must not send that promotion again, even if the chat reply was lost. */
+async function reservePromotionChat(i: Incident, at: string): Promise<boolean> {
+  const repo = getRepo();
+  const key = `watch:pos-chat:${i.id}`;
+  const claim = { at, id: crypto.randomUUID() };
+  try {
+    if (await repo.claimKv(key, claim)) return true;
+  } catch {
+    // We have not called the provider. Only our own failed reservation is safe to release.
+    await repo.releaseKvIf(key, claim).catch(() => {
+      console.warn('[Watchtower] Could not confirm cleanup of a chat reservation.');
+    });
+    i.posChatPending = true;
+    return false;
+  }
+
+  // Another tick claimed it. A reservation alone does not prove chat delivery.
+  const rows = await repo.listDocs<OutboxEntry>(OUTBOX, { keys: [i.id] }).catch(() => []);
+  const prior = rows.find(r => r.id === r.data.id && r.data.incidentId === i.id
+    && r.data.channel === 'chat' && r.data.purpose === 'alert')?.data;
+  if (prior?.skipped) return false;
+  const ok = prior?.ok === true && !prior.uncertain;
+  i.steps.push({ at: prior?.at ?? at, kind: 'chat', to: 'team chat', ok,
+    ...(!prior || prior.uncertain ? { uncertain: true } : {}),
+    message: ok ? 'Posted' : 'Vérifier le clavardage avant tout renvoi. / Check team chat before resending.' });
+  return false;
+}
+
+// A call can be delayed by configuration or storage failures. Check again after detection
+// so we don't call a former kitchen, report a seen order, or chase a confirmed receipt.
+async function orderStillWaiting(i: Incident, now: number) {
+  if (!i.orderId) return false;
+  const order = await getRepo().getOrder(i.orderId).catch(() => {
+    console.warn('[Watchtower] Order recheck failed. Deferring this escalation until the next detection.');
+    return null;
+  });
+  if (!order || (order.locationCode ?? null) !== i.locationCode || order.channel !== i.channel) return false;
+  switch (i.kind) {
+    case 'order_unseen': return order.status === 'accepted' && !order.timeline?.seenAt && !isWaitingScheduled(order, now);
+    case 'order_unaccepted': return order.status === 'new' && !isWaitingScheduled(order, now);
+    case 'courier_waiting': return order.status === 'accepted' && order.timeline?.courier?.status === 'at_store';
+    case 'pos_failed': return OPEN_ORDER.includes(order.status) && !order.posOrderId?.trim() && !(order.posError && cloverRetryPending(order, now));
+    default: return false;
   }
 }
 
@@ -656,24 +722,23 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
   const screenAlert = DEVICE_ALERT_KINDS.includes(i.kind);
   const pending = screenAlert ? 'screenFirstCallPending' : 'kitchenFirstCallPending';
   if (firstStageDue && (smsDue || i[pending])) {
+    if (i.orderId && KITCHEN_KINDS.includes(i.kind) && !await orderStillWaiting(i, now)) return false;
     const kitchen = i.locationCode ? kitchenPhones?.get(i.locationCode) : undefined;
     const target = firstAlertCallTarget(i.kind, s.screenAlertPhone, kitchen);
     const needsCatalog = !target && !kitchenPhones && Boolean(i.locationCode) && KITCHEN_KINDS.includes(i.kind);
-    const waitingForVoice = (screenAlert || Boolean(i[pending])) && Boolean(target) && !callConfigured();
+    const waitingForVoice = Boolean(target) && !callConfigured();
     let retry = needsCatalog || waitingForVoice || (screenAlert && !target);
     if (target && !waitingForVoice) {
       // Keep the same reservation on a retry, including when the provider's reply is uncertain.
-      const claimed = screenAlert
-        ? await claimFirstScreenCall(i.id, now)
-        : await getRepo().claimKv(`watch:first-kitchen-call:${i.id}`, { at: new Date(now).toISOString() }).catch(() => null);
+      const claimed = await claimFirstCall(i.id, now, screenAlert);
       retry = claimed === null;
       if (claimed) await call(target.to, target.purpose === 'alert_shared_screen' ? 'screen hotline' : i.locationCode ?? 'kitchen', 'fr', target.purpose);
       else if (claimed === false) called.add(normalizePhone(target.to) ?? target.to);
     }
     if (retry && !i[pending]) { i[pending] = true; changed = true; }
     if (!retry && i[pending]) { delete i[pending]; changed = true; }
-    if (waitingForVoice && !i.steps.some((entry) => entry.kind === 'note' && entry.message === FIRST_SCREEN_CALL_NEEDS_VOICE)) {
-      i.steps.push({ at: new Date(now).toISOString(), kind: 'note', by: 'Watchtower', message: FIRST_SCREEN_CALL_NEEDS_VOICE });
+    if (waitingForVoice && !i.steps.some((entry) => entry.kind === 'note' && entry.message === FIRST_CALL_NEEDS_VOICE)) {
+      i.steps.push({ at: new Date(now).toISOString(), kind: 'note', by: 'Watchtower', message: FIRST_CALL_NEEDS_VOICE });
       changed = true;
     }
   }
@@ -731,9 +796,11 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
   if (!s.enabled) return empty(false);
   const last = await repo.getKv<{ at: string }>(LAST_KEY).catch(() => null);
   if (!opts.force && last && now - Date.parse(last.at) < 20_000) return empty(false);
-  const g = globalThis as unknown as { __takatakWatchRunning?: number };
-  if (g.__takatakWatchRunning && now - g.__takatakWatchRunning < 60_000) return empty(false);
-  g.__takatakWatchRunning = now;
+  // A slow tick can still send alerts from an unsaved snapshot. Force bypasses
+  // the interval only. Keep this process's guard until the tick settles.
+  const g = globalThis as unknown as { __takatakWatchRunning?: boolean };
+  if (g.__takatakWatchRunning) return empty(false);
+  g.__takatakWatchRunning = true;
   try {
     await repo.setKv(LAST_KEY, { at: new Date(now).toISOString() });
     const report = empty(true);
@@ -763,6 +830,9 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     const seen = new Set<string>();
     const iso = new Date(now).toISOString();
     const fresh: Incident[] = [];
+    const criticalReceipts: Incident[] = [];
+    const receiptAlerts = new Set<Incident>();
+    const scheduledRetries = new Set<string>();
     const dirty = new Map<string, Incident>();
 
     for (const d of detections) {
@@ -770,6 +840,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
       // A signed check-in between ticks separates two outages even if the tablet is already silent again.
       if (cur && cur.status !== 'resolved' && d.kind === 'device_offline' && resolutionFor(cur) === 'heartbeat-restored') continue;
       seen.add(d.key);
+      if (d.kind === 'pos_failed' && d.severity === 'info') scheduledRetries.add(d.key);
       if (cur && d.deviceId && !sameBinding(cur, d)) {
         // The device ID stays the same after a move, but its alert history and phone belong to the original kitchen.
         if (cur.status !== 'resolved') {
@@ -783,7 +854,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
       const guidance = { explanation: `${p.fr}\n\n${p.en}`, suggestions: p.doFr };
       if (cur) {
         // Refresh legacy sale/open-state claims on the existing incident without resetting its escalation or acknowledgement.
-        if (d.kind === 'platform_silent') Object.assign(cur, guidance);
+        if (d.kind === 'platform_silent' || d.kind === 'pos_failed') Object.assign(cur, guidance);
         const up = SEV[d.severity] > SEV[cur.severity];
         const reopened = cur.status === 'resolved';
         const unsnoozed = cur.status === 'snoozed' && cur.snoozedUntil && Date.parse(cur.snoozedUntil) <= now;
@@ -799,6 +870,18 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
         if (up) { cur.severity = d.severity; cur.count += 1; if (cur.status === 'acknowledged') { cur.status = 'open'; cur.steps.push({ at: iso, kind: 'reopened', message: 'Plus grave — réouvert / Got worse — reopened' }); } }
         if (reopened) { cur.status = 'open'; cur.resolvedAt = null; cur.resolvedBy = null; cur.steps.push({ at: iso, kind: 'reopened', message: 'Le problème est revenu / Problem came back' }); }
         if (unsnoozed) { cur.status = 'open'; cur.snoozedUntil = null; cur.steps.push({ at: iso, kind: 'reopened', message: 'Fin de la sourdine / Snooze ended' }); }
+        // During a Clover retry the open incident was informational, so it never reached chat.
+        // Keep the same incident and escalation history. Snoozing defers chat until a fresh detection.
+        if (d.kind === 'pos_failed' && up && d.severity === 'critical') {
+          criticalReceipts.push(cur);
+          if (s.postToChat) cur.posChatPending = true;
+        }
+        if (cur.posChatPending && (cur.status === 'acknowledged' || !s.postToChat)) delete cur.posChatPending;
+        // An intervening retry can be informational even though the saved peak severity is critical.
+        if (cur.posChatPending && cur.status === 'open' && d.kind === 'pos_failed' && d.severity === 'critical') {
+          receiptAlerts.add(cur);
+          delete cur.posChatPending;
+        }
         dirty.set(cur.id, cur);
         report.updated++;
       } else {
@@ -830,21 +913,27 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
         Object.assign(i, { status: 'resolved', resolvedAt: iso, resolvedBy: 'auto', updatedAt: iso });
         i.steps.push({ at: iso, kind: 'resolved', by: 'auto', message: reason ? TABLET_RESOLUTION[reason] : 'Réglé / Fixed', ...(reason ? { deviceOfflineResolution: reason } : {}) });
       }
+      delete i.posChatPending;
       dirty.set(i.id, i);
       report.resolved++;
     }
 
-    // New warning / critical incidents → team chat; Claude explains the first few.
-    for (const i of fresh) {
+    // A promotion is an update, not another open incident. Keep it out of the fresh counts.
+    for (const i of [...fresh, ...receiptAlerts]) {
       if (i.severity === 'info') continue;
       if (s.postToChat) {
-        const r = await postToChat({ title: i.title, text: [i.detail, PLAYBOOK[i.kind].doFr[0]].filter(Boolean).join('\n'), severity: i.severity, link: `${publicBaseUrl()}/alerts?i=${i.id}` }, { purpose: 'alert', incidentId: i.id });
-        if (!r.skipped) i.steps.push({ at: iso, kind: 'chat', to: 'team chat', ok: r.ok, message: r.message });
+        if (receiptAlerts.has(i) && !await reservePromotionChat(i, iso)) continue;
+        // Leave provider errors and order identifiers inside the authenticated console.
+        const message = i.kind === 'pos_failed'
+          ? { title: KIND_LABEL.pos_failed.fr, text: PLAYBOOK.pos_failed.doFr[0] }
+          : { title: i.title, text: [i.detail, PLAYBOOK[i.kind].doFr[0]].filter(Boolean).join('\n') };
+        const r = await postToChat({ ...message, severity: i.severity, link: `${publicBaseUrl()}/alerts?i=${i.id}` }, { purpose: 'alert', incidentId: i.id });
+        if (!r.skipped) i.steps.push({ at: iso, kind: 'chat', to: 'team chat', ok: r.ok, message: r.message, ...(r.uncertain ? { uncertain: true } : {}) });
       }
     }
     if (s.aiExplain && aiConfigured()) {
-      // Intake silence has no provider-side provenance. Keep its explanation grounded in the local evidence.
-      for (const i of fresh.filter((x) => x.severity !== 'info' && x.kind !== 'platform_silent').slice(0, 2)) {
+      // Local silence and a missing receipt cannot establish what the provider did. Keep the verified guidance.
+      for (const i of fresh.filter((x) => x.severity !== 'info' && x.kind !== 'platform_silent' && x.kind !== 'pos_failed').slice(0, 2)) {
         const text = await explainIncident(i, { location: i.locationCode, brand: i.brandName, channel: i.channel, playbook: PLAYBOOK[i.kind].fr });
         if (text) { i.explanation = text; i.steps.push({ at: iso, kind: 'ai', message: 'Explication par Claude / Explained by Claude' }); }
       }
@@ -866,14 +955,35 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     const [users, dispatchCatalog] = await Promise.all([repo.listUsers(), getCatalog({ strict: true }).catch(() => null)]);
     if (!dispatchCatalog) report.catalogUnavailable = true;
     const kitchenPhones = dispatchCatalog && new Map(dispatchCatalog.locations.filter((l) => l.phone).map((l) => [l.code, l.phone!] as const));
-    for (const i of dirty.values()) if (await escalate(i, s, users, now, quiet, kitchenPhones)) report.escalated++;
+    const immediate = new Set(s.smsAfterMin === 0 ? fresh.filter(i =>
+      i.orderId && i.severity !== 'info' && KITCHEN_KINDS.includes(i.kind) && s.rules[i.kind]?.escalate) : []);
+    const logCritical = (i: Incident) => logActivity({ actor: 'Watchtower', source: 'automation', kind: 'incident', action: i.kind, status: 'info', locationCode: i.locationCode, brandName: i.brandName, orderId: i.orderId, summary: i.titleEn });
+    const versions = new Map<string, string>();
+    for (const i of dirty.values()) {
+      // A past critical peak must not trigger calls or texts while the current retry is informational.
+      if (scheduledRetries.has(i.key)) continue;
+      // First-call reservations use the incident ID. Save it before an immediate call,
+      // even when a later write fails. Preserve any intervening operator action.
+      if (immediate.has(i)) {
+        await saveIncident(i);
+        if (i.severity === 'critical') await logCritical(i);
+        const saved = await repo.getDocSnapshot<Incident>(INCIDENTS, i.id);
+        if (!saved || saved.doc.data.status !== 'open') continue;
+        // The snapshot can already include a note added after the first save.
+        Object.assign(i, saved.doc.data);
+        versions.set(i.id, saved.version);
+      }
+      if (await escalate(i, s, users, now, quiet, kitchenPhones)) report.escalated++;
+    }
     // Only escalate device alerts on a current detection. An unobserved incident remains untouched.
     for (const i of live.values()) if (!DEVICE_ALERT_KINDS.includes(i.kind) && !dirty.has(i.id) && (await escalate(i, s, users, now, quiet, kitchenPhones))) dirty.set(i.id, i);
 
-    for (const i of dirty.values()) await saveIncident(i);
-    for (const i of fresh.filter((x) => x.severity === 'critical')) {
-      await logActivity({ actor: 'Watchtower', source: 'automation', kind: 'incident', action: i.kind, status: 'info', locationCode: i.locationCode, brandName: i.brandName, orderId: i.orderId, summary: i.titleEn });
+    for (const i of dirty.values()) {
+      const version = versions.get(i.id);
+      if (version) await repo.replaceDocIfVersion(INCIDENTS, incidentDoc(i), version);
+      else if (!immediate.has(i)) await saveIncident(i);
     }
+    for (const i of [...fresh, ...criticalReceipts]) if (i.severity === 'critical' && !immediate.has(i)) await logCritical(i);
     report.open = [...live.values(), ...fresh].filter((i) => i.status === 'open' || i.status === 'acknowledged').length;
     if (!hoursUnavailable && !report.catalogUnavailable && (report.trigger === 'timer' || report.trigger === 'cron')) {
       const completion: WatchBackgroundCompletion = { at: new Date().toISOString(), trigger: report.trigger };
@@ -882,7 +992,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     }
     return report;
   } finally {
-    g.__takatakWatchRunning = 0;
+    g.__takatakWatchRunning = false;
   }
 }
 

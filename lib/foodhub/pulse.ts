@@ -49,7 +49,8 @@ export async function buildPulse(opts: { locationCodes?: string[]; now?: number 
       limit: 1500, locationCodes: scope, excludeCloverOperatorTests: true,
     }),
     repo.listStores(),
-    repo.listDocs<Incident>(INCIDENTS, { since: new Date(now - 3 * 86400_000).toISOString(), limit: 1000 }),
+    // Poll only active records. Fixed history should not displace an ongoing screen outage.
+    repo.listDocs<Incident>(INCIDENTS, { statuses: ['open', 'acknowledged'], limit: 1000 }),
     listDevices(),
     repo.getKv<{ at: string }>('sync:last').catch(() => null),
     getPrepSettings(),
@@ -77,7 +78,11 @@ export async function buildPulse(opts: { locationCodes?: string[]; now?: number 
 
   const myStores = stores.filter((s) => inScope(s.locationCode));
   const state = (s: (typeof stores)[number]) => (s.meta?.platformStatus as PlatformStatus | undefined)?.state ?? (s.online ? 'online' : 'paused');
-  const incidents = incidentsDocs.map((d) => d.data).filter((i) => (i.status === 'open' || i.status === 'acknowledged') && (!scope || !i.locationCode || scope.includes(i.locationCode)));
+  const since = new Date(now - 3 * 86400_000).toISOString();
+  const incidents = incidentsDocs
+    .filter(d => (d.at ?? '') >= since || d.data.kind === 'screen_down' || d.data.kind === 'screen_waiting')
+    .map(d => d.data)
+    .filter(i => !scope || !i.locationCode || scope.includes(i.locationCode));
   const myDevices = devices.filter((d) => !d.revoked && inScope(d.locationCode));
   const sev = { critical: 0, warning: 1, info: 2 } as const;
 

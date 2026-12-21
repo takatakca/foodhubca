@@ -53,10 +53,10 @@ export const PLAYBOOK: Record<IncidentKind, { fr: string; en: string; doFr: stri
     doEn: ['Prioritize this order', 'Mark Ready, then Picked up'],
   },
   pos_failed: {
-    fr: 'Clover n’a pas reçu la commande : elle ne s’imprime pas en cuisine et n’est pas dans la caisse.',
-    en: 'Clover did not receive the order: it does not print in the kitchen and is not in the register.',
-    doFr: ['Appuyer sur « Renvoyer à Clover »', 'Si Clover est en panne : préparer depuis l’écran TAKATAK'],
-    doEn: ['Tap “Send to Clover” again', 'If Clover is down: cook from the TAKATAK screen'],
+    fr: 'FoodHub ne peut pas confirmer la réception. Clover a peut-être déjà créé la commande.',
+    en: 'FoodHub cannot confirm delivery. Clover may already have created the order.',
+    doFr: ['Vérifier la caisse d’origine et le billet de cuisine avant tout renvoi', 'En cas de doute, demander au responsable de vérifier la commande'],
+    doEn: ['Check the original register and kitchen ticket before any resend', 'If delivery is uncertain, ask the manager to reconcile the order'],
   },
   store_unmapped: {
     fr: 'Une commande vient d’un magasin de plateforme que personne n’a relié à une marque et une succursale. TAKATAK ne l’accepte pas tout seul (mauvaise marque ou mauvaise cuisine possibles) et elle n’est peut-être pas dans la bonne caisse Clover. Sans réponse avant l’échéance, la plateforme l’annule.',

@@ -1,5 +1,6 @@
 // RC10 — passwordless sign-in, staff PINs, manager approvals, kitchen tablets, Watchtower.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runDry, type DryRun } from '../lib/foodhub/dry-run';
 import { deadlineFor } from '../lib/foodhub/deadline';
 import { maskEmail, maskPhone, normalizeEmail, normalizePhone } from '../lib/foodhub/notify';
 import { checkPin, hashPin, pinProblem } from '../lib/foodhub/identity/pin';
@@ -158,6 +159,7 @@ describe('contacts, deadlines and customer messages', () => {
 
 describe('Watchtower (memory store)', () => {
   beforeEach(fresh);
+  afterEach(() => vi.unstubAllEnvs());
   it('opens one incident for a waiting order, updates it on the next run, resolves it when accepted', async () => {
     const { getRepo } = await import('../lib/foodhub/repo');
     const { runWatch, listIncidents } = await import('../lib/foodhub/watch/engine');
@@ -197,14 +199,21 @@ describe('Watchtower (memory store)', () => {
       channel: 'doordash', marketplace: 'doordash', externalOrderId: 'dd-esc-1', displayId: 'E1', channelStoreId: 'dd-1', fulfillment: 'delivery', placedAt: at, createdAt: at,
       currency: 'CAD', subtotal: 20, tax: 3, total: 23, deliveryFee: 0, tip: 0, discount: 0, lines: [], raw: {}, brandName: 'Po Poulet', locationCode: 'HOCHELAGA',
     } as any);
-    await runWatch({ force: true, now });
-    const r = await runWatch({ force: true, now: now + 3 * 60_000 });
+    // Simulate a configured service. A skipped call is not evidence of dispatch.
+    vi.stubEnv('TWILIO_ACCOUNT_SID', 'fixture');
+    vi.stubEnv('TWILIO_AUTH_TOKEN', 'fixture');
+    vi.stubEnv('TWILIO_FROM', '+15145550199');
+    const dry: DryRun = { sent: [] };
+    await runDry(dry, () => runWatch({ force: true, now }));
+    const r = await runDry(dry, () => runWatch({ force: true, now: now + 3 * 60_000 }));
     expect(r.escalated).toBeGreaterThanOrEqual(1);
     const inc = (await listIncidents({})).find((i) => i.kind === 'order_unaccepted');
     expect(inc?.level).toBe(1);
     const steps = inc?.steps ?? [];
-    expect(steps.some((x) => x.kind === 'call' && x.to?.startsWith('HOCHELAGA'))).toBe(true); // the kitchen phone first
-    expect(steps.some((x) => x.kind === 'sms' && x.to?.startsWith('Mona'))).toBe(true);
+    expect(steps.filter(x => x.kind === 'call' || x.kind === 'sms')).toMatchObject([
+      { kind: 'call', ok: true, to: expect.stringMatching(/^HOCHELAGA/) },
+      { kind: 'sms', ok: true, to: expect.stringMatching(/^Mona/) },
+    ]);
     expect(steps.some((x) => x.to?.startsWith('Off Duty'))).toBe(false); // not on duty → never texted
   });
 });

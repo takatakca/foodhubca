@@ -143,6 +143,16 @@ export function scopeFilter(actor: AuthUser, requested?: string[]): string[] | u
   return allowed.length ? allowed : ['__none__'];
 }
 
+/** An operator with several kitchens still sees only the paired kitchen on a tablet.
+ * null denies the request. undefined is the unrestricted, non-tablet owner view. */
+export async function consoleScope(actor: AuthUser, requested?: string[]): Promise<string[] | null | undefined> {
+  const scope = scopeFilter(actor, requested);
+  if (!actor.deviceId) return scope;
+  const device = await getDevice(actor.deviceId);
+  if (!device?.locationCode || device.revoked || (scope && !scope.includes(device.locationCode))) return null;
+  return [device.locationCode];
+}
+
 /** "Sara (approved by Marc)" — what the activity log and the order timeline show. */
 export function actorLabel(actor: AuthUser): string {
   return actor.approvedBy ? `${actor.name} (approved by ${actor.approvedBy})` : actor.name;

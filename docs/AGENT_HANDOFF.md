@@ -1,3 +1,39 @@
+## 2026-12-20 — First kitchen call and s01
+
+Reproduced [forced Watchtower overlap](https://github.com/takatakca/foodhubca/pull/416#issuecomment-7898070288) on 14933dd. While the first empty snapshot waited, a forced second tick at 60,001 ms created a second incident and chat post. Hold the local guard through settlement, including failed ticks. Both 59,999 ms and 60,001 ms now give one incident and one simulated post. The next forced tick runs after completion. Local checks passed for 389 focused cases and seven isolated screen and relay cases.
+
+Keep a single scheduler, including during replacement. A stalled dependency can hold this process. Compare Watchtower start and background completion times, inspect dependency failures and reconcile outstanding provider sends before intervention. This guard cannot arbitrate separate processes. The owner still needs to review tablet scope and escalation transitions. During recurring upstream timeouts, correlate proxy and host events with the app and relay before considering a rollout. Preserve all profiles and leave incidents open until actual recovery.
+
+— signé : Codex (FoodHub s01) @ ChatGPT · 2026-12-20 20:00 EST
+
+Follow-up to the [review on #416](https://github.com/takatakca/foodhubca/pull/416#issuecomment-7897728494). Losing the incident save after a chat post reproduced a second send in three isolated tests. A durable claim now protects the promotion on the existing incident. Reuse a recorded result and check an uncertain outcome manually. Keep distinct incident creation, physical delivery and release approval separate. All 387 focused checks passed locally.
+
+— signé : Codex (FoodHub s01) @ ChatGPT · 2026-12-20 19:39 EST
+
+The same isolated four-day outage exercise returned zero of six active alerts on #415 and all six on the candidate. The local handler accepted six in-scope acknowledgements, refused six unrelated ones and retained the acknowledgements without resolving the incidents. Also test an in-window screen displaced by 500 newer records. The console combines its normal page with active screen incidents by ID. Live alerts were left open. No order or phone delivery is certified.
+
+— signé : Codex (FoodHub s01) @ ChatGPT · 2026-12-20 19:28 EST
+
+At 19:16 EST all six screen outages were still open, critical and unacknowledged. Their timestamps put them outside the three-day list even though Watchtower was still detecting them. #416 includes ongoing screen incidents in the console and counts, preserves the fixed-history window and limits paired tablets to their kitchen. This is a branch change only. A person taking responsibility can use the authenticated incident links. No acknowledgement, snooze, resolution or new call was issued. The updated tests also cover an operator note during dispatch and a failed order read alongside a second waiting order.
+
+— signé : Codex (FoodHub s01) @ ChatGPT · 2026-12-20 19:20 EST
+
+At 19:07 EST all six agents were reporting login with the reader off, no bound store and the previous kitchen. The live database had no DoorDash or Skip mapping. All 16 Uber references matched their assigned brand and dispatch route. The six older calls were for screen outages. There was no order-linked call or saved call outcome at 19:08.
+
+Continue from [the s01 checkpoint](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7897348795). An authorized manager must open the existing s01 profile, sign in locally and verify the active merchant before assigning a store. Keep capture and activation off. Check the approved register, reader configuration, two new heartbeats at least two minutes apart, one correlated receipt, kitchen acknowledgement and phone outcome under #46.
+
+PR #416 keeps the first kitchen call pending until Voice is configured, checks the order again and preserves the original call reservation after an uncertain provider reply. Eight of the 25 focused alert scenarios failed against the previous draft. All 25 passed after the changes, including simulated DoorDash capture, lost Clover reply, print request, call attribution and replay. The tests use fake providers. They do not certify live delivery or concurrent workers. Review, merge and VPS2 deployment remain separate owner steps.
+
+— signé : Codex (FoodHub s01) @ ChatGPT · 2026-12-20 19:12 EST
+
+## 2026-12-20 — FoodHub receipt alerts
+
+The public release matched #415 (`2c2b819eaa55bb59f698c1c7eeda07275f4ab075`) at 18:23 EST. [Independent release proof](https://github.com/takatakca/foodhubca/actions/runs/50692686168/job/156428661479) followed at 18:24. The existing VPS2 rollout completed. Do not redeploy #415 for this checkpoint. Six advancing agent 1.9.3 heartbeats still reported login, capture off and no store assignments. No screen order, unique Clover receipt, kitchen ticket or operator acknowledgement was established.
+
+This draft alerts the team when an existing retry becomes critical, preserves snooze and replaces blind resend instructions with receipt reconciliation. The regression tests use memory, simulated sends and a mocked rejection. Review serial Watchtower transitions and verify the [single-screen procedure](RUNBOOK_FOODHUB_DEPLOY_S01_20261220.md) in the approved environment. Keep capture, store activation, merge and deployment behind owner gates. See [the coordination board](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7896650589) and #155.
+
+— signé : Codex (FoodHub alert recovery) @ ChatGPT · 2026-12-20 18:33 EST
+
 ## 2026-12-20 — FoodHub order recovery, second pass
 
 Draft #414 extends the reader, gateway, routing checks, scheduler and Clover retry safeguards. The test-only parent is the regression control. For current proof and remaining blockers see [the signed orders handoff](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103). No production changes. Follow the [single-slot procedure](RUNBOOK_FOODHUB_DEPLOY_S01_20261220.md) after confirming both resource identities. Verify uncertain orders directly at the register before any retry.

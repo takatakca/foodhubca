@@ -15,7 +15,7 @@ export type IncidentKind =
   | 'order_unseen'       // auto-accepted, but nobody looked at the kitchen screen
   | 'order_late'         // past its ready-by time and not ready
   | 'courier_waiting'    // the courier is at the counter, the food is not ready
-  | 'pos_failed'         // Clover did not receive the order
+  | 'pos_failed'         // Clover receipt has not been confirmed
   | 'store_unmapped'     // an order came from a platform store nobody mapped (held: not accepted by itself)
   | 'store_offline'      // paused / closed by the platform during opening hours
   | 'store_deactivated'  // deactivated by the platform
@@ -84,6 +84,8 @@ export interface Incident {
   screenFirstCallPending?: true;
   /** A kitchen call is still due after a failed phone lookup or reservation. */
   kitchenFirstCallPending?: true;
+  /** A receipt became critical while snoozed. Recheck on the next active detection. */
+  posChatPending?: true;
   steps: IncidentStep[];
   /** Plain-language explanation and what to do (rule text, or Claude when ANTHROPIC_API_KEY is set). */
   explanation?: string | null;
@@ -169,7 +171,7 @@ export const KIND_LABEL: Record<IncidentKind, { fr: string; en: string }> = {
   order_unseen: { fr: 'Commande non vue en cuisine', en: 'Order not seen in the kitchen' },
   order_late: { fr: 'Commande en retard', en: 'Late order' },
   courier_waiting: { fr: 'Livreur qui attend', en: 'Courier waiting' },
-  pos_failed: { fr: 'Clover n’a pas reçu la commande', en: 'Clover did not get the order' },
+  pos_failed: { fr: 'Reçu Clover à vérifier', en: 'Verify the Clover receipt' },
   store_unmapped: { fr: 'Commande d’un magasin non relié', en: 'Order from an unmapped store' },
   store_offline: { fr: 'Magasin hors ligne', en: 'Store offline' },
   store_deactivated: { fr: 'Magasin désactivé', en: 'Store deactivated' },

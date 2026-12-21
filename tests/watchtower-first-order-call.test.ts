@@ -214,6 +214,57 @@ describe('First kitchen call for an unseen DoorDash screen order', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('defers only the order whose pre-call lookup failed and retries it on the next tick', async () => {
+    const id = await capture();
+    const repo = getRepo();
+    const at = new Date(START - 1000).toISOString();
+    await repo.insertOrderIfNew({
+      channel: 'doordash', marketplace: 'doordash', externalOrderId: 'other-order', displayId: 'FIX0002', channelStoreId: STORE,
+      locationCode: LOCATION, fulfillment: 'delivery', placedAt: at, createdAt: at, currency: 'CAD',
+      subtotal: 0, tax: 0, total: 0, tip: 0, deliveryFee: 0, discount: 0, lines: [], raw: {},
+    }, { status: 'accepted', posOrderId: 'RECEIPT-2' });
+    await tick(0);
+    const users = repo.listUsers.bind(repo);
+    const read = repo.getOrder.bind(repo);
+    // The detection snapshot is healthy. Only the final order read on this tick fails.
+    vi.spyOn(repo, 'listUsers').mockImplementationOnce(async () => {
+      vi.spyOn(repo, 'getOrder').mockImplementation(orderId => orderId === id
+        ? Promise.reject(new Error('Fixture order read failed')) : read(orderId));
+      return users();
+    });
+    await tick(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].get('Twiml')).toContain('DoorDash #FIX0002');
+    vi.mocked(repo.getOrder).mockRestore();
+    await tick(2);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].get('Twiml')).toContain('DoorDash #' + ORDER.code);
+    await tick(3);
+    expect(calls.map(c => c.get('To'))).toEqual([KITCHEN, KITCHEN]);
+  });
+
+  it('retains an operator note added between the first incident save and its versioned read', async () => {
+    await saveWatchSettings({ smsAfterMin: 0 }, OWNER);
+    const id = await capture();
+    const repo = getRepo();
+    const snapshot = repo.getDocSnapshot.bind(repo);
+    const replace = vi.spyOn(repo, 'replaceDocIfVersion');
+    const note = 'Fixture operator checked the printer';
+    let added = false;
+    vi.spyOn(repo, 'getDocSnapshot').mockImplementation(async (collection, incidentId) => {
+      if (!added && collection === INCIDENTS && (await getIncident(incidentId))?.orderId === id) {
+        added = true;
+        await actOnIncident(incidentId, 'note', OWNER, { note });
+      }
+      return snapshot(collection, incidentId);
+    });
+    await tick(0);
+    const incident = await assertOneCall(id);
+    expect(replace).toHaveBeenCalledWith(INCIDENTS, expect.objectContaining({ id: incident.id }), expect.any(String));
+    expect(incident.steps.filter(s => s.kind === 'note')).toMatchObject([{ by: OWNER.name, message: note }]);
+    expect(incident.steps.filter(s => s.kind === 'call')).toMatchObject([{ ok: true }]);
+  });
+
   it('preserves an operator acknowledgement during an immediate call', async () => {
     await saveWatchSettings({ smsAfterMin: 0 }, OWNER);
     const id = await capture();

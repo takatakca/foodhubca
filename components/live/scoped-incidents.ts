@@ -24,7 +24,7 @@ export function useScopedIncidents({ status = 'open,acknowledged', days = 3, pol
   const kitchen = site.kitchen;
   const load = useCallback(async () => {
     const read = ++latestRead.current;
-    const q = new URLSearchParams({ days: String(days) });
+    const q = new URLSearchParams({ days: String(days), activeScreens: '1' });
     if (status) q.set('status', status);
     if (kitchen) q.set('locations', kitchen);
     // The alert a text or chat link points at (`?i=`) is fetched on its own, without the scope: it shows even when this

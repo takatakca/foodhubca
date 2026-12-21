@@ -96,11 +96,21 @@ export async function saveWatchSettings(patch: Partial<WatchSettings>, actor: Ac
 
 // ---------- incidents store ----------
 
-export async function listIncidents(filter: { id?: string; status?: IncidentStatus[]; since?: string; limit?: number; locationCodes?: string[] } = {}): Promise<Incident[]> {
-  const docs = await getRepo().listDocs<Incident>(INCIDENTS, {
-    since: filter.since, ids: filter.id ? [filter.id] : undefined, limit: filter.limit ?? 500,
-  });
-  let list = docs.map((d) => d.data);
+const SCREEN_INCIDENTS: IncidentKind[] = ['screen_down', 'screen_waiting'];
+
+export async function listIncidents(filter: { id?: string; status?: IncidentStatus[]; since?: string; limit?: number; locationCodes?: string[]; activeScreens?: boolean } = {}): Promise<Incident[]> {
+  const repo = getRepo();
+  // The history window applies to fixed alerts. A screen can still need a person days
+  // after the first detection. Keep explicit links and historical queries date-bound.
+  const includeScreens = filter.activeScreens && filter.since && !filter.id;
+  const limit = filter.limit ?? 500;
+  const [recent, ongoing] = await Promise.all([
+    repo.listDocs<Incident>(INCIDENTS, { since: filter.since, ids: filter.id ? [filter.id] : undefined, limit }),
+    includeScreens ? repo.listDocs<Incident>(INCIDENTS, {
+      until: filter.since, kinds: SCREEN_INCIDENTS, statuses: ['open', 'acknowledged', 'snoozed'], limit,
+    }) : [],
+  ]);
+  let list = [...recent, ...ongoing].map((d) => d.data);
   if (filter.id) list = list.filter((i) => i.id === filter.id);
   if (filter.status?.length) list = list.filter((i) => filter.status!.includes(i.status));
   if (filter.locationCodes?.length) list = list.filter((i) => !i.locationCode || filter.locationCodes!.includes(i.locationCode));
@@ -597,7 +607,7 @@ function callText(i: Incident, lang: 'fr' | 'en') {
 }
 
 /** Incidents the kitchen itself can fix: the kitchen phone rings first (like Uber calling the restaurant). */
-const DEVICE_ALERT_KINDS: IncidentKind[] = ['device_offline', 'screen_down', 'screen_waiting'];
+const DEVICE_ALERT_KINDS: IncidentKind[] = ['device_offline', ...SCREEN_INCIDENTS];
 const KITCHEN_KINDS: IncidentKind[] = ['order_unaccepted', 'order_unseen', 'device_offline', 'device_muted', 'screen_down', 'screen_waiting', 'courier_waiting', 'pos_failed'];
 const FIRST_CALL_NEEDS_VOICE = 'Premier appel en attente de la configuration de Twilio Voice. / First call pending until Twilio Voice is configured.';
 
@@ -634,7 +644,10 @@ function cloverRetryPending(order: StoredOrder, now: number) {
 // so we don't call a former kitchen, report a seen order, or chase a confirmed receipt.
 async function orderStillWaiting(i: Incident, now: number) {
   if (!i.orderId) return false;
-  const order = await getRepo().getOrder(i.orderId);
+  const order = await getRepo().getOrder(i.orderId).catch(() => {
+    console.warn('[Watchtower] Order recheck failed. Deferring this escalation until the next detection.');
+    return null;
+  });
   if (!order || (order.locationCode ?? null) !== i.locationCode || order.channel !== i.channel) return false;
   switch (i.kind) {
     case 'order_unseen': return order.status === 'accepted' && !order.timeline?.seenAt && !isWaitingScheduled(order, now);
@@ -922,6 +935,8 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
         if (i.severity === 'critical') await logCritical(i);
         const saved = await repo.getDocSnapshot<Incident>(INCIDENTS, i.id);
         if (!saved || saved.doc.data.status !== 'open') continue;
+        // The snapshot can already include a note added after the first save.
+        Object.assign(i, saved.doc.data);
         versions.set(i.id, saved.version);
       }
       if (await escalate(i, s, users, now, quiet, kitchenPhones)) report.escalated++;

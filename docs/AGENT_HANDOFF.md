@@ -1,5 +1,9 @@
 ## 2026-12-20 — First kitchen call and s01
 
+At 19:16 EST all six screen outages were still open, critical and unacknowledged. Their timestamps put them outside the three-day list even though Watchtower was still detecting them. #416 includes ongoing screen incidents in the console and counts, preserves the fixed-history window and limits paired tablets to their kitchen. This is a branch change only. A person taking responsibility can use the authenticated incident links. No acknowledgement, snooze, resolution or new call was issued. The updated tests also cover an operator note during dispatch and a failed order read alongside a second waiting order.
+
+— signé : Codex (FoodHub s01) @ ChatGPT · 2026-12-20 19:20 EST
+
 At 19:07 EST all six agents were reporting login with the reader off, no bound store and the previous kitchen. The live database had no DoorDash or Skip mapping. All 16 Uber references matched their assigned brand and dispatch route. The six older calls were for screen outages. There was no order-linked call or saved call outcome at 19:08.
 
 Continue from [the s01 checkpoint](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7897348795). An authorized manager must open the existing s01 profile, sign in locally and verify the active merchant before assigning a store. Keep capture and activation off. Check the approved register, reader configuration, two new heartbeats at least two minutes apart, one correlated receipt, kitchen acknowledgement and phone outcome under #46.

@@ -46,8 +46,6 @@ def plan(source, settings, samples):
     require(all(type(n) is int and n > 0 for n in budgets.values()), "invalid limit")
     reserve = settings["other_and_host_mib"]
     require(type(reserve) is int and reserve > 0, "host and other-service reserve required")
-    # Use the operator's reviewed workload envelope. No fixed guess about
-    # available RAM or acceptable pressure on a specific host.
     floor = settings.get("free_floor_mib")
     ceiling = settings.get("max_full_psi60_pct")
     require(type(floor) is int and 0 < floor <= reserve, "review the free memory floor")
@@ -89,12 +87,18 @@ def plan(source, settings, samples):
                 "review conflicting or inherited controls before generating")
         pin = settings["images"][role(name)]
         require(isinstance(pin,str) and PIN.fullmatch(pin), "reviewed immutable image digest required")
+        expected_limit = str(budgets[name]) + "m"
         if "mem_limit" in svc:
-            require(svc["mem_limit"] == str(budgets[name])+"m", "review existing limit separately")
+            require(svc["mem_limit"] == expected_limit, "review existing limit separately")
+        # Docker Compose's memswap_limit is the combined RAM+swap ceiling.
+        # Equality with mem_limit is the explicit no-swap configuration.
+        if "memswap_limit" in svc:
+            require(svc["memswap_limit"] == expected_limit,
+                    "memswap_limit must equal mem_limit to preserve no-swap policy")
         svc.pop("build", None)
-        svc.update(image=pin, mem_limit=str(budgets[name])+"m", restart="unless-stopped")
-        # Never silently disable swap or assume its availability.
-        require("memswap_limit" not in svc, "review existing swap allowance separately")
+        svc.update(image=pin, mem_limit=expected_limit, restart="unless-stopped")
+        if "memswap_limit" in svc:
+            svc["memswap_limit"] = expected_limit
     return result
 
 

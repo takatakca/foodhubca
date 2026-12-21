@@ -59,11 +59,23 @@ class PlanTests(unittest.TestCase):
             obj[key]=old
 
     def test_inherited_controls_and_floating_images(self):
-        for key in ["extends","deploy","memswap_limit","provider","develop","mem_limit"]:
+        for key in ["extends","deploy","provider","develop","mem_reservation","mem_swappiness","oom_kill_disable"]:
             self.doc["services"]["foodhub"][key]={}
             self.expect_hold()
             self.doc["services"]["foodhub"].pop(key)
         self.cfg["images"]["chromium"]="bad:latest"
+        self.expect_hold()
+
+    def test_no_swap_ceiling_must_equal_ram_limit(self):
+        self.doc["services"]["s01"]["mem_limit"]="256m"
+        self.doc["services"]["s01"]["memswap_limit"]="256m"
+        result=p.plan(self.doc,self.cfg,self.samples)
+        self.assertEqual(result["services"]["s01"]["mem_limit"],"256m")
+        self.assertEqual(result["services"]["s01"]["memswap_limit"],"256m")
+        self.doc["services"]["s01"]["memswap_limit"]="512m"
+        self.expect_hold()
+        self.doc["services"]["s01"]["memswap_limit"]="256m"
+        self.doc["services"]["s01"]["mem_limit"]="512m"
         self.expect_hold()
 
     def test_rejects_spliced_runs_even_with_identical_aliases(self):
@@ -87,7 +99,7 @@ class PlanTests(unittest.TestCase):
             mem["MemAvailable"]=available
             self.expect_hold()
         mem["MemAvailable"]=5000*p.MIB
-        self.cfg["other_and_host_mib"]=1100  # covers 1040 MiB but consumes the floor
+        self.cfg["other_and_host_mib"]=1100
         self.expect_hold()
 
     def test_missing_or_invalid_headroom_decisions(self):
@@ -98,6 +110,7 @@ class PlanTests(unittest.TestCase):
                 self.cfg[key]=v
                 self.expect_hold()
             self.cfg[key]=original
+
 
 if __name__ == "__main__":
     unittest.main()

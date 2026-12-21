@@ -133,6 +133,28 @@ it('uses neutral receipt guidance and keeps raw order details out of fresh criti
   expect((await incident()).detail).not.toContain('PRIVATE-ERROR');
 });
 
+it.each([59_999, 60_001])('keeps one new Clover alert when a forced tick overlaps by %i ms', async delay => {
+  const { repo, order, tick, messages } = await retryFixture();
+  const list = repo.listDocs.bind(repo);
+  let paused = false;
+  let overlapRan: boolean | undefined;
+  vi.spyOn(repo, 'listDocs').mockImplementation(async (collection, filter) => {
+    const rows = await list(collection, filter);
+    // The first tick has an empty snapshot but hasn't stored its new incident yet.
+    if (!paused && collection === 'incidents' && filter?.since) {
+      paused = true;
+      overlapRan = (await tick(96_000 + delay)).ran;
+    }
+    return rows;
+  });
+  expect((await tick(96_000)).ran).toBe(true);
+  const alerts = (await listIncidents()).filter(i => i.kind === 'pos_failed' && i.orderId === order.id);
+  expect({ overlapRan, incidents: alerts.length, posts: messages().length })
+    .toEqual({ overlapRan: false, incidents: 1, posts: 1 });
+  expect((await tick(96_001 + delay)).ran).toBe(true);
+  expect(messages()).toHaveLength(1);
+});
+
 it('defers a snoozed alert through a rescheduled retry until the receipt is critical again', async () => {
   const { repo, order, start, tick, incident, messages, dry } = await retryFixture();
   const phone = '+15145550108';

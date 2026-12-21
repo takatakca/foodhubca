@@ -1,5 +1,11 @@
 ## 2026-12-20 — First kitchen call and s01
 
+Reproduced [forced Watchtower overlap](https://github.com/takatakca/foodhubca/pull/416#issuecomment-7898070288) on 14933dd. While the first empty snapshot waited, a forced second tick at 60,001 ms created a second incident and chat post. Hold the local guard through settlement, including failed ticks. Both 59,999 ms and 60,001 ms now give one incident and one simulated post. The next forced tick runs after completion. Local checks passed for 389 focused cases and seven isolated screen and relay cases.
+
+Keep a single scheduler, including during replacement. A stalled dependency can hold this process. Compare Watchtower start and background completion times, inspect dependency failures and reconcile outstanding provider sends before intervention. This guard cannot arbitrate separate processes. The owner still needs to review tablet scope and escalation transitions. During recurring upstream timeouts, correlate proxy and host events with the app and relay before considering a rollout. Preserve all profiles and leave incidents open until actual recovery.
+
+— signé : Codex (FoodHub s01) @ ChatGPT · 2026-12-20 20:00 EST
+
 Follow-up to the [review on #416](https://github.com/takatakca/foodhubca/pull/416#issuecomment-7897728494). Losing the incident save after a chat post reproduced a second send in three isolated tests. A durable claim now protects the promotion on the existing incident. Reuse a recorded result and check an uncertain outcome manually. Keep distinct incident creation, physical delivery and release approval separate. All 387 focused checks passed locally.
 
 — signé : Codex (FoodHub s01) @ ChatGPT · 2026-12-20 19:39 EST

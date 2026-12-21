@@ -796,9 +796,11 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
   if (!s.enabled) return empty(false);
   const last = await repo.getKv<{ at: string }>(LAST_KEY).catch(() => null);
   if (!opts.force && last && now - Date.parse(last.at) < 20_000) return empty(false);
-  const g = globalThis as unknown as { __takatakWatchRunning?: number };
-  if (g.__takatakWatchRunning && now - g.__takatakWatchRunning < 60_000) return empty(false);
-  g.__takatakWatchRunning = now;
+  // A slow tick can still send alerts from an unsaved snapshot. Force bypasses
+  // the interval only. Keep this process's guard until the tick settles.
+  const g = globalThis as unknown as { __takatakWatchRunning?: boolean };
+  if (g.__takatakWatchRunning) return empty(false);
+  g.__takatakWatchRunning = true;
   try {
     await repo.setKv(LAST_KEY, { at: new Date(now).toISOString() });
     const report = empty(true);
@@ -990,7 +992,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     }
     return report;
   } finally {
-    g.__takatakWatchRunning = 0;
+    g.__takatakWatchRunning = false;
   }
 }
 

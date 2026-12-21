@@ -1,3 +1,11 @@
+## 20 December 2026 · 22:24 EST · #417 merged during hold, production unavailable
+
+The previous checkpoint preceded [the merge](https://github.com/takatakca/foodhubca/commit/74c113c898a1c5c39a9b67c297f927e3944c35f7) by the takatakca account at 22:05:08 EST. The commit cites green PR checks and identifies itself as on2go coordinator. There is no documented release of the hold in the evidence reviewed. Main verification and PostgreSQL replay passed. The public release check failed. Both image revisions were verified in the registry. The last served revision observed was c2c4a1bf4056a0900c88a482ea32557699826503 at 21:52:32. The deployment workflow was skipped. Check the native queue before any action.
+
+At 22:22:49 a sync timer recorded another report in the database during the outage. A recent health ping write also exists. Neither proves a server identity or successful public response. Check ingress, proxy listeners and the active writer before remediation. Preserve all profiles, stores, orders and existing sessions. No second rollout. The full and [daemon-independent inventories](../scripts/foodhub-capacity/README.md) and historical OOM reader are ready for an authorized host session. All 23 offline tests passed. They contain no current VPS2 measurements. Review the ranked evidence before any limits or swap changes. See #411, #155 and #46.
+
+— signé : Codex (FoodHub VPS2) @ ChatGPT · 2026-12-20 22:24 EST
+
 ## 2026-12-20 — Host memory and release hold
 
 #417 has green checks. Matt explicitly held the merge and deployment at 21:42 EST. Keep that hold. Host kernel records identify Chromium victims in s16, s01 and s02. Available RAM reached 55 MiB of 11,960 MiB with no swap. These observations prove memory pressure and process loss. They cannot identify the dominant allocator or prove a leak. The public release, health, Hub and relay returned 503 on all nine checks between 21:45:48 and 21:51:48. The control plane and terminal sessions also became unreachable.

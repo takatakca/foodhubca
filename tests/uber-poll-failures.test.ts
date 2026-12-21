@@ -50,6 +50,45 @@ describe('Uber missed-order polling failures', () => {
     expect(provider).toHaveBeenCalledTimes(3);
   });
 
+  for (const kind of ['poll', 'store-inspection'] as const) {
+    for (const cold of [false, true]) {
+      it(`holds ${kind} for 239s and clears the stored refusal at 240s (${cold ? 'cold' : 'warm'})`, async () => {
+        const start = Date.now();
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+        const key = `uber:token:${kind}:refusal`;
+        const expectRefusal = async () => {
+          if (kind === 'poll') {
+            expect(isUberScopeRefusal(await listUberCreatedOrders('a').catch(e => e))).toBe(true);
+          } else {
+            expect(await fetchUberStoreStatus('a')).toMatchObject({ ok: false, oauthScopeRefused: true });
+          }
+        };
+        try {
+          provider.mockResolvedValueOnce(refused());
+          await expectRefusal();
+          expect(await getRepo().getKv(key)).toMatchObject({ at: start });
+          clock.mockReturnValue(start + 239_000);
+          if (cold) forgetUberTokenMemory();
+          await expectRefusal();
+          expect(provider).toHaveBeenCalledTimes(1);
+          clock.mockReturnValue(start + 240_000);
+          if (cold) forgetUberTokenMemory();
+          provider.mockResolvedValueOnce(token()).mockResolvedValueOnce(
+            Response.json(kind === 'poll' ? { orders: [] } : { status: 'ONLINE' }));
+          if (kind === 'poll') {
+            expect(await listUberCreatedOrders('a')).toEqual([]);
+          } else {
+            expect(await fetchUberStoreStatus('a')).toMatchObject({ ok: true, state: 'online' });
+          }
+          expect(provider).toHaveBeenCalledTimes(3);
+          expect(await getRepo().getKv(key)).toBeNull();
+        } finally {
+          clock.mockRestore();
+        }
+      });
+    }
+  }
+
   it('remembers the refusal in the store, and a granted token clears it', async () => {
     provider.mockResolvedValueOnce(refused());
     await listUberCreatedOrders('a').catch(e => e);

@@ -169,7 +169,10 @@ async function issueSingleScopeToken(kind: Exclude<TokenKind, 'orders'>): Promis
   }[kind];
   if (isScopedKind(kind)) {
     const remembered = activeScopedRefusal(scopedRefusals[kind], kind) ? scopedRefusals[kind] : await getRepo().getKv<Refusal>(SCOPED_REFUSAL_KV(kind)).catch(() => null);
-    if (activeScopedRefusal(remembered, kind)) { scopedRefusals[kind] = remembered; throw new UberOAuthScopeRefusedError(remembered.message); }
+    // A cold process may first read the refusal after it expired. Retain it for
+    // cleanup on grant, but never let an expired entry suppress a fresh request.
+    scopedRefusals[kind] = remembered?.fp === tokenFp(kind) ? remembered : null;
+    if (activeScopedRefusal(remembered, kind)) throw new UberOAuthScopeRefusedError(remembered.message);
   }
   const res = await requestClientToken(wanted);
   if (res.ok) return issued(await res.json());

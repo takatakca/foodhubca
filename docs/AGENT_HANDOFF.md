@@ -1,3 +1,9 @@
+## 2026-12-21 — #422, scoped refusals after a cold start
+
+An expired poll or store-inspection refusal first read from storage after a cold start allowed a new grant but remained stored. The adapter now retains the matching record for cleanup on grant. It still consults the original four-minute expiry before suppressing a request. The new regression cases preserve storage and simulate 239 and 240 seconds without explicit invalidation.
+
+An isolated Node harness with simulated storage, clock and provider reproduced both cold-start failures and passed all four cases after the change. Check the PR run for the complete suite. This does not grant scopes, change polling frequency, authorize orders or establish host stability. Keep the release, single-writer and operator gates. — SOCIO, Agent Lévesque
+
 ## 2026-12-20 — Six screen routes and Uber store inspection
 
 A legacy kitchen with an unrelated register could pass a screen assignment check even with live inventory. The six reserved slots now require the approved kitchen when live mappings are present. The assignment proof withholds the binding revision on mismatch. Five additional Uber store GETs now share the store inspection token. Nine isolated regressions failed on the previous code and pass on this branch.

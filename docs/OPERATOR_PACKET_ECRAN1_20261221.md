@@ -1,0 +1,49 @@
+# Operator packet — everything left that needs a person with access (2026-12-21 00:05Z)
+
+No secrets here. Each block: who, what, exact proof to post. Nothing below was executed by ÉCRAN1.
+
+## A. FoodHub — real staff test order (≈10 min) — owner/operator with merchant apps
+Pre-check (any machine, read-only): `npm run verify:live -- --url https://foodhub.on2go.ca/ --sha 2c2b819eaa55bb59f698c1c7eeda07275f4ab075` must print PASS ×6 (it did at 00:01:21Z).
+1. FoodHub Settings → go-live: confirm store mapping = Option A, all 16 stores -> NDG_6284 register (#415).
+2. Open `/screens` on the kitchen display; heartbeat tile shows a recent time.
+3. In ONE merchant app (Uber Manager, DoorDash or Skip) a staff member places ONE test order on a store you choose.
+4. FoodHub orders: the order appears; webhook logged.
+5. The FoodHub order shows a Clover order ID (reached the NDG register).
+6. Kitchen device rings; note device + time.
+7. Turn taking-orders ON for that store; public storefront shows accepting orders.
+Post as a signed comment on foodhubca issue #411: times (ET), Clover order ID, screenshot refs. Current limit, word for word: "An authorized operator is needed for both and for merchant verification." Latest agent status (#416 note, 18:49 EST): "Live ... remains #415 2c2b819e 7/7, six logins and zero captures." i.e. six screen logins still need the merchant sign-ins.
+Do not accept a real customer order until step 5 and 6 pass. #416 (draft, Clover-retry alert) is another agent's; leave until its own proof.
+
+## B. qmaps #500 — deploy then re-probe — qmaps operator
+Live API = 8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396, 511 commits behind main 439fb2e2; /collections, /me/collections, /me/collection-names answer 404 (qmaps.ca/api/v1/collections 404 at 00:01Z).
+1. Deploy qmaps `main` 439fb2e2 (or newer) to the API via the normal qmaps deploy path.
+2. Confirm `https://<api>/release` shows the new SHA on all four bases (api.qmaps.ca, qmaps.ca, www.qmaps.ca, qmaps.takatak.ca).
+3. Re-run workflow "QMAPS collections live read-only" (public-probes) on PR #500; expect all PASS.
+4. Only then is #500 mergeable (workflow-only, non-visual): post the green run link on the PR.
+
+## C. academytakatak #14 — owner decision then one PR — owner
+Facts: head 32 commits ahead of main, 148 files; only 1 commit over its base fleet/academy-recovery-fencing-20261219 (that base's PR #13 was closed unmerged). Academy CI success 2026-12-20 04:00Z.
+1. Decide: is the recovery-lab stack (#12-#14) wanted on main? If no: close #14 with that reason.
+2. If yes: one reviewed PR from the stack head against `main`, CI green.
+3. Deploy only with proof: "actual Coolify deployment UUID, matching SHA and ready response" (/api/ready). ACADEMY_AUTODEPLOY_ENABLED must be true to deploy.
+
+## D. TAKATAK.CA — deploy decision (272 commits) — owner/operator
+Live release 02f32d79fd9ba5d6e1c8658783be8ec97e5477f4 (00:01Z); takatak-v1 main 39128d93 is 272 commits ahead. The automatic workflow "TAKATAK Coolify production deploy" (after green CI of main) last run 2026-12-20 18:41Z = cancelled; an earlier run failed at the step "Read Coolify history and refuse ambiguous or concurrent deployment". Issue #675 (14:21Z note): lab.takatak.ca 503, coolify.takatak.ca no response.
+1. Operator: open Coolify (app uuid in the workflow), check there is no stuck/concurrent deployment, restore Coolify/Lab hosts.
+2. BEFORE any deploy that applies DB migrations: signed backup + isolated restore; post it as a comment on takatak-v1 issue #675; the reconcile workflow only accepts the URL form `https://github.com/takatakca/takatak-v1/issues/675#issuecomment-<n>` (workspace/R2F train, includes privacy-rights R2F #544: Quebec Law 25 review needed).
+3. Run "Reconcile TAKATAK production migrations" with apply=false first (audit), then apply=true only with the receipt.
+4. Deploy; verify `https://takatak.ca/api/release` = the new main SHA and `/api/health/ready` 200.
+Product decisions, unchanged: /llms.txt 404; homepage Cache-Control no-store.
+
+## E. review.takatak.ca — DNS + Coolify (≈15 min) — domain/Coolify operator
+1. DNS: add the record for review.takatak.ca to the same target as takatak.ca (31.220.96.134 at last lookup; confirm in your DNS panel).
+2. Coolify: add review.takatak.ca as a domain with HTTPS on the existing TAKATAK app. Code creates neither DNS nor certificate.
+3. Verify: `https://review.takatak.ca/` serves the /reviews page, links to auth/dashboard go to takatak.ca, `/api/health/ready` 200, deployed SHA matches. Needs step D done first for the /reviews routing code to be live.
+
+## F. Rapide (R2F) — owner
+Confirm "Rapide" = R2F RAPIDE2FIX and grant access to takatakca/r2fca. Limit, word for word: "GitHub access to this repository is not enabled for this session." V1 R2F lead intake stays disabled and "not production verified" until D.2 receipt and the privacy/Law 25 review.
+
+## G. TAK Auth / KnowledgeAI private backend — owner decisions
+See https://github.com/takatakca/knowledgeAI/blob/claude/keen-maxwell-y5kjme/docs/TAK-AUTH-DECISION-PACKAGE-20261220.md : issuer, private PostgreSQL, signing key, grant reviewer, first sources. Nothing activated.
+
+— signé : INFO HAVANA — info@havanaresort.ca — ÉCRAN1 — 2026-12-20

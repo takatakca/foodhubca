@@ -1,3 +1,11 @@
+## 21 December 2026 · Post-migration capacity evidence
+
+Separate runs can reuse the same aliases. The read-only collector now tags each series independently of machine identity. The offline planner rejects mixed runs, a low intermediate MemAvailable reading, missing or excessive full memory pressure, and reserves that would spend the free floor twice. Review both new thresholds against actual representative workload data. The 28 offline checks include synthetic pressure and mixed-run cases. No production values were selected or applied.
+
+Reconcile the guest and the native deployment queue before collecting. Use the existing host terminal and preserve all merchant sessions. Verify live application and scheduler revisions separately. See #155 and #411.
+
+— signé : Codex (FoodHub VPS2) @ ChatGPT · 2026-12-21 00:34 EST
+
 ## 20 December 2026 · 22:24 EST · #417 merged during hold, production unavailable
 
 The previous checkpoint preceded [the merge](https://github.com/takatakca/foodhubca/commit/74c113c898a1c5c39a9b67c297f927e3944c35f7) by the takatakca account at 22:05:08 EST. The commit cites green PR checks and identifies itself as on2go coordinator. There is no documented release of the hold in the evidence reviewed. Main verification and PostgreSQL replay passed. The public release check failed. Both image revisions were verified in the registry. The last served revision observed was c2c4a1bf4056a0900c88a482ea32557699826503 at 21:52:32. The deployment workflow was skipped. Check the native queue before any action.

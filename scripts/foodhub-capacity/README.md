@@ -56,11 +56,15 @@ Run in Bash. Omit --page-bytes for an export from a host with unknown page size.
 
 Use the existing application and relay definitions. Work from private, unexpanded JSON with no secrets. The accepted service names are foodhub, gateway, the six rollout slots and their corresponding -agent services. A separate application and relay definition are both supported. The output is for review only. Never start another app or scheduler to test this plan.
 
-Supply a JSON settings object with three fields.
+Use a single uninterrupted collection from the current host. Each invocation generates a random series tag independent of host identity. A container alias can recur after a migration. The tag prevents accidental joins between invocations. Older snapshots remain useful for diagnosis and need a fresh collection for sizing.
+
+Supply a JSON settings object with five fields.
 
 - **images** maps foodhub, chromium, agent and gateway to independently verified, fully qualified OCI image references pinned by digest. Build the app, gateway and agent on an isolated builder. Verify the embedded revision, architecture and registry digest before any rollout.
 - **limits_mib** assigns a positive integer for each of the 14 services. Base the inputs on measurements during representative load. The planner requires at least 25% over the observed peak or resident-plus-swap measurement. This minimum is a review guard, not a recommended production cap.
 - **other_and_host_mib** includes all unrelated workloads, Docker, the OS and a free memory reserve. Budget against physical memory. Do not treat swap as added RAM.
+- **free_floor_mib** is the reviewed minimum available RAM to keep within that reserve after accounting for other work. Every sample must meet it. Select the floor using the workload's observed bursts and recovery needs.
+- **max_full_psi60_pct** is the reviewed ceiling for full memory stalls over the preceding 60 seconds, in percent. Each sample must contain a valid reading at or below this ceiling. Missing readings withhold the plan. Establish the ceiling from representative healthy operation. The observed outage values and synthetic test data are unsuitable for setting production limits.
 
 ```sh
 python3 -B runtime_plan.py unexpanded.json settings.json "$sample_dir/inventory.jsonl" > "$sample_dir/runtime.review.json"

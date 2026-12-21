@@ -148,6 +148,16 @@ class CapacityTests(unittest.TestCase):
             cap.main()
         sleep.assert_called_once_with(5)
         self.assertEqual([json.loads(s)["utc"] for s in output.getvalue().splitlines()], ["first", "second"])
+        series = [json.loads(s)["series"] for s in output.getvalue().splitlines()]
+        self.assertEqual(series[0], series[1])
+        self.assertRegex(series[0], r"^[0-9a-f]{32}$")
+
+    def test_separate_collectors_do_not_share_a_series(self):
+        output = io.StringIO()
+        with patch("sys.argv", ["helper"]), patch.object(cap, "sample", side_effect=[{}, {}]), redirect_stdout(output):
+            cap.main()
+            cap.main()
+        self.assertEqual(len({json.loads(s)["series"] for s in output.getvalue().splitlines()}), 2)
 
 
 if __name__ == "__main__":

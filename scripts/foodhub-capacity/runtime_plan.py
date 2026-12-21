@@ -4,6 +4,7 @@ runtime configuration. No Docker calls, changes to live limits or deployments.
 import argparse
 import copy
 import json
+import math
 import re
 import sys
 
@@ -30,6 +31,9 @@ def plan(source, settings, samples):
     """Inputs must be from one host. Validate all 14 services even for separate manifests."""
     from datetime import datetime
     require(len(samples) >= 3, "insufficient observations")
+    series = samples[0].get("series")
+    require(isinstance(series, str) and re.fullmatch(r"[0-9a-f]{32}", series)
+            and all(s.get("series") == series for s in samples), "unknown or mixed collection runs")
     stamps = [datetime.fromisoformat(s["utc"]) for s in samples]
     require((stamps[-1]-stamps[0]).total_seconds() >= 120 and all(
         0 < (b-a).total_seconds() <= 75 for a,b in zip(stamps, stamps[1:])), "short or discontinuous sample")
@@ -42,6 +46,13 @@ def plan(source, settings, samples):
     require(all(type(n) is int and n > 0 for n in budgets.values()), "invalid limit")
     reserve = settings["other_and_host_mib"]
     require(type(reserve) is int and reserve > 0, "host and other-service reserve required")
+    # Use the operator's reviewed workload envelope. No fixed guess about
+    # available RAM or acceptable pressure on a specific host.
+    floor = settings.get("free_floor_mib")
+    ceiling = settings.get("max_full_psi60_pct")
+    require(type(floor) is int and 0 < floor <= reserve, "review the free memory floor")
+    require(type(ceiling) in (float, int) and math.isfinite(ceiling) and 0 <= ceiling < 100,
+            "review the full memory pressure ceiling")
     aliases = set()
     last = {}
     initial_oom = samples[0]["host"]["vmstat"]["oom_kill"]
@@ -51,6 +62,11 @@ def plan(source, settings, samples):
         require(not s["docker_error"] and s["totals"]["measured"] == s["totals"]["count"], "partial inventory")
         require(s["host"]["vmstat"]["oom_kill"] == initial_oom, "new OOM in sample")
         mem = s["host"]["meminfo"]
+        require(type(mem.get("MemAvailable")) is int and floor*MIB <= mem["MemAvailable"] <= mem["MemTotal"],
+                "available memory below floor or unavailable")
+        full = s["host"].get("psi", {}).get("memory", {}).get("full", {}).get("avg60")
+        require(type(full) in (int, float) and math.isfinite(full) and 0 <= full <= ceiling,
+                "full memory pressure above ceiling or unavailable")
         require((reserve + sum(budgets.values())) * MIB <= mem["MemTotal"], "runtime exceeds physical budget")
         rows = [r for r in s["containers"] if r["group"] in ("screens","agents","foodhub","gateway")]
         by_id = {r["alias"].rsplit("-",1)[0]: r for r in rows}
@@ -66,7 +82,7 @@ def plan(source, settings, samples):
             require(None not in counters and last.get(name,counters)==counters, "unstable service " + name)
             last[name]=counters
         outside = mem["MemTotal"] - mem["MemAvailable"] - sum(r["working_set"] for r in rows)
-        require(reserve*MIB > max(0, outside), "reserve does not cover observed outside usage")
+        require((reserve-floor)*MIB >= max(0, outside), "reserve cannot cover outside usage and free memory floor")
     result = copy.deepcopy(source)
     for name, svc in result["services"].items():
         require(not set(svc).intersection({"extends","deploy","provider","develop","mem_reservation","mem_swappiness","oom_kill_disable"}),

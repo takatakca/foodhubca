@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import subprocess
 import time
+import uuid
 
 
 ID = re.compile(r"[a-f0-9]{64}")
@@ -234,10 +235,15 @@ def main():
     if opts.app_id is not None and not re.fullmatch("[0-9a-f]{12,64}", opts.app_id):
         parser.error("the optional app ID must be 12–64 lowercase hexadecimal characters")
     aliases = {}
+    # Aliases are only unique inside a single collector. Never join separate
+    # invocations by alias, especially after host replacement or migration.
+    series = uuid.uuid4().hex
     for i in range(opts.count):
         if i:
             time.sleep(opts.interval)
-        print(json.dumps(sample(aliases, app_id=opts.app_id), separators=(",", ":")), flush=True)
+        observation = sample(aliases, app_id=opts.app_id)
+        observation["series"] = series
+        print(json.dumps(observation, separators=(",", ":")), flush=True)
 
 
 if __name__ == "__main__":

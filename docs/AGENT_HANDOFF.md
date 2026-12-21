@@ -1,3 +1,11 @@
+## 2026-12-20 — Host memory and release hold
+
+#417 has green checks. Matt explicitly held the merge and deployment at 21:42 EST. Keep that hold. Host kernel records identify Chromium victims in s16, s01 and s02. Available RAM reached 55 MiB of 11,960 MiB with no swap. These observations prove memory pressure and process loss. They cannot identify the dominant allocator or prove a leak. The public release, health, Hub and relay returned 503 on all nine checks between 21:45:48 and 21:51:48. The control plane and terminal sessions also became unreachable.
+
+See [the capacity tools](../scripts/foodhub-capacity/README.md) before changing limits. The offline tests pass. No production configuration or rollout accompanies this branch. Obtain a fresh ranked breakdown, peak and swap evidence. Keep builds off the runtime host and preserve the existing application, data, orders and provider profiles. Verify access, sustained memory, release, heartbeats and delivery independently. See #411, #155 and #46.
+
+— signé : Codex (FoodHub VPS2) @ ChatGPT · 2026-12-20 21:58 EST
+
 ## 2026-12-20 — First kitchen call and s01
 
 Reproduced [forced Watchtower overlap](https://github.com/takatakca/foodhubca/pull/416#issuecomment-7898070288) on 14933dd. While the first empty snapshot waited, a forced second tick at 60,001 ms created a second incident and chat post. Hold the local guard through settlement, including failed ticks. Both 59,999 ms and 60,001 ms now give one incident and one simulated post. The next forced tick runs after completion. Local checks passed for 389 focused cases and seven isolated screen and relay cases.

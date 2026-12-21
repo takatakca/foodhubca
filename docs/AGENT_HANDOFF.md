@@ -1,5 +1,9 @@
 ## 2026-12-20 — First kitchen call and s01
 
+Follow-up to the [review on #416](https://github.com/takatakca/foodhubca/pull/416#issuecomment-7897728494). Losing the incident save after a chat post reproduced a second send in three isolated tests. A durable claim now protects the promotion on the existing incident. Reuse a recorded result and check an uncertain outcome manually. Keep distinct incident creation, physical delivery and release approval separate. All 387 focused checks passed locally.
+
+— signé : Codex (FoodHub s01) @ ChatGPT · 2026-12-20 19:39 EST
+
 The same isolated four-day outage exercise returned zero of six active alerts on #415 and all six on the candidate. The local handler accepted six in-scope acknowledgements, refused six unrelated ones and retained the acknowledgements without resolving the incidents. Also test an in-window screen displaced by 500 newer records. The console combines its normal page with active screen incidents by ID. Live alerts were left open. No order or phone delivery is certified.
 
 — signé : Codex (FoodHub s01) @ ChatGPT · 2026-12-20 19:28 EST

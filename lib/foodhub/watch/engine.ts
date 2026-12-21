@@ -14,7 +14,7 @@ import { effectiveHours, getHours, holidaysFor, isOpenAt, localDate, openInterva
 import { DEVICE_OFFLINE_AFTER_MS, deviceHeartbeatAt, deviceSilentSince, listDevices } from '../identity/devices';
 import { isScreenCapture } from '../screen-capture-binding';
 import { getScreen, listScreens, SCREEN_PLATFORM_LABEL, screenStatus, type PlatformScreen } from '../screens';
-import { aiConfigured, callConfigured, maskContact, normalizePhone, placeCall, postToChat, sendSms } from '../notify';
+import { aiConfigured, callConfigured, maskContact, normalizePhone, OUTBOX, type OutboxEntry, placeCall, postToChat, sendSms } from '../notify';
 import { listCases, RECOVERABLE } from '../recon/engine';
 import { getRepo } from '../repo';
 import { isWaitingScheduled } from '../scheduling';
@@ -642,6 +642,35 @@ function cloverRetryPending(order: StoredOrder, now: number) {
   return Number.isFinite(retryAt) && now - retryAt < 90_000 && !retry?.gaveUpAt;
 }
 
+/** A promoted retry already has a durable incident ID. A failed incident save after
+ * dispatch must not send that promotion again, even if the chat reply was lost. */
+async function reservePromotionChat(i: Incident, at: string): Promise<boolean> {
+  const repo = getRepo();
+  const key = `watch:pos-chat:${i.id}`;
+  const claim = { at, id: crypto.randomUUID() };
+  try {
+    if (await repo.claimKv(key, claim)) return true;
+  } catch {
+    // We have not called the provider. Only our own failed reservation is safe to release.
+    await repo.releaseKvIf(key, claim).catch(() => {
+      console.warn('[Watchtower] Could not confirm cleanup of a chat reservation.');
+    });
+    i.posChatPending = true;
+    return false;
+  }
+
+  // Another tick claimed it. A reservation alone does not prove chat delivery.
+  const rows = await repo.listDocs<OutboxEntry>(OUTBOX, { keys: [i.id] }).catch(() => []);
+  const prior = rows.find(r => r.id === r.data.id && r.data.incidentId === i.id
+    && r.data.channel === 'chat' && r.data.purpose === 'alert')?.data;
+  if (prior?.skipped) return false;
+  const ok = prior?.ok === true && !prior.uncertain;
+  i.steps.push({ at: prior?.at ?? at, kind: 'chat', to: 'team chat', ok,
+    ...(!prior || prior.uncertain ? { uncertain: true } : {}),
+    message: ok ? 'Posted' : 'Vérifier le clavardage avant tout renvoi. / Check team chat before resending.' });
+  return false;
+}
+
 // A call can be delayed by configuration or storage failures. Check again after detection
 // so we don't call a former kitchen, report a seen order, or chase a confirmed receipt.
 async function orderStillWaiting(i: Incident, now: number) {
@@ -800,7 +829,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     const iso = new Date(now).toISOString();
     const fresh: Incident[] = [];
     const criticalReceipts: Incident[] = [];
-    const receiptAlerts: Incident[] = [];
+    const receiptAlerts = new Set<Incident>();
     const scheduledRetries = new Set<string>();
     const dirty = new Map<string, Incident>();
 
@@ -848,7 +877,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
         if (cur.posChatPending && (cur.status === 'acknowledged' || !s.postToChat)) delete cur.posChatPending;
         // An intervening retry can be informational even though the saved peak severity is critical.
         if (cur.posChatPending && cur.status === 'open' && d.kind === 'pos_failed' && d.severity === 'critical') {
-          receiptAlerts.push(cur);
+          receiptAlerts.add(cur);
           delete cur.posChatPending;
         }
         dirty.set(cur.id, cur);
@@ -891,12 +920,13 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
     for (const i of [...fresh, ...receiptAlerts]) {
       if (i.severity === 'info') continue;
       if (s.postToChat) {
+        if (receiptAlerts.has(i) && !await reservePromotionChat(i, iso)) continue;
         // Leave provider errors and order identifiers inside the authenticated console.
         const message = i.kind === 'pos_failed'
           ? { title: KIND_LABEL.pos_failed.fr, text: PLAYBOOK.pos_failed.doFr[0] }
           : { title: i.title, text: [i.detail, PLAYBOOK[i.kind].doFr[0]].filter(Boolean).join('\n') };
         const r = await postToChat({ ...message, severity: i.severity, link: `${publicBaseUrl()}/alerts?i=${i.id}` }, { purpose: 'alert', incidentId: i.id });
-        if (!r.skipped) i.steps.push({ at: iso, kind: 'chat', to: 'team chat', ok: r.ok, message: r.message });
+        if (!r.skipped) i.steps.push({ at: iso, kind: 'chat', to: 'team chat', ok: r.ok, message: r.message, ...(r.uncertain ? { uncertain: true } : {}) });
       }
     }
     if (s.aiExplain && aiConfigured()) {

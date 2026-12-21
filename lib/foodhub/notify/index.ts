@@ -199,7 +199,7 @@ export async function postToChat(input: { title: string; text?: string; severity
       r = networkFailure('chat', e);
     }
   }
-  await record({ channel: 'chat', to: 'team chat', purpose: meta.purpose, ok: r.ok, skipped: r.skipped, message: r.message, incidentId: meta.incidentId, orderId: meta.orderId, by: meta.by, preview: input.title });
+  await record({ channel: 'chat', to: 'team chat', purpose: meta.purpose, ok: r.ok, skipped: r.skipped, uncertain: r.uncertain, message: r.message, incidentId: meta.incidentId, orderId: meta.orderId, by: meta.by, preview: input.title });
   return r;
 }
 

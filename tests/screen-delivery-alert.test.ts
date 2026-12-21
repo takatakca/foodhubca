@@ -1,12 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { runDry, type DryRun } from '../lib/foodhub/dry-run';
 import { saveLocation } from '../lib/foodhub/catalog';
-import { maskContact } from '../lib/foodhub/notify';
+import { listOutbox, maskContact, OUTBOX } from '../lib/foodhub/notify';
 import { DEFAULT_RULES } from '../lib/foodhub/watch/types';
 import { getRepo } from '../lib/foodhub/repo';
 import { actOnIncident, getIncident, listIncidents, runWatch, saveWatchSettings } from '../lib/foodhub/watch/engine';
 
-afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 it.each(['stalled', 'blank', 'overdue', 'manual'] as const)('handles %s screen delivery and clears on receipt without resending', async (scenario) => {
   vi.stubGlobal('__foodhubMem', undefined);
@@ -157,6 +157,65 @@ it('defers a snoozed alert through a rescheduled retry until the receipt is crit
   expect(messages()).toHaveLength(1);
   expect(calls()).toMatchObject([{ to: maskContact(phone) }]);
   expect((await incident()).steps.filter(s => s.kind === 'call')).toMatchObject([{ at: new Date(start + 440_000).toISOString() }]);
+});
+
+it.each(['accepted', 'lost reply', 'receipt unavailable'] as const)('does not post a promoted alert twice after losing the incident save (%s)', async scenario => {
+  const { repo, tick, start, incident } = await retryFixture();
+  await tick(1000);
+  const original = await incident();
+  expect(original.severity).toBe('info');
+  // Production reads return detached rows. A failed save must leave storage unchanged.
+  const list = repo.listDocs.bind(repo);
+  vi.spyOn(repo, 'listDocs').mockImplementation(async (...args) => structuredClone(await list(...args)));
+  vi.stubEnv('ALERT_WEBHOOK_URL', 'https://chat.invalid/test');
+  const post = vi.fn(async () => {
+    if (scenario === 'lost reply') throw new Error('Fixture reply lost');
+    return new Response('', { status: 200 });
+  });
+  vi.stubGlobal('fetch', post);
+  const put = repo.putDocs.bind(repo);
+  const failure = vi.spyOn(repo, 'putDocs').mockImplementation(async (collection, docs) => {
+    if (collection === OUTBOX && scenario === 'receipt unavailable') throw new Error('Fixture outbox unavailable');
+    if (collection === 'incidents' && docs.some(d => d.id === original.id) && post.mock.calls.length) {
+      throw new Error('Fixture incident save lost after chat');
+    }
+    return put(collection, docs);
+  });
+  await expect(runWatch({ force: true, now: start + 96_000 })).rejects.toThrow('Fixture incident save lost after chat');
+  expect(post).toHaveBeenCalledTimes(1);
+  expect((await incident()).severity).toBe('info');
+  failure.mockRestore();
+  await runWatch({ force: true, now: start + 120_000 });
+  await runWatch({ force: true, now: start + 150_000 });
+  expect(post).toHaveBeenCalledTimes(1);
+  const receipts = (await listOutbox()).filter(e => e.channel === 'chat' && e.incidentId === original.id);
+  expect(receipts).toHaveLength(scenario === 'receipt unavailable' ? 0 : 1);
+  const recovered = await incident();
+  expect(recovered).toMatchObject({ id: original.id, severity: 'critical' });
+  const steps = recovered.steps.filter(s => s.kind === 'chat');
+  expect(steps).toHaveLength(1);
+  expect(steps[0].ok).toBe(scenario === 'accepted');
+  if (scenario !== 'accepted') expect(steps[0].uncertain).toBe(true);
+});
+
+it('retries a failed promotion reservation only while the same critical incident is active', async () => {
+  const { repo, tick, incident, messages } = await retryFixture();
+  await tick(1000);
+  const { id } = await incident();
+  const reserve = repo.claimKv.bind(repo);
+  const attempt = vi.spyOn(repo, 'claimKv').mockImplementationOnce(async (key, claim) => {
+    await reserve(key, claim);
+    throw new Error('Fixture reservation reply lost');
+  });
+  await tick(96_000);
+  expect(attempt).toHaveBeenCalledWith('watch:pos-chat:' + id, expect.anything());
+  expect(await incident()).toMatchObject({ id, posChatPending: true });
+  expect(messages()).toHaveLength(0);
+  expect(await repo.getKv('watch:pos-chat:' + id)).toBeNull();
+  await tick(120_000);
+  await tick(150_000);
+  expect(messages()).toHaveLength(1);
+  expect((await incident()).posChatPending).toBeUndefined();
 });
 
 it('records a rejected chat post without retrying the order or claiming alert delivery', async () => {

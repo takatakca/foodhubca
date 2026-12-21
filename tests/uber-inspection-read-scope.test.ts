@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST as saveMapping } from '../app/api/foodhub/stores/route';
 import { POST } from '../app/api/foodhub/uber-connect/check/route';
-import { pushPrepTimeToUber } from '../lib/foodhub/adapters/uber-api';
+import {
+  fetchUberHolidayDates, fetchUberMenuSummary, fetchUberStoreInfo, fetchUberStoreStatusCurrent, listUberStoresCurrent, pushPrepTimeToUber,
+} from '../lib/foodhub/adapters/uber-api';
 import { fetchUberStoreDetails, fetchUberPosData, fetchUberStoreStatus, forgetUberTokenMemory, uberAccessToken, uberEatsAdapter } from '../lib/foodhub/adapters/uber-eats';
 import { recoverMissedUberOrders } from '../lib/foodhub/adapters/uber-events';
 import { hashPassword } from '../lib/foodhub/auth';
@@ -17,6 +19,13 @@ const ORDER_SCOPES = 'eats.order eats.store eats.store.status.write';
 const STORE = 'synthetic-mapped-store';
 const POS_PATH = `/v1/eats/stores/${STORE}/pos_data`;
 const STATUS_PATH = `/v1/eats/store/${STORE}/status`;
+const storeReads = [
+  { path: `/v1/delivery/store/${STORE}?expand=holiday_hours`, read: () => fetchUberStoreInfo(STORE) },
+  { path: `/v1/eats/stores/${STORE}/holiday-hours`, read: () => fetchUberHolidayDates(STORE) },
+  { path: `/v2/eats/stores/${STORE}/menus`, read: () => fetchUberMenuSummary(STORE) },
+  { path: '/v1/delivery/stores?page_size=50&next_page_token=next%2Fpage', read: () => listUberStoresCurrent('next/page') },
+  { path: `/v1/delivery/store/${STORE}/status`, read: () => fetchUberStoreStatusCurrent(STORE) },
+];
 const fetchMock = vi.fn<typeof fetch>();
 let tokenScopes: string[];
 let posRequests: Array<{ path: string; method: string; bearer: string | null }>;
@@ -96,6 +105,10 @@ beforeEach(async () => {
       statusBearers.push(new Headers(init?.headers).get('authorization'));
       return Response.json({ status: 'ONLINE' });
     }
+    if (url.origin === API && method === 'GET' && storeReads.some(({ path }) => path === url.pathname + url.search)) {
+      if (new Headers(init?.headers).get('authorization') !== 'Bearer store-token-1') return new Response(null, { status: 403 });
+      return Response.json({});
+    }
     throw new Error('Unexpected provider request');
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -113,6 +126,20 @@ afterEach(() => {
 });
 
 describe('manual Uber store inspection', () => {
+  it('shares one eats.store token across all five store reads when Uber refuses order and status-write scopes', async () => {
+    const results = await Promise.all(storeReads.map(({ read }) => read()));
+    for (const result of results) expect(result.ok).toBe(true);
+    expect(tokenScopes).toEqual([READ_SCOPE]);
+    expect(fetchMock.mock.calls.slice(1).map(([input]) => String(input)).sort()).toEqual(storeReads.map(({ path }) => API + path).sort());
+  });
+
+  it('blocks each store read locally when the configured scopes exclude eats.store', async () => {
+    vi.stubEnv('UBER_OAUTH_SCOPE', 'eats.order eats.store.status.write');
+    const results = await Promise.all(storeReads.map(({ read }) => read()));
+    for (const result of results) expect(result).toMatchObject({ ok: false, error: expect.stringContaining('UBER_OAUTH_SCOPE') });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('reads a known address and its postal code with the store inspection grant', async () => {
     expect(await fetchUberStoreDetails(STORE)).toMatchObject({ ok: true, address: '42 Rue Exemple, Montréal, QC, H1H 1H1, CA' });
     expect(tokenScopes).toEqual([READ_SCOPE]);

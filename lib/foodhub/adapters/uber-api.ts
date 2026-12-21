@@ -73,7 +73,7 @@ export function normalizeUberStoreInfo(s: any): UberStoreInfo {
 
 /** Get Store Details (Store API suite). Read-only. */
 export async function fetchUberStoreInfo(storeId: string): Promise<{ ok: boolean; info?: UberStoreInfo; error?: string }> {
-  const r = await uberGetJson(`/v1/delivery/store/${enc(storeId)}?expand=holiday_hours`);
+  const r = await uberGetJson(`/v1/delivery/store/${enc(storeId)}?expand=holiday_hours`, 'store-inspection');
   return r.ok ? { ok: true, info: normalizeUberStoreInfo(r.json) } : { ok: false, error: r.error };
 }
 
@@ -86,7 +86,7 @@ export function setUberPickupInstructions(storeId: string, text: string): Promis
 
 /** Get Holiday Hours (GET /v1/eats/stores/{id}/holiday-hours): the closed / special dates Uber has. Read-only. */
 export async function fetchUberHolidayDates(storeId: string): Promise<{ ok: boolean; dates: string[]; error?: string }> {
-  const r = await uberGetJson(`/v1/eats/stores/${enc(storeId)}/holiday-hours`);
+  const r = await uberGetJson(`/v1/eats/stores/${enc(storeId)}/holiday-hours`, 'store-inspection');
   if (!r.ok) return { ok: false, dates: [], error: r.error };
   const map = r.json?.holiday_hours ?? r.json ?? {};
   return { ok: true, dates: Object.keys(map && typeof map === 'object' ? map : {}).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort() };
@@ -94,7 +94,7 @@ export async function fetchUberHolidayDates(storeId: string): Promise<{ ok: bool
 
 /** Retrieve Menu (GET /v2/eats/stores/{id}/menus): what Uber shows today, summed up (to compare with Food Hub). */
 export async function fetchUberMenuSummary(storeId: string): Promise<{ ok: boolean; menus?: number; categories?: number; items?: number; soldOut?: string[]; error?: string }> {
-  const r = await uberGetJson(`/v2/eats/stores/${enc(storeId)}/menus`);
+  const r = await uberGetJson(`/v2/eats/stores/${enc(storeId)}/menus`, 'store-inspection');
   if (!r.ok) return { ok: false, error: r.error };
   const items: any[] = Array.isArray(r.json?.items) ? r.json.items : [];
   const now = Date.now() / 1000;
@@ -294,13 +294,13 @@ export function patchUberGroceryCart(orderId: string, issues: Array<{ type: 'OUT
 
 /** Get Stores, current suite (GET /v1/delivery/stores, 50 a page). */
 export async function listUberStoresCurrent(pageToken?: string): Promise<{ ok: boolean; stores: any[]; nextPageToken?: string; error?: string }> {
-  const r = await uberGetJson(`/v1/delivery/stores?page_size=50${pageToken ? `&next_page_token=${enc(pageToken)}` : ''}`);
+  const r = await uberGetJson(`/v1/delivery/stores?page_size=50${pageToken ? `&next_page_token=${enc(pageToken)}` : ''}`, 'store-inspection');
   return r.ok ? { ok: true, stores: Array.isArray(r.json?.stores) ? r.json.stores : [], nextPageToken: r.json?.pagination_data?.next_page_token || undefined } : { ok: false, stores: [], error: r.error };
 }
 
 /** Retrieve Store Status, current suite (GET /v1/delivery/store/{id}/status). */
 export async function fetchUberStoreStatusCurrent(storeId: string): Promise<{ ok: boolean; status?: string; offlineUntil?: string; reason?: string; error?: string }> {
-  const r = await uberGetJson(`/v1/delivery/store/${enc(storeId)}/status`);
+  const r = await uberGetJson(`/v1/delivery/store/${enc(storeId)}/status`, 'store-inspection');
   return r.ok ? { ok: true, status: r.json?.status, offlineUntil: r.json?.is_offline_until || undefined, reason: r.json?.offline_reason || undefined } : { ok: false, error: r.error };
 }
 

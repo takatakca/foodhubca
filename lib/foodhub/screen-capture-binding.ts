@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { defaultCloverMerchant } from './pos/clover';
 import { ScreenCaptureBindingHold, withCloverDispatchGuard } from './pos/clover-dispatch';
 import { getRepo } from './repo';
-import { blockedScreenKitchen, isOptionAKitchen } from './screen-kitchen';
+import { blockedScreenKitchen, isCounterScreen, isOptionAKitchen } from './screen-kitchen';
 import { maybeInClover } from './order-retry';
 import type { PlatformScreen } from './screens';
 import type { ChannelKey, NormalizedOrder, StoredOrder } from './types';
@@ -49,7 +49,8 @@ export async function captureBindingSnapshot(screen: PlatformScreen) {
   // These readers also serve the intake pipeline; defer their graph until the adapters have initialized.
   const { screenEntryChannel, screenEntryStores } = await import('./screen-entry');
   const channel = screenEntryChannel(screen.platform);
-  const inventory = channel === 'uber_eats' || (channel && isOptionAKitchen(screen.locationCode)) ? await getRepo().listStores() : undefined;
+  const checkKitchen = channel === 'uber_eats' || (channel && (isCounterScreen(screen.id) || isOptionAKitchen(screen.locationCode)));
+  const inventory = checkKitchen ? await getRepo().listStores() : undefined;
   const selected = await screenEntryStores(screen, inventory);
   const blocked = inventory ? blockedScreenKitchen(screen, selected, inventory) : false;
   const stores = blocked ? [] : selected;

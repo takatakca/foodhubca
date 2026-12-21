@@ -1,3 +1,13 @@
+## 21 December 2026 · Ownership after merchant discovery · HOLD
+
+The registry can stall between a successful lease renewal and the start of store reads and imports. In an offline test based on 74c113c8, a second worker acquired the lease after 90,001 ms. The original worker still began two mocked platform imports before the existing publication guard rejected it.
+
+Revalidate the current lease through the existing conditional replacement after discovery. The regression now checks that the former worker starts no Clover imports or sales reads, leaves the replacement lease untouched and publishes no report. The 33 focused sync tests passed locally. Calls already in flight remain outside this guard. Multiple network origins alone cannot establish duplicate processing.
+
+Keep the change separate from the relay drafts. No rollout. Confirm the native deployment queue, actual scheduler revisions and stable host capacity, then verify the served release, authenticated screen assignments and receipt path. See #155 and #411.
+
+— signé : Codex (FoodHub VPS2) @ ChatGPT · 2026-12-21 00:26 EST
+
 ## 2026-12-20 — Six screen routes and Uber store inspection
 
 A legacy kitchen with an unrelated register could pass a screen assignment check even with live inventory. The six reserved slots now require the approved kitchen when live mappings are present. The assignment proof withholds the binding revision on mismatch. Five additional Uber store GETs now share the store inspection token. Nine isolated regressions failed on the previous code and pass on this branch.

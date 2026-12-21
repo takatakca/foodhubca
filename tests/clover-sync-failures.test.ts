@@ -3,6 +3,7 @@ import * as clover from '../lib/foodhub/pos/clover';
 import * as settlement from '../lib/foodhub/clover-settle';
 import * as platform from '../lib/foodhub/pos/clover-platform-orders';
 import * as website from '../lib/foodhub/pos/clover-website-orders';
+import { claimSync } from '../lib/foodhub/sync-claim';
 import { getRepo } from '../lib/foodhub/repo';
 import { autoCompleteOldOrders, lastSyncAt, runSync } from '../lib/foodhub/sync';
 
@@ -144,6 +145,28 @@ describe('Clover merchant isolation and sync ownership', () => {
     await getRepo().setKv('sync:last', { at: new Date().toISOString(), cloverExpectedMerchantIds: merchants,
       clover: [{ ...sales(merchants[0]), websiteOrdersError: 'unreadable' }] });
     expect(await lastSyncAt()).toMatchObject({ cloverDown: 2 });
+  });
+
+  it('starts no imports after another worker takes over during merchant discovery', async () => {
+    const repo = getRepo();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      let successor: Awaited<ReturnType<typeof claimSync>> = null;
+      vi.mocked(clover.allCloverMerchants).mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + 90_001);
+        successor = await claimSync(repo);
+        return merchants;
+      });
+      await expect(sync()).rejects.toThrow(/ownership/i);
+      expect(successor).not.toBeNull();
+      expect(await repo.getKv('sync:lock')).toEqual(successor);
+      expect(platform.importCloverPlatformOrders).not.toHaveBeenCalled();
+      expect(website.importCloverWebsiteOrders).not.toHaveBeenCalled();
+      expect(clover.cloverSalesSince).not.toHaveBeenCalled();
+      expect(await repo.getKv('sync:last')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not let a displaced worker publish over the successor report', async () => {

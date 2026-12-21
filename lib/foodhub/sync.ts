@@ -325,6 +325,8 @@ export async function runSync(opts: { trigger?: string; force?: boolean } = {}):
     const injected = new Set(todays.map((o) => o.posOrderId).filter(Boolean) as string[]);
     const storeMerchantIds = stores.map((s) => s.cloverMerchantId);
     const expectedMerchants = await allCloverMerchants(storeMerchantIds, { strict: true }).catch(() => null);
+    // Discovery can outlast the lease. Check ownership before starting any store polls or order imports.
+    mine = await renewSync(repo, mine);
     // Preserve the prior best-effort sync of known merchants, but do not certify complete recovery on a registry failure.
     const merchants = expectedMerchants ?? knownCloverMerchants(storeMerchantIds);
     if (expectedMerchants === null) platformErrors.clover = 'Clover merchant registry unavailable. Sync coverage is incomplete.';

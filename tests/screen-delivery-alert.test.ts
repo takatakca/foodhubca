@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { runDry, type DryRun } from '../lib/foodhub/dry-run';
+import { saveLocation } from '../lib/foodhub/catalog';
+import { maskContact } from '../lib/foodhub/notify';
 import { DEFAULT_RULES } from '../lib/foodhub/watch/types';
 import { getRepo } from '../lib/foodhub/repo';
 import { actOnIncident, getIncident, listIncidents, runWatch, saveWatchSettings } from '../lib/foodhub/watch/engine';
@@ -62,7 +64,7 @@ async function retryFixture(postToChat = true) {
   const incident = async () => (await listIncidents()).find(i => i.kind === 'pos_failed' && i.orderId === order.id)!;
   const messages = () => dry.sent.filter(m => m.channel === 'chat' && m.body.includes('Clover'));
   const activity = async () => (await repo.listActivity()).filter(a => a.action === 'pos_failed' && a.orderId === order.id);
-  return { repo, order, tick, incident, messages, activity, retry, start };
+  return { repo, order, tick, incident, messages, activity, retry, start, dry };
 }
 
 it.each(['deadline', 'give up', 'acknowledged'] as const)('alerts once on Clover retry escalation (%s)', async scenario => {
@@ -132,7 +134,15 @@ it('uses neutral receipt guidance and keeps raw order details out of fresh criti
 });
 
 it('defers a snoozed alert through a rescheduled retry until the receipt is critical again', async () => {
-  const { repo, order, start, tick, incident, messages } = await retryFixture();
+  const { repo, order, start, tick, incident, messages, dry } = await retryFixture();
+  const phone = '+15145550108';
+  vi.stubEnv('TWILIO_ACCOUNT_SID', 'fixture');
+  vi.stubEnv('TWILIO_AUTH_TOKEN', 'fixture');
+  vi.stubEnv('TWILIO_FROM', '+15145550109');
+  await saveLocation({ code: 'TEST', name: 'Test kitchen', address: '', active: true, phone });
+  await saveWatchSettings({ rules: { ...DEFAULT_RULES, pos_failed: { enabled: true, escalate: true } },
+    smsAfterMin: 1, callAfterMin: 60, ownerAfterMin: 90 }, owner);
+  const calls = () => dry.sent.filter(m => m.channel === 'call' && m.purpose === 'alert_kitchen');
   await tick(1000);
   await actOnIncident((await incident()).id, 'snooze', owner, { minutes: 5 });
   await tick(95_000);
@@ -140,9 +150,13 @@ it('defers a snoozed alert through a rescheduled retry until the receipt is crit
   await tick(150_000);
   await tick(310_000);
   expect(messages()).toHaveLength(0);
+  expect(calls()).toHaveLength(0);
+  expect(await incident()).toMatchObject({ status: 'open', severity: 'critical', level: 0 });
   await tick(440_000);
   await tick(450_000);
   expect(messages()).toHaveLength(1);
+  expect(calls()).toMatchObject([{ to: maskContact(phone) }]);
+  expect((await incident()).steps.filter(s => s.kind === 'call')).toMatchObject([{ at: new Date(start + 440_000).toISOString() }]);
 });
 
 it('records a rejected chat post without retrying the order or claiming alert delivery', async () => {

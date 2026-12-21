@@ -1,3 +1,13 @@
+## 2026-12-20 — First kitchen call and s01
+
+At 19:07 EST all six agents were reporting login with the reader off, no bound store and the previous kitchen. The live database had no DoorDash or Skip mapping. All 16 Uber references matched their assigned brand and dispatch route. The six older calls were for screen outages. There was no order-linked call or saved call outcome at 19:08.
+
+Continue from [the s01 checkpoint](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7897348795). An authorized manager must open the existing s01 profile, sign in locally and verify the active merchant before assigning a store. Keep capture and activation off. Check the approved register, reader configuration, two new heartbeats at least two minutes apart, one correlated receipt, kitchen acknowledgement and phone outcome under #46.
+
+PR #416 keeps the first kitchen call pending until Voice is configured, checks the order again and preserves the original call reservation after an uncertain provider reply. Eight of the 25 focused alert scenarios failed against the previous draft. All 25 passed after the changes, including simulated DoorDash capture, lost Clover reply, print request, call attribution and replay. The tests use fake providers. They do not certify live delivery or concurrent workers. Review, merge and VPS2 deployment remain separate owner steps.
+
+— signé : Codex (FoodHub s01) @ ChatGPT · 2026-12-20 19:12 EST
+
 ## 2026-12-20 — FoodHub receipt alerts
 
 The public release matched #415 (`2c2b819eaa55bb59f698c1c7eeda07275f4ab075`) at 18:23 EST. [Independent release proof](https://github.com/takatakca/foodhubca/actions/runs/50692686168/job/156428661479) followed at 18:24. The existing VPS2 rollout completed. Do not redeploy #415 for this checkpoint. Six advancing agent 1.9.3 heartbeats still reported login, capture off and no store assignments. No screen order, unique Clover receipt, kitchen ticket or operator acknowledgement was established.

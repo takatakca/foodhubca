@@ -78,6 +78,15 @@ it('keeps all six ongoing outages visible beyond three days without expanding fi
   expect((await buildPulse({ locationCodes: ['SOUTH'] })).incidents).toMatchObject({ open: 1, critical: 1 });
 });
 
+it('does not let 500 more recent records bury an open screen or duplicate a recent one', async () => {
+  const fixed = Array.from({ length: 500 }, (_, n) => doc('fixed-' + n, 'NORTH', DAY, 'resolved'));
+  await getRepo().putDocs(INCIDENTS, [...fixed, outage('waiting', 'NORTH', 'open', 2 * DAY),
+    outage('recent', 'NORTH', 'open', 0), outage('outside', 'SOUTH', 'open', 2 * DAY)]);
+  const alerts = await read('days=3&locations=NORTH&activeScreens=1');
+  expect(alerts.filter(i => i.status === 'open').map(i => i.id)).toEqual(['recent', 'waiting']);
+  expect((await buildPulse({ locationCodes: ['NORTH'] })).incidents).toMatchObject({ open: 2, critical: 2 });
+});
+
 it('loads the linked resolved alert beyond the newest 500 while keeping status and date filters', async () => {
   const target = doc(incidentA, 'NORTH', 4 * DAY, 'resolved');
   const recents = Array.from({ length: 500 }, (_, n) => doc(`recent-${n}`, 'SOUTH'));

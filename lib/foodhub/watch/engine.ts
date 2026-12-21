@@ -107,10 +107,12 @@ export async function listIncidents(filter: { id?: string; status?: IncidentStat
   const [recent, ongoing] = await Promise.all([
     repo.listDocs<Incident>(INCIDENTS, { since: filter.since, ids: filter.id ? [filter.id] : undefined, limit }),
     includeScreens ? repo.listDocs<Incident>(INCIDENTS, {
-      until: filter.since, kinds: SCREEN_INCIDENTS, statuses: ['open', 'acknowledged', 'snoozed'], limit,
+      kinds: SCREEN_INCIDENTS, statuses: ['open', 'acknowledged', 'snoozed'], limit,
     }) : [],
   ]);
-  let list = [...recent, ...ongoing].map((d) => d.data);
+  // Even an outage inside the time window may have fallen off the latest page.
+  // Keep the normal page's status when an incident is present in both reads.
+  let list = [...new Map([...ongoing, ...recent].map(d => [d.id, d.data])).values()];
   if (filter.id) list = list.filter((i) => i.id === filter.id);
   if (filter.status?.length) list = list.filter((i) => filter.status!.includes(i.status));
   if (filter.locationCodes?.length) list = list.filter((i) => !i.locationCode || filter.locationCodes!.includes(i.locationCode));

@@ -1,5 +1,9 @@
 ## 2026-12-20 — First kitchen call and s01
 
+The same isolated four-day outage exercise returned zero of six active alerts on #415 and all six on the candidate. The local handler accepted six in-scope acknowledgements, refused six unrelated ones and retained the acknowledgements without resolving the incidents. Also test an in-window screen displaced by 500 newer records. The console combines its normal page with active screen incidents by ID. Live alerts were left open. No order or phone delivery is certified.
+
+— signé : Codex (FoodHub s01) @ ChatGPT · 2026-12-20 19:28 EST
+
 At 19:16 EST all six screen outages were still open, critical and unacknowledged. Their timestamps put them outside the three-day list even though Watchtower was still detecting them. #416 includes ongoing screen incidents in the console and counts, preserves the fixed-history window and limits paired tablets to their kitchen. This is a branch change only. A person taking responsibility can use the authenticated incident links. No acknowledgement, snooze, resolution or new call was issued. The updated tests also cover an operator note during dispatch and a failed order read alongside a second waiting order.
 
 — signé : Codex (FoodHub s01) @ ChatGPT · 2026-12-20 19:20 EST

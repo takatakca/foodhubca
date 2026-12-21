@@ -58,4 +58,7 @@ Merge only then. Merged is not live; prove by SHA.
 ## D addendum — #675 receipt status (00:13:49Z)
 Fresh status note on takatak-v1 #675 (another agent, 00:13:49Z): "Sauvegarde Supabase vérifiée et restauration testée : NON." No comment of the form issues/675#issuecomment-<n> carrying a signed backup + isolated restore receipt exists, so the reconcile workflow's apply=true is correctly refused.
 
+## H addendum (00:46Z) — #416 moved again
+#416 was marked ready for review (draft=false) and its head moved to 14933ddc (title now "Keep screen outages visible and protect Clover retry alerts and kitchen calls"). A review reported a duplicate team-chat alert on retry after a post-send save failure; the author's fix 14933dd reserves the send before posting. At 00:45Z: Crash replay (real Postgres) success, public-release-proof success, verify and image still in progress, mergeable_state unstable. The automated Claude review did not run (usage balance message on the PR). Still owed, unchanged: green exact-head CI at merge time, a completed owner/human review of the new head (re-run the lost-write case with an intercepted chat endpoint), then operator synthetic-alert proof, then verify:live on the new SHA. Merge is NOT safe yet; head will move again.
+
 — signé : INFO HAVANA — info@havanaresort.ca — ÉCRAN1 — 2026-12-20

@@ -46,4 +46,16 @@ Confirm "Rapide" = R2F RAPIDE2FIX and grant access to takatakca/r2fca. Limit, wo
 ## G. TAK Auth / KnowledgeAI private backend — owner decisions
 See https://github.com/takatakca/knowledgeAI/blob/claude/keen-maxwell-y5kjme/docs/TAK-AUTH-DECISION-PACKAGE-20261220.md : issuer, private PostgreSQL, signing key, grant reviewer, first sources. Nothing activated.
 
+## H. foodhubca #416 (Clover-retry alert) — proof owed before merge (added 00:20Z)
+Facts: draft, head f7b32967 (updated 00:13Z), base main, files 6. Earlier head 9815fde had green CI + image + 14 integration tests + 37 crash checks; the new head's verify/image/crash replay were still running at 00:13Z, public-release-proof success. The suite failed 7/14 against production source 2c2b819e and passed 14/14 on the PR.
+It changes live Clover/Watchtower alerting (same incident promoted in place, one chat alert on promotion, snooze/recovery, redacted body). Its own text: "Owner review, merge, deployment and live-test gates remain in force." It must NOT merge until:
+1. CI is green on the exact head (verify, Crash replay (real Postgres), image, public-release-proof) — re-read at merge time, the head moves.
+2. Owner reviews the alert transition and the serial-processing assumption (no distributed exactly-once).
+3. Operator human-alert proof after deploy (per #46/#155/#411): with a configured team chat target, a SYNTHETIC critical promotion produces exactly one chat alert with no provider error text, order details or brand names; snooze and recovery clear it. Needs an operator with the console and chat configuration; never a real customer order.
+4. After merge: `verify:live --sha <new main>` must PASS, /api/release = new SHA, health 200.
+Merge only then. Merged is not live; prove by SHA.
+
+## D addendum — #675 receipt status (00:13:49Z)
+Fresh status note on takatak-v1 #675 (another agent, 00:13:49Z): "Sauvegarde Supabase vérifiée et restauration testée : NON." No comment of the form issues/675#issuecomment-<n> carrying a signed backup + isolated restore receipt exists, so the reconcile workflow's apply=true is correctly refused.
+
 — signé : INFO HAVANA — info@havanaresort.ca — ÉCRAN1 — 2026-12-20

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { captureBindingSnapshot } from '../lib/foodhub/screen-capture-binding';
+import { recordHeartbeat, SCREENS } from '../lib/foodhub/screens';
 import { processIncomingOrder, sendToClover } from '../lib/foodhub/pipeline';
 import { POST as activate } from '../app/api/foodhub/uber-connect/activate/route';
 import { uberEatsAdapter } from '../lib/foodhub/adapters/uber-eats';
@@ -68,6 +69,47 @@ it('routes both provider groups to the single NDG register and retains sixteen d
   expect((await write({ ...other, cloverMerchantId: excluded })).status).toBe(409);
   expect((await write({ ...second, cloverMerchantId: 'ANOTHER000001' })).status).toBe(409);
   expect((await repo.listStores('uber_eats')).every(row => row.cloverMerchantId === register)).toBe(true);
+});
+
+it.each([
+  ['s01', 'doordash'], ['s02', 'doordash'], ['s09', 'ubereats'],
+  ['s10', 'ubereats'], ['s15', 'skip'], ['s16', 'skip'],
+] as const)('withholds %s capture on a legacy or unrelated kitchen during the single-counter rollout', async (id, platform) => {
+  const repo = getRepo();
+  const verified = await repo.upsertStore({ ...first, online: false, meta: {} });
+  const channel = platform === 'ubereats' ? 'uber_eats' : platform;
+  const screen = { id, platform, name: 'Fixture', createdAt: new Date().toISOString(), createdBy: 'owner',
+    viewUrl: `https://screens.example.test/${id}/` };
+  const approved = platform === 'ubereats' ? verified : await repo.upsertStore({
+    channel, channelStoreId: 'assigned-store', brandName: first.brandName, locationCode: verified.locationCode,
+    cloverMerchantId: register, online: false, autoAccept: false, meta: {},
+  });
+  const good = { ...screen, locationCode: approved.locationCode, storeIds: [approved.channelStoreId] };
+  expect(await captureBindingSnapshot(good)).toMatchObject({ blocked: false, destinations: [{ merchantId: register }] });
+
+  // A separate row with a valid-looking register must not re-enable the reader on the old kitchen.
+  for (const locationCode of ['UNRELATED', 'NDG_MAIN', 'SAINT_LEONARD']) {
+    const wrong = await repo.upsertStore({ channel, channelStoreId: 'legacy-store', locationCode,
+      brandName: first.brandName, cloverMerchantId: 'WRONGTEST0001', online: false, autoAccept: false, meta: {} });
+    const moved = { ...screen, locationCode, storeIds: [wrong.channelStoreId] };
+    expect(await captureBindingSnapshot(moved)).toMatchObject({ blocked: true, stores: [], destinations: [] });
+    await repo.putDocs(SCREENS, [{ id, key: locationCode, at: screen.createdAt, data: moved }]);
+    const lookup = await recordHeartbeat({ screens: [], assignmentFor: id, proof: true });
+    expect(lookup.assignment).toMatchObject({ bindingRevision: null, proof: { mapped: false } });
+  }
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('preserves unrelated screens and isolated numbered fixtures until a live route appears', async () => {
+  const repo = getRepo();
+  const local = await repo.upsertStore({ channel: 'skip', channelStoreId: 'local-store', locationCode: 'UNRELATED',
+    brandName: first.brandName, cloverMerchantId: 'LOCALTEST0001', online: false, autoAccept: false, meta: {} });
+  const screen = { id: 's16', platform: 'skip' as const, name: 'Demo', locationCode: local.locationCode,
+    storeIds: [local.channelStoreId], createdAt: new Date().toISOString(), createdBy: 'owner', viewUrl: 'https://screens.example.test/s16/' };
+  expect((await captureBindingSnapshot(screen)).blocked).toBe(false);
+  await repo.upsertStore({ ...first, online: false, meta: {} });
+  expect(await captureBindingSnapshot(screen)).toMatchObject({ blocked: true, destinations: [] });
+  expect((await captureBindingSnapshot({ ...screen, id: 's17' })).blocked).toBe(false);
 });
 
 it('stages new approved store rows offline and never defaults to automatic acceptance', async () => {

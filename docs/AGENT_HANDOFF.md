@@ -1,3 +1,11 @@
+## 2026-12-20 — Six screen routes and Uber store inspection
+
+A legacy kitchen with an unrelated register could pass a screen assignment check even with live inventory. The six reserved slots now require the approved kitchen when live mappings are present. The assignment proof withholds the binding revision on mismatch. Five additional Uber store GETs now share the store inspection token. Nine isolated regressions failed on the previous code and pass on this branch.
+
+The scheduled store inspection already used the narrow scope and production refused it. Confirm the app environment and production grant separately from tablet sign-in. Web agents need an authenticated orders page, a verified reader and explicit assignments. Android foreground telemetry alone supplies no itemized order. Do not activate stores on the strength of a simulated trace. Follow #46 and verify a single release writer before deploying.
+
+— signé : Codex (FoodHub screens) @ ChatGPT · 2026-12-20 21:17 EST
+
 ## 2026-12-20 — First kitchen call and s01
 
 Reproduced [forced Watchtower overlap](https://github.com/takatakca/foodhubca/pull/416#issuecomment-7898070288) on 14933dd. While the first empty snapshot waited, a forced second tick at 60,001 ms created a second incident and chat post. Hold the local guard through settlement, including failed ticks. Both 59,999 ms and 60,001 ms now give one incident and one simulated post. The next forced tick runs after completion. Local checks passed for 389 focused cases and seven isolated screen and relay cases.

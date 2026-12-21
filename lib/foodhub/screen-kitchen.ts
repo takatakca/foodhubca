@@ -20,6 +20,7 @@ const references = new Map<string, { locationCode: string; brand: string; label:
 const fixtures = new Map(optionA.mappings.map(row => [idKey(row.channelStoreId), row] as const));
 const kitchens = new Set<string>([...references.values()].map(row => row.locationCode));
 export const isOptionAKitchen = (code: string) => code === LIVE_KITCHEN || kitchens.has(code);
+export const isCounterScreen = (id: string) => /^s(?:01|02|09|10|15|16)$/.test(id);
 const fixture = (key: string) => process.env.NODE_ENV === 'test' ? fixtures.get(key) : undefined;
 const knownId = (key: string) => references.has(digest(key)) || !!fixture(key);
 const liveUber = (store: Pick<ChannelStore, 'channel' | 'channelStoreId'>) =>
@@ -77,10 +78,13 @@ export function matchesOptionALabel(store: ChannelStore, folded: string, fold: (
 
 /** Use the same inventory read for selection and register comparison. Re-evaluated before dispatch. */
 export function blockedScreenKitchen(screen: PlatformScreen, selected: ChannelStore[], inventory: ChannelStore[]) {
+  // A stale kitchen on a rollout screen must not opt it out of the single-counter rule.
+  const counterScreen = isCounterScreen(screen.id);
+  if (counterScreen && screen.locationCode !== LIVE_KITCHEN && liveInventory(inventory)) return true;
   // Preserve unrelated stores and isolated fixtures. The numbered production
   // slots fail closed even before their first mapping has been staged.
   const live = screen.locationCode === LIVE_KITCHEN &&
-    (/^s(?:01|02|09|10|15|16)$/.test(screen.id) || liveInventory(inventory) || selected.some(liveUber));
+    (counterScreen || liveInventory(inventory) || selected.some(liveUber));
   // DoorDash and Skip have their own IDs. Never infer them from the Uber reference list.
   if (screen.platform !== 'ubereats') {
     if (!live && !kitchens.has(screen.locationCode)) return false;

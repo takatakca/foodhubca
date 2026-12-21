@@ -1,6 +1,6 @@
 # ÉCRAN1 — Mission note S — 2026-12-21 06:15 UTC (01:15 EST) — LOT A: cake-concierge #7, seotakatak, stability series (interim)
 
-Orders recorded: Matt's 01:05 EST decision: YES, attach org repos beyond the 24, in distinct batches without duplicating parallel lots; LOT A = FoodHub/cluster + cake-concierge #7 + seotakatak. Hard bans unchanged (no email, no reset/force-push, no payment/cancel, no logout/Add account, no cloud/environment change). Orders NO-GO; single register NDG YJ4W50YPJQSQ1, never RNVTBYMCKXEJ1.
+Orders recorded: Matt's 01:05 EST decision: YES, attach org repos beyond the 24, in distinct batches without duplicating parallel lots; LOT A = FoodHub/cluster + cake-concierge #7 + seotakatak. Hard bans unchanged (no email, no reset/force-push, no payment/cancel, no logout/Add account, no cloud/environment change). Orders NO-GO; single register NDG [NDG register id withheld], never [read-only merchant id withheld].
 
 ## Repos attached (this step)
 takatakca/cake-concierge (add_repo, push access, cloned at /home/user/cake-concierge, main ff306270). Others NOT attached yet (parallel lots A–Z own them; avoiding duplicates).

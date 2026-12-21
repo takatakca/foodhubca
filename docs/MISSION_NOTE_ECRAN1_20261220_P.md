@@ -1,6 +1,6 @@
 # ÉCRAN1 — Mission note P — 2026-12-21 05:25 UTC (00:25 EST)
 
-Orders recorded: Matt's 22:08/22:14/22:26/22:28 EST orders (never disconnect ÉCRAN1; 90+ projects; PRs to zero; Allow always) and the 00:15–00:19 EST fact: Contabo says VPS2 vmi3681142 (209.145.49.63) was migrated to another host; retest still 000; Matt's approved answer was sent by Matt to support@contabo.com (ticket 16240651441). I send NO email. Hard bans unchanged (no email, no reset/force-push, no payment/cancel, no logout/Add account, no cloud/environment change). FoodHub HOLD kept; single register NDG YJ4W50YPJQSQ1, never RNVTBYMCKXEJ1; orders NO-GO.
+Orders recorded: Matt's 22:08/22:14/22:26/22:28 EST orders (never disconnect ÉCRAN1; 90+ projects; PRs to zero; Allow always) and the 00:15–00:19 EST fact: Contabo says VPS2 vmi3681142 (209.145.49.63) was migrated to another host; retest still 000; Matt's approved answer was sent by Matt to support@contabo.com (ticket [support ticket no. withheld]). I send NO email. Hard bans unchanged (no email, no reset/force-push, no payment/cancel, no logout/Add account, no cloud/environment change). FoodHub HOLD kept; single register NDG [NDG register id withheld], never [read-only merchant id withheld]; orders NO-GO.
 
 ## Verified live 05:20Z (UTC) — with proxy caveat
 - Allowed hosts, real slow failures (HTTP 000 after ~4.7 s, connection closed mid-exchange): foodhub.on2go.ca /api/release, /api/health, /hub; flexs.ca; qmaps.ca. Same VPS2 symptom on three apps.

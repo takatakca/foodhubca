@@ -1,6 +1,6 @@
 # ÉCRAN1 — Mission note R — 2026-12-21 05:47 UTC (00:47 EST) — FoodHub RECOVERED (hold stays); access gap proven
 
-Orders recorded: Matt's 00:37 EST order (never idle; finalize all GitHub projects, 92 per Matt; prove the access gap without inventing). Hard bans unchanged (no email, no reset/force-push, no payment/cancel, no logout/Add account, no cloud/environment change). Orders NO-GO; single register NDG YJ4W50YPJQSQ1, never RNVTBYMCKXEJ1.
+Orders recorded: Matt's 00:37 EST order (never idle; finalize all GitHub projects, 92 per Matt; prove the access gap without inventing). Hard bans unchanged (no email, no reset/force-push, no payment/cancel, no logout/Add account, no cloud/environment change). Orders NO-GO; single register NDG [NDG register id withheld], never [read-only merchant id withheld].
 
 ## Access gap, proven (not invented)
 - Matt: 92 projects. This session's GitHub scope (system rule) lists 24 repos; I inventoried exactly those 24 in note Q.

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchUberStoreStatus, forgetUberTokenMemory, isUberScopeRefusal, listUberCreatedOrders, uberAccessToken } from '../lib/foodhub/adapters/uber-eats';
+import { fetchUberStoreStatus, forgetUberTokenMemory, invalidateUberToken, isUberScopeRefusal, listUberCreatedOrders, uberAccessToken } from '../lib/foodhub/adapters/uber-eats';
 import { recoverMissedUberOrders } from '../lib/foodhub/adapters/uber-events';
 import { getRepo } from '../lib/foodhub/repo';
 import { listIncidents, runWatch, saveWatchSettings } from '../lib/foodhub/watch/engine';
@@ -32,9 +32,33 @@ describe('Uber missed-order polling failures', () => {
     expect(isUberScopeRefusal(error)).toBe(true);
     expect(String(error)).toMatch(/invalid_scope/);
     expect(String(error)).not.toContain('private-provider-detail');
+    // Inside the refusal window the refused scope is not requested again.
+    const again = await listUberCreatedOrders('a').catch(e => e);
+    expect(isUberScopeRefusal(again)).toBe(true);
+    expect(provider).toHaveBeenCalledTimes(1);
+    // Once the memory is reset (window over), the same scope is retried and recovers.
+    await invalidateUberToken('poll');
     expect(await listUberCreatedOrders('a')).toEqual([]);
     expect(provider.mock.calls.slice(0, 2).map(([, init]) => new URLSearchParams(String(init?.body)).get('scope')))
       .toEqual(['eats.store.orders.read', 'eats.store.orders.read']);
+  });
+
+  it.each([429, 503])('does not remember an HTTP %i on the poll token as a scope refusal', async status => {
+    provider.mockResolvedValueOnce(Response.json({}, { status })).mockResolvedValueOnce(token()).mockResolvedValueOnce(Response.json({ orders: [] }));
+    await expect(listUberCreatedOrders('a')).rejects.toThrow();
+    expect(await listUberCreatedOrders('a')).toEqual([]);
+    expect(provider).toHaveBeenCalledTimes(3);
+  });
+
+  it('remembers the refusal in the store, and a granted token clears it', async () => {
+    provider.mockResolvedValueOnce(refused());
+    await listUberCreatedOrders('a').catch(e => e);
+    expect(await getRepo().getKv('uber:token:poll:refusal')).toMatchObject({ message: expect.stringMatching(/invalid_scope/) });
+    await invalidateUberToken('poll');
+    expect(await getRepo().getKv('uber:token:poll:refusal')).toBeNull();
+    provider.mockResolvedValueOnce(token()).mockResolvedValueOnce(Response.json({ orders: [] }));
+    expect(await listUberCreatedOrders('a')).toEqual([]);
+    expect(await getRepo().getKv('uber:token:poll:refusal')).toBeNull();
   });
 
   it.each([429, 503])('stops scope probing on HTTP %i and does not cache an unproven denial', async status => {

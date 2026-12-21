@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { forgetUberTokenMemory } from '../lib/foodhub/adapters/uber-eats';
+import { forgetUberTokenMemory, invalidateUberToken } from '../lib/foodhub/adapters/uber-eats';
 import { getRepo } from '../lib/foodhub/repo';
 import { getWatchSettings, listIncidents, runWatch, saveWatchSettings } from '../lib/foodhub/watch/engine';
 import { lastSyncReport, runSync } from '../lib/foodhub/sync';
@@ -125,6 +125,13 @@ describe('Uber OAuth scope refusal in status sync', () => {
     expect(failed.report?.stores.find((row) => row.channelStoreId === RELAY_STORE)).toMatchObject({ polled: false, ok: true, state: 'paused' });
     expect(failed.report?.stores.find((row) => row.channelStoreId === DOORDASH_STORE)).toMatchObject({ polled: true, ok: true, state: 'online' });
 
+    // A second run inside the refusal window re-requests no token (one attempt per window).
+    const repeated = await runSync({ force: true, trigger: 'test-scope-repeat' });
+    expect(repeated.report?.platformErrors?.uber_eats).toMatch(/invalid_scope/i);
+    expect(tokenScopes).toEqual([STORE_READ_SCOPE]);
+
+    // The window ends (owner re-checks the scope or credentials change): the next run asks again and recovers.
+    await invalidateUberToken('store-inspection');
     oauthError = () => null;
     const recovered = await runSync({ force: true, trigger: 'test-scope-recovered' });
     expect(recovered.ran).toBe(true);
@@ -207,6 +214,7 @@ describe('Uber OAuth scope refusal in status sync', () => {
       expect((await listIncidents({ status: ['open'] })).find((item) => item.kind === 'platform_auth_failed')?.id).toBe(originalId);
     }
 
+    await invalidateUberToken('store-inspection');
     oauthError = () => null;
     const recovered = await runSync({ force: true, trigger: 'test-scope-recovered' });
     expect(recovered.report?.platformErrors?.uber_eats).toBeUndefined();

@@ -64,6 +64,23 @@ const REFUSAL_KV = 'uber:token:orders:refusal';
 type Refusal = { fp: string; at: number; message: string };
 let orderRefusal: Refusal | null = null;
 const activeRefusal = (r: Refusal | null): r is Refusal => Boolean(r && r.fp === tokenFp('orders') && Date.now() - r.at < REFUSAL_TTL_MS);
+// The two single-scope tokens Food Hub polls with (missed-order list, store inspection) remember a refusal the same
+// way. Without it every store, every dashboard read and every timer asked Uber for a token Uber had just refused, out
+// of the same 100 token requests per hour as the order token. The window is shorter than the 5-minute platform sync, so
+// each sync still asks once and a scope Uber grants later is picked up on the next run; new credentials or a 401 ask
+// again at once. Reporting tokens are asked on demand and are not remembered.
+const SCOPED_REFUSAL_TTL_MS = 4 * 60_000;
+type ScopedKind = 'poll' | 'store-inspection';
+const isScopedKind = (kind: TokenKind): kind is ScopedKind => kind === 'poll' || kind === 'store-inspection';
+const SCOPED_REFUSAL_KV = (kind: ScopedKind) => `uber:token:${kind}:refusal`;
+const scopedRefusals: Record<ScopedKind, Refusal | null> = { poll: null, 'store-inspection': null };
+const activeScopedRefusal = (r: Refusal | null, kind: ScopedKind): r is Refusal => Boolean(r && r.fp === tokenFp(kind) && Date.now() - r.at < SCOPED_REFUSAL_TTL_MS);
+async function rememberScopedRefusal(kind: ScopedKind, message: string): Promise<UberOAuthScopeRefusedError> {
+  const refusal = { fp: tokenFp(kind), at: Date.now(), message };
+  scopedRefusals[kind] = refusal;
+  await getRepo().setKv(SCOPED_REFUSAL_KV(kind), refusal).catch(() => undefined);
+  return new UberOAuthScopeRefusedError(message);
+}
 
 function requestClientToken(scope: string): Promise<Response> {
   return timedFetch(uberTokenUrl(), {
@@ -150,21 +167,26 @@ async function issueSingleScopeToken(kind: Exclude<TokenKind, 'orders'>): Promis
     poll: 'eats.store.orders.read',
     'store-inspection': STORE_INSPECTION_SCOPE,
   }[kind];
+  if (isScopedKind(kind)) {
+    const remembered = activeScopedRefusal(scopedRefusals[kind], kind) ? scopedRefusals[kind] : await getRepo().getKv<Refusal>(SCOPED_REFUSAL_KV(kind)).catch(() => null);
+    if (activeScopedRefusal(remembered, kind)) { scopedRefusals[kind] = remembered; throw new UberOAuthScopeRefusedError(remembered.message); }
+  }
   const res = await requestClientToken(wanted);
   if (res.ok) return issued(await res.json());
   const payload = await res.json().catch(() => null);
+  // Only an explicit scope denial is remembered. A quota, an outage or any other answer is asked again on the next call.
   if (kind === 'poll') {
     // This error reaches the sync report. Never copy the provider's description there.
     const message = `Uber order-list token refused: HTTP ${res.status}`;
     if (res.status === 400 && payload?.error === 'invalid_scope') {
-      throw new UberOAuthScopeRefusedError(message + ' (invalid_scope). Missed-order polling unavailable.');
+      throw await rememberScopedRefusal(kind, message + ' (invalid_scope). Missed-order polling unavailable.');
     }
     throw new Error(message);
   }
   if (kind === 'store-inspection') {
     const hint = payload?.error === 'invalid_scope' ? ` (invalid_scope). Confirm Uber granted ${STORE_INSPECTION_SCOPE} to this app.` : '.';
     const message = `Uber store inspection token refused: HTTP ${res.status}${hint}`;
-    if (res.status === 400 && payload?.error === 'invalid_scope') throw new UberOAuthScopeRefusedError(message);
+    if (res.status === 400 && payload?.error === 'invalid_scope') throw await rememberScopedRefusal(kind, message);
     throw new Error(message);
   }
   const detail = [payload?.error, payload?.error_description].filter(Boolean).join(' — ');
@@ -190,6 +212,10 @@ async function fetchClientToken(kind: TokenKind): Promise<string> {
       orderRefusal = null;
       await getRepo().setKv(REFUSAL_KV, null).catch(() => undefined);
     }
+    if (isScopedKind(kind) && scopedRefusals[kind]) {
+      scopedRefusals[kind] = null;
+      await getRepo().setKv(SCOPED_REFUSAL_KV(kind), null).catch(() => undefined);
+    }
     return slot.cached.value;
   })().finally(() => { slot.inflight = null; });
   return slot.inflight;
@@ -209,6 +235,8 @@ export async function uberOrderTokenMissingScopes(): Promise<string[] | null> {
 export function forgetUberTokenMemory() {
   for (const k of Object.keys(tokens) as TokenKind[]) tokens[k].cached = null;
   orderRefusal = null;
+  scopedRefusals.poll = null;
+  scopedRefusals['store-inspection'] = null;
 }
 
 export async function invalidateUberToken(kind: TokenKind = 'orders'): Promise<void> {
@@ -217,6 +245,10 @@ export async function invalidateUberToken(kind: TokenKind = 'orders'): Promise<v
   if (kind === 'orders') {
     orderRefusal = null;
     await getRepo().setKv(REFUSAL_KV, null).catch(() => undefined);
+  }
+  if (isScopedKind(kind)) {
+    scopedRefusals[kind] = null;
+    await getRepo().setKv(SCOPED_REFUSAL_KV(kind), null).catch(() => undefined);
   }
 }
 

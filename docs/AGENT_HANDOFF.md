@@ -49,7 +49,7 @@ Coolify's own data for this app, read at 04:21, shows no setting changed since t
 
 `scripts/release/stop-idle-stack.sh` is the command for the owner's decision. It stops one idle Supabase stack only if its gateway log still holds no success. [DEPLOYMENT.md](DEPLOYMENT.md) chains it with the calm hour and the image preparation in one block, so the whole release needs a single console visit, then one click. The block was run end to end against a fake host, never on VPS2.
 
-Update of 22 December 06:25 EST. Still no console opened on VPS2, and the host still freezes. From 21 December 19:34 to 22 December 06:20 EST the app was stopped for 307 of 646 minutes. The longest stop since 05:30 ran from 05:38 to 05:49.
+Update of 22 December 06:39 EST. Still no console opened on VPS2, and the host still freezes. From 21 December 19:34 to 22 December 06:39 EST the app was stopped for 318 of 665 minutes, 83 times in all. The longest stop since 05:30 ran from 05:38 to 05:49.
 
 Four questions were settled from outside the host:
 
@@ -62,7 +62,11 @@ Four questions were settled from outside the host:
 
 The seven held pull requests were merged locally in the order #420, #419, #418, #421, #422, #423, #424, and nothing was pushed. No code file conflicts. Typecheck, lint, 3,771 tests and the production build pass on the combined tree.
 
-— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 06:25 EST
+An idle Supabase stack costs more than its 2 GiB. In the public Coolify 4.7.13 template, its services run about 150 health checks a minute, 12 of them starting Node. The installed version may differ, and this was not measured on VPS2.
+
+The owner's decision is about a stop that `docker start` undoes. Coolify's own buttons do more: both "Stop" and "Force Cleanup Containers" stop the containers and then delete them. [DEPLOYMENT.md](DEPLOYMENT.md) explains the difference.
+
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 06:39 EST
 
 ## 21 December 2026 · Post-migration capacity evidence
 

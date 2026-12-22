@@ -73,7 +73,6 @@
   - Les plafonds de #418 demandent de recréer chaque Chromium, un à la fois.
   - **Ne pas relancer le service entier** : six Chromium qui démarrent ensemble ont saturé vps2 le 19 décembre ([reçu](https://github.com/takatakca/foodhubca/issues/358#issuecomment-7878690087)). Suivre [la procédure d'un écran](RUNBOOK_FOODHUB_DEPLOY_S01_20261220.md).
 - Coolify tourne sur vps1, mais son adresse publique passe par vps2. Si vps2 se fige, la console devient injoignable aussi.
-- **Ne laisser ouverte aucune page Coolify d'une application ou d'un service de vps2.** Tant qu'elle est ouverte, Coolify relit par SSH tous les conteneurs du serveur, environ toutes les 10 secondes (code public 4.7.13, `GetContainersStatus`). Sur un hôte sans mémoire, ces commandes Docker pèsent. Ouvrir la page, agir, la fermer. Le lien avec les gels du 22 décembre n'est pas prouvé.
 
 ## Interface d'onglets — changement non déployé du 2026-10-16
 

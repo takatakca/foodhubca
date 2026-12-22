@@ -18,6 +18,7 @@ import { calibrationLog, captureMode, loadRules } from './order-capture.mjs';
 import { captureRequests } from './capture-request.mjs';
 import { loginFill } from './login-fill.mjs';
 import { listTabs, loadAgain } from './dead-tab.mjs';
+import { keepLess } from './light-network.mjs';
 
 const env = (k, d = '') => (process.env[k] ?? d).trim();
 const FOODHUB_URL = env('FOODHUB_URL').replace(/\/+$/, '');
@@ -32,6 +33,8 @@ if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN or SCREEN_ID.');
   process.exit(1);
 }
+
+if (!keepLess()) console.error('The browser will keep up to 200 MB of what the page downloads (light-network.mjs).');
 
 let browser = null;
 let targetUrl = START_URL;

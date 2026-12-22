@@ -375,7 +375,7 @@ async function commandChecks(slot) {
 }
 
 try {
-  for (const file of ['agent', 'capture-request', 'commands', 'dead-tab', 'login-fill', 'order-capture', 'portals']) {
+  for (const file of ['agent', 'capture-request', 'commands', 'dead-tab', 'light-network', 'login-fill', 'order-capture', 'portals']) {
     copyFileSync(new URL('../../deploy/screens/agent/' + file + '.mjs', import.meta.url), join(folder, file + '.mjs'));
   }
   const adapter = join(folder, 'node_modules', 'playwright-core');

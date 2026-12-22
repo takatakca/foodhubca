@@ -96,6 +96,11 @@ class Rig {
       if (line.includes(this.dir) && line.includes('--type=renderer')) try { process.kill(Number.parseInt(line, 10), name); } catch { /* already gone */ }
     }
   }
+  /** Memory of the largest process that draws a page, in MB. */
+  drawing() {
+    return Math.max(...execFileSync('ps', ['-eo', 'rss,args'], { encoding: 'utf8' }).split('\n')
+      .filter((line) => line.includes(this.dir) && line.includes('--type=renderer')).map((line) => Number.parseInt(line, 10) / 1024));
+  }
   async kill() { this.signal('SIGKILL'); await this.until('the dead tabs', async () => (await this.dead()).length > 0); }
   ok(from: number, title: string) { return this.until(`"${title}" reported again`, () => this.beats.slice(from).find((b) => b.state === 'ok' && b.title === title)); }
 }
@@ -212,4 +217,29 @@ describe.skipIf(!ready)('an order that arrives while the page is dead', () => {
     await rig.kill();
     await rig.until('the hand-over', () => handedOver.includes('WHILE-DEAD'));
   }, 60_000);
+});
+
+describe.skipIf(!ready)('a page that downloads news all day', () => {
+  const rig = new Rig();
+  afterAll(() => rig.close(), 30_000);
+
+  it('does not weigh on the host because it is watched', async () => {
+    const news = Buffer.alloc(1_500_000, 'n');
+    let start = () => {};
+    const watched = new Promise<void>((done) => { start = done; });
+    const site = await rig.serve(async (req, res) => {
+      if (req.url === '/news') { await watched; res.writeHead(200, { 'cache-control': 'no-store' }).end(news); return; }
+      // The page itself keeps nothing: what remains in memory is what the browser keeps for the agent.
+      res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>Waiting</title><script>(async () => {
+        for (let i = 0; i < 120; i++) { for (const body = (await fetch('/news')).body.getReader(); !(await body.read()).done;); if (i % 10 === 9) gc(); }
+        document.title = 'All read';
+      })()</script>`);
+    });
+    await rig.start(`http://127.0.0.1:${site}/store`, {}, ['--js-flags=--expose-gc']);
+    await rig.ok(0, 'Waiting');
+    const before = rig.drawing();
+    start();
+    await rig.ok(0, 'All read'); // 180 MB went through
+    expect(rig.drawing() - before).toBeLessThan(90);
+  }, 90_000);
 });

@@ -22,11 +22,13 @@ The last two publish no port on the host, have no scheduled task or backup in Co
 
 The rollback image is confirmed: the running container uses digest 211cf574… and the public registry still serves it as `sha-c2c4a1b`. Exact release and rollback commands are in [DEPLOYMENT.md](DEPLOYMENT.md). At 01:14 EST the host had 129 MiB available, and a rolling release needs about 200 MiB for the second FoodHub container.
 
-Update of 22 December 02:20 EST. The release step is now [one checked script](../scripts/release/prepare-image.sh). Tried read-only on VPS2, it refused: 117 MiB available, 58 % pressure. Docker is too slow there as well: at 02:14 one image lookup stayed unanswered for over 60 seconds. Neither a release nor a rollback can be trusted before memory is freed.
+Update of 22 December 02:20 EST. The release step is now [one checked script](../scripts/release/prepare-image.sh). Tried read-only on VPS2, it refused: 117 MiB available, 58 % pressure. Forced past both limits in check-only mode at 02:24, it needed 2 minutes 47 seconds for five Docker lookups. It confirmed the rollback image on the host, with the right revision and digest. The new image is absent and neither is protected yet. With Docker this slow, neither a release nor a rollback can be trusted before memory is freed.
+
+At 02:27 the six relay screens and their agents held 2,049 MiB. None is signed in to a merchant account: s01, s02 and s10 report crashed, s09, s15 and s16 report login. Pausing them would free enough for one release without touching another project, but the host would be full again once they return. That is the owner's choice too.
 
 The five held pull requests were merged locally in the planned order, #420, #419, #418, #421, #422, and nothing was pushed. No code file conflicts. Only `WORKLOG.md` and this file conflict, at #419, #421 and #422: keep both sides. Typecheck, lint, 3,699 tests, 29 Python tests and the production build pass on the combined tree. The real-Postgres replay ran on each pull request, not on the combination.
 
-— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 02:20 EST
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 02:30 EST
 
 ## 21 December 2026 · Post-migration capacity evidence
 

@@ -78,15 +78,19 @@ The last reading of the six browsers, 2,024 MiB at 02:58, was taken with these p
 
 — signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 08:02 EST
 
-Update of 22 December 08:45 EST. Two findings about our own screen agent, and one about its alerts.
+Update of 22 December 09:40 EST. Two findings about our own screen agent, one about its alerts, and how to deliver it.
 
 **The agent makes each page heavier.** While it watches a page, Chromium keeps what the page downloads, up to 200 MB per page, in case the agent asks. Playwright sets no limit and the agent reads none of it unless order capture is on. In a test with 180 MB of downloads, the page grew by 211 MB with the agent of `main` and by 30 MB with #425, which now sets the limit at 20 MB. On six screens that is up to 1 GB. This is an upper limit: the traffic of the real portals has not been measured. Limiting the JavaScript memory of Chromium was tried too and changes nothing.
 
-**#418 must not go into service before #425.** It caps the memory of each screen and expects Docker to restart a container that goes over. Tried with a real Chromium under a real limit: the kernel kills only the page, the browser stays up, and nothing restarts it. With agent 1.9.3 the screen stays "crashed" for good. The merge order can stay as it is, because merging puts nothing on the relay. The rollout order is: agents first (#419 with #425), caps after.
+**#418 must not go into service before #425.** It caps the memory of each screen and expects Docker to restart a container that goes over. Tried with the relay's own browser image, Docker Compose and the exact 1,536 MiB cap: the kernel kills only the page. The container keeps running, so Docker restarts nothing (`OOMKilled=true`, zero restarts). With agent 1.9.3 the screen stays "crashed" for good. The merge order can stay as it is, because merging puts nothing on the relay. The rollout order is: agents first (#419 with #425), caps after.
 
 **The alerts did go out.** Each of the six screens has a critical `screen_down` incident open since 16 December at 17:57, with one call and one text recorded two minutes later. Nobody has acknowledged them. Nothing more has been sent since, even when four pages died last night, because the incidents were already open.
 
-— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 08:45 EST
+**The agents can now be delivered with one command per screen**, `scripts/release/update-agent.sh`, and put back the same way. [DEPLOYMENT.md](DEPLOYMENT.md) has the commands and the order. It was run on a real relay of two screens in a private Docker, never on VPS2: a killed page came back in one minute, also under the cap of #418, a broken agent was taken out by itself, and no other container moved. `stop-idle-stack.sh` was run there too: it refused a stack that had answered someone, stopped the idle one, and `docker start` brought back its 14 containers with their data.
+
+On that relay, a browser with a dead page still held about 240 MiB. On 21 December the four dead screens peaked at 403 to 641 MiB each on VPS2. Bringing their pages back could therefore take up to about 1.1 GiB of the 2 GiB that stopping the idle stack gives back. The script checks for 1,024 MiB available before each screen.
+
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 09:40 EST
 
 ## 21 December 2026 · Post-migration capacity evidence
 

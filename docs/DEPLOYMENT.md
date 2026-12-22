@@ -31,7 +31,7 @@
   - Le journal doit dire « Build step skipped », puis « Rolling update started ». S'il dit « Building new image » ou « Rebuilding image », annuler tout de suite.
   - L'ancienne version reste en ligne tant que la nouvelle n'est pas saine. Si le contrôle de santé échoue, Coolify arrête la nouvelle et garde l'ancienne.
   - « Rollback » suit les mêmes règles, avec le commit choisi au lieu de la tête de `main`.
-- **Rendre de la mémoire, puis tout préparer en une seule visite de la console**, seulement après l'accord écrit du propriétaire pour arrêter SUPABASE SELF-HOSTED. Ce bloc arrête la pile, attend 15 minutes, mesure l'heure calme, puis prépare les deux images. Il continue si la console se coupe et s'arrête à la première condition manquante. Un collage incomplet ne lance rien. Essayé hors ligne avec un faux Docker, jamais sur vps2.
+- **Rendre de la mémoire, puis tout préparer en une seule visite de la console**, seulement après l'accord écrit du propriétaire pour arrêter SUPABASE SELF-HOSTED. Ce bloc arrête la pile, attend 15 minutes, mesure l'heure calme, puis prépare les deux images. Il continue si la console se coupe et s'arrête à la première condition manquante. Un collage incomplet ne lance rien. Essayé hors ligne avec un faux Docker, jamais sur vps2. L'arrêt a aussi été essayé avec un vrai Docker, sur deux piles de 14 conteneurs : celle qui avait répondu à quelqu'un a été refusée, l'autre s'est arrêtée en deux secondes, et `docker start` l'a ramenée avec ses données.
 
   ```bash
   setsid nohup sh -c '
@@ -65,21 +65,37 @@
   Relancer ensuite les preuves publiques sur GitHub, **avant toute fusion**. Sur `main` et sur les brouillons, un seul contrôle est rouge, `public-release-proof`, et il attend `74c113c8` en production :
 
   ```bash
-  # main, #420, #419, #418, #422, #423, #424, #425
-  for run in 50718640518 50724757894 50724131313 50721768005 50926510154 51038158996 51042176464 51061597821; do
+  gh run rerun 50718640518 --failed -R takatakca/foodhubca   # main
+  for n in 420 419 418 421 422 423 424 425; do               # la dernière exécution de chaque PR
+    sha=$(gh api "repos/takatakca/foodhubca/pulls/$n" --jq .head.sha)
+    run=$(gh api "repos/takatakca/foodhubca/actions/runs?head_sha=$sha&event=pull_request" --jq '[.workflow_runs[] | select(.name == "Food Hub CI")][0].id')
     gh run rerun "$run" --failed -R takatakca/foodhubca
   done
   gh workflow run verify-production.yml --ref main -R takatakca/foodhubca
   ```
 
-  Pour #421, relancer sa dernière exécution. #418 garde un contrôle rouge que rien ne peut verdir : l'exécution 50721764474, lancée par un push sur sa branche `claude/…`, exige que la production serve déjà le commit de la branche. Juger #418 sur l'exécution 50721768005.
+  #418 garde un contrôle rouge que rien ne peut verdir : l'exécution 50721764474, lancée par un push sur sa branche `claude/…`, exige que la production serve déjà le commit de la branche. Juger #418 sur l'exécution 50721768005.
 - **Ne pas remettre `FOODHUB_RELEASE_SHA` dans Coolify.** L'image porte déjà sa version. Une valeur enregistrée passe avant elle, et `/api/release` annonce alors une version fausse. Cette variable a été désactivée le 20 décembre ([reçu](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103)).
-- **Quatre écrans sur six ne reviendront pas seuls.** Le 22 décembre à 07:19 EST, s01, s02, s09 et s10 n'avaient plus montré de page depuis cinq à dix heures, malgré 122 rechargements comptés par leurs agents. Une page tuée par le noyau ne revient jamais avec l'agent 1.9.3, même relancé. Une fois la mémoire stable et la livraison prouvée, il y a deux chemins : redémarrer le navigateur de chaque écran, un à la fois, ou livrer d'abord l'agent corrigé (#425), avec #419. Ne pas le faire avant : une page qui revient reprend de la mémoire.
+- **Quatre écrans sur six ne reviendront pas seuls.** Le 22 décembre à 07:19 EST, s01, s02, s09 et s10 n'avaient plus montré de page depuis cinq à dix heures, malgré 122 rechargements comptés par leurs agents. Une page tuée par le noyau ne revient jamais avec l'agent 1.9.3, même relancé. Une fois la mémoire stable et la livraison prouvée, il y a deux chemins : redémarrer le navigateur de chaque écran, un à la fois, ou livrer d'abord l'agent corrigé (#425), avec #419, par la commande plus bas. Ne pas le faire avant : une page qui revient reprend de la mémoire.
 - **Les écrans se livrent à part.** Fusionner #418, #419, #420 ou #425 ne change rien en production : le relais est un autre service Coolify, `jjqgapeykhg8u2qjvgjo4arp`. Lu sur vps2 le 22 décembre à 02:59 EST :
-  - Les agents tournent depuis le dossier `agent-1.9.3-86c0581` du service, monté par `docker-compose.override.yml`. Selon le [reçu du 20 décembre](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103), la définition de base contient encore l'ancien agent. Livrer #419 demande un nouveau dossier, puis une ligne à changer dans ce fichier pour chaque écran, un écran à la fois, sans recréer Chromium.
+  - Les agents tournent depuis le dossier `agent-1.9.3-86c0581` du service, monté par `docker-compose.override.yml`. Selon le [reçu du 20 décembre](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103), la définition de base contient encore l'ancien agent. 
+  - **Livrer l'agent de #419 et #425**, après la mise en ligne, la fusion des deux et l'accord du propriétaire. Un écran à la fois : s01, s02, s09 et s10, qui sont morts, puis s15 et s16. `SHA` est le commit de `main` qui contient les deux.
+
+    ```bash
+    curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/fd78a32118870ed3389836f8fc67fdb662a70182/scripts/release/update-agent.sh -o /root/update-agent.sh
+    A="bash /root/update-agent.sh --project jjqgapeykhg8u2qjvgjo4arp --screen s01"
+    $A --commit SHA                                                        # contrôle seul, READY attendu
+    setsid nohup $A --commit SHA --apply > /root/agent-s01.log 2>&1 &
+    tail -1 /root/agent-s01.log                                            # DONE après une à trois minutes
+    ```
+
+    Pour revenir à l'agent précédent : la même commande avec `--back --apply` à la place de `--commit SHA --apply`.
+
+    Le script pose le nouveau dossier à côté de l'ancien, change une seule ligne du fichier de montage et ne remplace que l'agent de cet écran. Il exige 1 024 Mio disponibles, car une page qui revient peut reprendre jusqu'à 400 Mio. Il refuse si l'agent en marche ne correspond plus aux fichiers de l'hôte, ou si un autre service changerait. Si la page n'est pas vivante après trois minutes, il remet l'ancien agent tout seul. Regarder l'écran dans FoodHub avant de passer au suivant.
+
+    Essayé le 22 décembre sur un vrai relais de deux écrans, avec l'image réelle du navigateur, les vrais agents et Docker Compose, jamais sur vps2. Une page tuée est revenue en une minute, le retour a marché, et un agent défectueux a été retiré tout seul. Aucun autre conteneur n'a bougé.
   - Le code de la passerelle est inclus, encodé en base64, dans la définition de base. Livrer #420 demande de le remplacer là, puis de recréer ce seul conteneur.
-  - Les plafonds de #418 demandent de recréer chaque Chromium, un à la fois. **Jamais avant l'agent de #425.** Essayé le 22 décembre avec un vrai Chromium sous un vrai plafond de mémoire : le noyau tue seulement la page. Le navigateur reste en vie, donc Docker n'a rien à relancer. Avec l'agent 1.9.3, l'écran reste « crashed » après 12 rechargements. Avec celui de #425, la page revient au contrôle suivant.
-  - #425 ajoute deux fichiers à l'agent, `dead-tab.mjs` et `light-network.mjs`. Les copier dans le nouveau dossier avec `agent.mjs` : sans eux, l'agent ne démarre pas.
+  - Les plafonds de #418 demandent de recréer chaque Chromium, un à la fois. **Jamais avant l'agent de #425.** Essayé le 22 décembre avec l'image réelle du navigateur et le plafond exact de #418, 1 536 Mio : le noyau tue seulement la page. Le conteneur reste en marche, donc Docker ne le relance pas (`OOMKilled=true`, zéro redémarrage). Avec l'agent 1.9.3, l'écran reste « crashed ». Avec celui de #425, la page est revenue en une minute sous le même plafond.
   - **Ne pas relancer le service entier** : six Chromium qui démarrent ensemble ont saturé vps2 le 19 décembre ([reçu](https://github.com/takatakca/foodhubca/issues/358#issuecomment-7878690087)). Suivre [la procédure d'un écran](RUNBOOK_FOODHUB_DEPLOY_S01_20261220.md).
 - Coolify tourne sur vps1, mais son adresse publique passe par vps2. Si vps2 se fige, la console devient injoignable aussi.
 

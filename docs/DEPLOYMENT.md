@@ -27,7 +27,7 @@
 - **Le clic dans Coolify.** Règles lues dans le code public de la version 4.7.13, celle du serveur, le 22 décembre :
   - Coolify livre la tête de `main`, relue au moment du clic. Ne rien fusionner entre la préparation et la livraison : il chercherait l'image d'un autre commit, puis compilerait.
   - Cliquer « Deploy », jamais « Deploy (without cache) », qui compile toujours.
-  - Attendre que l'application soit affichée « Running » : arrêtée, elle cache la mention jaune « Changes pending ». Si cette mention est là, l'ouvrir avant de cliquer. « A rebuild is necessary » veut dire que Coolify compilerait malgré l'image : ne pas livrer.
+  - Attendre que l'application soit affichée « Running » : arrêtée, elle cache la mention jaune « Changes pending ». Si cette mention est là, l'ouvrir avant de cliquer. « A rebuild is necessary » veut dire que Coolify compilerait malgré l'image : ne pas livrer. Lu le 22 décembre à 04:21 EST dans les données de cette page : aucun réglage changé depuis la livraison de #416, aucune compilation nécessaire. L'application y était pourtant affichée « Exited » alors que le site répondait, une suite des gels de vps2.
   - Le journal doit dire « Build step skipped », puis « Rolling update started ». S'il dit « Building new image » ou « Rebuilding image », annuler tout de suite.
   - L'ancienne version reste en ligne tant que la nouvelle n'est pas saine. Si le contrôle de santé échoue, Coolify arrête la nouvelle et garde l'ancienne.
   - « Rollback » suit les mêmes règles, avec le commit choisi au lieu de la tête de `main`.
@@ -46,13 +46,16 @@
   curl -fsS -m 30 https://foodhub.on2go.ca/api/health | jq -e '[.checks[]] | length == 7 and all(. == "ok")'
   ```
 
-  Relancer ensuite les deux preuves publiques sur GitHub :
+  Relancer ensuite les preuves publiques sur GitHub, **avant toute fusion**. Sur `main` et sur les brouillons, un seul contrôle est rouge, `public-release-proof`, et il attend `74c113c8` en production :
 
   ```bash
-  gh run rerun 50718640518 --failed -R takatakca/foodhubca                  # public-release-proof de main
+  for run in 50718640518 50724757894 50724131313 50721768005 50926510154; do   # main, #420, #419, #418, #422
+    gh run rerun "$run" --failed -R takatakca/foodhubca
+  done
   gh workflow run verify-production.yml --ref main -R takatakca/foodhubca
   ```
 
+  Pour #421, relancer sa dernière exécution. #418 garde un contrôle rouge que rien ne peut verdir : l'exécution 50721764474, lancée par un push sur sa branche `claude/…`, exige que la production serve déjà le commit de la branche. Juger #418 sur l'exécution 50721768005.
 - **Ne pas remettre `FOODHUB_RELEASE_SHA` dans Coolify.** L'image porte déjà sa version. Une valeur enregistrée passe avant elle, et `/api/release` annonce alors une version fausse. Cette variable a été désactivée le 20 décembre ([reçu](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103)).
 - **Les écrans se livrent à part.** Fusionner #418, #419 ou #420 ne change rien en production : le relais est un autre service Coolify, `jjqgapeykhg8u2qjvgjo4arp`. Lu sur vps2 le 22 décembre à 02:59 EST :
   - Les agents tournent depuis le dossier `agent-1.9.3-86c0581` du service, monté par `docker-compose.override.yml`. Selon le [reçu du 20 décembre](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103), la définition de base contient encore l'ancien agent. Livrer #419 demande un nouveau dossier, puis une ligne à changer dans ce fichier pour chaque écran, un écran à la fois, sans recréer Chromium.

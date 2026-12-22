@@ -9,7 +9,7 @@
 - **Avant de livrer** : l'accord du propriétaire pour ce SHA, un seul écrivain, et une heure calme sur vps2. La commande ci-dessous mesure cette heure sans rien changer et sans appeler Docker. Elle s'arrête à la première mauvaise lecture et dit pourquoi : moins de 1 024 Mio disponibles, plus de 10 % de pression, un processus tué, ou le site en défaut.
 
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/5f476080c1d4aa256df8b39f34c4558455bb0c54/scripts/release/watch-host.sh -o /tmp/watch-host.sh
+  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/4ec9eae1d04bf0344758bec1f66b5a969bac81c1/scripts/release/watch-host.sh -o /tmp/watch-host.sh
   nohup bash /tmp/watch-host.sh > /tmp/watch-host.log 2>&1 &
   tail -1 /tmp/watch-host.log   # une heure plus tard : PASS attendu
   ```
@@ -17,7 +17,7 @@
 - **Commandes exactes pour `74c113c8`**, sur vps2. Sans `--apply`, le script lit seulement et dit ce qui manque. Il refuse sous 1 024 Mio disponibles, au-dessus de 10 % de pression mémoire, ou si Docker ne répond pas en 30 secondes. Il refuse aussi si la version de retour n'est pas celle que le site sert, ou si `main` n'est plus à ce commit. Il vérifie ensuite la révision, puis protège du nettoyage la nouvelle image et celle du retour. Il ne déploie, n'arrête et ne supprime rien. Essayé aussi avec un vrai Docker et un registre local : les deux images protégées survivent au nettoyage que fait Coolify.
 
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/5f476080c1d4aa256df8b39f34c4558455bb0c54/scripts/release/prepare-image.sh -o /tmp/prepare-image.sh
+  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/4ec9eae1d04bf0344758bec1f66b5a969bac81c1/scripts/release/prepare-image.sh -o /tmp/prepare-image.sh
   bash /tmp/prepare-image.sh --app mnf5bnh0txpqlwwedg1odmyo \
     --sha 74c113c898a1c5c39a9b67c297f927e3944c35f7 --digest sha256:6f449b94298b40bd0e0688b73a2a54c741aaafd417d9427f334fa44e68681d1c \
     --rollback-sha c2c4a1bf4056a0900c88a482ea32557699826503 --rollback-digest sha256:211cf57488a4ac27776df7b22701727e815871ba03a3efa520eed95896ea5c14
@@ -29,13 +29,14 @@
   - Cliquer « Deploy », jamais « Deploy (without cache) », qui compile toujours.
   - L'application doit être affichée « Running » : arrêtée, elle cache la mention jaune « Changes pending ». La page relit ce statut toute seule. Si la mention est là, l'ouvrir avant de cliquer. « A rebuild is necessary » veut dire que Coolify compilerait malgré l'image : ne pas livrer. Lu le 22 décembre à 04:21 EST dans les données de cette page : aucun réglage changé depuis la livraison de #416, aucune compilation nécessaire. L'application y était pourtant affichée « Exited » alors que le site répondait, une suite des gels de vps2.
   - Le journal doit dire « Build step skipped », puis « Rolling update started ». S'il dit « Building new image » ou « Rebuilding image », annuler tout de suite.
+  - Si Coolify affiche vps2 « Unavailable » (vu le 22 décembre à 10:31 EST), il refuse la console et l'arrêt d'un service, même quand vps2 répond de nouveau. Il ne le revérifie que toutes les 3 minutes après trois échecs, 6 après six, 12 après douze. Recharger la page. « Deploy », lui, revérifie vps2 au moment du clic.
   - L'ancienne version reste en ligne tant que la nouvelle n'est pas saine. Si le contrôle de santé échoue, Coolify arrête la nouvelle et garde l'ancienne.
   - « Rollback » suit les mêmes règles, avec le commit choisi au lieu de la tête de `main`.
 - **Rendre de la mémoire, puis tout préparer en une seule visite de la console**, seulement après l'accord écrit du propriétaire pour arrêter SUPABASE SELF-HOSTED. Ce bloc arrête la pile, attend 15 minutes, mesure l'heure calme, puis prépare les deux images. Il continue si la console se coupe et s'arrête à la première condition manquante. Un collage incomplet ne lance rien. Essayé hors ligne avec un faux Docker, jamais sur vps2. L'arrêt a aussi été essayé avec un vrai Docker, sur deux piles de 14 conteneurs : celle qui avait répondu à quelqu'un a été refusée, l'autre s'est arrêtée en deux secondes, et `docker start` l'a ramenée avec ses données.
 
   ```bash
   setsid nohup sh -c '
-    cd /root && B=https://raw.githubusercontent.com/takatakca/foodhubca/5f476080c1d4aa256df8b39f34c4558455bb0c54/scripts/release
+    cd /root && B=https://raw.githubusercontent.com/takatakca/foodhubca/4ec9eae1d04bf0344758bec1f66b5a969bac81c1/scripts/release
     for f in stop-idle-stack watch-host prepare-image; do curl -fsSL --retry 5 "$B/$f.sh" -o "$f.sh" || exit 1; done
     bash stop-idle-stack.sh --project wcm7rt9k3apjcssmaskigvdg --containers 14 --at-least 1000 --apply &&
     sleep 900 &&
@@ -49,7 +50,22 @@
 
   `stop-idle-stack.sh` refuse si la pile a déjà répondu avec succès à quelqu'un, si son journal est vide ou illisible, ou si elle n'a pas exactement 14 conteneurs en marche. Il ne supprime rien, et le journal donne la commande de retour. Coolify ne relance pas une pile arrêtée ainsi. Son nettoyage la laisse aussi en place : ses commandes exactes, essayées sur un vrai Docker, gardent le conteneur arrêté d'un service, ses volumes et ses données. Il peut avertir l'équipe pour chaque conteneur arrêté hors de lui, si ces avis sont activés dans ses réglages ; par défaut, ils ne le sont pas. Après READY, cliquer « Deploy » dans l'heure ; sinon, relancer d'abord `prepare-image.sh`, qui relit tout.
 
-  Le journal nomme aussi les conteneurs qui tiennent le plus de mémoire, au début et à la fin de l'heure calme (« Largest at the start », « Largest at the end »). Si un écran Skip (s15 ou s16) a beaucoup grossi entre les deux, la mémoire rendue se remplira de nouveau : le dire au propriétaire avant de conclure.
+  Le journal nomme aussi, au début et à la fin de l'heure calme, les conteneurs qui tiennent le plus de mémoire (« Largest »), puis le total de chaque service de Coolify avec sa variation entre parenthèses (« Services »). Si l'un d'eux a beaucoup grossi en une heure, la mémoire rendue se remplira de nouveau : le dire au propriétaire avant de conclure.
+
+  Relevé du 22 décembre à 10:32 EST, pour comparer, en Mio. Il restait 220 sur 11 960 :
+
+  | Qui | Mémoire |
+  |---|---|
+  | Pile QMAPS `wgjuperw…`, en service, à garder | 2 298 |
+  | Pile ALKAO, copie `pblualiu…` | 2 316 |
+  | Pile SUPABASE SELF-HOSTED `wcm7rt9k…` | 2 288 |
+  | Six navigateurs d'écran | 1 654 |
+  | Leurs six agents, dont 473 pour ceux de Skip | 691 |
+  | Autres applications, 23 conteneurs | 1 048 |
+  | Docker et le système | 757 |
+  | FoodHub | 272 |
+
+  Dans chaque pile, `supabase-kong` prend 663 à 678 et `supabase-analytics` 531 à 539. Ce relevé compte toute la mémoire de chaque conteneur (`memory.current`). Les relevés plus anciens de cette page et de #411 n'étaient pas tous faits ainsi : ne pas en déduire que les piles grossissent. L'heure calme le dira.
 
   **Le propriétaire peut aussi retirer la pile lui-même dans Coolify**, sans console. Ce n'est pas la même chose que ce bloc : Coolify arrête les conteneurs, **puis les supprime**. Selon le code public de 4.7.13, « Stop » et « Force Cleanup Containers » lancent la même action, et seul « Stop » demande une confirmation. La définition du service et les volumes restent, mais revenir en arrière demande un « Deploy » complet de la pile, pas un simple `docker start`. Sans conteneur, plus rien ne protège ces volumes : si « Unused volumes » est réglé sur « Delete unused volumes » dans le nettoyage Docker du serveur, le prochain nettoyage les supprime. Vérifier ce réglage avant. Ces boutons n'ont pas été essayés.
 
@@ -97,7 +113,7 @@
 
     Pour revenir à l'agent précédent : la même commande avec `--back --apply` à la place de `--commit SHA --apply`.
 
-    Le script pose le nouveau dossier à côté de l'ancien, change une seule ligne du fichier de montage et ne remplace que l'agent de cet écran. Il exige 1 024 Mio disponibles, car une page qui revient peut reprendre jusqu'à 400 Mio. Les deux écrans Skip sont montés plus haut, jusqu'à 1,1 Gio : pour s15 et s16, mettre `MIN_AVAILABLE_MIB=2048` devant la commande. Il refuse si l'agent en marche ne correspond plus aux fichiers de l'hôte, ou si un autre service changerait. Si la page n'est pas vivante après trois minutes, il remet l'ancien agent tout seul. Regarder l'écran dans FoodHub avant de passer au suivant.
+    Le script pose le nouveau dossier à côté de l'ancien, change une seule ligne du fichier de montage et ne remplace que l'agent de cet écran. Il exige 1 024 Mio disponibles, car une page qui revient peut reprendre jusqu'à 400 Mio. L'agent, lui, s'allège : celui de #425 n'écoute plus les demandes de la page tant que la capture est coupée. Les deux écrans Skip sont montés plus haut, jusqu'à 1,1 Gio : pour s15 et s16, mettre `MIN_AVAILABLE_MIB=2048` devant la commande. Il refuse si l'agent en marche ne correspond plus aux fichiers de l'hôte, ou si un autre service changerait. Si la page n'est pas vivante après trois minutes, il remet l'ancien agent tout seul. Regarder l'écran dans FoodHub avant de passer au suivant.
 
     Essayé le 22 décembre sur un vrai relais de deux écrans, avec l'image réelle du navigateur, les vrais agents et Docker Compose, jamais sur vps2. Une page tuée est revenue en une minute, le retour a marché, et un agent défectueux a été retiré tout seul. Aucun autre conteneur n'a bougé.
   - Le code de la passerelle est inclus, encodé en base64, dans la définition de base. Livrer #420 demande de le remplacer là, puis de recréer ce seul conteneur.

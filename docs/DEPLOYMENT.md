@@ -76,7 +76,7 @@
 
   #418 garde un contrôle rouge que rien ne peut verdir : l'exécution 50721764474, lancée par un push sur sa branche `claude/…`, exige que la production serve déjà le commit de la branche. Juger #418 sur l'exécution 50721768005.
 - **Ne pas remettre `FOODHUB_RELEASE_SHA` dans Coolify.** L'image porte déjà sa version. Une valeur enregistrée passe avant elle, et `/api/release` annonce alors une version fausse. Cette variable a été désactivée le 20 décembre ([reçu](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103)).
-- **Quatre écrans sur six ne reviendront pas seuls.** Le 22 décembre à 07:19 EST, s01, s02, s09 et s10 n'avaient plus montré de page depuis cinq à dix heures, malgré 122 rechargements comptés par leurs agents. Une page tuée par le noyau ne revient jamais avec l'agent 1.9.3, même relancé. Une fois la mémoire stable et la livraison prouvée, il y a deux chemins : redémarrer le navigateur de chaque écran, un à la fois, ou livrer d'abord l'agent corrigé (#425), avec #419, par la commande plus bas. Ne pas le faire avant : une page qui revient reprend de la mémoire.
+- **Cinq écrans sur six ne reviendront pas seuls.** s01, s02, s09 et s10 n'ont plus montré de page depuis la nuit du 21 au 22 décembre, malgré 158 rechargements comptés à 10:07 EST. s15 est mort à son tour ce matin-là, entre 08:49 et 10:07. Une page tuée par le noyau ne revient jamais avec l'agent 1.9.3, même relancé. Une fois la mémoire stable et la livraison prouvée, il y a deux chemins : redémarrer le navigateur de chaque écran, un à la fois, ou livrer d'abord l'agent corrigé (#425), avec #419, par la commande plus bas. Ne pas le faire avant : une page qui revient reprend de la mémoire.
 - **Livraison suivante.** Fusionner d'abord tout ce qui est accepté, attendre l'image de la nouvelle tête de `main`, puis faire une seule livraison avec les mêmes scripts. L'empreinte se lit sans rien télécharger, et la version alors en ligne devient celle du retour :
 
   ```bash
@@ -85,7 +85,7 @@
 
 - **Les écrans se livrent à part.** Fusionner #418, #419, #420 ou #425 ne change rien en production : le relais est un autre service Coolify, `jjqgapeykhg8u2qjvgjo4arp`. Lu sur vps2 le 22 décembre à 02:59 EST :
   - Les agents tournent depuis le dossier `agent-1.9.3-86c0581` du service, monté par `docker-compose.override.yml`. Selon le [reçu du 20 décembre](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103), la définition de base contient encore l'ancien agent. 
-  - **Livrer l'agent de #419 et #425**, après la mise en ligne, la fusion des deux et l'accord du propriétaire. Un écran à la fois : s01, s02, s09 et s10, qui sont morts, puis s15 et s16. `SHA` est le commit de `main` qui contient les deux.
+  - **Livrer l'agent de #419 et #425**, après la mise en ligne, la fusion des deux et l'accord du propriétaire. Un écran à la fois : s01, s02, s09 et s10, puis s15 et s16. `SHA` est le commit de `main` qui contient les deux.
 
     ```bash
     curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/35cb5f5f32870a4b4ae2e10a11e17f36fd2b18ab/scripts/release/update-agent.sh -o /root/update-agent.sh
@@ -97,7 +97,7 @@
 
     Pour revenir à l'agent précédent : la même commande avec `--back --apply` à la place de `--commit SHA --apply`.
 
-    Le script pose le nouveau dossier à côté de l'ancien, change une seule ligne du fichier de montage et ne remplace que l'agent de cet écran. Il exige 1 024 Mio disponibles, car une page qui revient peut reprendre jusqu'à 400 Mio. Il refuse si l'agent en marche ne correspond plus aux fichiers de l'hôte, ou si un autre service changerait. Si la page n'est pas vivante après trois minutes, il remet l'ancien agent tout seul. Regarder l'écran dans FoodHub avant de passer au suivant.
+    Le script pose le nouveau dossier à côté de l'ancien, change une seule ligne du fichier de montage et ne remplace que l'agent de cet écran. Il exige 1 024 Mio disponibles, car une page qui revient peut reprendre jusqu'à 400 Mio. Les deux écrans Skip sont montés plus haut, jusqu'à 1,1 Gio : pour s15 et s16, mettre `MIN_AVAILABLE_MIB=2048` devant la commande. Il refuse si l'agent en marche ne correspond plus aux fichiers de l'hôte, ou si un autre service changerait. Si la page n'est pas vivante après trois minutes, il remet l'ancien agent tout seul. Regarder l'écran dans FoodHub avant de passer au suivant.
 
     Essayé le 22 décembre sur un vrai relais de deux écrans, avec l'image réelle du navigateur, les vrais agents et Docker Compose, jamais sur vps2. Une page tuée est revenue en une minute, le retour a marché, et un agent défectueux a été retiré tout seul. Aucun autre conteneur n'a bougé.
   - Le code de la passerelle est inclus, encodé en base64, dans la définition de base. Livrer #420 demande de le remplacer là, puis de recréer ce seul conteneur.

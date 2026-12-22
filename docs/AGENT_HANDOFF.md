@@ -78,7 +78,7 @@ The last reading of the six browsers, 2,024 MiB at 02:58, was taken with these p
 
 — signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 08:02 EST
 
-Update of 22 December 10:00 EST. Two findings about our own screen agent, one about its alerts, and how to deliver it.
+Update of 22 December 10:10 EST. Two findings about our own screen agent, one about its alerts, and how to deliver it.
 
 **The agent makes each page heavier.** While it watches a page, Chromium keeps what the page downloads, up to 200 MB per page, in case the agent asks. Playwright sets no limit and the agent reads none of it unless order capture is on. In a test with 180 MB of downloads, the page grew by 211 MB with the agent of `main` and by 30 MB with #425, which now sets the limit at 20 MB. On six screens that is up to 1 GB. This is an upper limit: the traffic of the real portals has not been measured. Limiting the JavaScript memory of Chromium was tried too and changes nothing.
 
@@ -88,11 +88,13 @@ Update of 22 December 10:00 EST. Two findings about our own screen agent, one ab
 
 **The agents can now be delivered with one command per screen**, `scripts/release/update-agent.sh`, and put back the same way. [DEPLOYMENT.md](DEPLOYMENT.md) has the commands and the order. It was run on a real relay of two screens in a private Docker, never on VPS2: a killed page came back in one minute, also under the cap of #418, a broken agent was taken out by itself, and no other container moved. `stop-idle-stack.sh` was run there too: it refused a stack that had answered someone, stopped the idle one, and `docker start` brought back its 14 containers with their data. `prepare-image.sh` was run there against a local registry: both images it protects survive the cleanup Coolify does. In the public source of Coolify 4.7.13, nothing restarts a stack stopped this way, and the notice about it is off by default. Its cleanup commands, run on a real Docker, keep the stopped container, its volumes and its data. After Coolify's own "Stop", which deletes the containers, the same cleanup can delete the volumes too, depending on one server setting.
 
-On that relay, a browser with a dead page still held about 240 MiB. On 21 December the four dead screens peaked at 403 to 641 MiB each on VPS2. Bringing their pages back could therefore take up to about 1.1 GiB of the 2 GiB that stopping the idle stack gives back. The script checks for 1,024 MiB available before each screen.
+On that relay, a browser with a dead page still held about 240 MiB. On 21 December s01, s02, s09 and s10 peaked at 403 to 641 MiB each on VPS2. Bringing their pages back could therefore take up to about 1.1 GiB of the 2 GiB that stopping the idle stack gives back. The script checks for 1,024 MiB available before each screen.
+
+**A fifth screen has died.** s15 still showed its sign-in page at 08:49 and was "crashed" at 10:07, after five more reloads. It once peaked at 1,094 MiB, so ask for 2,048 MiB before bringing it back. Only s16 still shows a page, the Skip sign-in.
 
 The exact image to release was started here in isolation. It answers in 2 seconds, reports `74c113c8`, passes its own full check and peaks at 152 MiB, in memory mode and without the database.
 
-— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 10:00 EST
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 10:10 EST
 
 ## 21 December 2026 · Post-migration capacity evidence
 

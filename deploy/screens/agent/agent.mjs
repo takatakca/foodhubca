@@ -34,7 +34,7 @@ if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   process.exit(1);
 }
 
-if (!keepLess()) console.error('The browser will keep up to 200 MB of what the page downloads (light-network.mjs).');
+if (!keepLess()) console.error('Playwright is built differently: this agent and its browser will use more memory (light-network.mjs).');
 
 let browser = null;
 let targetUrl = START_URL;
@@ -192,9 +192,8 @@ function onRequest(request) {
 }
 
 /**
- * Hears what the merchant window asks its server only while capture or calibration is on. Playwright keeps the last
- * 10,000 requests it announces, with their answers: a talkative page would make this process about 200 MB heavier, for
- * nothing.
+ * Hears what the merchant window asks its server only while capture or calibration is on: Playwright keeps thousands of
+ * the requests it announces, with their answers (light-network.mjs).
  */
 function listen() {
   const page = mode.capture || mode.calibrate ? trackedPage : null;

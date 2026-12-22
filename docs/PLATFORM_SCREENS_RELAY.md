@@ -155,8 +155,8 @@ rien à copier à la main.
   **Liste** permet de nommer chaque écran (le restaurant), de choisir sa succursale et ses numéros de magasin.
 - **Taille** : compter environ 0,6 Go de mémoire et un demi-vCPU par écran. Avec un agent 1.9.3 ou plus ancien, une page
   qui interroge souvent son serveur peut ajouter 0,2 Go dans le navigateur, qui garde ses réponses, et autant dans l'agent,
-  qui garde la trace de ses 10 000 dernières demandes. Maintenant le navigateur garde 20 Mo (`agent/light-network.mjs`),
-  et l'agent ne garde rien tant que la capture est coupée.
+  qui garde la trace de ses 10 000 dernières demandes. Maintenant le navigateur garde 20 Mo, et l'agent 2 000 demandes,
+  environ 60 Mo, ou aucune tant que la capture est coupée (`agent/light-network.mjs`).
   - **Un gros serveur** (16 vCPU / 64 Go) : `cp screens.54.example.json screens.json && node generate.mjs`, une seule
     adresse `ecrans.on2go.ca`.
   - **Trois serveurs de 18** (8 vCPU / 16–24 Go chacun) :
@@ -381,8 +381,8 @@ screen shows no orders, run it in Android (B).
   screen, its location and its store numbers.
 - Size: about 0.6 GB of memory and half a vCPU per screen. With agent 1.9.3 or older, a page that often asks its
   server for news can add 0.2 GB in the browser, which keeps the answers, and as much in the agent, which keeps track of
-  the last 10,000 requests. Now the browser keeps 20 MB (`agent/light-network.mjs`), and the agent keeps nothing while
-  capture is off. One big host (16 vCPU / 64 GB): `screens.54.example.json`,
+  the last 10,000 requests. Now the browser keeps 20 MB, and the agent 2,000 requests, about 60 MB, or none while capture
+  is off (`agent/light-network.mjs`). One big host (16 vCPU / 64 GB): `screens.54.example.json`,
   one address. Or three hosts of 18 (8 vCPU / 16–24 GB each): `node generate.mjs screens.json --only s01-s18` (then
   `s19-s36`, `s37-s54`), one address each (`ecrans`, `ecrans2`, `ecrans3.on2go.ca`); in Food Hub, Set up screens once
   per host with its address and start number (1, 19, 37), and list all three in `FOODHUB_SCREENS_VIEW_HOSTS`.

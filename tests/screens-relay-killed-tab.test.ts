@@ -6,12 +6,16 @@ import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_pr
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type RequestListener } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
+import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import type { Browser, Request, Response } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error plain ESM module without types
 import { listTabs, loadAgain } from '../deploy/screens/agent/dead-tab.mjs';
+// @ts-expect-error plain ESM module without types
+import { keepLess } from '../deploy/screens/agent/light-network.mjs';
 
 const AGENT_DIR = path.resolve(__dirname, '../deploy/screens/agent');
 const chromePath = [process.env.CHROME_PATH, '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'].find((p) => p && existsSync(p));
@@ -242,4 +246,50 @@ describe.skipIf(!ready)('a page that downloads news all day', () => {
     await rig.ok(0, 'All read'); // 180 MB went through
     expect(rig.drawing() - before).toBeLessThan(90);
   }, 90_000);
+});
+
+describe.skipIf(!ready)('a page that asks its server for news all day', () => {
+  const rig = new Rig();
+  afterAll(() => rig.close(), 30_000);
+
+  it('leaves the agent its latest finished requests, and each one still waiting for its answer', async () => {
+    let answer = () => {};
+    const site = await rig.serve((req, res) => {
+      if (req.url === '/slow') answer = () => { res.end('late'); };
+      else if (req.url?.startsWith('/news')) res.end(req.url);
+      else if (req.url === '/idle') res.end();
+      else res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><script>(async () => {
+        fetch('/slow').then((r) => r.text()).then(() => { document.title = 'Late'; });
+        for (let i = 0; i < 500; i++) await (await fetch('/news' + i)).text();
+        document.title = 'Read';
+      })()</script>`);
+    });
+    await rig.start(`http://127.0.0.1:${site}/idle`, {});
+    await rig.stopAgent();
+    // Same Playwright as the agent, in this process, to count what it keeps.
+    const inside = createRequire(path.join(AGENT_DIR, 'agent.mjs'));
+    const { DispatcherConnection } = inside(path.join(AGENT_DIR, 'node_modules/playwright-core/lib/server/dispatchers/dispatcher.js'));
+    const { registerDispatcher } = DispatcherConnection.prototype;
+    let kept = () => 0;
+    DispatcherConnection.prototype.registerDispatcher = function (one: unknown) {
+      kept = () => this._dispatchersByBucket.get('Request').size;
+      return registerDispatcher.call(this, one);
+    };
+    expect(keepLess(undefined, 200)).toBe(true);
+    const browser: Browser = await inside('playwright-core').chromium.connectOverCDP(rig.cdp);
+    const page = await browser.contexts()[0].newPage();
+    const requests: Request[] = [];
+    const responses: Response[] = [];
+    page.on('request', (one) => requests.push(one)).on('response', (one) => responses.push(one));
+    const late = page.waitForResponse((one) => one.url().endsWith('/slow'));
+    await page.goto(`http://127.0.0.1:${site}/`);
+    await page.waitForFunction(() => document.title === 'Read');
+    expect(kept()).toBeLessThanOrEqual(310);
+    for (const one of responses.slice(-150)) expect(await one.text()).toBe(new URL(one.url()).pathname);
+    answer();
+    const slow = await late;
+    expect(await slow.text()).toBe('late');
+    expect(slow.request()).toBe(requests.find((one) => one.url().endsWith('/slow')));
+    await browser.close(); // Only disconnects.
+  }, 60_000);
 });

@@ -49,6 +49,7 @@ export const POST = withPerm<Ctx>('orders:act', async (req, ctx, actor) => {
     if (gate) return gate;
     const fleet = b.fleet === 'uber_direct' || b.fleet === 'doordash_drive' || b.fleet === 'skip_daas' || b.fleet === 'own_fleet' ? (b.fleet as FleetKey) : undefined;
     const r = await dispatchOrder(id, actor, { fleet });
+    if (r.busy) return fail(r.message, 409, { problems: [r.message], problemsFr: [r.messageFr ?? r.message], quotes: [] });
     if (!r.ok) return fail(r.message, 409, { problems: r.problems ?? [], problemsFr: r.problems ? await dispatchProblems(r.order, undefined, undefined, 'fr') : [], quotes: r.quotes ?? [] });
     message = r.message;
   } else if (action === 'cancel_courier') {

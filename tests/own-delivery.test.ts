@@ -266,6 +266,77 @@ describe('DoorDash Drive webhooks', () => {
   });
 });
 
+describe('one courier per order, even when two requests arrive together', () => {
+  const booked = () => calls.filter((c) => /\/drive\/v2\/quotes\/.+\/accept$/.test(c.url));
+
+  it('two people tap "Call a courier" at the same moment', async () => {
+    const o = await order();
+    const both = await Promise.all([dispatchOrder(o.id, actor), dispatchOrder(o.id, { ...actor, name: 'Lea' })]);
+    expect(booked()).toHaveLength(1);
+    expect(both.filter((r) => r.ok)).toHaveLength(1);
+    // The second one stops at once: it does not even ask for prices.
+    expect(calls.filter((c) => c.url.endsWith('/drive/v2/quotes'))).toHaveLength(1);
+  });
+
+  it('two overlapping background runs', async () => {
+    await saveDeliverySettings({ locations: { NDG: { enabled: true, autoDispatch: true, leadMinutes: 10, maxDistanceKm: 8, postalPrefixes: [], maxAutoFee: 15 } } });
+    const o = await order();
+    const due = Date.parse(o.readyAt!) - 9 * 60_000;
+    const runs = await Promise.all([tickDispatch(due), tickDispatch(due)]);
+    expect(booked()).toHaveLength(1);
+    expect(runs.reduce((n, r) => n + r.booked, 0)).toBe(1);
+    // The run that came second leaves nothing on the order: no second try counted, no warning for the staff.
+    const after = (await getDirectOrder(o.id))!;
+    expect(after.events.filter((e) => e.type === 'auto_dispatch')).toHaveLength(1);
+    expect(after.attention).toBeUndefined();
+  });
+
+  it('a person taps while the automatic dispatch is asking for prices', async () => {
+    await saveDeliverySettings({ locations: { NDG: { enabled: true, autoDispatch: true, leadMinutes: 10, maxDistanceKm: 8, postalPrefixes: [], maxAutoFee: 15 } } });
+    const o = await order();
+    await Promise.all([tickDispatch(Date.parse(o.readyAt!) - 9 * 60_000), dispatchOrder(o.id, actor)]);
+    expect(booked()).toHaveLength(1);
+  });
+
+  it('the automatic dispatch says nothing when a person is already calling a courier, even on its last try', async () => {
+    await saveDeliverySettings({ locations: { NDG: { enabled: true, autoDispatch: true, leadMinutes: 10, maxDistanceKm: 8, postalPrefixes: [], maxAutoFee: 15 } } });
+    const o = await order();
+    await getRepo().putDocs('direct_orders', [{ id: o.id, key: o.status, at: o.placedAt, data: { ...o, autoDispatch: { attempts: 2 } } }]);
+    await getRepo().setKv(`delivery_booking:${o.id}`, { id: 'a-person', at: new Date().toISOString() });
+    expect((await tickDispatch(Date.parse(o.readyAt!) - 9 * 60_000)).booked).toBe(0);
+    const after = (await getDirectOrder(o.id))!;
+    expect(after.autoDispatch?.attempts).toBe(3);
+    expect(after.attention).toBeUndefined();
+  });
+
+  it('a booking that ended gives its turn back; one that died gives it back after three minutes', async () => {
+    const o = await order();
+    const key = `delivery_booking:${o.id}`;
+    expect((await dispatchOrder(o.id, actor)).ok).toBe(true);
+    expect(await getRepo().getKv(key)).toBeNull();
+
+    const stuck = await order();
+    const held = (minutes: number) => getRepo().setKv(`delivery_booking:${stuck.id}`, { id: 'gone', at: new Date(Date.now() - minutes * 60_000).toISOString() });
+    await held(2);
+    expect(await dispatchOrder(stuck.id, actor)).toMatchObject({ ok: false, message: expect.stringMatching(/already being called/), messageFr: expect.stringMatching(/déjà en cours/) });
+    await held(4);
+    expect((await dispatchOrder(stuck.id, actor)).ok).toBe(true);
+  });
+
+  it('a server that froze while asking for prices does not book after another one took its place', async () => {
+    const o = await order();
+    const answer = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url: any, init?: RequestInit) => {
+      if (String(url).endsWith('/drive/v2/quotes')) await getRepo().setKv(`delivery_booking:${o.id}`, { id: 'other-server', at: new Date().toISOString() });
+      return answer(url, init);
+    }) as any;
+    expect((await dispatchOrder(o.id, actor)).ok).toBe(false);
+    expect(booked()).toHaveLength(0);
+    // And it leaves the other server's turn alone.
+    expect(await getRepo().getKv(`delivery_booking:${o.id}`)).toMatchObject({ id: 'other-server' });
+  });
+});
+
 describe('auto-dispatch and cancel', () => {
   it('books at ready time − lead minutes, stops above the fee limit', async () => {
     await saveDeliverySettings({ locations: { NDG: { enabled: true, autoDispatch: true, leadMinutes: 10, maxDistanceKm: 8, postalPrefixes: [], maxAutoFee: 15 } } });

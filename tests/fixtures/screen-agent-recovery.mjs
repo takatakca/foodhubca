@@ -32,6 +32,7 @@ class Page {
   mainFrame() { return this; }
   page() { return this; }
   on(event, handler) { this.events.set(event, handler); }
+  off(event, handler) { if (this.events.get(event) === handler) this.events.delete(event); }
   async waitForTimeout() { if (this.settle) this.titleText = 'Orders'; }
   async reload() { this.moves.push('reload'); if (this.frozen) throw new Error('private-diagnostic-marker'); }
   async goto() {
@@ -137,6 +138,23 @@ async function stalledInspection(slot) {
   await s.page.begin('AFTER')();
   assert.equal(s.posts.length, 1);
   assert.deepEqual(s.page.moves, []);
+}
+
+// Playwright keeps thousands of the requests it announces: a page is heard only while capture is on.
+async function deafWithoutCapture(slot) {
+  const s = await start(slot);
+  const later = async () => { for (let i = 0; i < 16; i++) await s.tick(); }; // Past the next permission check.
+  const heard = () => ['request', 'response'].filter(event => s.page.events.has(event));
+  assert.deepEqual(heard(), ['request', 'response']);
+  s.allow = false;
+  await later();
+  assert.equal(s.beats.at(-1).capture, 'off');
+  assert.deepEqual(heard(), []);
+  s.allow = true;
+  await later();
+  assert.equal(s.beats.at(-1).capture, 'on');
+  await s.page.begin('AFTER')();
+  assert.equal(s.posts.length, 1);
 }
 
 async function captureRecheck(slot, status) {
@@ -390,6 +408,7 @@ try {
   await recoveryRegressions();
   await interruptionChecks(slots[0]);
   await commandChecks(slots[0]);
+  await deafWithoutCapture(slots[0]);
   for (const slot of slots) await exercise(slot);
   const s = await start(slots[0]);
   const p = s.page;

@@ -71,6 +71,7 @@ let captureOrigin = null;
 const shapes = calibrationLog();
 const watched = new WeakSet();
 const killed = new WeakSet();
+let listening = null; // The page whose requests are heard (listen), or null.
 const reader = captureRequests({
   screenId: SCREEN_ID,
   post: (body) => fetch(`${FOODHUB_URL}/api/foodhub/screens/orders`, {
@@ -121,6 +122,7 @@ function applyCaptureMode() {
       : 'Calibration is off (Food Hub does not allow capture for this platform).');
   }
   mode = next;
+  listen();
   reader.configure({ ...mode, bindingRevision, origin: captureOrigin, rules: captureRules, calibrationOrigins: CALIBRATION_ORIGINS });
 }
 
@@ -178,24 +180,41 @@ async function liveView(page, address, epoch, phase) {
   return false;
 }
 
-/** Listens to the merchant window only (never another tab), once. */
+function onRequest(request) {
+  const page = listening;
+  if (page !== trackedPage || heartbeatHeld || obscured || (!mode.capture && !mode.calibrate)) return;
+  // Embedded history and login frames belong to this Page too. Only the top-level order app qualifies.
+  try { if (request.frame() !== page.mainFrame()) return; } catch { return; }
+  const address = page.url();
+  if (matchScreenPage(targetUrl, address)?.state !== 'ok') return;
+  const epoch = viewEpoch;
+  reader.observe(request, phase => liveView(page, address, epoch, phase));
+}
+
+/**
+ * Hears what the merchant window asks its server only while capture or calibration is on. Playwright keeps the last
+ * 10,000 requests it announces, with their answers: a talkative page would make this process about 200 MB heavier, for
+ * nothing.
+ */
+function listen() {
+  const page = mode.capture || mode.calibrate ? trackedPage : null;
+  if (page === listening) return;
+  for (const [event, hear] of [['request', onRequest], ['response', onResponse]]) {
+    listening?.off(event, hear);
+    page?.on(event, hear);
+  }
+  listening = page;
+}
+
+/** Follows the merchant window only (never another tab), once. */
 function watch(page) {
+  listen();
   if (!page || watched.has(page)) return;
   watched.add(page);
   page.on('framenavigated', frame => {
     if (page === trackedPage && frame === page.mainFrame()) viewEpoch++;
   });
   page.on('popup', () => { if (page === trackedPage) { obscured = true; viewEpoch++; } });
-  page.on('request', request => {
-    if (page !== trackedPage || heartbeatHeld || obscured || (!mode.capture && !mode.calibrate)) return;
-    // Embedded history and login frames belong to this Page too. Only the top-level order app qualifies.
-    try { if (request.frame() !== page.mainFrame()) return; } catch { return; }
-    const address = page.url();
-    if (matchScreenPage(targetUrl, address)?.state !== 'ok') return;
-    const epoch = viewEpoch;
-    reader.observe(request, phase => liveView(page, address, epoch, phase));
-  });
-  page.on('response', onResponse);
   page.on('crash', () => killed.add(page));
 }
 

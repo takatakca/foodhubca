@@ -153,9 +153,10 @@ rien à copier à la main.
   ni un agent ne garde de mot de passe.
 - **Food Hub** : Écrans des plateformes → **Préparer les écrans**. Par défaut 18 / 18 / 18 = s01 à s54. Ensuite, la vue
   **Liste** permet de nommer chaque écran (le restaurant), de choisir sa succursale et ses numéros de magasin.
-- **Taille** : compter environ 0,6 Go de mémoire et un demi-vCPU par écran. Avec un agent 1.9.3 ou plus ancien, ajouter
-  jusqu'à 0,2 Go par page qui interroge souvent son serveur : le navigateur gardait ses réponses pour l'agent, qui ne les
-  lit pas. La limite est maintenant de 20 Mo (`agent/light-network.mjs`).
+- **Taille** : compter environ 0,6 Go de mémoire et un demi-vCPU par écran. Avec un agent 1.9.3 ou plus ancien, une page
+  qui interroge souvent son serveur peut ajouter 0,2 Go dans le navigateur, qui garde ses réponses, et autant dans l'agent,
+  qui garde la trace de ses 10 000 dernières demandes. Maintenant le navigateur garde 20 Mo (`agent/light-network.mjs`),
+  et l'agent ne garde rien tant que la capture est coupée.
   - **Un gros serveur** (16 vCPU / 64 Go) : `cp screens.54.example.json screens.json && node generate.mjs`, une seule
     adresse `ecrans.on2go.ca`.
   - **Trois serveurs de 18** (8 vCPU / 16–24 Go chacun) :
@@ -378,9 +379,10 @@ screen shows no orders, run it in Android (B).
   you inside the screen once. No file, no Food Hub, no agent keeps a password.
 - Food Hub → Platform screens → **Set up screens** (default 18 / 18 / 18 = s01–s54); then the **List** view names each
   screen, its location and its store numbers.
-- Size: about 0.6 GB of memory and half a vCPU per screen. With agent 1.9.3 or older, add up to 0.2 GB for a page that
-  often asks its server for news: the browser kept the answers for the agent, which does not read them. The limit is now
-  20 MB (`agent/light-network.mjs`). One big host (16 vCPU / 64 GB): `screens.54.example.json`,
+- Size: about 0.6 GB of memory and half a vCPU per screen. With agent 1.9.3 or older, a page that often asks its
+  server for news can add 0.2 GB in the browser, which keeps the answers, and as much in the agent, which keeps track of
+  the last 10,000 requests. Now the browser keeps 20 MB (`agent/light-network.mjs`), and the agent keeps nothing while
+  capture is off. One big host (16 vCPU / 64 GB): `screens.54.example.json`,
   one address. Or three hosts of 18 (8 vCPU / 16–24 GB each): `node generate.mjs screens.json --only s01-s18` (then
   `s19-s36`, `s37-s54`), one address each (`ecrans`, `ecrans2`, `ecrans3.on2go.ca`); in Food Hub, Set up screens once
   per host with its address and start number (1, 19, 37), and list all three in `FOODHUB_SCREENS_VIEW_HOSTS`.

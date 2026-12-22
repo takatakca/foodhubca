@@ -66,7 +66,17 @@ An idle Supabase stack costs more than its 2 GiB. In the public Coolify 4.7.13 t
 
 The owner's decision is about a stop that `docker start` undoes. Coolify's own buttons do more: both "Stop" and "Force Cleanup Containers" stop the containers and then delete them. [DEPLOYMENT.md](DEPLOYMENT.md) explains the difference.
 
-— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 06:39 EST
+Update of 22 December 08:02 EST. **Four of the six screens are dead and will not come back by themselves.** s01 last showed a page on 21 December at 21:08, s02 at 22:35, s10 at 22:42, s09 on 22 December at 02:10. By 07:19 their agents had counted 122 reloads, without one page. The two Skip screens still answer, on their sign-in page.
+
+The cause was reproduced here with the real agent, a real Chromium and a real SIGKILL. When the kernel kills a page, Playwright refuses every later call on it, the agent's own reload included. It also refuses to connect to a browser that holds a dead page, so restarting the agent changes nothing, and neither does "Reload" in Food Hub. The kernel log read earlier shows one killed process in each of s01, s02 and s10. s09 shows the same signs.
+
+Freeing memory on VPS2 is therefore needed but not enough for the screens. #425 lets the agent ask the browser which tab is dead and load it again. Deliver it after the memory is free, together with #419, one agent at a time, without recreating Chromium. The other way is to restart those four browsers one by one.
+
+The last reading of the six browsers, 2,024 MiB at 02:58, was taken with these pages already dead. Most of it was therefore probably held by s15 and s16, which show nothing but a sign-in page. If they keep growing, 2 GiB will only delay the next freeze. `watch-host.sh` now names the largest containers before and after the calm hour, so the same console visit answers that question.
+
+#425 merges with the seven others without a code conflict. Typecheck, lint and 3,793 tests pass on the eight together, the real browser tests included.
+
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 08:02 EST
 
 ## 21 December 2026 · Post-migration capacity evidence
 

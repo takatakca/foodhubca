@@ -9,7 +9,7 @@
 - **Avant de livrer** : l'accord du propriétaire pour ce SHA, un seul écrivain, et une heure calme sur vps2. La commande ci-dessous mesure cette heure sans rien changer et sans appeler Docker. Elle s'arrête à la première mauvaise lecture et dit pourquoi : moins de 1 024 Mio disponibles, plus de 10 % de pression, un processus tué, ou le site en défaut.
 
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/7a7df57632eb8e5df3d8aeb65cb987f59498769f/scripts/release/watch-host.sh -o /tmp/watch-host.sh
+  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/5f476080c1d4aa256df8b39f34c4558455bb0c54/scripts/release/watch-host.sh -o /tmp/watch-host.sh
   nohup bash /tmp/watch-host.sh > /tmp/watch-host.log 2>&1 &
   tail -1 /tmp/watch-host.log   # une heure plus tard : PASS attendu
   ```
@@ -17,7 +17,7 @@
 - **Commandes exactes pour `74c113c8`**, sur vps2. Sans `--apply`, le script lit seulement et dit ce qui manque. Il refuse sous 1 024 Mio disponibles, au-dessus de 10 % de pression mémoire, ou si Docker ne répond pas en 30 secondes. Il refuse aussi si la version de retour n'est pas celle que le site sert, ou si `main` n'est plus à ce commit. Il vérifie ensuite la révision, puis protège du nettoyage la nouvelle image et celle du retour. Il ne déploie, n'arrête et ne supprime rien.
 
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/7a7df57632eb8e5df3d8aeb65cb987f59498769f/scripts/release/prepare-image.sh -o /tmp/prepare-image.sh
+  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/5f476080c1d4aa256df8b39f34c4558455bb0c54/scripts/release/prepare-image.sh -o /tmp/prepare-image.sh
   bash /tmp/prepare-image.sh --app mnf5bnh0txpqlwwedg1odmyo \
     --sha 74c113c898a1c5c39a9b67c297f927e3944c35f7 --digest sha256:6f449b94298b40bd0e0688b73a2a54c741aaafd417d9427f334fa44e68681d1c \
     --rollback-sha c2c4a1bf4056a0900c88a482ea32557699826503 --rollback-digest sha256:211cf57488a4ac27776df7b22701727e815871ba03a3efa520eed95896ea5c14
@@ -35,7 +35,7 @@
 
   ```bash
   setsid nohup sh -c '
-    cd /root && B=https://raw.githubusercontent.com/takatakca/foodhubca/7a7df57632eb8e5df3d8aeb65cb987f59498769f/scripts/release
+    cd /root && B=https://raw.githubusercontent.com/takatakca/foodhubca/5f476080c1d4aa256df8b39f34c4558455bb0c54/scripts/release
     for f in stop-idle-stack watch-host prepare-image; do curl -fsSL --retry 5 "$B/$f.sh" -o "$f.sh" || exit 1; done
     bash stop-idle-stack.sh --project wcm7rt9k3apjcssmaskigvdg --containers 14 --at-least 1000 --apply &&
     sleep 900 &&
@@ -48,6 +48,8 @@
   ```
 
   `stop-idle-stack.sh` refuse si la pile a déjà répondu avec succès à quelqu'un, si son journal est vide ou illisible, ou si elle n'a pas exactement 14 conteneurs en marche. Il ne supprime rien, et le journal donne la commande de retour. Après READY, cliquer « Deploy » dans l'heure ; sinon, relancer d'abord `prepare-image.sh`, qui relit tout.
+
+  Le journal nomme aussi les conteneurs qui tiennent le plus de mémoire, au début et à la fin de l'heure calme (« Largest at the start », « Largest at the end »). Si un écran Skip (s15 ou s16) a beaucoup grossi entre les deux, la mémoire rendue se remplira de nouveau : le dire au propriétaire avant de conclure.
 
   **Le propriétaire peut aussi retirer la pile lui-même dans Coolify**, sans console. Ce n'est pas la même chose que ce bloc : Coolify arrête les conteneurs, **puis les supprime**. Selon le code public de 4.7.13, « Stop » et « Force Cleanup Containers » lancent la même action, et seul « Stop » demande une confirmation. Les volumes et la définition du service restent, mais revenir en arrière demande un « Deploy » complet de la pile, pas un simple `docker start`. Pas essayé.
 
@@ -63,8 +65,8 @@
   Relancer ensuite les preuves publiques sur GitHub, **avant toute fusion**. Sur `main` et sur les brouillons, un seul contrôle est rouge, `public-release-proof`, et il attend `74c113c8` en production :
 
   ```bash
-  # main, #420, #419, #418, #422, #423, #424
-  for run in 50718640518 50724757894 50724131313 50721768005 50926510154 51038158996 51042176464; do
+  # main, #420, #419, #418, #422, #423, #424, #425
+  for run in 50718640518 50724757894 50724131313 50721768005 50926510154 51038158996 51042176464 51061597821; do
     gh run rerun "$run" --failed -R takatakca/foodhubca
   done
   gh workflow run verify-production.yml --ref main -R takatakca/foodhubca
@@ -72,7 +74,8 @@
 
   Pour #421, relancer sa dernière exécution. #418 garde un contrôle rouge que rien ne peut verdir : l'exécution 50721764474, lancée par un push sur sa branche `claude/…`, exige que la production serve déjà le commit de la branche. Juger #418 sur l'exécution 50721768005.
 - **Ne pas remettre `FOODHUB_RELEASE_SHA` dans Coolify.** L'image porte déjà sa version. Une valeur enregistrée passe avant elle, et `/api/release` annonce alors une version fausse. Cette variable a été désactivée le 20 décembre ([reçu](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103)).
-- **Les écrans se livrent à part.** Fusionner #418, #419 ou #420 ne change rien en production : le relais est un autre service Coolify, `jjqgapeykhg8u2qjvgjo4arp`. Lu sur vps2 le 22 décembre à 02:59 EST :
+- **Quatre écrans sur six ne reviendront pas seuls.** Le 22 décembre à 07:19 EST, s01, s02, s09 et s10 n'avaient plus montré de page depuis cinq à dix heures, malgré 122 rechargements comptés par leurs agents. Une page tuée par le noyau ne revient jamais avec l'agent 1.9.3, même relancé. Une fois la mémoire stable et la livraison prouvée, il y a deux chemins : redémarrer le navigateur de chaque écran, un à la fois, ou livrer d'abord l'agent corrigé (#425), avec #419. Ne pas le faire avant : une page qui revient reprend de la mémoire.
+- **Les écrans se livrent à part.** Fusionner #418, #419, #420 ou #425 ne change rien en production : le relais est un autre service Coolify, `jjqgapeykhg8u2qjvgjo4arp`. Lu sur vps2 le 22 décembre à 02:59 EST :
   - Les agents tournent depuis le dossier `agent-1.9.3-86c0581` du service, monté par `docker-compose.override.yml`. Selon le [reçu du 20 décembre](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103), la définition de base contient encore l'ancien agent. Livrer #419 demande un nouveau dossier, puis une ligne à changer dans ce fichier pour chaque écran, un écran à la fois, sans recréer Chromium.
   - Le code de la passerelle est inclus, encodé en base64, dans la définition de base. Livrer #420 demande de le remplacer là, puis de recréer ce seul conteneur.
   - Les plafonds de #418 demandent de recréer chaque Chromium, un à la fois.

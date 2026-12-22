@@ -36,8 +36,12 @@ case "$1 $2" in
 esac
 `;
 
-// A stand-in for curl: the public release address answers with whatever version the test says is served.
-const CURL = '#!/usr/bin/env bash\ncat "$FAKE_DIR/served" 2>/dev/null || exit 7\n';
+// A stand-in for curl: the public release address and the branch list answer with whatever the test puts there.
+const CURL = `#!/usr/bin/env bash
+case "$*" in *info/refs*) cat "$FAKE_DIR/refs" 2>/dev/null || exit 7 ;; *) cat "$FAKE_DIR/served" 2>/dev/null || exit 7 ;; esac
+`;
+// GitHub's answer to "git ls-remote": the first line carries a zero byte and other branches surround main.
+const refs = (sha) => `001e# service=git-upload-pack\n0000015a${sha} HEAD\0multi_ack thin-pack\n003d${'e'.repeat(40)} refs/heads/mainline\n003d${sha} refs/heads/main\n003e${'f'.repeat(40)} refs/pull/9/head\n0000`;
 const served = (sha) => JSON.stringify({ ok: true, app: 'foodhub', sha, shortSha: sha.slice(0, 7) });
 
 // Bash and /proc-style files: the production host is Linux, and so is CI.
@@ -67,6 +71,7 @@ describe.skipIf(process.platform === 'win32')('prepare-image.sh', () => {
     chmodSync(file('bin/docker'), 0o755);
     chmodSync(file('bin/curl'), 0o755);
     writeFileSync(file('served'), served(OLD));
+    writeFileSync(file('refs'), refs(NEW));
     writeFileSync(file('registry'), `registry.test/foodhub@${NEW_DIGEST}|${NEW}\nregistry.test/foodhub@${OLD_DIGEST}|${OLD}\n`);
     writeFileSync(file('images'), `${APP}:${OLD}|${OLD}|${APP}@${OLD_DIGEST}\n`);
     memory(4000, 0.4);
@@ -85,7 +90,7 @@ describe.skipIf(process.platform === 'win32')('prepare-image.sh', () => {
   it('pulls by digest, checks the revision, then tags and protects both images', () => {
     const { code, out, calls } = run(...ARGS, '--apply');
     expect(code).toBe(0);
-    expect(out).toContain('READY: one Deploy in Coolify');
+    expect(out).toContain('READY: merge nothing, then one "Deploy" in Coolify');
     expect(changes(calls)).toEqual([
       `pull --quiet registry.test/foodhub@${NEW_DIGEST}`,
       `tag registry.test/foodhub@${NEW_DIGEST} ${APP}:${NEW}`,
@@ -134,6 +139,8 @@ describe.skipIf(process.platform === 'win32')('prepare-image.sh', () => {
     ['serves another version', () => writeFileSync(file('served'), served('d'.repeat(40))), `serves '${'d'.repeat(40)}'`],
     ['does not answer', () => rmSync(file('served')), 'no readable version'],
     ['answers without a full commit', () => writeFileSync(file('served'), '{"ok":false,"sha":null}'), 'no readable version'],
+    ['is right but main has moved', () => writeFileSync(file('refs'), refs('d'.repeat(40))), `main is at '${'d'.repeat(40)}'`],
+    ['is right but main cannot be read', () => rmSync(file('refs')), 'an unreadable commit'],
   ])('refuses before any docker call when the site %s', (_name, change, reason) => {
     change();
     const { code, out, calls } = run(...ARGS, '--apply');

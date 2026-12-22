@@ -16,6 +16,7 @@ set -euo pipefail
 repo=${FOODHUB_IMAGE_REPOSITORY:-ghcr.io/takatakca/foodhubca}
 proc=${FOODHUB_PROC_DIR:-/proc}
 url=${FOODHUB_RELEASE_URL:-https://foodhub.on2go.ca/api/release}
+refs=${FOODHUB_REFS_URL:-https://github.com/takatakca/foodhubca.git/info/refs?service=git-upload-pack}
 min=${MIN_AVAILABLE_MIB:-1024}
 max=${MAX_PRESSURE_PCT:-10}
 hold_seconds=${HOLD_SECONDS:-86400}
@@ -55,6 +56,11 @@ echo "Memory: $available MiB available (needs $min), pressure $pressure % over f
 # Going back must mean going back to what customers have now, even if someone released in the meantime.
 served=$(curl -s -m 15 "$url" | grep -oE '"sha":"[0-9a-f]{40}"' | cut -d'"' -f4 || true)
 [ "$served" = "$old_sha" ] || stop "the site serves '${served:-no readable version}', not the rollback commit" 3
+
+# Coolify deploys the head of main, and compiles on this host when it has no image for it. This reads the branch the
+# way "git ls-remote" does.
+head=$(curl -s -m 20 "$refs" | tr -d '\000' | grep -aoE '[0-9a-f]{40} refs/heads/main$' | cut -c1-40 || true)
+[ "$head" = "$sha" ] || stop "main is at '${head:-an unreadable commit}', not at the new commit: Coolify would compile" 3
 
 # Prints what Docker says about an image or a container, or nothing when it does not exist. A Docker engine that
 # hangs or fails must never look like a missing image: that is what a host out of memory does.
@@ -104,7 +110,8 @@ protect "$old_sha"
 protect "$sha"
 
 if [ "$apply" = 1 ]; then
-  echo "READY: one Deploy in Coolify. The log must skip the build; if it starts compiling, cancel at once."
+  echo 'READY: merge nothing, then one "Deploy" in Coolify, never "Deploy (without cache)".'
+  echo 'The log must say "Build step skipped". If it says "Building new image" or "Rebuilding image", cancel at once.'
   echo "After the proof and a stable day: docker rm -f hold-$sha hold-$old_sha"
 else
   echo 'CHECK ONLY: nothing was changed.'

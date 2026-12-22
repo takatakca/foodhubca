@@ -70,16 +70,21 @@ async function start([id, platform], initial = 'active', calibrationOnly = false
   Date.now = () => now;
   globalThis.setTimeout = () => ({ unref() {} });
   globalThis.setInterval = (fn, ms) => { s.tick = async () => { now += ms; await fn(); }; };
-  globalThis.cdp = () => ({
-    isConnected: () => true,
-    contexts: () => [{ pages: () => tabs, newPage: async () => { tabs.push(page); return page; } }],
-  });
+  globalThis.cdp = () => {
+    if (s.offline) throw Error('private-diagnostic-marker');
+    return {
+      isConnected: () => !s.offline,
+      contexts: () => [{ pages: () => tabs, newPage: async () => { tabs.push(page); return page; } }],
+    };
+  };
   Object.assign(process.env, {
     SCREEN_ID: id, SCREEN_PLATFORM: platform === 'ubereats' ? 'uber' : platform, SCREEN_START_URL: PORTAL_ENTRY[platform],
     FOODHUB_URL: hub, FOODHUB_SCREENS_AGENT_TOKEN: 'offline', SCREEN_ORDER_RULES: calibrationOnly ? '' : join(folder, 'rules.json'),
     SCREEN_CAPTURE_CHECK_SECONDS: '300', SCREEN_CALIBRATE: calibrationOnly ? '1' : '0', HEARTBEAT_SECONDS: '20',
   });
   globalThis.fetch = async (url, options = {}) => {
+    // The browser's own list of tabs, asked for dead ones only while no connection is possible.
+    if (s.offline && String(url) === 'http://127.0.0.1:9222/json/list') { s.asked = true; return { json: async () => [] }; }
     assert.equal(new URL(url).origin, hub);
     const data = options.body && JSON.parse(options.body);
     const answer = payload => ({ ok: true, status: 200, json: async () => payload });
@@ -192,8 +197,24 @@ async function ledgerAcrossOutage(slot) {
   assert.deepEqual(s.posts.map(post => post.bindingRevision), [A, B]);
 }
 
+// A slow host can keep the browser out of reach for minutes. That is not a failed recovery: the next one waits no longer.
+async function unreachableBrowser(slot) {
+  const s = await start(slot);
+  s.offline = true;
+  for (let i = 0; i < 40; i++) await s.tick();
+  assert.equal(s.beats.at(-1).state, 'crashed');
+  assert.ok(s.asked, 'dead tabs must be looked for when no connection is possible');
+  assert.deepEqual(s.page.moves, []);
+  s.offline = false;
+  s.page.frozen = true;
+  await s.tick();
+  await s.tick();
+  assert.deepEqual(s.page.moves, ['reload']);
+}
+
 async function recoveryRegressions() {
   const cases = [
+    ['unreachable browser', () => unreachableBrowser(slots[0])],
     ['ledger after outage', () => ledgerAcrossOutage(slots[0])],
     ['hung inspection', () => stalledInspection(slots[0])],
     ['HTTP 503', () => captureRecheck(slots[0], 503)],
@@ -354,7 +375,7 @@ async function commandChecks(slot) {
 }
 
 try {
-  for (const file of ['agent', 'capture-request', 'commands', 'login-fill', 'order-capture', 'portals']) {
+  for (const file of ['agent', 'capture-request', 'commands', 'dead-tab', 'login-fill', 'order-capture', 'portals']) {
     copyFileSync(new URL('../../deploy/screens/agent/' + file + '.mjs', import.meta.url), join(folder, file + '.mjs'));
   }
   const adapter = join(folder, 'node_modules', 'playwright-core');

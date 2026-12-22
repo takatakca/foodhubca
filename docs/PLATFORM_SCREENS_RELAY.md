@@ -263,7 +263,7 @@ Le guide pas à pas est dans `deploy/screens/windows/README-WINDOWS.md`. En rés
 |---|---|---|
 | Point gris « jamais vu » dans Food Hub | l'agent ne parle pas à Food Hub | `.env` : le jeton est-il le même que dans Coolify ? l'identifiant de l'écran est-il le bon ? `docker compose logs <écran>-agent` |
 | « Connexion requise » | la plateforme a déconnecté le compte | ouvrez l'écran et reconnectez-vous vous-même |
-| Rouge « erreur » plusieurs fois | la page plante | l'agent recharge seul ; sinon « Recharger » dans Food Hub ; sinon `docker compose restart <écran>` |
+| Rouge « erreur » plusieurs fois | la page plante, souvent parce que l'hôte manque de mémoire | l'agent recharge seul ; sinon « Recharger » dans Food Hub ; sinon `docker compose restart <écran>`. Avec un agent 1.9.3 ou plus ancien, une page tuée ne revient que par ce redémarrage |
 | « Hors ligne » depuis 2 min | le serveur ou le conteneur est arrêté | `docker compose ps`, puis `docker compose up -d` |
 | L'écran Android montre le bureau | l'app s'est fermée | « Recharger » dans Food Hub la remet devant ; si elle redemande le compte, reconnectez-vous |
 
@@ -413,7 +413,7 @@ run `Install-Screens.ps1` then `Start-Screens.ps1`, sign in once in each Chrome 
 |---|---|---|
 | Grey "never seen" | the agent does not reach Food Hub | same token as in Coolify? right screen id? `docker compose logs <screen>-agent` |
 | "Sign-in required" | the platform signed the account out | open the screen and sign in yourself |
-| Red "error" repeatedly | the page crashes | the agent reloads by itself; else "Reload" in Food Hub; else `docker compose restart <screen>` |
+| Red "error" repeatedly | the page crashes, often because the host is short of memory | the agent reloads by itself; else "Reload" in Food Hub; else `docker compose restart <screen>`. With agent 1.9.3 or older, a killed page only comes back with that restart |
 | "Offline" for 2 min | the server or container is down | `docker compose ps`, then `docker compose up -d` |
 | Android screen shows the home screen | the app closed | "Reload" in Food Hub brings it back; if it asks for the account, sign in |
 

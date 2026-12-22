@@ -6,7 +6,8 @@
 # Read-only and light: /proc, /sys and one public address. It never calls Docker, whose commands weigh on a full host.
 # It stops at the first bad reading, because the hour then has to start again. The limits are those of
 # prepare-image.sh: MIN_AVAILABLE_MIB (1024) and MAX_PRESSURE_PCT (10).
-# It names the largest containers at the start and at the end: one that grew in between will fill the host again.
+# It names the largest containers at the start and at the end, and adds up each Coolify service: one that grew in
+# between will fill the host again.
 # Exit 0: every reading passed. Exit 1: one failed, the last line says why. Exit 2: the host figures are not readable.
 set -euo pipefail
 
@@ -30,16 +31,41 @@ figures() {
     "$proc/meminfo" "$proc/pressure/memory" "$proc/vmstat" 2>/dev/null
 }
 
+# "container <MiB> <name>" for each container, then "stack <MiB> <service> <containers>" for each Coolify service with
+# several: its 24-character identifier is part of their names. Three processes, however many containers there are.
+weights() {
+  {
+    grep -sH '' "$cgroups"/system.slice/docker-*.scope/memory.current "$cgroups"/docker/*/memory.current
+    grep -sHom 1 '"Name":"/[^"]*' "$containers"/*/config.v2.json
+  } | awk -F: '
+    { n = split($1, dir, "/"); id = dir[n - 1]; sub(/^docker-/, "", id); sub(/[.]scope$/, "", id) }
+    dir[n] == "memory.current" { mib[id] = $2 / 1048576; next }
+    { name[id] = substr($3, 3) }
+    END {
+      for (id in mib) {
+        label = (id in name) ? name[id] : substr(id, 1, 12)
+        printf "container %d %s\n", mib[id], label
+        for (i = split(label, part, "-"); i > 0; i--) if (length(part[i]) == 24) break
+        if (i) { sum[part[i]] += mib[id]; count[part[i]]++ }
+      }
+      for (key in sum) if (count[key] > 1) printf "stack %d %s %d\n", sum[key], key, count[key]
+    }'
+}
+
+declare -A at_start
 largest() {
-  local dir id bytes name list=''
-  while read -r bytes id; do
-    name=$(grep -o '"Name":"/[^"]*' "$containers/$id/config.v2.json" 2>/dev/null | head -n 1 | cut -d/ -f2 || true)
-    list+="${name:-${id:0:12}} $((bytes / 1048576)) MiB, "
-  done < <(for dir in "$cgroups"/system.slice/docker-*.scope "$cgroups"/docker/*/; do
-    id=${dir%/} id=${id##*/} id=${id#docker-}
-    bytes=$(cat "$dir/memory.current" 2>/dev/null) && echo "$bytes ${id%.scope}"
-  done | sort -rn | head -n 8)
+  local all kind mib name count list='' stacks=''
+  all=$(weights | sort -k2,2nr -k3,3) || true
+  while read -r mib name; do list+="$name $mib MiB, "; done < <(sed -n 's/^container //p' <<< "$all" | head -n 8)
+  while read -r kind mib name count; do
+    [ "$kind" = stack ] || continue
+    stacks+="$name $mib MiB in $count containers"
+    if [ "$1" = start ]; then at_start[$name]=$mib
+    elif [ -n "${at_start[$name]:-}" ]; then stacks+=" ($(printf '%+d' $((mib - at_start[$name]))))"; fi
+    stacks+=', '
+  done <<< "$all"
   [ -z "$list" ] || echo "Largest at the $1: ${list%, }"
+  [ -z "$stacks" ] || echo "Services at the $1: ${stacks%, }"
 }
 
 largest start

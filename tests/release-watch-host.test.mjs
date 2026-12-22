@@ -99,6 +99,31 @@ describe.skipIf(process.platform === 'win32')('watch-host.sh', () => {
     expect(existsSync(file('docker-was-called'))).toBe(false);
   });
 
+  it('adds up the containers of each Coolify service, and says how much it grew', () => {
+    const [stack, screens, app] = ['wcm7rt9k3apjcssmaskigvdg', 'jjqgapeykhg8u2qjvgjo4arp', 'mnf5bnh0txpqlwwedg1odmyo'];
+    container('a'.repeat(64), 600, { name: `supabase-kong-${stack}` });
+    container('b'.repeat(64), 100, { name: `supabase-db-${stack}` });
+    container('c'.repeat(64), 300, { name: `s15-${screens}` });
+    container('d'.repeat(64), 200, { name: `s15-agent-${screens}` });
+    container('e'.repeat(64), 270, { name: `${app}-20261221T012642` }); // an application on its own is already in the first line
+    container('f'.repeat(64), 60, { name: 'coolify-proxy' });
+    mkdirSync(file('2'));
+    container('b'.repeat(64), 150, { n: '2' });
+    container('c'.repeat(64), 280, { n: '2' });
+    const { lines } = run([GOOD, GOOD]);
+    expect(lines[1]).toBe(`Services at the start: ${stack} 700 MiB in 2 containers, ${screens} 500 MiB in 2 containers`);
+    expect(lines.at(-2)).toBe(`Services at the end: ${stack} 750 MiB in 2 containers (+50), ${screens} 480 MiB in 2 containers (-20)`);
+  });
+
+  it('gives the figures of the containers that are left when one disappears', () => {
+    container('a'.repeat(64), 168, { name: 'app' });
+    mkdirSync(file('cgroup/system.slice', `docker-${'b'.repeat(64)}.scope`), { recursive: true }); // stopped while we were reading
+    mkdirSync(file('containers', 'b'.repeat(64)), { recursive: true });
+    const { code, lines } = run([GOOD]);
+    expect(code).toBe(0);
+    expect(lines[0]).toBe('Largest at the start: app 168 MiB');
+  });
+
   it('names every reason of the same reading', () => {
     const { last } = run([[97, '56.18', 58, 503]]);
     expect(last).toContain('97 MiB available, 1024 needed; memory pressure 56 %, limit 10; the site answered 503.');

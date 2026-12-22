@@ -1,15 +1,23 @@
 # FOODHUB / ON2GO Hub — déploiement prouvable
 
-## État vérifié le 2026-12-21 (console Coolify) — lire avant toute livraison
+## État vérifié les 21 et 22 décembre 2026 (console Coolify) — lire avant toute livraison
 
 - **Production** : application Coolify `mnf5bnh0txpqlwwedg1odmyo` (« foodhubca-vps2 »), sur vps2. Elle suit `main`, mais sa source est « Public GitHub » : un push ne la déploie pas. Ses 10 dernières livraisons sont manuelles ou par API.
 - **Ancienne application vps1** `1ijktzayh4dbcnn37igo8ktv` : **arrêtée** le 2026-12-21 à 19:34 EST, déploiement automatique coupé. Elle exécutait encore la synchronisation et le Watchtower, et écrivait dans la même base. **Ne pas la redémarrer ni la redéployer** : ce serait un deuxième écrivain. Son volume de médias est conservé.
 - **Ne pas compiler sur vps2.** Les deux dernières compilations natives y ont échoué, après 23 minutes et 1 heure. Les trois livraisons réussies (#414, #415, #416) ont repris l'image publiée par le workflow « Food Hub image », en environ une minute.
 - **Livraison par image publiée** : vérifier l'empreinte et la révision OCI de `ghcr.io/takatakca/foodhubca:sha-<7 caractères>`, la tirer sur vps2 par empreinte, l'étiqueter `mnf5bnh0txpqlwwedg1odmyo:<SHA complet>`, la protéger du nettoyage, puis lancer **un seul** déploiement manuel. Coolify trouve l'image et saute la compilation. Reçus : [#411](https://github.com/takatakca/foodhubca/issues/411).
-- **Commandes exactes pour `74c113c8`**, sur vps2. Sans `--apply`, le script lit seulement et dit ce qui manque. Il refuse sous 1 024 Mio disponibles, au-dessus de 10 % de pression mémoire, ou si Docker ne répond pas en 30 secondes. Il vérifie ensuite la révision, puis protège du nettoyage la nouvelle image et celle du retour. Il ne déploie, n'arrête et ne supprime rien.
+- **Avant de livrer** : l'accord du propriétaire pour ce SHA, un seul écrivain, et une heure calme sur vps2. La commande ci-dessous mesure cette heure sans rien changer et sans appeler Docker. Elle s'arrête à la première mauvaise lecture et dit pourquoi : moins de 1 024 Mio disponibles, plus de 10 % de pression, un processus tué, ou le site en défaut.
 
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/694da34037575652fa6fbb2db0483607a90b06de/scripts/release/prepare-image.sh -o /tmp/prepare-image.sh
+  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/430325634409811cc73b60b741a440faf16f1e88/scripts/release/watch-host.sh -o /tmp/watch-host.sh
+  nohup bash /tmp/watch-host.sh > /tmp/watch-host.log 2>&1 &
+  tail -1 /tmp/watch-host.log   # une heure plus tard : PASS attendu
+  ```
+
+- **Commandes exactes pour `74c113c8`**, sur vps2. Sans `--apply`, le script lit seulement et dit ce qui manque. Il refuse sous 1 024 Mio disponibles, au-dessus de 10 % de pression mémoire, ou si Docker ne répond pas en 30 secondes. Il refuse aussi si la version de retour n'est pas celle que le site sert. Il vérifie ensuite la révision, puis protège du nettoyage la nouvelle image et celle du retour. Il ne déploie, n'arrête et ne supprime rien.
+
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/430325634409811cc73b60b741a440faf16f1e88/scripts/release/prepare-image.sh -o /tmp/prepare-image.sh
   bash /tmp/prepare-image.sh --app mnf5bnh0txpqlwwedg1odmyo \
     --sha 74c113c898a1c5c39a9b67c297f927e3944c35f7 --digest sha256:6f449b94298b40bd0e0688b73a2a54c741aaafd417d9427f334fa44e68681d1c \
     --rollback-sha c2c4a1bf4056a0900c88a482ea32557699826503 --rollback-digest sha256:211cf57488a4ac27776df7b22701727e815871ba03a3efa520eed95896ea5c14
@@ -18,7 +26,6 @@
   ```
 
 - **Retour arrière** : révision `c2c4a1bf4056a0900c88a482ea32557699826503`, `ghcr.io/takatakca/foodhubca@sha256:211cf57488a4ac27776df7b22701727e815871ba03a3efa520eed95896ea5c14`. Lu sur vps2 le 22 décembre à 01:04 EST : c'est exactement l'image en service, et le registre public l'a toujours. Coolify ne garde aucune ancienne image sur vps2 (rétention désactivée au niveau du serveur) : sans la protection posée par le script, un nettoyage la supprime après la livraison. Le retour se fait par l'onglet « Rollback » de l'application, ou en retirant l'image du registre par son empreinte. Ce retour n'a pas été essayé. Entre les deux révisions, seule #417 change : trois fichiers d'exécution, aucune migration, dépendance ni variable nouvelle. Revenir en arrière ne touche donc pas à la base.
-- **Avant de livrer** : hôte stable et mémoire mesurée, un seul écrivain, accord du propriétaire pour ce SHA.
 - **Preuve**, depuis ce dépôt. La première commande contrôle la version exacte, l'annuaire public, la santé, la page de connexion et le refus des commandes anonymes. La seconde exige les sept sondes au vert. Essayées le 22 décembre à 02:30 EST : elles passent sur la version servie et refusent `main`, qui n'est pas en ligne.
 
   ```bash
@@ -27,6 +34,12 @@
   ```
 
   Relancer ensuite `public-release-proof` dans la CI de `main`, et le workflow « Verify Food Hub production release ».
+- **Ne pas remettre `FOODHUB_RELEASE_SHA` dans Coolify.** L'image porte déjà sa version. Une valeur enregistrée passe avant elle, et `/api/release` annonce alors une version fausse. Cette variable a été désactivée le 20 décembre ([reçu](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103)).
+- **Les écrans se livrent à part.** Fusionner #418, #419 ou #420 ne change rien en production : le relais est un autre service Coolify, `jjqgapeykhg8u2qjvgjo4arp`. Lu sur vps2 le 22 décembre à 02:59 EST :
+  - Les agents tournent depuis le dossier `agent-1.9.3-86c0581` du service, monté par `docker-compose.override.yml`. Selon le [reçu du 20 décembre](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103), la définition de base contient encore l'ancien agent. Livrer #419 demande un nouveau dossier, puis une ligne à changer dans ce fichier pour chaque écran, un écran à la fois, sans recréer Chromium.
+  - Le code de la passerelle est inclus, encodé en base64, dans la définition de base. Livrer #420 demande de le remplacer là, puis de recréer ce seul conteneur.
+  - Les plafonds de #418 demandent de recréer chaque Chromium, un à la fois.
+  - **Ne pas relancer le service entier** : six Chromium qui démarrent ensemble ont saturé vps2 le 19 décembre ([reçu](https://github.com/takatakca/foodhubca/issues/358#issuecomment-7878690087)). Suivre [la procédure d'un écran](RUNBOOK_FOODHUB_DEPLOY_S01_20261220.md).
 - Coolify tourne sur vps1, mais son adresse publique passe par vps2. Si vps2 se fige, la console devient injoignable aussi.
 
 ## Interface d'onglets — changement non déployé du 2026-10-16

@@ -31,13 +31,23 @@
   - Le journal doit dire « Build step skipped », puis « Rolling update started ». S'il dit « Building new image » ou « Rebuilding image », annuler tout de suite.
   - L'ancienne version reste en ligne tant que la nouvelle n'est pas saine. Si le contrôle de santé échoue, Coolify arrête la nouvelle et garde l'ancienne.
   - « Rollback » suit les mêmes règles, avec le commit choisi au lieu de la tête de `main`.
-- **Rendre de la mémoire**, seulement après l'accord écrit du propriétaire pour cette pile précise. Cette ligne arrête SUPABASE SELF-HOSTED et continue si la console se coupe. Le script refuse si la pile a déjà répondu avec succès à quelqu'un, si son journal est vide ou illisible, ou si elle n'a pas exactement 14 conteneurs en marche. Il ne supprime rien. Il a été essayé hors ligne seulement, jamais sur vps2.
+- **Rendre de la mémoire, puis tout préparer en une seule visite de la console**, seulement après l'accord écrit du propriétaire pour arrêter SUPABASE SELF-HOSTED. Ce bloc arrête la pile, attend 15 minutes, mesure l'heure calme, puis prépare les deux images. Il continue si la console se coupe et s'arrête à la première condition manquante. Un collage incomplet ne lance rien. Essayé hors ligne avec un faux Docker, jamais sur vps2.
 
   ```bash
-  setsid nohup sh -c 'curl -fsSL --retry 5 https://raw.githubusercontent.com/takatakca/foodhubca/7a7df57632eb8e5df3d8aeb65cb987f59498769f/scripts/release/stop-idle-stack.sh -o /root/stop-idle-stack.sh && bash /root/stop-idle-stack.sh --project wcm7rt9k3apjcssmaskigvdg --containers 14 --at-least 1000 --apply' > /root/stop-idle-stack.log 2>&1 &
-  cat /root/stop-idle-stack.log   # STOPPED attendu ; le journal donne aussi la commande de retour
+  setsid nohup sh -c '
+    cd /root && B=https://raw.githubusercontent.com/takatakca/foodhubca/7a7df57632eb8e5df3d8aeb65cb987f59498769f/scripts/release
+    for f in stop-idle-stack watch-host prepare-image; do curl -fsSL --retry 5 "$B/$f.sh" -o "$f.sh" || exit 1; done
+    bash stop-idle-stack.sh --project wcm7rt9k3apjcssmaskigvdg --containers 14 --at-least 1000 --apply &&
+    sleep 900 &&
+    bash watch-host.sh &&
+    bash prepare-image.sh --app mnf5bnh0txpqlwwedg1odmyo \
+      --sha 74c113c898a1c5c39a9b67c297f927e3944c35f7 --digest sha256:6f449b94298b40bd0e0688b73a2a54c741aaafd417d9427f334fa44e68681d1c \
+      --rollback-sha c2c4a1bf4056a0900c88a482ea32557699826503 --rollback-digest sha256:211cf57488a4ac27776df7b22701727e815871ba03a3efa520eed95896ea5c14 --apply
+  ' > /root/foodhub-release.log 2>&1 &
+  tail -3 /root/foodhub-release.log   # STOPPED en quelques minutes, READY environ 1 h 20 plus tard
   ```
 
+  `stop-idle-stack.sh` refuse si la pile a déjà répondu avec succès à quelqu'un, si son journal est vide ou illisible, ou si elle n'a pas exactement 14 conteneurs en marche. Il ne supprime rien, et le journal donne la commande de retour. Après READY, cliquer « Deploy » dans l'heure ; sinon, relancer d'abord `prepare-image.sh`, qui relit tout.
 - **Retour arrière** : révision `c2c4a1bf4056a0900c88a482ea32557699826503`, `ghcr.io/takatakca/foodhubca@sha256:211cf57488a4ac27776df7b22701727e815871ba03a3efa520eed95896ea5c14`. Lu sur vps2 le 22 décembre à 01:04 EST : c'est exactement l'image en service, et le registre public l'a toujours. Coolify ne garde aucune ancienne image sur vps2 (rétention désactivée au niveau du serveur) : sans la protection posée par le script, un nettoyage la supprime après la livraison. Le retour se fait par l'onglet « Rollback » de l'application, ou en retirant l'image du registre par son empreinte. Ce retour n'a pas été essayé. Entre les deux révisions, seule #417 change : trois fichiers d'exécution, aucune migration, dépendance ni variable nouvelle. Revenir en arrière ne touche donc pas à la base.
 - **Preuve**, depuis ce dépôt. La première commande contrôle la version exacte, l'annuaire public, la santé, la page de connexion et le refus des commandes anonymes. La seconde exige les sept sondes au vert. Essayées le 22 décembre à 02:30 EST : elles passent sur la version servie et refusent `main`, qui n'est pas en ligne.
 

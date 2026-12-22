@@ -22,7 +22,11 @@ The last two publish no port on the host, have no scheduled task or backup in Co
 
 The rollback image is confirmed: the running container uses digest 211cf574… and the public registry still serves it as `sha-c2c4a1b`. Exact release and rollback commands are in [DEPLOYMENT.md](DEPLOYMENT.md). At 01:14 EST the host had 129 MiB available, and a rolling release needs about 200 MiB for the second FoodHub container.
 
-— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 01:20 EST
+Update of 22 December 02:20 EST. The release step is now [one checked script](../scripts/release/prepare-image.sh). Tried read-only on VPS2, it refused: 117 MiB available, 58 % pressure. Docker is too slow there as well: at 02:14 one image lookup stayed unanswered for over 60 seconds. Neither a release nor a rollback can be trusted before memory is freed.
+
+The five held pull requests were merged locally in the planned order, #420, #419, #418, #421, #422, and nothing was pushed. No code file conflicts. Only `WORKLOG.md` and this file conflict, at #419, #421 and #422: keep both sides. Typecheck, lint, 3,699 tests, 29 Python tests and the production build pass on the combined tree. The real-Postgres replay ran on each pull request, not on the combination.
+
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 02:20 EST
 
 ## 21 December 2026 · Post-migration capacity evidence
 

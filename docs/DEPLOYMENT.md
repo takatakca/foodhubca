@@ -6,10 +6,10 @@
 - **Ancienne application vps1** `1ijktzayh4dbcnn37igo8ktv` : **arrêtée** le 2026-12-21 à 19:34 EST, déploiement automatique coupé. Elle exécutait encore la synchronisation et le Watchtower, et écrivait dans la même base. **Ne pas la redémarrer ni la redéployer** : ce serait un deuxième écrivain. Son volume de médias est conservé.
 - **Ne pas compiler sur vps2.** Les deux dernières compilations natives y ont échoué, après 23 minutes et 1 heure. Les trois livraisons réussies (#414, #415, #416) ont repris l'image publiée par le workflow « Food Hub image », en environ une minute.
 - **Livraison par image publiée** : vérifier l'empreinte et la révision OCI de `ghcr.io/takatakca/foodhubca:sha-<7 caractères>`, la tirer sur vps2 par empreinte, l'étiqueter `mnf5bnh0txpqlwwedg1odmyo:<SHA complet>`, la protéger du nettoyage, puis lancer **un seul** déploiement manuel. Coolify trouve l'image et saute la compilation. Reçus : [#411](https://github.com/takatakca/foodhubca/issues/411).
-- **Commandes exactes pour `74c113c8`**, sur vps2. Sans `--apply`, le script lit seulement et dit ce qui manque. Il refuse sous 1 024 Mio disponibles ou au-dessus de 10 % de pression mémoire, vérifie la révision, puis protège du nettoyage la nouvelle image et celle du retour. Il ne déploie, n'arrête et ne supprime rien.
+- **Commandes exactes pour `74c113c8`**, sur vps2. Sans `--apply`, le script lit seulement et dit ce qui manque. Il refuse sous 1 024 Mio disponibles, au-dessus de 10 % de pression mémoire, ou si Docker ne répond pas en 30 secondes. Il vérifie ensuite la révision, puis protège du nettoyage la nouvelle image et celle du retour. Il ne déploie, n'arrête et ne supprime rien.
 
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/f94546e9ae64961d1d6a9d0d1eebede3a8ce0bf4/scripts/release/prepare-image.sh -o /tmp/prepare-image.sh
+  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/694da34037575652fa6fbb2db0483607a90b06de/scripts/release/prepare-image.sh -o /tmp/prepare-image.sh
   bash /tmp/prepare-image.sh --app mnf5bnh0txpqlwwedg1odmyo \
     --sha 74c113c898a1c5c39a9b67c297f927e3944c35f7 --digest sha256:6f449b94298b40bd0e0688b73a2a54c741aaafd417d9427f334fa44e68681d1c \
     --rollback-sha c2c4a1bf4056a0900c88a482ea32557699826503 --rollback-digest sha256:211cf57488a4ac27776df7b22701727e815871ba03a3efa520eed95896ea5c14

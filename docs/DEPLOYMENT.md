@@ -27,7 +27,7 @@
 - **Le clic dans Coolify.** Règles lues dans le code public de la version 4.7.13, celle du serveur, le 22 décembre :
   - Coolify livre la tête de `main`, relue au moment du clic. Ne rien fusionner entre la préparation et la livraison : il chercherait l'image d'un autre commit, puis compilerait.
   - Cliquer « Deploy », jamais « Deploy (without cache) », qui compile toujours.
-  - L'application doit être affichée « Running » : arrêtée, elle cache la mention jaune « Changes pending ». Au besoin, actualiser son statut. Si la mention est là, l'ouvrir avant de cliquer. « A rebuild is necessary » veut dire que Coolify compilerait malgré l'image : ne pas livrer. Lu le 22 décembre à 04:21 EST dans les données de cette page : aucun réglage changé depuis la livraison de #416, aucune compilation nécessaire. L'application y était pourtant affichée « Exited » alors que le site répondait, une suite des gels de vps2.
+  - L'application doit être affichée « Running » : arrêtée, elle cache la mention jaune « Changes pending ». La page relit ce statut toute seule. Si la mention est là, l'ouvrir avant de cliquer. « A rebuild is necessary » veut dire que Coolify compilerait malgré l'image : ne pas livrer. Lu le 22 décembre à 04:21 EST dans les données de cette page : aucun réglage changé depuis la livraison de #416, aucune compilation nécessaire. L'application y était pourtant affichée « Exited » alors que le site répondait, une suite des gels de vps2.
   - Le journal doit dire « Build step skipped », puis « Rolling update started ». S'il dit « Building new image » ou « Rebuilding image », annuler tout de suite.
   - L'ancienne version reste en ligne tant que la nouvelle n'est pas saine. Si le contrôle de santé échoue, Coolify arrête la nouvelle et garde l'ancienne.
   - « Rollback » suit les mêmes règles, avec le commit choisi au lieu de la tête de `main`.
@@ -73,6 +73,7 @@
   - Les plafonds de #418 demandent de recréer chaque Chromium, un à la fois.
   - **Ne pas relancer le service entier** : six Chromium qui démarrent ensemble ont saturé vps2 le 19 décembre ([reçu](https://github.com/takatakca/foodhubca/issues/358#issuecomment-7878690087)). Suivre [la procédure d'un écran](RUNBOOK_FOODHUB_DEPLOY_S01_20261220.md).
 - Coolify tourne sur vps1, mais son adresse publique passe par vps2. Si vps2 se fige, la console devient injoignable aussi.
+- **Ne laisser ouverte aucune page Coolify d'une application ou d'un service de vps2.** Tant qu'elle est ouverte, Coolify relit par SSH tous les conteneurs du serveur, environ toutes les 10 secondes (code public 4.7.13, `GetContainersStatus`). Sur un hôte sans mémoire, ces commandes Docker pèsent. Ouvrir la page, agir, la fermer. Le lien avec les gels du 22 décembre n'est pas prouvé.
 
 ## Interface d'onglets — changement non déployé du 2026-10-16
 

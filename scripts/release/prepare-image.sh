@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Prepare a published Food Hub image on the production host, so Coolify can release it without compiling there.
+#
+#   prepare-image.sh --app APP_UUID --sha SHA40 --digest sha256:HEX64 \
+#                    --rollback-sha SHA40 --rollback-digest sha256:HEX64 [--apply]
+#
+# Without --apply it only reads and says what is missing. With --apply it pulls, checks, tags and protects the new
+# image and the rollback image. It never deploys, restarts, stops or deletes anything: the single "Deploy" stays a
+# person's click in Coolify, after the owner's approval for that exact commit.
+#
+# It refuses when the host is short of memory (MIN_AVAILABLE_MIB, default 1024) or under memory pressure
+# (MAX_PRESSURE_PCT, "full" over five minutes, default 10): a rolling release runs two Food Hub containers for a moment.
+set -euo pipefail
+
+repo=${FOODHUB_IMAGE_REPOSITORY:-ghcr.io/takatakca/foodhubca}
+proc=${FOODHUB_PROC_DIR:-/proc}
+min=${MIN_AVAILABLE_MIB:-1024}
+max=${MAX_PRESSURE_PCT:-10}
+hold_seconds=${HOLD_SECONDS:-86400}
+app='' sha='' digest='' old_sha='' old_digest='' apply=0
+
+stop() { echo "STOP: $1" >&2; exit "$2"; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --apply) apply=1; shift; continue ;;
+    --app|--sha|--digest|--rollback-sha|--rollback-digest) [ $# -ge 2 ] || stop "missing value for $1" 64 ;;
+    *) stop "unknown option $1" 64 ;;
+  esac
+  case "$1" in
+    --app) app=$2 ;;
+    --sha) sha=$2 ;;
+    --digest) digest=$2 ;;
+    --rollback-sha) old_sha=$2 ;;
+    --rollback-digest) old_digest=$2 ;;
+  esac
+  shift 2
+done
+
+[[ $app =~ ^[a-z0-9]{20,32}$ ]] || stop 'give the Coolify application id with --app' 64
+for value in "$sha" "$old_sha"; do [[ $value =~ ^[0-9a-f]{40}$ ]] || stop 'give both full 40-character commits' 64; done
+for value in "$digest" "$old_digest"; do [[ $value =~ ^sha256:[0-9a-f]{64}$ ]] || stop 'give both image digests as sha256:…' 64; done
+[ "$sha" != "$old_sha" ] || stop 'the new commit and the rollback commit are the same' 64
+
+available=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' "$proc/meminfo" 2>/dev/null || true)
+pressure=$(awk '$1 == "full" {for (i = 2; i <= NF; i++) if (sub(/^avg300=/, "", $i)) print int($i + 0.5)}' "$proc/pressure/memory" 2>/dev/null || true)
+[ -n "$available" ] && [ -n "$pressure" ] || stop 'memory figures are not readable on this host' 2
+echo "Memory: $available MiB available (needs $min), pressure $pressure % over five minutes (limit $max)."
+[ "$available" -ge "$min" ] || stop 'not enough memory for a rolling release' 2
+[ "$pressure" -le "$max" ] || stop 'the host is under memory pressure' 2
+
+label='{{index .Config.Labels "org.opencontainers.image.revision"}}'
+revision() { docker image inspect "$1" --format "$label" 2>/dev/null || true; }
+digests() { docker image inspect "$1" --format '{{join .RepoDigests " "}}' 2>/dev/null || true; }
+
+prepare() {
+  local commit=$1 wanted=$2 tag="$app:$1" ref="$repo@$2" found
+  found=$(revision "$tag")
+  if [ -n "$found" ]; then
+    [ "$found" = "$commit" ] || stop "$tag carries another revision ($found)" 3
+    [[ $(digests "$tag") == *"$wanted"* ]] || stop "$tag comes from another image than $wanted" 3
+    echo "Present: $tag"
+  elif [ "$apply" = 1 ]; then
+    docker pull --quiet "$ref" >/dev/null
+    found=$(revision "$ref")
+    [ "$found" = "$commit" ] || stop "$ref carries revision '${found:-none}', not $commit" 3
+    docker tag "$ref" "$tag"
+    echo "Pulled, checked and tagged: $tag"
+  else
+    echo "Missing: $tag. --apply would pull $ref."
+  fi
+}
+
+# A tagged image that no container uses is removed by the next cleanup: Coolify keeps no old image on this server.
+protect() {
+  local name="hold-$1"
+  if docker container inspect "$name" >/dev/null 2>&1; then
+    echo "Protected: $name"
+  elif [ "$apply" = 1 ]; then
+    docker run --detach --name "$name" --network none --entrypoint sleep "$app:$1" "$hold_seconds" >/dev/null
+    echo "Protected: $name, for $hold_seconds seconds"
+  else
+    echo "Not protected: --apply would start $name."
+  fi
+}
+
+prepare "$old_sha" "$old_digest"
+prepare "$sha" "$digest"
+protect "$old_sha"
+protect "$sha"
+
+if [ "$apply" = 1 ]; then
+  echo "READY: one Deploy in Coolify. The log must skip the build; if it starts compiling, cancel at once."
+  echo "After the proof and a stable day: docker rm -f hold-$sha hold-$old_sha"
+else
+  echo 'CHECK ONLY: nothing was changed.'
+fi

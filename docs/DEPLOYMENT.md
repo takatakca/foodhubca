@@ -59,7 +59,8 @@
   Relancer ensuite les preuves publiques sur GitHub, **avant toute fusion**. Sur `main` et sur les brouillons, un seul contrôle est rouge, `public-release-proof`, et il attend `74c113c8` en production :
 
   ```bash
-  for run in 50718640518 50724757894 50724131313 50721768005 50926510154; do   # main, #420, #419, #418, #422
+  # main, #420, #419, #418, #422, #423, #424
+  for run in 50718640518 50724757894 50724131313 50721768005 50926510154 51038158996 51040825060; do
     gh run rerun "$run" --failed -R takatakca/foodhubca
   done
   gh workflow run verify-production.yml --ref main -R takatakca/foodhubca

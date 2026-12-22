@@ -8,8 +8,9 @@
 # image and the rollback image. It never deploys, restarts, stops or deletes anything: the single "Deploy" stays a
 # person's click in Coolify, after the owner's approval for that exact commit.
 #
-# It refuses when the host is short of memory (MIN_AVAILABLE_MIB, default 1024) or under memory pressure
-# (MAX_PRESSURE_PCT, "full" over five minutes, default 10): a rolling release runs two Food Hub containers for a moment.
+# It refuses when the host is short of memory (MIN_AVAILABLE_MIB, default 1024), under memory pressure
+# (MAX_PRESSURE_PCT, "full" over five minutes, default 10) or when Docker is slower than DOCKER_WAIT_SECONDS (30):
+# a rolling release runs two Food Hub containers for a moment.
 set -euo pipefail
 
 repo=${FOODHUB_IMAGE_REPOSITORY:-ghcr.io/takatakca/foodhubca}
@@ -17,6 +18,7 @@ proc=${FOODHUB_PROC_DIR:-/proc}
 min=${MIN_AVAILABLE_MIB:-1024}
 max=${MAX_PRESSURE_PCT:-10}
 hold_seconds=${HOLD_SECONDS:-86400}
+patience=${DOCKER_WAIT_SECONDS:-30}
 app='' sha='' digest='' old_sha='' old_digest='' apply=0
 
 stop() { echo "STOP: $1" >&2; exit "$2"; }
@@ -49,16 +51,22 @@ echo "Memory: $available MiB available (needs $min), pressure $pressure % over f
 [ "$available" -ge "$min" ] || stop 'not enough memory for a rolling release' 2
 [ "$pressure" -le "$max" ] || stop 'the host is under memory pressure' 2
 
-label='{{index .Config.Labels "org.opencontainers.image.revision"}}'
-revision() { docker image inspect "$1" --format "$label" 2>/dev/null || true; }
-digests() { docker image inspect "$1" --format '{{join .RepoDigests " "}}' 2>/dev/null || true; }
+# Prints what Docker says about an image or a container, or nothing when it does not exist. A Docker engine that
+# hangs or fails must never look like a missing image: that is what a host out of memory does.
+look() {
+  local answer
+  if answer=$(timeout "$patience" docker "$@" 2>&1); then echo "$answer"; return; fi
+  [[ ${answer,,} == *'no such '* ]] || stop "Docker gave no usable answer within $patience seconds${answer:+: $answer}" 2
+}
+revision() { look image inspect "$1" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'; }
 
 prepare() {
-  local commit=$1 wanted=$2 tag="$app:$1" ref="$repo@$2" found
+  local commit=$1 wanted=$2 tag="$app:$1" ref="$repo@$2" found origin
   found=$(revision "$tag")
   if [ -n "$found" ]; then
     [ "$found" = "$commit" ] || stop "$tag carries another revision ($found)" 3
-    [[ $(digests "$tag") == *"$wanted"* ]] || stop "$tag comes from another image than $wanted" 3
+    origin=$(look image inspect "$tag" --format '{{join .RepoDigests " "}}')
+    [[ $origin == *"$wanted"* ]] || stop "$tag comes from another image than $wanted" 3
     echo "Present: $tag"
   elif [ "$apply" = 1 ]; then
     docker pull --quiet "$ref" >/dev/null
@@ -73,9 +81,10 @@ prepare() {
 
 # A tagged image that no container uses is removed by the next cleanup: Coolify keeps no old image on this server.
 protect() {
-  local name="hold-$1"
-  if docker container inspect "$name" >/dev/null 2>&1; then
-    echo "Protected: $name"
+  local name="hold-$1" state
+  state=$(look container inspect "$name" --format '{{.State.Status}}')
+  if [ -n "$state" ]; then
+    echo "Protected: $name ($state)"
   elif [ "$apply" = 1 ]; then
     docker run --detach --name "$name" --network none --entrypoint sleep "$app:$1" "$hold_seconds" >/dev/null
     echo "Protected: $name, for $hold_seconds seconds"

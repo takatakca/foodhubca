@@ -15,15 +15,21 @@ const ARGS = ['--app', APP, '--sha', NEW, '--digest', NEW_DIGEST, '--rollback-sh
 // A stand-in for docker: it logs each call and keeps its images in a small text file (reference|revision|digests).
 const DOCKER = `#!/usr/bin/env bash
 echo "$*" >> "$FAKE_DIR/calls"
+case "$(cat "$FAKE_DIR/engine" 2>/dev/null)" in
+  hangs) sleep 20 ;;
+  fails) echo 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock.' >&2; exit 1 ;;
+esac
 images="$FAKE_DIR/images"; touch "$images"
 case "$1 $2" in
   'image inspect')
-    line=$(grep -F "$3|" "$images" | head -1); [ -n "$line" ] || exit 1
+    line=$(grep -F "$3|" "$images" | head -1); [ -n "$line" ] || { echo "Error response from daemon: No such image: $3" >&2; exit 1; }
     case "$5" in *revision*) echo "$line" | cut -d'|' -f2 ;; *) echo "$line" | cut -d'|' -f3 ;; esac ;;
   'pull --quiet')
     revision=$(grep -F "$3|" "$FAKE_DIR/registry" | cut -d'|' -f2) ; [ -n "$revision" ] || exit 1
     echo "$3|$revision|$3" >> "$images" ;;
-  'container inspect') grep -qxF "$3" "$FAKE_DIR/holds" 2>/dev/null ;;
+  'container inspect')
+    grep -qxF "$3" "$FAKE_DIR/holds" 2>/dev/null || { echo "Error response from daemon: No such container: $3" >&2; exit 1; }
+    echo running ;;
   tag*) grep -F "$2|" "$images" | head -1 | sed "s#^[^|]*#$3#" >> "$images" ;;
   'run --detach') echo "$4" >> "$FAKE_DIR/holds" ;;
   *) exit 9 ;;
@@ -41,7 +47,7 @@ describe.skipIf(process.platform === 'win32')('prepare-image.sh', () => {
   const run = (...args) => {
     const result = spawnSync('bash', [SCRIPT, ...args], {
       encoding: 'utf8',
-      env: { PATH: `${file('bin')}:${process.env.PATH}`, FAKE_DIR: dir, FOODHUB_PROC_DIR: file('proc'), FOODHUB_IMAGE_REPOSITORY: 'registry.test/foodhub' },
+      env: { PATH: `${file('bin')}:${process.env.PATH}`, FAKE_DIR: dir, FOODHUB_PROC_DIR: file('proc'), FOODHUB_IMAGE_REPOSITORY: 'registry.test/foodhub', DOCKER_WAIT_SECONDS: '1' },
     });
     const calls = existsSync(file('calls')) ? readFileSync(file('calls'), 'utf8').trim().split('\n') : [];
     return { code: result.status, out: result.stdout + result.stderr, calls };
@@ -115,6 +121,20 @@ describe.skipIf(process.platform === 'win32')('prepare-image.sh', () => {
     const { code, calls } = run(...ARGS, '--apply');
     expect(code).toBe(2);
     expect(calls).toEqual([]);
+  });
+
+  // Seen on VPS2 on 2026-12-22: out of memory, Docker left one image lookup unanswered for over a minute.
+  it.each([
+    ['hangs', 'no usable answer within 1 seconds'],
+    ['fails', 'Cannot connect to the Docker daemon'],
+  ])('stops, and never calls an image missing, when Docker %s', (engine, reason) => {
+    writeFileSync(file('engine'), engine);
+    const { code, out, calls } = run(...ARGS, '--apply');
+    expect(code).toBe(2);
+    expect(out).toContain(reason);
+    expect(out).not.toContain('Missing');
+    expect(calls).toHaveLength(1);
+    expect(changes(calls)).toEqual([]);
   });
 
   it('never tags or protects an image that carries another commit', () => {

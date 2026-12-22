@@ -6,24 +6,18 @@
 - **Ancienne application vps1** `1ijktzayh4dbcnn37igo8ktv` : **arrêtée** le 2026-12-21 à 19:34 EST, déploiement automatique coupé. Elle exécutait encore la synchronisation et le Watchtower, et écrivait dans la même base. **Ne pas la redémarrer ni la redéployer** : ce serait un deuxième écrivain. Son volume de médias est conservé.
 - **Ne pas compiler sur vps2.** Les deux dernières compilations natives y ont échoué, après 23 minutes et 1 heure. Les trois livraisons réussies (#414, #415, #416) ont repris l'image publiée par le workflow « Food Hub image », en environ une minute.
 - **Livraison par image publiée** : vérifier l'empreinte et la révision OCI de `ghcr.io/takatakca/foodhubca:sha-<7 caractères>`, la tirer sur vps2 par empreinte, l'étiqueter `mnf5bnh0txpqlwwedg1odmyo:<SHA complet>`, la protéger du nettoyage, puis lancer **un seul** déploiement manuel. Coolify trouve l'image et saute la compilation. Reçus : [#411](https://github.com/takatakca/foodhubca/issues/411).
-- **Commandes exactes pour `74c113c8`**, sur vps2, une seule fois, hôte stable :
+- **Commandes exactes pour `74c113c8`**, sur vps2. Sans `--apply`, le script lit seulement et dit ce qui manque. Il refuse sous 1 024 Mio disponibles ou au-dessus de 10 % de pression mémoire, vérifie la révision, puis protège du nettoyage la nouvelle image et celle du retour. Il ne déploie, n'arrête et ne supprime rien.
 
   ```bash
-  SHA=74c113c898a1c5c39a9b67c297f927e3944c35f7
-  APP=mnf5bnh0txpqlwwedg1odmyo
-  IMG=ghcr.io/takatakca/foodhubca@sha256:6f449b94298b40bd0e0688b73a2a54c741aaafd417d9427f334fa44e68681d1c
-  docker pull "$IMG"
-  docker image inspect "$IMG" -f '{{index .Config.Labels "org.opencontainers.image.revision"}}'  # doit afficher $SHA
-  docker tag "$IMG" "$APP:$SHA"
-  # Protéger les deux images du nettoyage : la nouvelle, et celle du retour arrière.
-  OLD=c2c4a1bf4056a0900c88a482ea32557699826503
-  docker run -d --name "hold-$SHA" --network none --entrypoint sleep "$APP:$SHA" 86400
-  docker run -d --name "hold-$OLD" --network none --entrypoint sleep "$APP:$OLD" 86400
-  # Coolify : un seul « Deploy ». Le journal doit sauter la compilation ; sinon, annuler tout de suite.
-  # Après la preuve et une journée stable : docker rm -f "hold-$SHA" "hold-$OLD"
+  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/f94546e9ae64961d1d6a9d0d1eebede3a8ce0bf4/scripts/release/prepare-image.sh -o /tmp/prepare-image.sh
+  bash /tmp/prepare-image.sh --app mnf5bnh0txpqlwwedg1odmyo \
+    --sha 74c113c898a1c5c39a9b67c297f927e3944c35f7 --digest sha256:6f449b94298b40bd0e0688b73a2a54c741aaafd417d9427f334fa44e68681d1c \
+    --rollback-sha c2c4a1bf4056a0900c88a482ea32557699826503 --rollback-digest sha256:211cf57488a4ac27776df7b22701727e815871ba03a3efa520eed95896ea5c14
+  # Accord du propriétaire et hôte stable : la même commande avec --apply, puis un seul « Deploy » dans Coolify.
+  # Le journal Coolify doit sauter la compilation ; sinon, annuler tout de suite.
   ```
 
-- **Retour arrière** : révision `c2c4a1bf4056a0900c88a482ea32557699826503`, `ghcr.io/takatakca/foodhubca@sha256:211cf57488a4ac27776df7b22701727e815871ba03a3efa520eed95896ea5c14`. Lu sur vps2 le 22 décembre à 01:04 EST : c'est exactement l'image en service, et le registre public l'a toujours. Coolify ne garde aucune ancienne image sur vps2 (rétention désactivée au niveau du serveur) : sans la protection ci-dessus, un nettoyage la supprime après la livraison. Le retour se fait par l'onglet « Rollback » de l'application, ou en retirant l'image du registre par son empreinte. Ce retour n'a pas été essayé.
+- **Retour arrière** : révision `c2c4a1bf4056a0900c88a482ea32557699826503`, `ghcr.io/takatakca/foodhubca@sha256:211cf57488a4ac27776df7b22701727e815871ba03a3efa520eed95896ea5c14`. Lu sur vps2 le 22 décembre à 01:04 EST : c'est exactement l'image en service, et le registre public l'a toujours. Coolify ne garde aucune ancienne image sur vps2 (rétention désactivée au niveau du serveur) : sans la protection posée par le script, un nettoyage la supprime après la livraison. Le retour se fait par l'onglet « Rollback » de l'application, ou en retirant l'image du registre par son empreinte. Ce retour n'a pas été essayé.
 - **Avant de livrer** : hôte stable et mémoire mesurée, un seul écrivain, accord du propriétaire pour ce SHA.
 - **Preuve** : `/api/release` au SHA complet de `main`, `/api/health` ok 7/7, puis `verify-production`.
 - Coolify tourne sur vps1, mais son adresse publique passe par vps2. Si vps2 se fige, la console devient injoignable aussi.

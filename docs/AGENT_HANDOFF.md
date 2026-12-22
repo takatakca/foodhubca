@@ -35,11 +35,13 @@ Update of 22 December 03:45 EST. VPS2 froze again. FoodHub was unreachable from 
 
 The stable-memory gate is now one command, `scripts/release/watch-host.sh`, and [DEPLOYMENT.md](DEPLOYMENT.md) also explains why merging #418, #419 or #420 does not put them live. Avoid opening the VPS2 console, running Docker commands or searching the kernel journal while memory is short. All of them add load to a full host, and the 03:27 freeze began during such a search.
 
-The smallest owner decision that should be enough is to stop SUPABASE SELF-HOSTED alone: 14 containers, an empty database, no successful response since 25 November, about 2 GiB. On 21 December the host stayed calm for ten hours, from 00:33 to 10:33 EST, with all three stacks running. [The reading taken then](https://github.com/takatakca/foodhubca/issues/155#issuecomment-7903094252) shows zero pressure and 1,383 MiB of browser processes, against 2,024 MiB at 02:58 tonight. The overall gap is around 1 GiB. If all six screens reach their measured peaks together, 2 GiB is not enough and the ALKAO copy would have to stop too.
+The smallest owner decision that should be enough is to stop SUPABASE SELF-HOSTED alone: 14 containers, an empty database, no successful response since 25 November, about 2 GiB. On 21 December the app ran for ten hours, from 00:30 to 10:26 EST, without a single silent minute and with all three stacks running. [The reading taken then](https://github.com/takatakca/foodhubca/issues/155#issuecomment-7903094252) shows zero pressure and 1,383 MiB of browser processes, against 2,024 MiB at 02:58 tonight. The overall gap is around 1 GiB. If all six screens reach their measured peaks together, 2 GiB is not enough and the ALKAO copy would have to stop too.
 
 A restart alone does not fix it. After the last two, on 20 December at 17:13 and 21 December at 13:50, the first long silence came back after 4 h 15 and 5 h 30.
 
-Update of 22 December 04:35 EST. The fifth freeze ended at 04:05:29 and a sixth began at 04:06:53, when the app sent its last database request. No VPS2 console has been opened since, and the host keeps freezing: FoodHub comes back for a minute or two, then goes silent again for 6 to 12 minutes.
+Update of 22 December 05:00 EST. The fifth freeze ended at 04:05:29 and a sixth began at 04:06:53, when the app sent its last database request. No VPS2 console has been opened since, and the host keeps freezing: FoodHub comes back for one to five minutes, then goes silent again.
+
+The database logs time these stops without touching VPS2: list every gap of 60 seconds or more between two requests in `edge_logs`. From 21 December 19:34 to 22 December 04:33 EST the app was stopped for 246 of 539 minutes. The two calmest hours, 01:07 to 03:05, were those with the most console use, so the console alone does not explain the freezes. Coolify does not either: its job history shows no container re-read on VPS2 between 02:50 and 04:46.
 
 The Coolify click was the last step of the release nobody had checked. The public source of 4.7.13 shows two ways a prepared image would be ignored and compiled again on VPS2: `main` moves before the click, or a build setting changed since the last deployment. `prepare-image.sh` now refuses when `main` has moved. [DEPLOYMENT.md](DEPLOYMENT.md) says what to read on the page and in the log. A rollback follows the same rules.
 
@@ -47,7 +49,7 @@ Coolify's own data for this app, read at 04:21, shows no setting changed since t
 
 `scripts/release/stop-idle-stack.sh` is the command for the owner's decision. It stops one idle Supabase stack only if its gateway log still holds no success. [DEPLOYMENT.md](DEPLOYMENT.md) chains it with the calm hour and the image preparation in one block, so the whole release needs a single console visit, then one click. The block was run end to end against a fake host, never on VPS2.
 
-— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 04:35 EST
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 05:00 EST
 
 ## 21 December 2026 · Post-migration capacity evidence
 

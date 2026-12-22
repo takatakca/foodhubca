@@ -39,7 +39,13 @@ The smallest owner decision that should be enough is to stop SUPABASE SELF-HOSTE
 
 A restart alone does not fix it. After the last two, on 20 December at 17:13 and 21 December at 13:50, the first long silence came back after 4 h 15 and 5 h 30.
 
-— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 03:45 EST
+Update of 22 December 04:25 EST. The fifth freeze ended at 04:05:29 and a sixth began at 04:06:53, when the app sent its last database request. It goes on with no VPS2 console opened since.
+
+The Coolify click was the last step of the release nobody had checked. The public source of 4.7.13 shows two ways a prepared image would be ignored and compiled again on VPS2: `main` moves before the click, or a build setting changed since the last deployment. `prepare-image.sh` now refuses when `main` has moved. [DEPLOYMENT.md](DEPLOYMENT.md) says what to read on the page and in the log. A rollback follows the same rules.
+
+`scripts/release/stop-idle-stack.sh` is the command for the owner's decision. It stops one idle Supabase stack only if its gateway log still holds no success, and one line runs it even if the console drops. It was tested offline, never on VPS2.
+
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 04:25 EST
 
 ## 21 December 2026 · Post-migration capacity evidence
 

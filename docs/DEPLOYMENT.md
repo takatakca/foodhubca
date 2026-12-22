@@ -9,20 +9,33 @@
 - **Avant de livrer** : l'accord du propriétaire pour ce SHA, un seul écrivain, et une heure calme sur vps2. La commande ci-dessous mesure cette heure sans rien changer et sans appeler Docker. Elle s'arrête à la première mauvaise lecture et dit pourquoi : moins de 1 024 Mio disponibles, plus de 10 % de pression, un processus tué, ou le site en défaut.
 
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/430325634409811cc73b60b741a440faf16f1e88/scripts/release/watch-host.sh -o /tmp/watch-host.sh
+  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/7a7df57632eb8e5df3d8aeb65cb987f59498769f/scripts/release/watch-host.sh -o /tmp/watch-host.sh
   nohup bash /tmp/watch-host.sh > /tmp/watch-host.log 2>&1 &
   tail -1 /tmp/watch-host.log   # une heure plus tard : PASS attendu
   ```
 
-- **Commandes exactes pour `74c113c8`**, sur vps2. Sans `--apply`, le script lit seulement et dit ce qui manque. Il refuse sous 1 024 Mio disponibles, au-dessus de 10 % de pression mémoire, ou si Docker ne répond pas en 30 secondes. Il refuse aussi si la version de retour n'est pas celle que le site sert. Il vérifie ensuite la révision, puis protège du nettoyage la nouvelle image et celle du retour. Il ne déploie, n'arrête et ne supprime rien.
+- **Commandes exactes pour `74c113c8`**, sur vps2. Sans `--apply`, le script lit seulement et dit ce qui manque. Il refuse sous 1 024 Mio disponibles, au-dessus de 10 % de pression mémoire, ou si Docker ne répond pas en 30 secondes. Il refuse aussi si la version de retour n'est pas celle que le site sert, ou si `main` n'est plus à ce commit. Il vérifie ensuite la révision, puis protège du nettoyage la nouvelle image et celle du retour. Il ne déploie, n'arrête et ne supprime rien.
 
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/430325634409811cc73b60b741a440faf16f1e88/scripts/release/prepare-image.sh -o /tmp/prepare-image.sh
+  curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/7a7df57632eb8e5df3d8aeb65cb987f59498769f/scripts/release/prepare-image.sh -o /tmp/prepare-image.sh
   bash /tmp/prepare-image.sh --app mnf5bnh0txpqlwwedg1odmyo \
     --sha 74c113c898a1c5c39a9b67c297f927e3944c35f7 --digest sha256:6f449b94298b40bd0e0688b73a2a54c741aaafd417d9427f334fa44e68681d1c \
     --rollback-sha c2c4a1bf4056a0900c88a482ea32557699826503 --rollback-digest sha256:211cf57488a4ac27776df7b22701727e815871ba03a3efa520eed95896ea5c14
   # Accord du propriétaire et hôte stable : la même commande avec --apply, puis un seul « Deploy » dans Coolify.
-  # Le journal Coolify doit sauter la compilation ; sinon, annuler tout de suite.
+  ```
+
+- **Le clic dans Coolify.** Règles lues dans le code public de la version 4.7.13, celle du serveur, le 22 décembre :
+  - Coolify livre la tête de `main`, relue au moment du clic. Ne rien fusionner entre la préparation et la livraison : il chercherait l'image d'un autre commit, puis compilerait.
+  - Cliquer « Deploy », jamais « Deploy (without cache) », qui compile toujours.
+  - Attendre que l'application soit affichée « Running » : arrêtée, elle cache la mention jaune « Changes pending ». Si cette mention est là, l'ouvrir avant de cliquer. « A rebuild is necessary » veut dire que Coolify compilerait malgré l'image : ne pas livrer.
+  - Le journal doit dire « Build step skipped », puis « Rolling update started ». S'il dit « Building new image » ou « Rebuilding image », annuler tout de suite.
+  - L'ancienne version reste en ligne tant que la nouvelle n'est pas saine. Si le contrôle de santé échoue, Coolify arrête la nouvelle et garde l'ancienne.
+  - « Rollback » suit les mêmes règles, avec le commit choisi au lieu de la tête de `main`.
+- **Rendre de la mémoire**, seulement après l'accord écrit du propriétaire pour cette pile précise. Cette ligne arrête SUPABASE SELF-HOSTED et continue si la console se coupe. Le script refuse si la pile a déjà répondu avec succès à quelqu'un, si son journal est vide ou illisible, ou si elle n'a pas exactement 14 conteneurs en marche. Il ne supprime rien. Il a été essayé hors ligne seulement, jamais sur vps2.
+
+  ```bash
+  setsid nohup sh -c 'curl -fsSL --retry 5 https://raw.githubusercontent.com/takatakca/foodhubca/7a7df57632eb8e5df3d8aeb65cb987f59498769f/scripts/release/stop-idle-stack.sh -o /root/stop-idle-stack.sh && bash /root/stop-idle-stack.sh --project wcm7rt9k3apjcssmaskigvdg --containers 14 --at-least 1000 --apply' > /root/stop-idle-stack.log 2>&1 &
+  cat /root/stop-idle-stack.log   # STOPPED attendu ; le journal donne aussi la commande de retour
   ```
 
 - **Retour arrière** : révision `c2c4a1bf4056a0900c88a482ea32557699826503`, `ghcr.io/takatakca/foodhubca@sha256:211cf57488a4ac27776df7b22701727e815871ba03a3efa520eed95896ea5c14`. Lu sur vps2 le 22 décembre à 01:04 EST : c'est exactement l'image en service, et le registre public l'a toujours. Coolify ne garde aucune ancienne image sur vps2 (rétention désactivée au niveau du serveur) : sans la protection posée par le script, un nettoyage la supprime après la livraison. Le retour se fait par l'onglet « Rollback » de l'application, ou en retirant l'image du registre par son empreinte. Ce retour n'a pas été essayé. Entre les deux révisions, seule #417 change : trois fichiers d'exécution, aucune migration, dépendance ni variable nouvelle. Revenir en arrière ne touche donc pas à la base.
@@ -33,7 +46,13 @@
   curl -fsS -m 30 https://foodhub.on2go.ca/api/health | jq -e '[.checks[]] | length == 7 and all(. == "ok")'
   ```
 
-  Relancer ensuite `public-release-proof` dans la CI de `main`, et le workflow « Verify Food Hub production release ».
+  Relancer ensuite les deux preuves publiques sur GitHub :
+
+  ```bash
+  gh run rerun 50718640518 --failed -R takatakca/foodhubca                  # public-release-proof de main
+  gh workflow run verify-production.yml --ref main -R takatakca/foodhubca
+  ```
+
 - **Ne pas remettre `FOODHUB_RELEASE_SHA` dans Coolify.** L'image porte déjà sa version. Une valeur enregistrée passe avant elle, et `/api/release` annonce alors une version fausse. Cette variable a été désactivée le 20 décembre ([reçu](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103)).
 - **Les écrans se livrent à part.** Fusionner #418, #419 ou #420 ne change rien en production : le relais est un autre service Coolify, `jjqgapeykhg8u2qjvgjo4arp`. Lu sur vps2 le 22 décembre à 02:59 EST :
   - Les agents tournent depuis le dossier `agent-1.9.3-86c0581` du service, monté par `docker-compose.override.yml`. Selon le [reçu du 20 décembre](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103), la définition de base contient encore l'ancien agent. Livrer #419 demande un nouveau dossier, puis une ligne à changer dans ce fichier pour chaque écran, un écran à la fois, sans recréer Chromium.

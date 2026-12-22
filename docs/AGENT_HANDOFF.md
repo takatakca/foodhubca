@@ -96,21 +96,21 @@ The exact image to release was started here in isolation. It answers in 2 second
 
 — signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 10:10 EST
 
-Update of 22 December 11:15 EST. **What fills VPS2 is now measured.** One read-only command at 10:32, with the console open for two minutes: 220 MiB available of 11,960, 71 % pressure over five minutes, 128 processes killed since the boot of 21 December against 61 at 03:26. Since that boot the host has spent 53 % of its time with every program waiting for memory. The three Supabase stacks hold 6,902 MiB, 4,604 of them in the two that serve nobody. The six screens with their agents and gateway hold 2,362, the 23 other containers 1,048, FoodHub 272. [DEPLOYMENT.md](DEPLOYMENT.md) has the table.
+Update of 22 December 11:37 EST. **What fills VPS2 is now measured.** One read-only command at 10:32, with the console open for two minutes: 220 MiB available of 11,960, 71 % pressure over five minutes, 128 processes killed since the boot of 21 December against 61 at 03:26. Since that boot the host has spent 53 % of its time with every program waiting for memory. The three Supabase stacks hold 6,902 MiB, 4,604 of them in the two that serve nobody. The six screens with their agents and gateway hold 2,362, the 23 other containers 1,048, FoodHub 272. [DEPLOYMENT.md](DEPLOYMENT.md) has the table.
 
 The screens are no longer what fills the host. Their browsers went from 2,024 MiB at 02:58 to 1,654, and there was still no memory left. Stopping SUPABASE SELF-HOSTED would return 2,288 MiB and leave about 2,500 available.
 
 **The calm hour now adds up each stack.** `watch-host.sh` prints the total of every Coolify service at the start and at the end, with the difference. Growth spread over 14 containers did not show in the list of the largest ones. Tried on the real names and sizes of the 10:32 reading: the totals match.
 
-**The agent itself was heavy too.** It listened to every request of its page, although it reads none while capture is off, and Playwright keeps the last 10,000 with their answers. At 10:32 the agents of the two Skip screens held 226 and 247 MiB, the four others 47 to 60. #425 (`751f2c40`) listens only while capture is on: in a test of 23,500 requests, 207 MB of live memory became 19. A screen with capture on still keeps them.
+**The agent itself was heavy too.** It listened to every request of its page, although it reads none while capture is off, and Playwright keeps the last 10,000 with their answers. At 10:32 the agents of the two Skip screens held 226 and 247 MiB, the four others 47 to 60. #425 (`79140342`) listens only while capture is on, and then keeps the last 2,000. After about 24,000 requests, 207 MB of live memory became 19 with capture off, and 61 with capture on. That matters once the six screens capture orders: 10,000 requests kept by each agent would have taken 1.2 GB. A request still waiting for its answer is never dropped.
 
 **s16 came back by itself.** It crashed around 10:34 and showed its sign-in page again before 10:59. The five others are still dead.
 
 At 10:31 Coolify marked VPS2 "Unavailable" and refused its console while the host was answering again. After several failures it only checks again every 3, 6, then 12 minutes. Reload the page. The deployment job checks for itself.
 
-The eight held pull requests were merged locally once more in the order #420, #419, #418, #421, #422, #423, #424, #425, with the new head of #425, and nothing was pushed. No code file conflicts. Typecheck, lint, 3,800 tests, 29 Python tests and the production build pass on the combined tree. Since then only `watch-host.sh`, its tests and documentation changed.
+The eight held pull requests were merged locally once more in the order #420, #419, #418, #421, #422, #423, #424, #425, with #425 at `751f2c40`, and nothing was pushed. No code file conflicts. Typecheck, lint, 3,800 tests, 29 Python tests and the production build pass on the combined tree. Since then only `watch-host.sh`, the agent's memory rule of #425, their tests and documentation changed.
 
-— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 11:15 EST
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 11:37 EST
 
 ## 21 December 2026 · Post-migration capacity evidence
 

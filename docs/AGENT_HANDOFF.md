@@ -78,6 +78,16 @@ The last reading of the six browsers, 2,024 MiB at 02:58, was taken with these p
 
 — signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 08:02 EST
 
+Update of 22 December 08:45 EST. Two findings about our own screen agent, and one about its alerts.
+
+**The agent makes each page heavier.** While it watches a page, Chromium keeps what the page downloads, up to 200 MB per page, in case the agent asks. Playwright sets no limit and the agent reads none of it unless order capture is on. In a test with 180 MB of downloads, the page grew by 211 MB with the agent of `main` and by 30 MB with #425, which now sets the limit at 20 MB. On six screens that is up to 1 GB. This is an upper limit: the traffic of the real portals has not been measured. Limiting the JavaScript memory of Chromium was tried too and changes nothing.
+
+**#418 must not go into service before #425.** It caps the memory of each screen and expects Docker to restart a container that goes over. Tried with a real Chromium under a real limit: the kernel kills only the page, the browser stays up, and nothing restarts it. With agent 1.9.3 the screen stays "crashed" for good. The merge order can stay as it is, because merging puts nothing on the relay. The rollout order is: agents first (#419 with #425), caps after.
+
+**The alerts did go out.** Each of the six screens has a critical `screen_down` incident open since 16 December at 17:57, with one call and one text recorded two minutes later. Nobody has acknowledged them. Nothing more has been sent since, even when four pages died last night, because the incidents were already open.
+
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 08:45 EST
+
 ## 21 December 2026 · Post-migration capacity evidence
 
 Separate runs can reuse the same aliases. The read-only collector now tags each series independently of machine identity. The offline planner rejects mixed runs, a low intermediate MemAvailable reading, missing or excessive full memory pressure, and reserves that would spend the free floor twice. Review both new thresholds against actual representative workload data. The 28 offline checks include synthetic pressure and mixed-run cases. No production values were selected or applied.

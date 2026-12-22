@@ -78,7 +78,8 @@
 - **Les écrans se livrent à part.** Fusionner #418, #419, #420 ou #425 ne change rien en production : le relais est un autre service Coolify, `jjqgapeykhg8u2qjvgjo4arp`. Lu sur vps2 le 22 décembre à 02:59 EST :
   - Les agents tournent depuis le dossier `agent-1.9.3-86c0581` du service, monté par `docker-compose.override.yml`. Selon le [reçu du 20 décembre](https://github.com/takatakca/foodhubca/issues/411#issuecomment-7892817103), la définition de base contient encore l'ancien agent. Livrer #419 demande un nouveau dossier, puis une ligne à changer dans ce fichier pour chaque écran, un écran à la fois, sans recréer Chromium.
   - Le code de la passerelle est inclus, encodé en base64, dans la définition de base. Livrer #420 demande de le remplacer là, puis de recréer ce seul conteneur.
-  - Les plafonds de #418 demandent de recréer chaque Chromium, un à la fois.
+  - Les plafonds de #418 demandent de recréer chaque Chromium, un à la fois. **Jamais avant l'agent de #425.** Essayé le 22 décembre avec un vrai Chromium sous un vrai plafond de mémoire : le noyau tue seulement la page. Le navigateur reste en vie, donc Docker n'a rien à relancer. Avec l'agent 1.9.3, l'écran reste « crashed » après 12 rechargements. Avec celui de #425, la page revient au contrôle suivant.
+  - #425 ajoute deux fichiers à l'agent, `dead-tab.mjs` et `light-network.mjs`. Les copier dans le nouveau dossier avec `agent.mjs` : sans eux, l'agent ne démarre pas.
   - **Ne pas relancer le service entier** : six Chromium qui démarrent ensemble ont saturé vps2 le 19 décembre ([reçu](https://github.com/takatakca/foodhubca/issues/358#issuecomment-7878690087)). Suivre [la procédure d'un écran](RUNBOOK_FOODHUB_DEPLOY_S01_20261220.md).
 - Coolify tourne sur vps1, mais son adresse publique passe par vps2. Si vps2 se fige, la console devient injoignable aussi.
 

@@ -15,6 +15,7 @@ set -euo pipefail
 
 repo=${FOODHUB_IMAGE_REPOSITORY:-ghcr.io/takatakca/foodhubca}
 proc=${FOODHUB_PROC_DIR:-/proc}
+url=${FOODHUB_RELEASE_URL:-https://foodhub.on2go.ca/api/release}
 min=${MIN_AVAILABLE_MIB:-1024}
 max=${MAX_PRESSURE_PCT:-10}
 hold_seconds=${HOLD_SECONDS:-86400}
@@ -50,6 +51,10 @@ pressure=$(awk '$1 == "full" {for (i = 2; i <= NF; i++) if (sub(/^avg300=/, "", 
 echo "Memory: $available MiB available (needs $min), pressure $pressure % over five minutes (limit $max)."
 [ "$available" -ge "$min" ] || stop 'not enough memory for a rolling release' 2
 [ "$pressure" -le "$max" ] || stop 'the host is under memory pressure' 2
+
+# Going back must mean going back to what customers have now, even if someone released in the meantime.
+served=$(curl -s -m 15 "$url" | grep -oE '"sha":"[0-9a-f]{40}"' | cut -d'"' -f4 || true)
+[ "$served" = "$old_sha" ] || stop "the site serves '${served:-no readable version}', not the rollback commit" 3
 
 # Prints what Docker says about an image or a container, or nothing when it does not exist. A Docker engine that
 # hangs or fails must never look like a missing image: that is what a host out of memory does.

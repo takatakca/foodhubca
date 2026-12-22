@@ -36,6 +36,10 @@ case "$1 $2" in
 esac
 `;
 
+// A stand-in for curl: the public release address answers with whatever version the test says is served.
+const CURL = '#!/usr/bin/env bash\ncat "$FAKE_DIR/served" 2>/dev/null || exit 7\n';
+const served = (sha) => JSON.stringify({ ok: true, app: 'foodhub', sha, shortSha: sha.slice(0, 7) });
+
 // Bash and /proc-style files: the production host is Linux, and so is CI.
 describe.skipIf(process.platform === 'win32')('prepare-image.sh', () => {
   let dir;
@@ -59,7 +63,10 @@ describe.skipIf(process.platform === 'win32')('prepare-image.sh', () => {
     mkdirSync(file('bin'));
     mkdirSync(file('proc/pressure'), { recursive: true });
     writeFileSync(file('bin/docker'), DOCKER);
+    writeFileSync(file('bin/curl'), CURL);
     chmodSync(file('bin/docker'), 0o755);
+    chmodSync(file('bin/curl'), 0o755);
+    writeFileSync(file('served'), served(OLD));
     writeFileSync(file('registry'), `registry.test/foodhub@${NEW_DIGEST}|${NEW}\nregistry.test/foodhub@${OLD_DIGEST}|${OLD}\n`);
     writeFileSync(file('images'), `${APP}:${OLD}|${OLD}|${APP}@${OLD_DIGEST}\n`);
     memory(4000, 0.4);
@@ -120,6 +127,18 @@ describe.skipIf(process.platform === 'win32')('prepare-image.sh', () => {
     rmSync(file('proc/pressure/memory'));
     const { code, calls } = run(...ARGS, '--apply');
     expect(code).toBe(2);
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ['serves another version', () => writeFileSync(file('served'), served('d'.repeat(40))), `serves '${'d'.repeat(40)}'`],
+    ['does not answer', () => rmSync(file('served')), 'no readable version'],
+    ['answers without a full commit', () => writeFileSync(file('served'), '{"ok":false,"sha":null}'), 'no readable version'],
+  ])('refuses before any docker call when the site %s', (_name, change, reason) => {
+    change();
+    const { code, out, calls } = run(...ARGS, '--apply');
+    expect(code).toBe(3);
+    expect(out).toContain(reason);
     expect(calls).toEqual([]);
   });
 

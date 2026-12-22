@@ -11,7 +11,7 @@ const SCRIPT = resolve('scripts/release/watch-host.sh');
 const CURL = `#!/usr/bin/env bash
 n=$(cat "$FAKE_DIR/n"); echo $((n + 1)) > "$FAKE_DIR/n"
 cat "$FAKE_DIR/$n/code"
-[ -d "$FAKE_DIR/$((n + 1))" ] && cp -r "$FAKE_DIR/$((n + 1))/proc" "$FAKE_DIR"
+[ -d "$FAKE_DIR/$((n + 1))" ] && cp -r "$FAKE_DIR/$((n + 1))"/*/ "$FAKE_DIR"
 [ "$(cat "$FAKE_DIR/$n/code")" != 000 ]
 `;
 const GOOD = [4000, '0.40', 58, 200];
@@ -27,17 +27,26 @@ describe.skipIf(process.platform === 'win32')('watch-host.sh', () => {
   };
   const run = (readings, ...args) => {
     readings.forEach((reading, i) => {
-      mkdirSync(file(String(i + 1)));
+      mkdirSync(file(String(i + 1)), { recursive: true });
       figures(file(String(i + 1), 'proc'), reading);
       writeFileSync(file(String(i + 1), 'code'), String(reading[3]).padStart(3, '0'));
     });
     if (readings[0]) figures(file('proc'), readings[0]);
     const result = spawnSync('bash', [SCRIPT, ...(args.length ? args : ['--readings', String(readings.length)])], {
       encoding: 'utf8',
-      env: { PATH: `${file('bin')}:${process.env.PATH}`, FAKE_DIR: dir, FOODHUB_PROC_DIR: file('proc'), WATCH_PAUSE_SECONDS: '0' },
+      env: { PATH: `${file('bin')}:${process.env.PATH}`, FAKE_DIR: dir, FOODHUB_PROC_DIR: file('proc'), FOODHUB_CGROUP_DIR: file('cgroup'), FOODHUB_CONTAINERS_DIR: file('containers'), WATCH_PAUSE_SECONDS: '0' },
     });
     const lines = result.stdout.trim().split('\n').filter(Boolean);
     return { code: result.status, lines, last: lines.at(-1), err: result.stderr };
+  };
+
+  /** One container: its memory in MiB before the first reading, or once reading `n` has started. */
+  const container = (id, mib, { name, n = '', path = `system.slice/docker-${id}.scope` } = {}) => {
+    mkdirSync(file(n, 'cgroup', path), { recursive: true });
+    writeFileSync(file(n, 'cgroup', path, 'memory.current'), String(mib * 1024 * 1024));
+    if (!name) return;
+    mkdirSync(file('containers', id), { recursive: true });
+    writeFileSync(file('containers', id, 'config.v2.json'), `{"ID":"${id}","Name":"/${name}","MountPoints":{"/config":{"Name":"a-volume"}}}`);
   };
 
   beforeEach(() => {
@@ -75,6 +84,19 @@ describe.skipIf(process.platform === 'win32')('watch-host.sh', () => {
     expect(last).toContain('FAIL at reading 2 of 3');
     expect(last).toContain(reason);
     expect(readFileSync(file('n'), 'utf8').trim()).toBe('3');
+  });
+
+  it.each([['passes', GOOD, 'PASS'], ['fails', [97, '0.00', 58, 200], 'FAIL']])('names the largest containers before and after, when it %s', (_name, second, verdict) => {
+    container('a'.repeat(64), 168, { name: 'app' });
+    container('b'.repeat(64), 400, { name: 's15-screen' });
+    container('c'.repeat(64), 90, { path: `docker/${'c'.repeat(64)}` }); // the other cgroup driver, and a name that cannot be read
+    mkdirSync(file('2'));
+    container('b'.repeat(64), 900, { n: '2' });
+    const { lines, last } = run([GOOD, second]);
+    expect(lines[0]).toBe('Largest at the start: s15-screen 400 MiB, app 168 MiB, cccccccccccc 90 MiB');
+    expect(lines.at(-2)).toBe('Largest at the end: s15-screen 900 MiB, app 168 MiB, cccccccccccc 90 MiB');
+    expect(last.startsWith(verdict)).toBe(true);
+    expect(existsSync(file('docker-was-called'))).toBe(false);
   });
 
   it('names every reason of the same reading', () => {

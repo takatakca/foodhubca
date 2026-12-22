@@ -1,3 +1,15 @@
+## 21 December 2026 · 23:30 EST · VPS2 memory measured, one writer proven, release still held
+
+Measured on the VPS2 console at 19:04 to 19:12 EST. The host has 11,960 MiB, 76 to 173 MiB available, no swap and 89 containers without a memory limit. Anonymous memory by group: three Supabase stacks of other projects 5,635 MiB in 42 containers, the screen relay 2,478 MiB in 13, other apps 924 MiB in 33, the FoodHub app 168 MiB. The dominant allocator is not FoodHub.
+
+The kernel killed seven Chromium processes between the 13:50 boot and 19:00, all in s15 and s16, the two Skip desktops. Peaks: s15 1,094 MiB, s16 922, s02 641, s01 560, s09 438, s10 403. A uniform 1,536 MiB cap (#418) would not have triggered on any slot. Several later outages show no kill, so caps alone cannot stabilize the host.
+
+One writer is proven. The former VPS1 app still ran the scheduler and wrote to the production database, including all 24 store writes of 20 December 22:00 to 22:37 EST. It was stopped at 19:34 EST on the owner's order, with its media volume kept and deploy on push disabled. The database has seen no request from VPS1 since 19:34:29.
+
+Main 74c113c8 is not served because no deployment of it was ever started. Its published image is ready and needs no build on VPS2. See the verified state at the top of [DEPLOYMENT.md](DEPLOYMENT.md). The remaining gate is host memory, which needs an owner decision. Next exact action: read the owner's decision on #411, confirm stable memory over at least 60 minutes, then release 74c113c8 once.
+
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-21 23:30 EST
+
 ## 21 December 2026 · Post-migration capacity evidence
 
 Separate runs can reuse the same aliases. The read-only collector now tags each series independently of machine identity. The offline planner rejects mixed runs, a low intermediate MemAvailable reading, missing or excessive full memory pressure, and reserves that would spend the free floor twice. Review both new thresholds against actual representative workload data. The 28 offline checks include synthetic pressure and mixed-run cases. No production values were selected or applied.

@@ -1,5 +1,15 @@
 # FOODHUB / ON2GO Hub — déploiement prouvable
 
+## État vérifié le 2026-12-21 (console Coolify) — lire avant toute livraison
+
+- **Production** : application Coolify `mnf5bnh0txpqlwwedg1odmyo` (« foodhubca-vps2 »), sur vps2. Elle suit `main`, mais sa source est « Public GitHub » : un push ne la déploie pas. Ses 10 dernières livraisons sont manuelles ou par API.
+- **Ancienne application vps1** `1ijktzayh4dbcnn37igo8ktv` : **arrêtée** le 2026-12-21 à 19:34 EST, déploiement automatique coupé. Elle exécutait encore la synchronisation et le Watchtower, et écrivait dans la même base. **Ne pas la redémarrer ni la redéployer** : ce serait un deuxième écrivain. Son volume de médias est conservé.
+- **Ne pas compiler sur vps2.** Les deux dernières compilations natives y ont échoué, après 23 minutes et 1 heure. Les trois livraisons réussies (#414, #415, #416) ont repris l'image publiée par le workflow « Food Hub image », en environ une minute.
+- **Livraison par image publiée** : vérifier l'empreinte et la révision OCI de `ghcr.io/takatakca/foodhubca:sha-<7 caractères>`, la tirer sur vps2 par empreinte, l'étiqueter `mnf5bnh0txpqlwwedg1odmyo:<SHA complet>`, la protéger du nettoyage, puis lancer **un seul** déploiement manuel. Coolify trouve l'image et saute la compilation. Reçus : [#411](https://github.com/takatakca/foodhubca/issues/411).
+- **Avant de livrer** : hôte stable et mémoire mesurée, un seul écrivain, accord du propriétaire pour ce SHA.
+- **Preuve** : `/api/release` au SHA complet de `main`, `/api/health` ok 7/7, puis `verify-production`.
+- Coolify tourne sur vps1, mais son adresse publique passe par vps2. Si vps2 se fige, la console devient injoignable aussi.
+
 ## Interface d'onglets — changement non déployé du 2026-10-16
 
 La branche `fix/console-tabs-keyboard-20261016` modifie uniquement la navigation clavier des onglets de la console et des tests unitaires ; aucun API, fournisseur, secret, base ou commande. Contrôler CI et image Docker avant revue et fusion propriétaire. Aucune publication Coolify n'a été déclenchée depuis cette branche. Ne pas considérer un build d'image ou une ancienne Action de déploiement `skipped` comme preuve de livraison ; comparer ensuite le SHA exact avec `/api/release`.
@@ -26,6 +36,8 @@ Lire aussi `docs/RELEASE_GHCR_COOLIFY.md` et [issue #46](https://github.com/taka
 - Tester ensuite `/api/release` et comparer le SHA complet à celui de l'image : HTTP 200 seul ne prouve pas la version.
 
 ## 3. GitHub → Coolify — contrôleur unique
+
+> **Remplacé le 2026-12-21.** Le paragraphe suivant décrit l'ancienne application vps1, maintenant arrêtée. Suivre « État vérifié le 2026-12-21 » en haut de cette page.
 
 Le propriétaire a explicitement demandé l'activation complète le 2026-10-15. Réutiliser l'application existante `1ijktzayh4dbcnn37igo8ktv`, dépôt `takatakca/foodhubca`, branche `main`, commit `HEAD`, Dockerfile `/Dockerfile`, port 3000. La source est maintenant liée au GitHub App déjà installé `g-r-o-u-p-e-t-a-k-a-t-a-k-github`, avec « Deploy on push (webhooks) » activé. Ne pas créer un deuxième consommateur de commandes.
 

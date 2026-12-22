@@ -75,7 +75,7 @@ services:
 `;
 
 describe.skipIf(process.platform === 'win32')('update-agent.sh', () => {
-  let dir;
+  let dir, within;
   const file = (name) => join(dir, name);
   const read = (name) => readFileSync(file(name), 'utf8');
   const relay = () => JSON.parse(read('relay.json'));
@@ -88,7 +88,7 @@ describe.skipIf(process.platform === 'win32')('update-agent.sh', () => {
   const run = (...args) => {
     const result = spawnSync('bash', ['-c', 'umask 077; exec bash "$@"', 'sh', SCRIPT, '--project', PROJECT, '--screen', 's01', ...args], {
       encoding: 'utf8',
-      env: { PATH: `${dir}/bin:${process.env.PATH}`, FAKE_DIR: dir, FOODHUB_PROC_DIR: file('proc'), AGENT_SOURCE: 'https://github.test', CHECK_PAUSE_SECONDS: '0', WORKS_WITHIN_SECONDS: '2', DOCKER_WAIT_SECONDS: '20' },
+      env: { PATH: `${dir}/bin:${process.env.PATH}`, FAKE_DIR: dir, FOODHUB_PROC_DIR: file('proc'), AGENT_SOURCE: 'https://github.test', CHECK_PAUSE_SECONDS: '0', WORKS_WITHIN_SECONDS: within, DOCKER_WAIT_SECONDS: '20' },
     });
     const calls = existsSync(file('calls')) ? read('calls').trim().split('\n') : [];
     return { code: result.status, out: result.stdout + result.stderr, starts: calls.filter((call) => / up -d /.test(call) && !call.includes('--dry-run')) };
@@ -97,6 +97,7 @@ describe.skipIf(process.platform === 'win32')('update-agent.sh', () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'update-agent-'));
+    within = '2';
     for (const folder of ['bin', 'proc/pressure', `home/${OLD}/node_modules/playwright-core`, `source/${COMMIT}/deploy/screens/agent`]) mkdirSync(file(folder), { recursive: true });
     writeFileSync(file('bin/docker'), DOCKER); writeFileSync(file('bin/curl'), CURL);
     for (const name of ['docker', 'curl']) chmodSync(file(`bin/${name}`), 0o755);
@@ -147,6 +148,12 @@ describe.skipIf(process.platform === 'win32')('update-agent.sh', () => {
     expect(relay()['s01-agent'].folder).toBe(file(`home/${OLD}`));
     expect(listing()).not.toContain('.agent-before-s01');
   });
+
+  it('does not wait three minutes for an agent that keeps falling over', () => {
+    trouble('dies');
+    within = '180';
+    expect(run('--commit', COMMIT, '--apply').code).toBe(4);
+  }, 20_000);
 
   it('says so when nothing starts any more, and when the browser was replaced', () => {
     trouble('nothing starts');

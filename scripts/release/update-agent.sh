@@ -142,11 +142,13 @@ page() {
   else echo '1 0'; fi
 }
 works() {
-  local good=0 id tabs dead end=$((SECONDS + within))
+  local good=0 id up restarts tabs dead end=$((SECONDS + within))
   while [ $SECONDS -lt $end ]; do
     sleep "$pause"
     id=$(only "$screen-agent") || continue
-    [ "$id" != "$agent" ] && [ "$(look "$id" '{{.State.Running}} {{.RestartCount}}')" = 'true 0' ] || continue
+    read -r up restarts <<< "$(look "$id" '{{.State.Running}} {{.RestartCount}}')" || true
+    [ "${restarts:-0}" -lt 3 ] || return 1 # it keeps falling over: no need to wait
+    [ "$id" != "$agent" ] && [ "$up $restarts" = 'true 0' ] || continue
     read -r tabs dead <<< "$(page "$1" "$id")" || true
     if [ "${tabs:-0}" -ge 1 ] && [ "$dead" = 0 ]; then good=$((good + 1)); else good=0; fi
     if [ $good -ge 2 ]; then return 0; fi

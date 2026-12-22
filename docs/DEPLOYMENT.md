@@ -14,7 +14,7 @@
   tail -1 /tmp/watch-host.log   # une heure plus tard : PASS attendu
   ```
 
-- **Commandes exactes pour `74c113c8`**, sur vps2. Sans `--apply`, le script lit seulement et dit ce qui manque. Il refuse sous 1 024 Mio disponibles, au-dessus de 10 % de pression mémoire, ou si Docker ne répond pas en 30 secondes. Il refuse aussi si la version de retour n'est pas celle que le site sert, ou si `main` n'est plus à ce commit. Il vérifie ensuite la révision, puis protège du nettoyage la nouvelle image et celle du retour. Il ne déploie, n'arrête et ne supprime rien.
+- **Commandes exactes pour `74c113c8`**, sur vps2. Sans `--apply`, le script lit seulement et dit ce qui manque. Il refuse sous 1 024 Mio disponibles, au-dessus de 10 % de pression mémoire, ou si Docker ne répond pas en 30 secondes. Il refuse aussi si la version de retour n'est pas celle que le site sert, ou si `main` n'est plus à ce commit. Il vérifie ensuite la révision, puis protège du nettoyage la nouvelle image et celle du retour. Il ne déploie, n'arrête et ne supprime rien. Essayé aussi avec un vrai Docker et un registre local : les deux images protégées survivent au nettoyage que fait Coolify.
 
   ```bash
   curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/5f476080c1d4aa256df8b39f34c4558455bb0c54/scripts/release/prepare-image.sh -o /tmp/prepare-image.sh
@@ -47,7 +47,7 @@
   tail -3 /root/foodhub-release.log   # STOPPED en quelques minutes, READY environ 1 h 20 plus tard
   ```
 
-  `stop-idle-stack.sh` refuse si la pile a déjà répondu avec succès à quelqu'un, si son journal est vide ou illisible, ou si elle n'a pas exactement 14 conteneurs en marche. Il ne supprime rien, et le journal donne la commande de retour. Après READY, cliquer « Deploy » dans l'heure ; sinon, relancer d'abord `prepare-image.sh`, qui relit tout.
+  `stop-idle-stack.sh` refuse si la pile a déjà répondu avec succès à quelqu'un, si son journal est vide ou illisible, ou si elle n'a pas exactement 14 conteneurs en marche. Il ne supprime rien, et le journal donne la commande de retour. Coolify ne relance pas une pile arrêtée ainsi. Il peut avertir l'équipe pour chaque conteneur arrêté hors de lui, si ces avis sont activés dans ses réglages ; par défaut, ils ne le sont pas. Après READY, cliquer « Deploy » dans l'heure ; sinon, relancer d'abord `prepare-image.sh`, qui relit tout.
 
   Le journal nomme aussi les conteneurs qui tiennent le plus de mémoire, au début et à la fin de l'heure calme (« Largest at the start », « Largest at the end »). Si un écran Skip (s15 ou s16) a beaucoup grossi entre les deux, la mémoire rendue se remplira de nouveau : le dire au propriétaire avant de conclure.
 
@@ -82,7 +82,7 @@
   - **Livrer l'agent de #419 et #425**, après la mise en ligne, la fusion des deux et l'accord du propriétaire. Un écran à la fois : s01, s02, s09 et s10, qui sont morts, puis s15 et s16. `SHA` est le commit de `main` qui contient les deux.
 
     ```bash
-    curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/fd78a32118870ed3389836f8fc67fdb662a70182/scripts/release/update-agent.sh -o /root/update-agent.sh
+    curl -fsSL https://raw.githubusercontent.com/takatakca/foodhubca/35cb5f5f32870a4b4ae2e10a11e17f36fd2b18ab/scripts/release/update-agent.sh -o /root/update-agent.sh
     A="bash /root/update-agent.sh --project jjqgapeykhg8u2qjvgjo4arp --screen s01"
     $A --commit SHA                                                        # contrôle seul, READY attendu
     setsid nohup $A --commit SHA --apply > /root/agent-s01.log 2>&1 &

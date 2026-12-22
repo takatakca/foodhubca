@@ -19,7 +19,14 @@
 
 - **Retour arrière** : révision `c2c4a1bf4056a0900c88a482ea32557699826503`, `ghcr.io/takatakca/foodhubca@sha256:211cf57488a4ac27776df7b22701727e815871ba03a3efa520eed95896ea5c14`. Lu sur vps2 le 22 décembre à 01:04 EST : c'est exactement l'image en service, et le registre public l'a toujours. Coolify ne garde aucune ancienne image sur vps2 (rétention désactivée au niveau du serveur) : sans la protection posée par le script, un nettoyage la supprime après la livraison. Le retour se fait par l'onglet « Rollback » de l'application, ou en retirant l'image du registre par son empreinte. Ce retour n'a pas été essayé. Entre les deux révisions, seule #417 change : trois fichiers d'exécution, aucune migration, dépendance ni variable nouvelle. Revenir en arrière ne touche donc pas à la base.
 - **Avant de livrer** : hôte stable et mémoire mesurée, un seul écrivain, accord du propriétaire pour ce SHA.
-- **Preuve** : `/api/release` au SHA complet de `main`, `/api/health` ok 7/7, puis `verify-production`.
+- **Preuve**, depuis ce dépôt. La première commande contrôle la version exacte, l'annuaire public, la santé, la page de connexion et le refus des commandes anonymes. La seconde exige les sept sondes au vert. Essayées le 22 décembre à 02:30 EST : elles passent sur la version servie et refusent `main`, qui n'est pas en ligne.
+
+  ```bash
+  npm run verify:live -- --url https://foodhub.on2go.ca/ --sha 74c113c898a1c5c39a9b67c297f927e3944c35f7
+  curl -fsS -m 30 https://foodhub.on2go.ca/api/health | jq -e '[.checks[]] | length == 7 and all(. == "ok")'
+  ```
+
+  Relancer ensuite `public-release-proof` dans la CI de `main`, et le workflow « Verify Food Hub production release ».
 - Coolify tourne sur vps1, mais son adresse publique passe par vps2. Si vps2 se fige, la console devient injoignable aussi.
 
 ## Interface d'onglets — changement non déployé du 2026-10-16

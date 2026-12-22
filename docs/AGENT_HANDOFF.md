@@ -26,9 +26,16 @@ Update of 22 December 02:20 EST. The release step is now [one checked script](..
 
 At 02:27 the six relay screens and their agents held 2,049 MiB. None is signed in to a merchant account: s01, s02 and s10 report crashed, s09, s15 and s16 report login. Pausing them would free enough for one release without touching another project, but the host would be full again once they return. That is the owner's choice too.
 
-The five held pull requests were merged locally in the planned order, #420, #419, #418, #421, #422, and nothing was pushed. No code file conflicts. Only `WORKLOG.md` and this file conflict, at #419, #421 and #422: keep both sides. Typecheck, lint, 3,699 tests, 29 Python tests and the production build pass on the combined tree. The real-Postgres replay ran on each pull request, not on the combination.
+The five held pull requests were merged locally in the planned order, #420, #419, #418, #421, #422, and nothing was pushed. No code file conflicts. Only `WORKLOG.md` and this file conflict, at #419, #421 and #422: keep both sides. Typecheck, lint, 3,699 tests, 29 Python tests and the production build pass on the combined tree. The real-Postgres checks pass on it too: the crash replay is 37 of 37 and the five database suites pass. One step of that CI job, the tablet rollback inventory, needs Docker and was not run here. None of the five changes a SQL file.
 
-— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 02:30 EST
+Update of 22 December 03:15 EST. VPS2 froze again. FoodHub was unreachable from 02:56:55 to 03:12:14, the longest cut measured tonight, and a new freeze began at 03:13:38. Two different failures showed:
+
+- From 02:57:15 to 03:00:26 the proxy answered 503 while the app was still working, with 90 to 168 database requests a minute. Its container health check had timed out, so the proxy stopped sending it traffic.
+- From 03:01:15 to 03:11:00 nothing on VPS2 answered: FoodHub, the screens, qmaps.ca and the Coolify console. The app itself stopped. In the 51 silent minutes measured tonight it sent a median of 0 database requests a minute, against 220 when the site answers. Order sync and alerts stop with it.
+
+The stable-memory gate is now one command, `scripts/release/watch-host.sh`, and [DEPLOYMENT.md](DEPLOYMENT.md) also explains why merging #418, #419 or #420 does not put them live. Avoid opening the VPS2 console or running Docker commands during a freeze: both add load to a full host.
+
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 03:15 EST
 
 ## 21 December 2026 · Post-migration capacity evidence
 

@@ -337,6 +337,60 @@ describe('one courier per order, even when two requests arrive together', () => 
   });
 });
 
+describe('a booking whose answer was lost', () => {
+  let uberBooked = 0;
+  const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
+  const hangUp = (): Response => { throw new Error('socket hang up'); };
+  /** DoorDash (the cheapest) books, but the connection drops before it says so. `lookup`: its answer when asked about that delivery. */
+  async function doorDashGoesQuiet(lookup: () => Response, onAccept = hangUp) {
+    uberBooked = 0;
+    Object.assign(process.env, { UBER_DIRECT_CUSTOMER_ID: 'cus', UBER_DIRECT_CLIENT_ID: 'id', UBER_DIRECT_CLIENT_SECRET: 'secret' });
+    await saveDeliverySettings({ compareQuotes: true, locations: { NDG: { enabled: true, autoDispatch: true, leadMinutes: 10, maxDistanceKm: 8, postalPrefixes: [], maxAutoFee: 15 } } });
+    const answer = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url: any, init?: RequestInit) => {
+      const u = String(url);
+      if (/\/drive\/v2\/quotes\/.+\/accept$/.test(u)) { await answer(url, init); return onAccept(); }
+      if (/\/drive\/v2\/deliveries\/[^/]+$/.test(u)) return lookup();
+      if (u.includes('/oauth/v2/token')) return json({ access_token: 'token', expires_in: 3600 });
+      if (u.endsWith('/delivery_quotes')) return json({ id: 'quote-1', fee: 1200, currency_type: 'CAD' });
+      if (u.includes('/v1/customers/') && u.endsWith('/deliveries')) { uberBooked++; return json({ id: 'del-1', status: 'pending', fee: 1200 }); }
+      return answer(url, init);
+    }) as any;
+  }
+  const accepted = () => calls.filter((c) => c.url.endsWith('/accept'));
+
+  it.each([['a dropped connection', hangUp], ['a server error', () => json({ message: 'Bad gateway' }, 502)]])('%s, but DoorDash has it: the order shows that courier and nobody else is paid', async (_how, onAccept) => {
+    await doorDashGoesQuiet(() => json({ delivery_status: 'created', fee: 975, tracking_url: 'https://track.doordash.com/x' }), onAccept);
+    const o = await order();
+    const r = await dispatchOrder(o.id, actor);
+    expect(r).toMatchObject({ ok: true, delivery: { fleet: 'doordash_drive', status: 'created', trackingUrl: 'https://track.doordash.com/x' } });
+    expect((await getDirectOrder(o.id))!.deliveryId).toBe(r.delivery!.id);
+    expect(uberBooked).toBe(0);
+  });
+
+  it('nobody can tell: a person checks first, and the automatic dispatch stops', async () => {
+    await doorDashGoesQuiet(hangUp);
+    const o = await order();
+    expect(await dispatchOrder(o.id, actor)).toMatchObject({ ok: false, message: expect.stringMatching(/did not answer/), messageFr: expect.stringMatching(/n’a pas répondu/) });
+    expect((await getDirectOrder(o.id))!.attention).toMatch(/a courier may already be on the way/);
+    expect((await tickDispatch(Date.parse(o.readyAt!) + 10 * 60_000)).booked).toBe(0);
+    expect(accepted()).toHaveLength(1);
+    expect(uberBooked).toBe(0);
+  });
+
+  it('DoorDash never got it: the next service is asked', async () => {
+    await doorDashGoesQuiet(() => json({ code: 'unknown_delivery_id' }, 404));
+    expect(await dispatchOrder((await order()).id, actor)).toMatchObject({ ok: true, delivery: { fleet: 'uber_direct' } });
+    expect(uberBooked).toBe(1);
+  });
+
+  it('DoorDash only kept the price: the next service is asked', async () => {
+    await doorDashGoesQuiet(() => json({ delivery_status: 'quote', fee: 975 }));
+    expect(await dispatchOrder((await order()).id, actor)).toMatchObject({ ok: true, delivery: { fleet: 'uber_direct' } });
+    expect(uberBooked).toBe(1);
+  });
+});
+
 describe('auto-dispatch and cancel', () => {
   it('books at ready time − lead minutes, stops above the fee limit', async () => {
     await saveDeliverySettings({ locations: { NDG: { enabled: true, autoDispatch: true, leadMinutes: 10, maxDistanceKm: 8, postalPrefixes: [], maxAutoFee: 15 } } });

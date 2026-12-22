@@ -20,7 +20,7 @@ import { getRepo } from '../repo';
 import { addressProblems, formatAddress, serviceAreaProblem } from './address';
 import { doorDashDrive } from './doordash-drive';
 import { skipDaas } from './skip-daas';
-import { FLEET_LABELS, type CourierFleet, type DeliveryRequest, type FleetEvent } from './fleet';
+import { FLEET_LABELS, unanswered, type CourierFleet, type DeliveryRequest, type FleetEvent } from './fleet';
 import {
   addDirectEvent, deliveriesForOrder, findDelivery, getDelivery, getDeliverySettings, getDirectOrder, listDirectOrders, newId, ruleFor, saveDelivery, updateDelivery,
 } from './store';
@@ -208,7 +208,18 @@ async function bookCourier(orderId: string, actor: Actor, opts: { fleet?: FleetK
   const at = nowIso();
   for (const q of quotes.filter((x) => x.ok)) {
     if (!(await stillMine())) return { ...BEING_BOOKED, order, quotes };
-    const res = await FLEETS[q.fleet].create(req, q);
+    let res = await FLEETS[q.fleet].create(req, q);
+    if (unanswered(res)) {
+      // The courier may be booked all the same. Look it up; when that settles nothing, no one else is paid until a person has checked.
+      const seen = await FLEETS[q.fleet].get(id);
+      if (seen.ok && seen.deliveryStatus !== 'quoted') res = { ...seen, message: `${FLEET_LABELS[q.fleet]} booked it, but its answer was lost.` };
+      else if (!seen.ok && seen.httpStatus !== 404) {
+        const msg = `${FLEET_LABELS[q.fleet]} did not answer: a courier may already be on the way. Check there before calling another one.`;
+        order = await addDirectEvent(order, 'courier_failed', `${msg} (${res.message})`, actor.name, { attention: msg, autoDispatch: { attempts: MAX_AUTO_ATTEMPTS, lastAt: nowIso(), stoppedReason: 'no_answer' } });
+        await logActivity({ actor: actor.name, source: actor.source, kind: 'order', action: 'courier_booked', status: 'failed', brandName: order.brandName, locationCode: order.locationCode, summary: `${order.number}: ${msg}` });
+        return { ok: false, message: msg, messageFr: `${FLEET_LABELS[q.fleet]} n’a pas répondu : un livreur est peut-être déjà en route. Vérifiez chez eux avant d’en appeler un autre.`, order, quotes };
+      }
+    }
     if (!res.ok) {
       order = await addDirectEvent(order, 'courier_failed', `${FLEET_LABELS[q.fleet]} refused: ${res.message}`, actor.name);
       continue;

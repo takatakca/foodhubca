@@ -28,14 +28,18 @@ At 02:27 the six relay screens and their agents held 2,049 MiB. None is signed i
 
 The five held pull requests were merged locally in the planned order, #420, #419, #418, #421, #422, and nothing was pushed. No code file conflicts. Only `WORKLOG.md` and this file conflict, at #419, #421 and #422: keep both sides. Typecheck, lint, 3,699 tests, 29 Python tests and the production build pass on the combined tree. The real-Postgres checks pass on it too: the crash replay is 37 of 37 and the five database suites pass. One step of that CI job, the tablet rollback inventory, needs Docker and was not run here. None of the five changes a SQL file.
 
-Update of 22 December 03:15 EST. VPS2 froze again. FoodHub was unreachable from 02:56:55 to 03:12:14, the longest cut measured tonight, and a new freeze began at 03:13:38. Two different failures showed:
+Update of 22 December 03:45 EST. VPS2 froze again. FoodHub was unreachable from 02:56:55 to 03:12:14, the longest cut measured tonight. The whole host froze again from 03:13:38 to 03:24:17, then from 03:27:01. Two different failures showed:
 
 - From 02:57:15 to 03:00:26 the proxy answered 503 while the app was still working, with 90 to 168 database requests a minute. Its container health check had timed out, so the proxy stopped sending it traffic.
 - From 03:01:15 to 03:11:00 nothing on VPS2 answered: FoodHub, the screens, qmaps.ca and the Coolify console. The app itself stopped. In the 51 silent minutes measured tonight it sent a median of 0 database requests a minute, against 220 when the site answers. Order sync and alerts stop with it.
 
-The stable-memory gate is now one command, `scripts/release/watch-host.sh`, and [DEPLOYMENT.md](DEPLOYMENT.md) also explains why merging #418, #419 or #420 does not put them live. Avoid opening the VPS2 console or running Docker commands during a freeze: both add load to a full host.
+The stable-memory gate is now one command, `scripts/release/watch-host.sh`, and [DEPLOYMENT.md](DEPLOYMENT.md) also explains why merging #418, #419 or #420 does not put them live. Avoid opening the VPS2 console, running Docker commands or searching the kernel journal while memory is short. All of them add load to a full host, and the 03:27 freeze began during such a search.
 
-— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 03:15 EST
+The smallest owner decision that should be enough is to stop SUPABASE SELF-HOSTED alone: 14 containers, an empty database, no successful response since 25 November, about 2 GiB. On 21 December the host stayed calm for ten hours, from 00:33 to 10:33 EST, with all three stacks running. [The reading taken then](https://github.com/takatakca/foodhubca/issues/155#issuecomment-7903094252) shows zero pressure and 1,383 MiB of browser processes, against 2,024 MiB at 02:58 tonight. The overall gap is around 1 GiB. If all six screens reach their measured peaks together, 2 GiB is not enough and the ALKAO copy would have to stop too.
+
+A restart alone does not fix it. After the last two, on 20 December at 17:13 and 21 December at 13:50, the first long silence came back after 4 h 15 and 5 h 30.
+
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 03:45 EST
 
 ## 21 December 2026 · Post-migration capacity evidence
 

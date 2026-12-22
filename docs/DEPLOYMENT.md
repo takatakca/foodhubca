@@ -60,7 +60,7 @@
 
   ```bash
   # main, #420, #419, #418, #422, #423, #424
-  for run in 50718640518 50724757894 50724131313 50721768005 50926510154 51038158996 51040825060; do
+  for run in 50718640518 50724757894 50724131313 50721768005 50926510154 51038158996 51042176464; do
     gh run rerun "$run" --failed -R takatakca/foodhubca
   done
   gh workflow run verify-production.yml --ref main -R takatakca/foodhubca

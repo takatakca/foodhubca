@@ -49,18 +49,20 @@ Coolify's own data for this app, read at 04:21, shows no setting changed since t
 
 `scripts/release/stop-idle-stack.sh` is the command for the owner's decision. It stops one idle Supabase stack only if its gateway log still holds no success. [DEPLOYMENT.md](DEPLOYMENT.md) chains it with the calm hour and the image preparation in one block, so the whole release needs a single console visit, then one click. The block was run end to end against a fake host, never on VPS2.
 
-Update of 22 December 06:05 EST. Still no console opened on VPS2, and the host still freezes. From 21 December 19:34 to 22 December 06:01 EST the app was stopped for 295 of 627 minutes. The longest stop of the last hour ran from 05:38 to 05:49.
+Update of 22 December 06:25 EST. Still no console opened on VPS2, and the host still freezes. From 21 December 19:34 to 22 December 06:20 EST the app was stopped for 307 of 646 minutes. The longest stop since 05:30 ran from 05:38 to 05:49.
 
 Four questions were settled from outside the host:
 
 - **Can two versions run side by side during the release?** Yes, for the few minutes it lasts. Order sync, Clover retries and first alert calls are each claimed in the database. Two servers ran in parallel until 21 December 19:34, and only 2 of 239 incidents since 9 October were recorded twice.
 - **Why do phones ring several times at once?** When the shared relay goes down, every screen raises its own alert and each one calls the same phone. #423 makes it one call. Order alerts still call every time.
-- **Can one order get two couriers?** Yes, on `main`. #424 fixes it. Own delivery is off in production, so nothing is booked by this code today.
+- **Can one order get two couriers?** Yes, on `main`: two people tapping together, or a booking whose answer is lost. #424 fixes both. Own delivery is off in production, so nothing is booked by this code today.
 - **Do FoodHub's own pages crash?** None is recorded. Since 8 October they have reported 437 slow and 248 failed server calls, and no crash.
 
 #418, #419 and #420 were read again and nothing blocks them. Two limits to know before merging. With #419, while a screen's title cannot be read, that screen is not reloaded automatically and refuses remote commands. With #420, one case is not tested, and it exists on `main` too: a relay connection that dies halfway through an answer may leave the viewer waiting.
 
-— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 06:05 EST
+The seven held pull requests were merged locally in the order #420, #419, #418, #421, #422, #423, #424, and nothing was pushed. No code file conflicts. Typecheck, lint, 3,771 tests and the production build pass on the combined tree.
+
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 06:25 EST
 
 ## 21 December 2026 · Post-migration capacity evidence
 

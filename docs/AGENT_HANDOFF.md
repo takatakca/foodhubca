@@ -10,17 +10,19 @@ Main 74c113c8 is not served because no deployment of it was ever started. Its pu
 
 Update of 22 December 00:30 EST, read on the VPS2 console. Available memory was 72 MiB, and memory pressure "full" averaged 63 % over five minutes. The kernel has killed 54 processes since the 13:50 boot: 26 in s15, 25 in s16, one each in s01, s02 and s10.
 
-The three Supabase stacks are not equivalent. Their gateway logs show who uses them:
+The three Supabase stacks are not equivalent. Read-only check of 22 December, 00:57 to 01:14 EST:
 
-| Stack | Memory | API requests logged | Answered 2xx | Verdict |
+| Stack | Memory | Successful responses in the gateway log | Database | Verdict |
 |---|---|---|---|---|
-| QMAPS `wgjuperw…` | 1,995 MiB | 890 | 765 | In use by qmaps.ca. Never stop it. |
-| ALKAO copy `pblualiu…` | 1,983 MiB | 104 since 26 November | 0 | No successful call |
-| SUPABASE SELF-HOSTED `wcm7rt9k…` | 1,985 MiB | 23 since 25 November | 0 | No successful call |
+| QMAPS `wgjuperw…` | 1,987 MiB | 765 API calls | 52 tables | In use by qmaps.ca. Never stop it. |
+| ALKAO copy `pblualiu…` | 1,979 MiB | 0 of 5,172 since 26 November | 97 tables, stale copy | Unused today |
+| SUPABASE SELF-HOSTED `wcm7rt9k…` | 1,986 MiB | 0 of 1,632 since 25 November | Empty | Unused |
 
-The last two publish no port on the host, and only the Coolify proxy shares their networks. Stopping them would return about 3.9 GiB. They belong to other projects, so only the owner can decide.
+The last two publish no port on the host, have no scheduled task or backup in Coolify, and share their networks with the Coolify proxy only. The ALKAO copy is the planned target of a future FLEXS cutover, so its volumes must be kept. Stopping both would return about 3.9 GiB. They belong to other projects, so only the owner can decide.
 
-— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 00:32 EST
+The rollback image is confirmed: the running container uses digest 211cf574… and the public registry still serves it as `sha-c2c4a1b`. Exact release and rollback commands are in [DEPLOYMENT.md](DEPLOYMENT.md). At 01:14 EST the host had 129 MiB available, and a rolling release needs about 200 MiB for the second FoodHub container.
+
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 01:20 EST
 
 ## 21 December 2026 · Post-migration capacity evidence
 

@@ -198,7 +198,7 @@ Signed Codex FoodHub · 2026-12-20 EST
 
 ## 2026-12-19 — Codex FoodHub · #358 · combined candidate
 
-Review [combined recovery](FOODHUB_The eight held pull requests were merged locally once more in the order #420, #419, #418, #421, #422, #423, #424, #425, with the new head of #425, and nothing was pushed. No code file conflicts. Typecheck, lint, 3,800 tests, 29 Python tests and the production build pass on the combined tree. Since then only `watch-host.sh`, its tests and documentation changed.D_RECOVERY.md) as one unit. The separate source drafts remain intact. No deploy or live write is authorized. The proof CLI now sends a distinct ephemeral-only request. A legacy server must reject it. Confirm the hosting incident, owner sign-in, real kitchen and register assignments, and evidence on each active view independently. Keep Skip blocked until a supported detail source is available.
+Review [combined recovery](FOODHUB_COMBINED_RECOVERY.md) as one unit. The separate source drafts remain intact. No deploy or live write is authorized. The proof CLI now sends a distinct ephemeral-only request. A legacy server must reject it. Confirm the hosting incident, owner sign-in, real kitchen and register assignments, and evidence on each active view independently. Keep Skip blocked until a supported detail source is available.
 
 ## 2026-12-19 — FoodHub · #358 · Codex FoodHub · browser recovery
 

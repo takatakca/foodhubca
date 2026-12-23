@@ -20,7 +20,7 @@ import { getRepo } from '../repo';
 import { addressProblems, formatAddress, serviceAreaProblem } from './address';
 import { doorDashDrive } from './doordash-drive';
 import { skipDaas } from './skip-daas';
-import { FLEET_LABELS, type CourierFleet, type DeliveryRequest, type FleetEvent } from './fleet';
+import { FLEET_LABELS, unanswered, type CourierFleet, type DeliveryRequest, type FleetEvent } from './fleet';
 import {
   addDirectEvent, deliveriesForOrder, findDelivery, getDelivery, getDeliverySettings, getDirectOrder, listDirectOrders, newId, ruleFor, saveDelivery, updateDelivery,
 } from './store';
@@ -134,10 +134,50 @@ export async function quoteFleets(req: DeliveryRequest, s: DeliverySettings, onl
   return quotes.sort((a, b) => (a.ok === b.ok ? (a.fee ?? 999) - (b.fee ?? 999) || (a.fleet === s.primaryFleet ? -1 : b.fleet === s.primaryFleet ? 1 : 0) : a.ok ? -1 : 1));
 }
 
-export interface DispatchOutcome { ok: boolean; message: string; messageFr?: string; order: DirectOrder; delivery?: Delivery; quotes?: DeliveryQuote[]; problems?: string[] }
+export interface DispatchOutcome { ok: boolean; message: string; messageFr?: string; order: DirectOrder; delivery?: Delivery; quotes?: DeliveryQuote[]; problems?: string[]; /** Somebody else is booking this order right now. */ busy?: true }
+
+const BOOKING_LEASE_MS = 3 * 60_000;
+const BEING_BOOKED = {
+  ok: false, busy: true,
+  message: 'A courier is already being called for this order. Wait a moment, then check it again.',
+  messageFr: 'Un livreur est déjà en cours d’appel pour cette commande. Attendez un instant, puis vérifiez-la.',
+} as const;
+
+/**
+ * One booking at a time per order, on any server. Prices take seconds: without this, two taps, or a tap during the
+ * automatic dispatch, both see "no courier yet" and pay two of them. Null = somebody else is on it.
+ */
+async function reserveBooking(orderId: string) {
+  const repo = getRepo();
+  const key = `delivery_booking:${orderId}`;
+  const held = await repo.getKv<{ id: string; at: string }>(key);
+  if (held && Date.now() - Date.parse(held.at) < BOOKING_LEASE_MS) return null;
+  let mine = { id: crypto.randomUUID(), at: nowIso() };
+  if (!(held ? await repo.replaceKvIf(key, held, mine) : await repo.claimKv(key, mine))) return null;
+  return {
+    /** Asked right before each paid request: a server that froze past its lease must not book after another took over. */
+    async stillMine() {
+      const next = { ...mine, at: nowIso() };
+      if (!(await repo.replaceKvIf(key, mine, next))) return false;
+      mine = next;
+      return true;
+    },
+    release: () => repo.releaseKvIf(key, mine).catch(() => undefined), // left behind, it expires by itself
+  };
+}
 
 /** Books a courier for the order. `auto` = the location's auto-dispatch rule (fee limit applies). */
 export async function dispatchOrder(orderId: string, actor: Actor, opts: { fleet?: FleetKey; auto?: boolean; now?: number } = {}): Promise<DispatchOutcome> {
+  const booking = await reserveBooking(orderId);
+  if (!booking) {
+    const order = await getDirectOrder(orderId);
+    if (!order) throw new Error('Order not found.');
+    return { ...BEING_BOOKED, order };
+  }
+  try { return await bookCourier(orderId, actor, opts, booking.stillMine); } finally { await booking.release(); }
+}
+
+async function bookCourier(orderId: string, actor: Actor, opts: { fleet?: FleetKey; auto?: boolean; now?: number }, stillMine: () => Promise<boolean>): Promise<DispatchOutcome> {
   let order = await getDirectOrder(orderId);
   if (!order) throw new Error('Order not found.');
   const running = await activeDelivery(order);
@@ -167,7 +207,19 @@ export async function dispatchOrder(orderId: string, actor: Actor, opts: { fleet
   // Book on the cheapest fleet; if it refuses, try the next priced one.
   const at = nowIso();
   for (const q of quotes.filter((x) => x.ok)) {
-    const res = await FLEETS[q.fleet].create(req, q);
+    if (!(await stillMine())) return { ...BEING_BOOKED, order, quotes };
+    let res = await FLEETS[q.fleet].create(req, q);
+    if (unanswered(res)) {
+      // The courier may be booked all the same. Look it up; when that settles nothing, no one else is paid until a person has checked.
+      const seen = await FLEETS[q.fleet].get(id);
+      if (seen.ok && seen.deliveryStatus !== 'quoted') res = { ...seen, message: `${FLEET_LABELS[q.fleet]} booked it, but its answer was lost.` };
+      else if (!seen.ok && seen.httpStatus !== 404) {
+        const msg = `${FLEET_LABELS[q.fleet]} did not answer: a courier may already be on the way. Check there before calling another one.`;
+        order = await addDirectEvent(order, 'courier_failed', `${msg} (${res.message})`, actor.name, { attention: msg, autoDispatch: { attempts: MAX_AUTO_ATTEMPTS, lastAt: nowIso(), stoppedReason: 'no_answer' } });
+        await logActivity({ actor: actor.name, source: actor.source, kind: 'order', action: 'courier_booked', status: 'failed', brandName: order.brandName, locationCode: order.locationCode, summary: `${order.number}: ${msg}` });
+        return { ok: false, message: msg, messageFr: `${FLEET_LABELS[q.fleet]} n’a pas répondu : un livreur est peut-être déjà en route. Vérifiez chez eux avant d’en appeler un autre.`, order, quotes };
+      }
+    }
     if (!res.ok) {
       order = await addDirectEvent(order, 'courier_failed', `${FLEET_LABELS[q.fleet]} refused: ${res.message}`, actor.name);
       continue;
@@ -316,10 +368,14 @@ export async function tickDispatch(now = Date.now()): Promise<{ checked: number;
     if ((await deliveriesForOrder(o.id)).some((d) => d.status === 'cancelled' || d.status === 'returned')) continue;
     const due = Date.parse(o.readyAt ?? o.placedAt) - rule.leadMinutes * 60_000;
     if (now < due) continue;
-    const marked = await addDirectEvent(o, 'auto_dispatch', `Auto-dispatch try ${auto.attempts + 1} of ${MAX_AUTO_ATTEMPTS}`, AUTO_ACTOR.name, { autoDispatch: { attempts: auto.attempts + 1, lastAt: new Date(now).toISOString() } });
-    const r = await dispatchOrder(marked.id, AUTO_ACTOR, { auto: true, now });
+    // Another run can be on the same list: only the first one to count this try goes on.
+    try {
+      await addDirectEvent(o, 'auto_dispatch', `Auto-dispatch try ${auto.attempts + 1} of ${MAX_AUTO_ATTEMPTS}`, AUTO_ACTOR.name,
+        { autoDispatch: { attempts: auto.attempts + 1, lastAt: new Date(now).toISOString() } }, (cur) => (cur.autoDispatch?.attempts ?? 0) === auto.attempts);
+    } catch { continue; }
+    const r = await dispatchOrder(o.id, AUTO_ACTOR, { auto: true, now });
     if (r.ok) booked++;
-    else if (auto.attempts + 1 >= MAX_AUTO_ATTEMPTS) {
+    else if (!r.busy && auto.attempts + 1 >= MAX_AUTO_ATTEMPTS) {
       await addDirectEvent(r.order, 'auto_dispatch_stopped', `Auto-dispatch stopped after ${MAX_AUTO_ATTEMPTS} tries — ${r.message}`, AUTO_ACTOR.name, { attention: `Auto-dispatch stopped — ${r.message}` });
     }
   }

@@ -101,3 +101,6 @@ export interface CourierFleet {
 export const FLEET_LABELS: Record<FleetKey, string> = { doordash_drive: 'DoorDash Drive', uber_direct: 'Uber Direct', skip_daas: 'Skip Delivery', own_fleet: 'Our couriers' };
 
 export const blocked = (message: string): FleetResult => ({ ok: false, status: 'blocked', message });
+
+/** No clear answer (timeout, dropped connection, server error): what was asked may have been done all the same. */
+export const unanswered = (r: FleetResult): boolean => !r.ok && (r.httpStatus === 0 || (r.httpStatus ?? 0) >= 500);

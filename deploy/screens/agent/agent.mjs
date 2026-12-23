@@ -2,7 +2,8 @@
 // Manager…) through Chrome's debugging port, and every 20 s tells Food Hub whether it is up and still signed in.
 //   - Reads the page address and title, and Chromium's focus signal during sign-in. Never types or clicks anything.
 //   - Reads the orders the page itself loads ONLY when the owner switched capture on (order-capture.mjs); off by default.
-//   - Reloads its tracked page when it goes blank or crashes, or when Food Hub asks ("Reload"). With no tab on the
+//   - Reloads its tracked page when it goes blank or crashes, or when Food Hub asks ("Reload"). A page killed for lack
+//     of memory is brought back through the browser itself (dead-tab.mjs). With no tab on the
 //     assigned portal it takes over an EMPTY tab (or opens one) and goes to the portal; a tab on another site is never
 //     replaced. A page that keeps failing is retried less and less often (2, 4, 8, 16, then 30 checks).
 //   - Signs in only on Food Hub's explicit "login-fill" command, only on the assigned provider's login page,
@@ -16,6 +17,8 @@ import { readFileSync } from 'node:fs';
 import { calibrationLog, captureMode, loadRules } from './order-capture.mjs';
 import { captureRequests } from './capture-request.mjs';
 import { loginFill } from './login-fill.mjs';
+import { listTabs, loadAgain } from './dead-tab.mjs';
+import { keepLess } from './light-network.mjs';
 
 const env = (k, d = '') => (process.env[k] ?? d).trim();
 const FOODHUB_URL = env('FOODHUB_URL').replace(/\/+$/, '');
@@ -30,6 +33,8 @@ if (!FOODHUB_URL || !TOKEN || !SCREEN_ID) {
   console.error('Missing FOODHUB_URL, FOODHUB_SCREENS_AGENT_TOKEN or SCREEN_ID.');
   process.exit(1);
 }
+
+if (!keepLess()) console.error('Playwright is built differently: this agent and its browser will use more memory (light-network.mjs).');
 
 let browser = null;
 let targetUrl = START_URL;
@@ -65,6 +70,8 @@ let bindingRevision = null;
 let captureOrigin = null;
 const shapes = calibrationLog();
 const watched = new WeakSet();
+const killed = new WeakSet();
+let listening = null; // The page whose requests are heard (listen), or null.
 const reader = captureRequests({
   screenId: SCREEN_ID,
   post: (body) => fetch(`${FOODHUB_URL}/api/foodhub/screens/orders`, {
@@ -115,6 +122,7 @@ function applyCaptureMode() {
       : 'Calibration is off (Food Hub does not allow capture for this platform).');
   }
   mode = next;
+  listen();
   reader.configure({ ...mode, bindingRevision, origin: captureOrigin, rules: captureRules, calibrationOrigins: CALIBRATION_ORIGINS });
 }
 
@@ -172,24 +180,41 @@ async function liveView(page, address, epoch, phase) {
   return false;
 }
 
-/** Listens to the merchant window only (never another tab), once. */
+function onRequest(request) {
+  const page = listening;
+  if (page !== trackedPage || heartbeatHeld || obscured || (!mode.capture && !mode.calibrate)) return;
+  // Embedded history and login frames belong to this Page too. Only the top-level order app qualifies.
+  try { if (request.frame() !== page.mainFrame()) return; } catch { return; }
+  const address = page.url();
+  if (matchScreenPage(targetUrl, address)?.state !== 'ok') return;
+  const epoch = viewEpoch;
+  reader.observe(request, phase => liveView(page, address, epoch, phase));
+}
+
+/**
+ * Hears what the merchant window asks its server only while capture or calibration is on: Playwright keeps thousands of
+ * the requests it announces, with their answers (light-network.mjs).
+ */
+function listen() {
+  const page = mode.capture || mode.calibrate ? trackedPage : null;
+  if (page === listening) return;
+  for (const [event, hear] of [['request', onRequest], ['response', onResponse]]) {
+    listening?.off(event, hear);
+    page?.on(event, hear);
+  }
+  listening = page;
+}
+
+/** Follows the merchant window only (never another tab), once. */
 function watch(page) {
+  listen();
   if (!page || watched.has(page)) return;
   watched.add(page);
   page.on('framenavigated', frame => {
     if (page === trackedPage && frame === page.mainFrame()) viewEpoch++;
   });
   page.on('popup', () => { if (page === trackedPage) { obscured = true; viewEpoch++; } });
-  page.on('request', request => {
-    if (page !== trackedPage || heartbeatHeld || obscured || (!mode.capture && !mode.calibrate)) return;
-    // Embedded history and login frames belong to this Page too. Only the top-level order app qualifies.
-    try { if (request.frame() !== page.mainFrame()) return; } catch { return; }
-    const address = page.url();
-    if (matchScreenPage(targetUrl, address)?.state !== 'ok') return;
-    const epoch = viewEpoch;
-    reader.observe(request, phase => liveView(page, address, epoch, phase));
-  });
-  page.on('response', onResponse);
+  page.on('crash', () => killed.add(page));
 }
 
 async function connection() {
@@ -331,8 +356,44 @@ async function inspect() {
   }
 }
 
+async function targetId(tab) {
+  const session = await tab.context().newCDPSession(tab);
+  try { return (await session.send('Target.getTargetInfo')).targetInfo.targetId; }
+  finally { await session.detach().catch(() => {}); }
+}
+
+/**
+ * Brings killed tabs back, each at its own address, then connects afresh: the old connection keeps treating them as
+ * dead, even after somebody reloaded one by hand. `page` is the followed tab when it is the one that died.
+ * Returns false when no tab is dead and there is nothing to reconnect.
+ */
+async function revive(page) {
+  const tabs = await listTabs(CDP_URL).catch(() => []);
+  const dead = tabs.filter(tab => tab.dead);
+  if (!page && !dead.length) return false;
+  if (dead.length) {
+    console.error(`Screen ${SCREEN_ID}: ${dead.length} killed tab(s), loading again.`);
+    autoReloads++;
+  }
+  for (const tab of dead) await loadAgain(CDP_URL, tab).catch(() => console.error('A killed tab did not load.'));
+  const same = page ? tabs.filter(tab => tab.url === page.url()) : [];
+  const old = browser;
+  browser = null;
+  await boundedInspection(old?.close()).catch(() => {}); // Only disconnects: this browser was not started here.
+  if (same.length !== 1) return true; // The next check chooses the tab, as after any restart.
+  for (const tab of (await connection()).contexts().flatMap(context => context.pages())) {
+    if (await boundedInspection(targetId(tab)) !== same[0].id) continue;
+    trackedPage = tab;
+    watch(tab);
+    // The orders already on screen come with the first load, which nobody was listening to.
+    if (mode.capture || mode.calibrate) await tab.reload({ timeout: 30_000 });
+  }
+  return true;
+}
+
 async function recover(p, open, inspectedUrl) {
   try {
+    if (killed.has(p) || (!p && !open)) return await revive(p);
     if (open) {
       if (!allowedUrl(recoveryUrl)) return;
       const contexts = (await connection()).contexts();
@@ -430,7 +491,8 @@ async function report() {
     if (why !== lastWhy) { if (why) console.error(`Screen ${SCREEN_ID} is ${why}.`); else console.log(`Screen ${SCREEN_ID} answers again (${r.state}).`); lastWhy = why; }
     if (bad) { badChecks++; goodChecks = 0; }
     else { badChecks = 0; if (++goodChecks >= STEADY_CHECKS) recoveries = 0; }
-    const recoveryDue = bad && (r.p || r.open) && badChecks >= recoveryWaitChecks(recoveries);
+    // Without a connection no page can be read, and one dead tab is enough to refuse them all.
+    const recoveryDue = bad && (r.p || r.open || r.fault === 'browser-connection') && badChecks >= recoveryWaitChecks(recoveries);
     const inspectedAssignment = assignmentKey;
     const inspectedUrl = recoveryDue ? r.p?.url() : undefined;
     await refreshCapture(recoveryDue);
@@ -444,6 +506,10 @@ async function report() {
     let commandPage = r.p;
     let opened = false;
     const commands = commandsFor(body, SCREEN_ID);
+    if (commands.length && killed.has(commandPage)) { // A killed page obeys nothing.
+      await revive(commandPage).catch(() => console.error('Screen recovery failed before a command.'));
+      commandPage = trackedPage;
+    }
     for (const c of commands) {
       if (r.inspectionPending || r.foregroundUncertain || r.fault === 'tab-selection' || r.fault === 'browser-connection') {
         console.error('Screen command refused: merchant window unconfirmed. Recheck before retrying.');
@@ -514,9 +580,10 @@ async function report() {
     // Refresh both permission and binding before a recovery can emit an initial request.
     // A command or reassignment invalidates the old tab plan.
     if (recoveryDue && !commands.length && !permissionUnavailable && inspectedAssignment === assignmentKey && badChecks > 0) {
-      await recover(r.p, r.open, inspectedUrl);
-      badChecks = 0;
-      recoveries++;
+      if (await recover(r.p, r.open, inspectedUrl) !== false) {
+        badChecks = 0;
+        recoveries++;
+      }
     }
   } catch {
     // Invalidate in-flight responses, but preserve the assignment's duplicate ledger.

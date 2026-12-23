@@ -153,7 +153,10 @@ rien à copier à la main.
   ni un agent ne garde de mot de passe.
 - **Food Hub** : Écrans des plateformes → **Préparer les écrans**. Par défaut 18 / 18 / 18 = s01 à s54. Ensuite, la vue
   **Liste** permet de nommer chaque écran (le restaurant), de choisir sa succursale et ses numéros de magasin.
-- **Taille** : compter environ 0,6 Go de mémoire et un demi-vCPU par écran.
+- **Taille** : compter environ 0,6 Go de mémoire et un demi-vCPU par écran. Avec un agent 1.9.3 ou plus ancien, une page
+  qui interroge souvent son serveur peut ajouter 0,2 Go dans le navigateur, qui garde ses réponses, et autant dans l'agent,
+  qui garde la trace de ses 10 000 dernières demandes. Maintenant le navigateur garde 20 Mo, et l'agent 2 000 demandes,
+  environ 60 Mo, ou aucune tant que la capture est coupée (`agent/light-network.mjs`).
   - **Un gros serveur** (16 vCPU / 64 Go) : `cp screens.54.example.json screens.json && node generate.mjs`, une seule
     adresse `ecrans.on2go.ca`.
   - **Trois serveurs de 18** (8 vCPU / 16–24 Go chacun) :
@@ -263,7 +266,7 @@ Le guide pas à pas est dans `deploy/screens/windows/README-WINDOWS.md`. En rés
 |---|---|---|
 | Point gris « jamais vu » dans Food Hub | l'agent ne parle pas à Food Hub | `.env` : le jeton est-il le même que dans Coolify ? l'identifiant de l'écran est-il le bon ? `docker compose logs <écran>-agent` |
 | « Connexion requise » | la plateforme a déconnecté le compte | ouvrez l'écran et reconnectez-vous vous-même |
-| Rouge « erreur » plusieurs fois | la page plante | l'agent recharge seul ; sinon « Recharger » dans Food Hub ; sinon `docker compose restart <écran>` |
+| Rouge « erreur » plusieurs fois | la page plante, souvent parce que l'hôte manque de mémoire | l'agent recharge seul ; sinon « Recharger » dans Food Hub ; sinon `docker compose restart <écran>`. Avec un agent 1.9.3 ou plus ancien, une page tuée ne revient que par ce redémarrage |
 | « Hors ligne » depuis 2 min | le serveur ou le conteneur est arrêté | `docker compose ps`, puis `docker compose up -d` |
 | L'écran Android montre le bureau | l'app s'est fermée | « Recharger » dans Food Hub la remet devant ; si elle redemande le compte, reconnectez-vous |
 
@@ -376,7 +379,10 @@ screen shows no orders, run it in Android (B).
   you inside the screen once. No file, no Food Hub, no agent keeps a password.
 - Food Hub → Platform screens → **Set up screens** (default 18 / 18 / 18 = s01–s54); then the **List** view names each
   screen, its location and its store numbers.
-- Size: about 0.6 GB of memory and half a vCPU per screen. One big host (16 vCPU / 64 GB): `screens.54.example.json`,
+- Size: about 0.6 GB of memory and half a vCPU per screen. With agent 1.9.3 or older, a page that often asks its
+  server for news can add 0.2 GB in the browser, which keeps the answers, and as much in the agent, which keeps track of
+  the last 10,000 requests. Now the browser keeps 20 MB, and the agent 2,000 requests, about 60 MB, or none while capture
+  is off (`agent/light-network.mjs`). One big host (16 vCPU / 64 GB): `screens.54.example.json`,
   one address. Or three hosts of 18 (8 vCPU / 16–24 GB each): `node generate.mjs screens.json --only s01-s18` (then
   `s19-s36`, `s37-s54`), one address each (`ecrans`, `ecrans2`, `ecrans3.on2go.ca`); in Food Hub, Set up screens once
   per host with its address and start number (1, 19, 37), and list all three in `FOODHUB_SCREENS_VIEW_HOSTS`.
@@ -413,7 +419,7 @@ run `Install-Screens.ps1` then `Start-Screens.ps1`, sign in once in each Chrome 
 |---|---|---|
 | Grey "never seen" | the agent does not reach Food Hub | same token as in Coolify? right screen id? `docker compose logs <screen>-agent` |
 | "Sign-in required" | the platform signed the account out | open the screen and sign in yourself |
-| Red "error" repeatedly | the page crashes | the agent reloads by itself; else "Reload" in Food Hub; else `docker compose restart <screen>` |
+| Red "error" repeatedly | the page crashes, often because the host is short of memory | the agent reloads by itself; else "Reload" in Food Hub; else `docker compose restart <screen>`. With agent 1.9.3 or older, a killed page only comes back with that restart |
 | "Offline" for 2 min | the server or container is down | `docker compose ps`, then `docker compose up -d` |
 | Android screen shows the home screen | the app closed | "Reload" in Food Hub brings it back; if it asks for the account, sign in |
 

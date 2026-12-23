@@ -38,7 +38,7 @@ esac
 
 // A stand-in for curl: the public release address and the branch list answer with whatever the test puts there.
 const CURL = `#!/usr/bin/env bash
-case "$*" in *info/refs*) cat "$FAKE_DIR/refs" 2>/dev/null || exit 7 ;; *) cat "$FAKE_DIR/served" 2>/dev/null || exit 7 ;; esac
+case "$*" in *info/refs*) cat "$FAKE_DIR/refs" 2>/dev/null || exit 7 ;; *) cat "$FAKE_DIR/served" 2>/dev/null || exit 7; printf '\\n%s' "$(cat "$FAKE_DIR/status" 2>/dev/null || echo 200)" ;; esac
 `;
 // GitHub's answer to "git ls-remote": the first line carries a zero byte and other branches surround main.
 const refs = (sha) => `001e# service=git-upload-pack\n0000015a${sha} HEAD\0multi_ack thin-pack\n003d${'e'.repeat(40)} refs/heads/mainline\n003d${sha} refs/heads/main\n003e${'f'.repeat(40)} refs/pull/9/head\n0000`;
@@ -146,6 +146,20 @@ describe.skipIf(process.platform === 'win32')('prepare-image.sh', () => {
     const { code, out, calls } = run(...ARGS, '--apply');
     expect(code).toBe(3);
     expect(out).toContain(reason);
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ['wrong app', JSON.stringify({ ok: true, app: 'other', sha: OLD }), '200'],
+    ['not ready', JSON.stringify({ ok: false, app: 'foodhub', sha: OLD }), '200'],
+    ['invalid JSON', '{"sha":"' + OLD + '"', '200'],
+    ['HTTP 503', served(OLD), '503'],
+    ['HTTP redirect', served(OLD), '302'],
+  ])('refuses invalid release proof: %s', (_name, body, status) => {
+    writeFileSync(file('served'), body);
+    writeFileSync(file('status'), status);
+    const { code, calls } = run(...ARGS, '--apply');
+    expect(code).toBe(3);
     expect(calls).toEqual([]);
   });
 

@@ -54,7 +54,17 @@ echo "Memory: $available MiB available (needs $min), pressure $pressure % over f
 [ "$pressure" -le "$max" ] || stop 'the host is under memory pressure' 2
 
 # Going back must mean going back to what customers have now, even if someone released in the meantime.
-served=$(curl -s -m 15 "$url" | grep -oE '"sha":"[0-9a-f]{40}"' | cut -d'"' -f4 || true)
+served=$(curl -fsS -m 15 -w '\n%{http_code}' "$url" | python3 -c '
+import json, sys
+body, status = sys.stdin.read().rsplit("\n", 1)
+release = json.loads(body)
+if status != "200" or not isinstance(release, dict) or release.get("app") != "foodhub" or release.get("ok") is not True:
+    sys.exit(1)
+sha = release.get("sha")
+if not isinstance(sha, str) or len(sha) != 40 or any(c not in "0123456789abcdef" for c in sha):
+    sys.exit(1)
+print(sha)
+' 2>/dev/null) || served=''
 [ "$served" = "$old_sha" ] || stop "the site serves '${served:-no readable version}', not the rollback commit" 3
 
 # Coolify deploys the head of main, and compiles on this host when it has no image for it. This reads the branch the

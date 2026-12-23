@@ -138,6 +138,19 @@ describe('toYaml / generate', () => {
     }
   });
 
+  it('caps every web screen at the same hard memory ceiling as the committed kit, with no swap', () => {
+    const committed = yaml.load(readFileSync(path.join(__dirname, '../deploy/screens/docker-compose.yml'), 'utf8'));
+    const r = generate({ screens: [{ id: 's01', platform: 'uber', name: 'Uber Eats 1' }, { id: 's02', platform: 'doordash', name: 'DoorDash 1' }] });
+    const gen = yaml.load((r as any).yaml);
+    for (const name of ['s01', 's02']) {
+      expect(gen.services[name].mem_limit).toBe('1536m');
+      expect(gen.services[name].memswap_limit).toBe('1536m'); // equal to mem_limit: the container never swaps
+    }
+    expect(committed.services['uber-1'].mem_limit).toBe('1536m');
+    expect(committed.services['uber-1'].memswap_limit).toBe('1536m');
+    expect(committed.services['doordash-1'].mem_limit).toBe('1536m');
+  });
+
   it('returns the refusal reasons instead of a file', () => {
     const r = generate({ screens: [{ id: 'u', platform: 'uber', name: 'U', password: 'x' }] });
     expect(r).toHaveProperty('errors');

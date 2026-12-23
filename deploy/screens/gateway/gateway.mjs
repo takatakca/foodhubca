@@ -74,10 +74,18 @@ const server = http.createServer((req, res) => {
   else delete headers.cookie;
   if (via) headers.authorization = upstreamAuth();
   const fwd = http.request({ host: up.host, port: up.port, method: req.method, path: screenPath(url), headers }, (r) => {
+    if (res.destroyed) { r.destroy(); return; }
     res.writeHead(r.statusCode ?? 502, { ...rewriteHeaders(r.headers, POLICY), ...viewHeaders });
     r.pipe(res);
   });
-  fwd.on('error', () => { if (!res.headersSent) { res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', ...viewHeaders }); } res.end(`Screen ${screen} is not answering (is its container running?).`); });
+  // A finished request body does not mean the viewer has left. Only release
+  // this request if its downstream response closed before it could finish.
+  res.once('close', () => { if (!res.writableFinished) fwd.destroy(); });
+  fwd.on('error', () => {
+    if (res.destroyed || res.writableEnded) return;
+    if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', ...viewHeaders });
+    res.end(`Screen ${screen} is not answering (is its container running?).`);
+  });
   req.pipe(fwd);
 });
 
@@ -88,7 +96,9 @@ server.on('upgrade', (req, socket, head) => {
   const via = tokenAuth(req, url);
   if (!screen || (!basicAuth(req) && !via)) { socket.end('HTTP/1.1 401 Unauthorized\r\nconnection: close\r\n\r\n'); return; }
   const up = upstreamOf(screen, TEMPLATE);
+  let abandoned = false;
   const upstream = net.connect(up.port, up.host, () => {
+    if (abandoned || socket.destroyed) { upstream.destroy(); return; }
     const lines = [`${req.method} ${screenPath(url)} HTTP/${req.httpVersion}`];
     for (let i = 0; i < req.rawHeaders.length; i += 2) {
       const name = req.rawHeaders[i].toLowerCase();
@@ -105,6 +115,9 @@ server.on('upgrade', (req, socket, head) => {
     if (head?.length) upstream.write(head);
     socket.pipe(upstream).pipe(socket);
   });
+  // An upgrade can disappear before the remote connect callback. Do not
+  // forward headers or retain the corresponding socket for a vanished peer.
+  socket.once('close', () => { abandoned = true; upstream.destroy(); });
   const close = () => { socket.destroy(); upstream.destroy(); };
   upstream.on('error', close);
   socket.on('error', close);

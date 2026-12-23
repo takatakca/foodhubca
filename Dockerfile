@@ -7,8 +7,10 @@
 FROM node:22-bookworm-slim
 ARG SOURCE_COMMIT=""
 WORKDIR /app
-# The local SMTP verification fixture generates a short-lived test certificate.
-RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
+# The local SMTP verification fixture generates a short-lived test certificate. python3 runs the release-script
+# tests inside this image (scripts/release/prepare-image.sh parses the release proof with it); the slim base
+# image does not carry it, which failed the image check while the runner-based verify check passed.
+RUN apt-get update && apt-get install -y --no-install-recommends openssl python3 && rm -rf /var/lib/apt/lists/*
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV FOODHUB_RELEASE_SHA=${SOURCE_COMMIT}
 LABEL org.opencontainers.image.revision="${SOURCE_COMMIT}"

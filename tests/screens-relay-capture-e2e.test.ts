@@ -187,7 +187,25 @@ describe.skipIf(!chromePath || !haveAgentDeps)('automatic capture end to end: pl
       console.warn('capture e2e skipped: browser launch refused here —', launchRefused);
       return;
     }
-    cdpPort = Number(readFileSync(path.join(dir, 'profile', 'DevToolsActivePort'), 'utf8').split('\n')[0]);
+    const portFile = path.join(dir, 'profile', 'DevToolsActivePort');
+    let browserClosed = false;
+    browser.once('close', () => { browserClosed = true; });
+    const deadline = Date.now() + 15_000;
+    while (true) {
+      if (browserClosed || !browser.browser()?.isConnected() && browser.pages().length === 0) {
+        throw new Error('Chromium closed before CDP became ready');
+      }
+      let raw = '';
+      try { raw = readFileSync(portFile, 'utf8').split(/\r?\n/)[0].trim(); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+      const port = Number(raw);
+      if (/^\d{1,5}$/.test(raw) && Number.isInteger(port) && port >= 1 && port <= 65535) {
+        cdpPort = port;
+        break;
+      }
+      if (Date.now() >= deadline) throw new Error('Chromium CDP port missing or invalid after 15000 ms');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
     await browser.route('**/*', async (route) => {
       const url = new URL(route.request().url());
       if (url.origin !== PLATFORM_ORIGIN) return route.abort();

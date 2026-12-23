@@ -602,10 +602,13 @@ function smsText(i: Incident, lang: 'fr' | 'en') {
     : `TAKATAK ${i.severity === 'critical' ? '🔴' : '🟠'} ${i.titleEn}${i.detailEn ? ` — ${i.detailEn}` : ''}\n${PLAYBOOK[i.kind].doEn[0] ?? ''}\n${url}`;
 }
 
-function callText(i: Incident, lang: 'fr' | 'en') {
+function callText(i: Incident, lang: 'fr' | 'en', others = 0) {
+  const more = !others ? ''
+    : lang === 'fr' ? ` ${others === 1 ? '1 autre alerte du même type est ouverte' : `${others} autres alertes du même type sont ouvertes`}.`
+      : ` ${others === 1 ? '1 other alert of the same kind is open' : `${others} other alerts of the same kind are open`}.`;
   return lang === 'fr'
-    ? `Alerte TAKATAK. ${i.title}. ${PLAYBOOK[i.kind].doFr[0] ?? ''}. Ouvrez l'application TAKATAK pour confirmer.`
-    : `TAKATAK alert. ${i.titleEn}. ${PLAYBOOK[i.kind].doEn[0] ?? ''}. Open the TAKATAK app to confirm.`;
+    ? `Alerte TAKATAK. ${i.title}.${more} ${PLAYBOOK[i.kind].doFr[0] ?? ''}. Ouvrez l'application TAKATAK pour confirmer.`
+    : `TAKATAK alert. ${i.titleEn}.${more} ${PLAYBOOK[i.kind].doEn[0] ?? ''}. Open the TAKATAK app to confirm.`;
 }
 
 /** Incidents the kitchen itself can fix: the kitchen phone rings first (like Uber calling the restaurant). */
@@ -689,7 +692,10 @@ async function orderStillWaiting(i: Incident, now: number) {
   }
 }
 
-async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now: number, quiet: boolean, kitchenPhones: Map<string, string> | null): Promise<boolean> {
+/** One Watchtower pass: the phones already rung for a kind of device alert, and every incident that is still open. */
+interface CallPass { rung: Map<string, Incident>; open: () => Incident[] }
+
+async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now: number, quiet: boolean, kitchenPhones: Map<string, string> | null, pass: CallPass): Promise<boolean> {
   if (i.status !== 'open') return false;
   const rule = s.rules[i.kind] ?? { enabled: true, escalate: false };
   if (!rule.escalate || i.severity === 'info') return false;
@@ -709,17 +715,30 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
   // A delayed tick can make several escalation stages due at once. One phone
   // can be listed in multiple roles; later ticks can still escalate normally.
   const called = new Set<string>();
-  const call = async (to: string, label: string, lang: 'fr' | 'en', purpose: string) => {
-    const destination = normalizePhone(to) ?? to;
+  const screenAlert = DEVICE_ALERT_KINDS.includes(i.kind);
+  const number = (phone: string) => normalizePhone(phone) ?? phone;
+  // `reached` gives the phones that another incident would ring at the same stage, to say how many alerts one call stands for.
+  const call = async (to: string, label: string, lang: 'fr' | 'en', purpose: string, reached: (x: Incident) => Array<string | null | undefined>) => {
+    const destination = number(to);
     if (called.has(destination)) return;
     called.add(destination);
-    const result = await placeCall({ to: destination, say: callText(i, lang), lang }, { purpose, incidentId: i.id });
+    // Six screens lost together placed six calls to one kitchen phone within two seconds, and only one can be answered.
+    // One call per phone and kind of device alert in a pass. An order alert always gets its own call.
+    const key = `${i.kind}|${destination}`;
+    const first = screenAlert ? pass.rung.get(key) : undefined;
+    if (first) {
+      i.steps.push({ at: new Date(now).toISOString(), kind: 'note', by: 'Watchtower', message: `Un seul appel pour plusieurs alertes : voir « ${first.title} ». / One call for several alerts: see "${first.titleEn}".` });
+      changed = true;
+      return;
+    }
+    const others = screenAlert ? pass.open().filter((x) => x.id !== i.id && x.kind === i.kind && reached(x).some((p) => p && number(p) === destination)).length : 0;
+    const result = await placeCall({ to: destination, say: callText(i, lang, others), lang }, { purpose, incidentId: i.id });
+    if (result.ok || result.uncertain) pass.rung.set(key, i);
     step('call', `${label} (${maskContact(destination)})`, result.ok, result.message, result.uncertain);
   };
 
   const firstStageDue = elapsed >= s.smsAfterMin;
   const smsDue = firstStageDue && i.level < 1;
-  const screenAlert = DEVICE_ALERT_KINDS.includes(i.kind);
   const pending = screenAlert ? 'screenFirstCallPending' : 'kitchenFirstCallPending';
   if (firstStageDue && (smsDue || i[pending])) {
     if (i.orderId && KITCHEN_KINDS.includes(i.kind) && !await orderStillWaiting(i, now)) return false;
@@ -732,8 +751,9 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
       // Keep the same reservation on a retry, including when the provider's reply is uncertain.
       const claimed = await claimFirstCall(i.id, now, screenAlert);
       retry = claimed === null;
-      if (claimed) await call(target.to, target.purpose === 'alert_shared_screen' ? 'screen hotline' : i.locationCode ?? 'kitchen', 'fr', target.purpose);
-      else if (claimed === false) called.add(normalizePhone(target.to) ?? target.to);
+      if (claimed) await call(target.to, target.purpose === 'alert_shared_screen' ? 'screen hotline' : i.locationCode ?? 'kitchen', 'fr', target.purpose,
+        (x) => [firstAlertCallTarget(x.kind, s.screenAlertPhone, kitchenPhones?.get(x.locationCode ?? ''))?.to]);
+      else if (claimed === false) called.add(number(target.to));
     }
     if (retry && !i[pending]) { i[pending] = true; changed = true; }
     if (!retry && i[pending]) { delete i[pending]; changed = true; }
@@ -760,19 +780,20 @@ async function escalate(i: Incident, s: WatchSettings, users: FoodHubUser[], now
   }
   if (i.level < 2 && elapsed >= s.callAfterMin && i.severity === 'critical') {
     i.level = 2; changed = true;
-    const to = recipients(users, i, ['manager'], 'call');
-    for (const u of (to.length ? to : recipients(users, i, ['owner'], 'call')).slice(0, 2)) {
-      await call(u.phone!, u.name, u.prefs?.lang ?? 'fr', 'alert');
-    }
+    const managers = (x: Incident) => {
+      const to = recipients(users, x, ['manager'], 'call');
+      return (to.length ? to : recipients(users, x, ['owner'], 'call')).slice(0, 2);
+    };
+    for (const u of managers(i)) await call(u.phone!, u.name, u.prefs?.lang ?? 'fr', 'alert', (x) => managers(x).map((m) => m.phone));
   }
   if (i.level < 3 && elapsed >= s.ownerAfterMin && i.severity === 'critical') {
     i.level = 3; changed = true;
     for (const u of recipients(users, i, ['owner'], 'sms')) {
       const r = await sendSms({ to: u.phone!, body: `${smsText(i, u.prefs?.lang ?? 'fr')}\n(${Math.round(elapsed)} min sans réponse / no answer)` }, { purpose: 'alert_owner', incidentId: i.id });
       step('owner', `${u.name} (${maskContact(u.phone!)})`, r.ok, r.message);
-      if (u.prefs?.alertCall !== false) await call(u.phone!, u.name, u.prefs?.lang ?? 'fr', 'alert_owner');
+      if (u.prefs?.alertCall !== false) await call(u.phone!, u.name, u.prefs?.lang ?? 'fr', 'alert_owner', (x) => recipients(users, x, ['owner'], 'sms').map((o) => o.phone));
     }
-    for (const p of s.supportPhones) await call(p, 'support', 'fr', 'alert_support');
+    for (const p of s.supportPhones) await call(p, 'support', 'fr', 'alert_support', () => s.supportPhones);
   }
   return changed;
 }
@@ -959,6 +980,7 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
       i.orderId && i.severity !== 'info' && KITCHEN_KINDS.includes(i.kind) && s.rules[i.kind]?.escalate) : []);
     const logCritical = (i: Incident) => logActivity({ actor: 'Watchtower', source: 'automation', kind: 'incident', action: i.kind, status: 'info', locationCode: i.locationCode, brandName: i.brandName, orderId: i.orderId, summary: i.titleEn });
     const versions = new Map<string, string>();
+    const pass: CallPass = { rung: new Map(), open: () => [...new Map([...live.values(), ...dirty.values()].map((i) => [i.id, i])).values()].filter((i) => i.status === 'open') };
     for (const i of dirty.values()) {
       // A past critical peak must not trigger calls or texts while the current retry is informational.
       if (scheduledRetries.has(i.key)) continue;
@@ -973,10 +995,10 @@ export async function runWatch(opts: { trigger?: string; force?: boolean; now?: 
         Object.assign(i, saved.doc.data);
         versions.set(i.id, saved.version);
       }
-      if (await escalate(i, s, users, now, quiet, kitchenPhones)) report.escalated++;
+      if (await escalate(i, s, users, now, quiet, kitchenPhones, pass)) report.escalated++;
     }
     // Only escalate device alerts on a current detection. An unobserved incident remains untouched.
-    for (const i of live.values()) if (!DEVICE_ALERT_KINDS.includes(i.kind) && !dirty.has(i.id) && (await escalate(i, s, users, now, quiet, kitchenPhones))) dirty.set(i.id, i);
+    for (const i of live.values()) if (!DEVICE_ALERT_KINDS.includes(i.kind) && !dirty.has(i.id) && (await escalate(i, s, users, now, quiet, kitchenPhones, pass))) dirty.set(i.id, i);
 
     for (const i of dirty.values()) {
       const version = versions.get(i.id);

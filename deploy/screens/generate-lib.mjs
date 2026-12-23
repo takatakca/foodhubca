@@ -20,6 +20,7 @@ export const MODES = Object.freeze(['web', 'android']);
 export const WEB_VIEW_PORT_BASE = 3100;      // host port of screen n's web view = 3100 + n (first screen = 3101)
 export const ANDROID_VIEW_PORT_BASE = 6080;  // host port of Android screen n's web view = 6080 + n
 export const CHROMIUM_IMAGE = 'lscr.io/linuxserver/chromium:latest';
+export const CHROMIUM_MEM_LIMIT = '1536m'; // per web screen; six screens = 9 GiB at the very worst, see docs/RELAIS_ECRANS_VPS2_2026-12-19.md
 // The Play Store needs a "google_apis_playstore" system image, which the public budtmo/docker-android images do NOT
 // ship. The relay host builds this image once with Google's own scripts (the owner accepts the Android SDK licence):
 //   github.com/google/android-emulator-container-scripts → emu-docker create <emulator zip> <google_apis_playstore x86_64 33 zip>
@@ -169,6 +170,10 @@ export function buildCompose(screens, opts = {}) {
       web++;
       services[svc] = {
         image: CHROMIUM_IMAGE, restart: 'unless-stopped', shm_size: '1gb', security_opt: ['seccomp:unconfined'],
+        // Hard memory ceiling per screen: without it one runaway Chromium starves the whole host and the kernel's GLOBAL
+        // OOM killer picks the victims (s15/s16/s01/s02 on 2026-12-20). With it only that container is killed, and
+        // `restart: unless-stopped` brings it back. memswap_limit = mem_limit: the container never swaps.
+        mem_limit: CHROMIUM_MEM_LIMIT, memswap_limit: CHROMIUM_MEM_LIMIT,
         // A fixed host name: Chromium locks its profile with "<host name>-<pid>". A recreated container (a redeploy, a
         // move to another server with its profiles) otherwise gets a new random name, takes its own stale lock for
         // "another computer" and waits on a dialog instead of starting: the screen then shows "crashed" for good.

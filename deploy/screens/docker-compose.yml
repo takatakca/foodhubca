@@ -7,6 +7,9 @@ x-chromium: &chromium
   image: lscr.io/linuxserver/chromium:latest
   restart: unless-stopped
   shm_size: "1gb"
+  # Hard per-screen memory ceiling (see generate-lib.mjs): one runaway Chromium must not starve the host.
+  mem_limit: 1536m
+  memswap_limit: 1536m
   security_opt: [seccomp:unconfined]
 x-agent: &agent
   build: ./agent

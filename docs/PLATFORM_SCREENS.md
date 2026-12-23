@@ -11,7 +11,8 @@ its sign-in loses orders without anyone noticing.
   accept, mark ready, answer the courier.
 - **Watched:** a small agent next to each browser tells Food Hub every 20 s whether the screen is up, still signed in,
   and the page title (platforms put the number of waiting orders there, e.g. "(2) Orders"). A blank or crashed page is
-  reloaded by itself. During opening hours, a screen that is offline, signed out or crashed opens a **Watchtower
+  reloaded by itself, also when the relay host ran out of memory and the kernel killed it: the browser is asked which tab
+  is dead, so a slow page is not taken for one (`deploy/screens/agent/dead-tab.mjs`). During opening hours, a screen that is offline, signed out or crashed opens a **Watchtower
   incident** (`screen_down`: screen beep → SMS → call → owner, like a tablet that is off).
 - **The screens wall:** Stores → Platform screens shows every screen side by side: **1, 2, 4, 8, 12, 16, 20 or 24
   at a time** (pages beyond), **tabs** (one big screen, the others as tabs), or **custom** (tap "Arrange", then drag each

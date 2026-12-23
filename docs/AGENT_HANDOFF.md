@@ -1,3 +1,141 @@
+## 21 December 2026 · 23:30 EST · VPS2 memory measured, one writer proven, release still held
+
+Measured on the VPS2 console at 19:04 to 19:12 EST. The host has 11,960 MiB, 76 to 173 MiB available, no swap and 89 containers without a memory limit. Anonymous memory by group: three Supabase stacks of other projects 5,635 MiB in 42 containers, the screen relay 2,478 MiB in 13, other apps 924 MiB in 33, the FoodHub app 168 MiB. The dominant allocator is not FoodHub.
+
+The kernel killed seven Chromium processes between the 13:50 boot and 19:00, all in s15 and s16, the two Skip desktops. Peaks: s15 1,094 MiB, s16 922, s02 641, s01 560, s09 438, s10 403. A uniform 1,536 MiB cap (#418) would not have triggered on any slot. Several later outages show no kill, so caps alone cannot stabilize the host.
+
+One writer is proven. The former VPS1 app still ran the scheduler and wrote to the production database, including all 24 store writes of 20 December 22:00 to 22:37 EST. It was stopped at 19:34 EST on the owner's order, with its media volume kept and deploy on push disabled. The database has seen no request from VPS1 since 19:34:29.
+
+Main 74c113c8 is not served because no deployment of it was ever started. Its published image is ready and needs no build on VPS2. See the verified state at the top of [DEPLOYMENT.md](DEPLOYMENT.md). The remaining gate is host memory, which needs an owner decision. Next exact action: read the owner's decision on #411, confirm stable memory over at least 60 minutes, then release 74c113c8 once.
+
+Update of 22 December 00:30 EST, read on the VPS2 console. Available memory was 72 MiB, and memory pressure "full" averaged 63 % over five minutes. The kernel has killed 54 processes since the 13:50 boot: 26 in s15, 25 in s16, one each in s01, s02 and s10.
+
+The three Supabase stacks are not equivalent. Read-only check of 22 December, 00:57 to 01:14 EST:
+
+| Stack | Memory | Successful responses in the gateway log | Database | Verdict |
+|---|---|---|---|---|
+| QMAPS `wgjuperw…` | 1,987 MiB | 765 API calls | 52 tables | In use by qmaps.ca. Never stop it. |
+| ALKAO copy `pblualiu…` | 1,979 MiB | 0 of 5,172 since 26 November | 97 tables, stale copy | Unused today |
+| SUPABASE SELF-HOSTED `wcm7rt9k…` | 1,986 MiB | 0 of 1,632 since 25 November | Empty | Unused |
+
+The last two publish no port on the host, have no scheduled task or backup in Coolify, and share their networks with the Coolify proxy only. The ALKAO copy is the planned target of a future FLEXS cutover, so its volumes must be kept. Stopping both would return about 3.9 GiB. They belong to other projects, so only the owner can decide.
+
+The rollback image is confirmed: the running container uses digest 211cf574… and the public registry still serves it as `sha-c2c4a1b`. Exact release and rollback commands are in [DEPLOYMENT.md](DEPLOYMENT.md). At 01:14 EST the host had 129 MiB available, and a rolling release needs about 200 MiB for the second FoodHub container.
+
+Update of 22 December 02:20 EST. The release step is now [one checked script](../scripts/release/prepare-image.sh). Tried read-only on VPS2, it refused: 117 MiB available, 58 % pressure. Forced past both limits in check-only mode at 02:24, it needed 2 minutes 47 seconds for five Docker lookups. It confirmed the rollback image on the host, with the right revision and digest. The new image is absent and neither is protected yet. With Docker this slow, neither a release nor a rollback can be trusted before memory is freed.
+
+At 02:27 the six relay screens and their agents held 2,049 MiB. None is signed in to a merchant account: s01, s02 and s10 report crashed, s09, s15 and s16 report login. Pausing them would free enough for one release without touching another project, but the host would be full again once they return. That is the owner's choice too.
+
+The five held pull requests were merged locally in the planned order, #420, #419, #418, #421, #422, and nothing was pushed. No code file conflicts. Only `WORKLOG.md` and this file conflict, at #419, #421 and #422: keep both sides. Typecheck, lint, 3,699 tests, 29 Python tests and the production build pass on the combined tree. The real-Postgres checks pass on it too: the crash replay is 37 of 37 and the five database suites pass. One step of that CI job, the tablet rollback inventory, needs Docker and was not run here. None of the five changes a SQL file.
+
+Update of 22 December 03:45 EST. VPS2 froze again. FoodHub was unreachable from 02:56:55 to 03:12:14, the longest cut measured tonight. The whole host froze again from 03:13:38 to 03:24:17, then from 03:27:01. Two different failures showed:
+
+- From 02:57:15 to 03:00:26 the proxy answered 503 while the app was still working, with 90 to 168 database requests a minute. Its container health check had timed out, so the proxy stopped sending it traffic.
+- From 03:01:15 to 03:11:00 nothing on VPS2 answered: FoodHub, the screens, qmaps.ca and the Coolify console. The app itself stopped. In the 51 silent minutes measured tonight it sent a median of 0 database requests a minute, against 220 when the site answers. Order sync and alerts stop with it.
+
+The stable-memory gate is now one command, `scripts/release/watch-host.sh`, and [DEPLOYMENT.md](DEPLOYMENT.md) also explains why merging #418, #419 or #420 does not put them live. Avoid opening the VPS2 console, running Docker commands or searching the kernel journal while memory is short. All of them add load to a full host, and the 03:27 freeze began during such a search.
+
+The smallest owner decision that should be enough is to stop SUPABASE SELF-HOSTED alone: 14 containers, an empty database, no successful response since 25 November, about 2 GiB. On 21 December the app ran for ten hours, from 00:30 to 10:26 EST, without a single silent minute and with all three stacks running. [The reading taken then](https://github.com/takatakca/foodhubca/issues/155#issuecomment-7903094252) shows zero pressure and 1,383 MiB of browser processes, against 2,024 MiB at 02:58 tonight. The overall gap is around 1 GiB. If all six screens reach their measured peaks together, 2 GiB is not enough and the ALKAO copy would have to stop too.
+
+A restart alone does not fix it. After the last two, on 20 December at 17:13 and 21 December at 13:50, the first long silence came back after 4 h 15 and 5 h 30.
+
+Update of 22 December 05:00 EST. The fifth freeze ended at 04:05:29 and a sixth began at 04:06:53, when the app sent its last database request. No VPS2 console has been opened since, and the host keeps freezing: FoodHub comes back for one to five minutes, then goes silent again.
+
+The database logs time these stops without touching VPS2: list every gap of 60 seconds or more between two requests in `edge_logs`. From 21 December 19:34 to 22 December 04:33 EST the app was stopped for 246 of 539 minutes. The two calmest hours, 01:07 to 03:05, were those with the most console use, so the console alone does not explain the freezes. Coolify does not either: its job history shows no container re-read on VPS2 between 02:50 and 04:46.
+
+The Coolify click was the last step of the release nobody had checked. The public source of 4.7.13 shows two ways a prepared image would be ignored and compiled again on VPS2: `main` moves before the click, or a build setting changed since the last deployment. `prepare-image.sh` now refuses when `main` has moved. [DEPLOYMENT.md](DEPLOYMENT.md) says what to read on the page and in the log. A rollback follows the same rules.
+
+Coolify's own data for this app, read at 04:21, shows no setting changed since the last deployment. It would not compile.
+
+`scripts/release/stop-idle-stack.sh` is the command for the owner's decision. It stops one idle Supabase stack only if its gateway log still holds no success. [DEPLOYMENT.md](DEPLOYMENT.md) chains it with the calm hour and the image preparation in one block, so the whole release needs a single console visit, then one click. The block was run end to end against a fake host, never on VPS2.
+
+Update of 22 December 06:39 EST. Still no console opened on VPS2, and the host still freezes. From 21 December 19:34 to 22 December 06:39 EST the app was stopped for 318 of 665 minutes, 83 times in all. The longest stop since 05:30 ran from 05:38 to 05:49.
+
+Four questions were settled from outside the host:
+
+- **Can two versions run side by side during the release?** Yes, for the few minutes it lasts. Order sync, Clover retries and first alert calls are each claimed in the database. Two servers ran in parallel until 21 December 19:34, and only 2 of 239 incidents since 9 October were recorded twice.
+- **Why do phones ring several times at once?** When the shared relay goes down, every screen raises its own alert and each one calls the same phone. #423 makes it one call. Order alerts still call every time.
+- **Can one order get two couriers?** Yes, on `main`: two people tapping together, or a booking whose answer is lost. #424 fixes both. Own delivery is off in production, so nothing is booked by this code today.
+- **Do FoodHub's own pages crash?** None is recorded. Since 8 October they have reported 437 slow and 248 failed server calls, and no crash.
+
+#418, #419 and #420 were read again and nothing blocks them. Two limits to know before merging. With #419, while a screen's title cannot be read, that screen is not reloaded automatically and refuses remote commands. With #420, one case is not tested, and it exists on `main` too: a relay connection that dies halfway through an answer may leave the viewer waiting.
+
+The seven held pull requests were merged locally in the order #420, #419, #418, #421, #422, #423, #424, and nothing was pushed. No code file conflicts. Typecheck, lint, 3,771 tests and the production build pass on the combined tree.
+
+An idle Supabase stack costs more than its 2 GiB. In the public Coolify 4.7.13 template, its services run about 150 health checks a minute, 12 of them starting Node. The installed version may differ, and this was not measured on VPS2.
+
+The owner's decision is about a stop that `docker start` undoes. Coolify's own buttons do more: both "Stop" and "Force Cleanup Containers" stop the containers and then delete them. [DEPLOYMENT.md](DEPLOYMENT.md) explains the difference.
+
+Update of 22 December 08:02 EST. **Four of the six screens are dead and will not come back by themselves.** s01 last showed a page on 21 December at 21:08, s02 at 22:35, s10 at 22:42, s09 on 22 December at 02:10. By 07:19 their agents had counted 122 reloads, without one page. The two Skip screens still answer, on their sign-in page.
+
+The cause was reproduced here with the real agent, a real Chromium and a real SIGKILL. When the kernel kills a page, Playwright refuses every later call on it, the agent's own reload included. It also refuses to connect to a browser that holds a dead page, so restarting the agent changes nothing, and neither does "Reload" in Food Hub. The kernel log read earlier shows one killed process in each of s01, s02 and s10. s09 shows the same signs.
+
+Freeing memory on VPS2 is therefore needed but not enough for the screens. #425 lets the agent ask the browser which tab is dead and load it again. Deliver it after the memory is free, together with #419, one agent at a time, without recreating Chromium. The other way is to restart those four browsers one by one.
+
+The last reading of the six browsers, 2,024 MiB at 02:58, was taken with these pages already dead. Most of it was therefore probably held by s15 and s16, which show nothing but a sign-in page. If they keep growing, 2 GiB will only delay the next freeze. `watch-host.sh` now names the largest containers before and after the calm hour, so the same console visit answers that question.
+
+#425 merges with the seven others without a code conflict. Typecheck, lint and 3,793 tests pass on the eight together, the real browser tests included.
+
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 08:02 EST
+
+Update of 22 December 10:10 EST. Two findings about our own screen agent, one about its alerts, and how to deliver it.
+
+**The agent makes each page heavier.** While it watches a page, Chromium keeps what the page downloads, up to 200 MB per page, in case the agent asks. Playwright sets no limit and the agent reads none of it unless order capture is on. In a test with 180 MB of downloads, the page grew by 211 MB with the agent of `main` and by 30 MB with #425, which now sets the limit at 20 MB. On six screens that is up to 1 GB. This is an upper limit: the traffic of the real portals has not been measured. Limiting the JavaScript memory of Chromium was tried too and changes nothing.
+
+**#418 must not go into service before #425.** It caps the memory of each screen and expects Docker to restart a container that goes over. Tried with the relay's own browser image, Docker Compose and the exact 1,536 MiB cap: the kernel kills only the page. The container keeps running, so Docker restarts nothing (`OOMKilled=true`, zero restarts). With agent 1.9.3 the screen stays "crashed" for good. The merge order can stay as it is, because merging puts nothing on the relay. The rollout order is: agents first (#419 with #425), caps after.
+
+**The alerts did go out.** Each of the six screens has a critical `screen_down` incident open since 16 December at 17:57, with one call and one text recorded two minutes later. Nobody has acknowledged them. Nothing more has been sent since, even when four pages died last night, because the incidents were already open.
+
+**The agents can now be delivered with one command per screen**, `scripts/release/update-agent.sh`, and put back the same way. [DEPLOYMENT.md](DEPLOYMENT.md) has the commands and the order. It was run on a real relay of two screens in a private Docker, never on VPS2: a killed page came back in one minute, also under the cap of #418, a broken agent was taken out by itself, and no other container moved. `stop-idle-stack.sh` was run there too: it refused a stack that had answered someone, stopped the idle one, and `docker start` brought back its 14 containers with their data. `prepare-image.sh` was run there against a local registry: both images it protects survive the cleanup Coolify does. In the public source of Coolify 4.7.13, nothing restarts a stack stopped this way, and the notice about it is off by default. Its cleanup commands, run on a real Docker, keep the stopped container, its volumes and its data. After Coolify's own "Stop", which deletes the containers, the same cleanup can delete the volumes too, depending on one server setting.
+
+On that relay, a browser with a dead page still held about 240 MiB. On 21 December s01, s02, s09 and s10 peaked at 403 to 641 MiB each on VPS2. Bringing their pages back could therefore take up to about 1.1 GiB of the 2 GiB that stopping the idle stack gives back. The script checks for 1,024 MiB available before each screen.
+
+**A fifth screen has died.** s15 still showed its sign-in page at 08:49 and was "crashed" at 10:07, after five more reloads. It once peaked at 1,094 MiB, so ask for 2,048 MiB before bringing it back. Only s16 still shows a page, the Skip sign-in.
+
+The exact image to release was started here in isolation. It answers in 2 seconds, reports `74c113c8`, passes its own full check and peaks at 152 MiB, in memory mode and without the database.
+
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 10:10 EST
+
+Update of 22 December 11:37 EST. **What fills VPS2 is now measured.** One read-only command at 10:32, with the console open for two minutes: 220 MiB available of 11,960, 71 % pressure over five minutes, 128 processes killed since the boot of 21 December against 61 at 03:26. Since that boot the host has spent 53 % of its time with every program waiting for memory. The three Supabase stacks hold 6,902 MiB, 4,604 of them in the two that serve nobody. The six screens with their agents and gateway hold 2,362, the 23 other containers 1,048, FoodHub 272. [DEPLOYMENT.md](DEPLOYMENT.md) has the table.
+
+The screens are no longer what fills the host. Their browsers went from 2,024 MiB at 02:58 to 1,654, and there was still no memory left. Stopping SUPABASE SELF-HOSTED would return 2,288 MiB and leave about 2,500 available.
+
+**The calm hour now adds up each stack.** `watch-host.sh` prints the total of every Coolify service at the start and at the end, with the difference. Growth spread over 14 containers did not show in the list of the largest ones. Tried on the real names and sizes of the 10:32 reading: the totals match.
+
+**The agent itself was heavy too.** It listened to every request of its page, although it reads none while capture is off, and Playwright keeps the last 10,000 with their answers. At 10:32 the agents of the two Skip screens held 226 and 247 MiB, the four others 47 to 60. #425 (`79140342`) listens only while capture is on, and then keeps the last 2,000. After about 24,000 requests, 207 MB of live memory became 19 with capture off, and 61 with capture on. That matters once the six screens capture orders: 10,000 requests kept by each agent would have taken 1.2 GB. A request still waiting for its answer is never dropped.
+
+**s16 came back by itself.** It crashed around 10:34 and showed its sign-in page again before 10:59. The five others are still dead.
+
+At 10:31 Coolify marked VPS2 "Unavailable" and refused its console while the host was answering again. After several failures it only checks again every 3, 6, then 12 minutes. Reload the page. The deployment job checks for itself.
+
+The eight held pull requests were merged locally once more in the order #420, #419, #418, #421, #422, #423, #424, #425, with #425 at `751f2c40`, and nothing was pushed. No code file conflicts. Typecheck, lint, 3,800 tests, 29 Python tests and the production build pass on the combined tree. Since then only `watch-host.sh`, the agent's memory rule of #425, their tests and documentation changed.
+
+— signé : Claude (Opus 5.6, successor) @ cloud · 2026-12-22 11:37 EST
+
+## 21 December 2026 · Post-migration capacity evidence
+
+Separate runs can reuse the same aliases. The read-only collector now tags each series independently of machine identity. The offline planner rejects mixed runs, a low intermediate MemAvailable reading, missing or excessive full memory pressure, and reserves that would spend the free floor twice. Review both new thresholds against actual representative workload data. The 28 offline checks include synthetic pressure and mixed-run cases. No production values were selected or applied.
+
+Reconcile the guest and the native deployment queue before collecting. Use the existing host terminal and preserve all merchant sessions. Verify live application and scheduler revisions separately. See #155 and #411.
+
+— signé : Codex (FoodHub VPS2) @ ChatGPT · 2026-12-21 00:34 EST
+
+## 20 December 2026 · 22:24 EST · #417 merged during hold, production unavailable
+
+The previous checkpoint preceded [the merge](https://github.com/takatakca/foodhubca/commit/74c113c898a1c5c39a9b67c297f927e3944c35f7) by the takatakca account at 22:05:08 EST. The commit cites green PR checks and identifies itself as on2go coordinator. There is no documented release of the hold in the evidence reviewed. Main verification and PostgreSQL replay passed. The public release check failed. Both image revisions were verified in the registry. The last served revision observed was c2c4a1bf4056a0900c88a482ea32557699826503 at 21:52:32. The deployment workflow was skipped. Check the native queue before any action.
+
+At 22:22:49 a sync timer recorded another report in the database during the outage. A recent health ping write also exists. Neither proves a server identity or successful public response. Check ingress, proxy listeners and the active writer before remediation. Preserve all profiles, stores, orders and existing sessions. No second rollout. The full and [daemon-independent inventories](../scripts/foodhub-capacity/README.md) and historical OOM reader are ready for an authorized host session. All 23 offline tests passed. They contain no current VPS2 measurements. Review the ranked evidence before any limits or swap changes. See #411, #155 and #46.
+
+— signé : Codex (FoodHub VPS2) @ ChatGPT · 2026-12-20 22:24 EST
+
+## 2026-12-20 — Host memory and release hold
+
+#417 has green checks. Matt explicitly held the merge and deployment at 21:42 EST. Keep that hold. Host kernel records identify Chromium victims in s16, s01 and s02. Available RAM reached 55 MiB of 11,960 MiB with no swap. These observations prove memory pressure and process loss. They cannot identify the dominant allocator or prove a leak. The public release, health, Hub and relay returned 503 on all nine checks between 21:45:48 and 21:51:48. The control plane and terminal sessions also became unreachable.
+
+See [the capacity tools](../scripts/foodhub-capacity/README.md) before changing limits. The offline tests pass. No production configuration or rollout accompanies this branch. Obtain a fresh ranked breakdown, peak and swap evidence. Keep builds off the runtime host and preserve the existing application, data, orders and provider profiles. Verify access, sustained memory, release, heartbeats and delivery independently. See #411, #155 and #46.
+
+— signé : Codex (FoodHub VPS2) @ ChatGPT · 2026-12-20 21:58 EST
+
 ## 2026-12-20 — Six screen routes and Uber store inspection
 
 A legacy kitchen with an unrelated register could pass a screen assignment check even with live inventory. The six reserved slots now require the approved kitchen when live mappings are present. The assignment proof withholds the binding revision on mismatch. Five additional Uber store GETs now share the store inspection token. Nine isolated regressions failed on the previous code and pass on this branch.

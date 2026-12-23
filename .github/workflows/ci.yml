@@ -321,7 +321,10 @@ jobs:
             try {
               response = await fetch("https://foodhub.on2go.ca/api/release", { method: "GET", redirect: "manual", signal: AbortSignal.timeout(15000) });
             } catch (error) {
-              throw new Error(error?.name === "TimeoutError" ? "RELEASE_TIMEOUT" : "RELEASE_TRANSPORT_ERROR");
+              const code = error?.cause?.code;
+              const timeout = error?.name === "TimeoutError" || ["UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "ETIMEDOUT"].includes(code);
+              console.error(JSON.stringify({ transportCode: typeof code === "string" && /^(UND_ERR_[A-Z_]+|E[A-Z0-9_]+)$/.test(code) ? code : "UNKNOWN" }));
+              throw new Error(timeout ? "RELEASE_TIMEOUT" : "RELEASE_TRANSPORT_ERROR");
             }
             if (response.status !== 200) throw new Error("/api/release HTTP " + response.status);
             let release;

@@ -20,7 +20,7 @@ import { normalizePhone } from '../notify';
 import { getRepo } from '../repo';
 import { formatAddress } from './address';
 import { locationProvince } from '../taxes';
-import { blocked, type AddressParts, type CourierFleet, type DeliveryRequest, type FleetEvent, type FleetResult } from './fleet';
+import { blocked, unanswered, type AddressParts, type CourierFleet, type DeliveryRequest, type FleetEvent, type FleetResult } from './fleet';
 import type { CourierPosition, DeliveryProof, DeliveryQuote, DeliveryStatus } from './types';
 
 const REQUIRED = ['DOORDASH_DRIVE_DEVELOPER_ID', 'DOORDASH_DRIVE_KEY_ID', 'DOORDASH_DRIVE_SIGNING_SECRET'];
@@ -323,8 +323,9 @@ export const doorDashDrive: CourierFleet = {
     // A fresh DoorDash quote is accepted by our delivery id (the tip can be set at acceptance); otherwise book directly.
     if (quote?.ok && quote.fleet === 'doordash_drive' && quote.expiresAt && Date.parse(quote.expiresAt) > Date.now() + 10_000) {
       const accepted = await call('POST', `/drive/v2/quotes/${encodeURIComponent(req.id)}/accept`, { tip: toCents(req.tip) });
-      if (accepted.ok) return toResult(accepted, 'DoorDash accepted the quote — a Dasher is being assigned.');
-      // Expired or unknown quote: fall through to a direct booking.
+      const result = toResult(accepted, 'DoorDash accepted the quote — a Dasher is being assigned.');
+      // Expired or unknown quote: fall through to a direct booking. Not when the answer was lost: it may be booked already.
+      if (result.ok || unanswered(result)) return result;
     }
     return toResult(await call('POST', '/drive/v2/deliveries', driveBody(req, await driveIdsFor(req.pickup.locationCode))), 'Booked on DoorDash Drive — a Dasher is being assigned.');
   },
